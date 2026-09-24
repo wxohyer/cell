@@ -15,6 +15,7 @@ PACKS = (("cell", "builtin"), ("test", "fixtures"))
 # Legacy API examples and compatibility tests remain intentionally supported.
 REGISTERED_UI = {
     "app/cell_editor/ui/cell_editor.eui.xml",
+    *(f"frontend/{kind}/ui/inspector.eui.xml" for kind in ("blueprint", "ui", "scene")),
     *(f"arena/cell_{kind}_workbench/ui/cell_{kind}_workbench.eui.xml"
       for kind in ("blueprint", "ui", "scene")),
 }

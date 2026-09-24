@@ -159,6 +159,17 @@ fn selected_slot(app: &CellEditor) -> String {
 }
 
 #[test]
+fn prefab_inspector_mesh_summary_counts_projected_draws() {
+    let fixture = fixture("PrefabMeshSummary");
+    let summary = scene_editor_frontend::inspector::mesh_summary(
+        fixture.app.project_controller.scene_snapshot(),
+        Some(fixture.first),
+    );
+    assert!(summary.starts_with("Prefab 来源"), "{summary}");
+    assert!(summary.contains("渲染图元"), "{summary}");
+}
+
+#[test]
 fn material_inspector_migrates_explicitly_and_edits_inherit_clear_pin_with_history() {
     let mut fixture = fixture("MaterialInspectorValues");
     let before_roots = fixture

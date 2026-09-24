@@ -80,46 +80,12 @@
         <SideBarHost id="secondary-side-bar" selected-key="properties">
           <SideBarPage key="properties" title="属性" icon-ref="cell/editor/properties">
             <TabView id="scene-properties-tabs" tab-bar="hidden" selected-key="other" class="ce-scene-tabs">
-              <Tab key="ui" title="UI 属性"><UiAuthorInspector id="ui-author-inspector"/></Tab>
+              <!-- ui-inspector-template -->
               <Tab key="other" title="资源属性"><Frame class="ce-side-page"><VBox class="ce-side-content">
                 <Label class="ce-muted" bind="editor.properties-empty"/>
               </VBox></Frame></Tab>
-              <Tab key="blueprint" title="Blueprint 属性"><BlueprintInspector id="blueprint-inspector"/></Tab>
-              <Tab key="scene" title="场景属性"><ScrollView padding="0" horizontal-scroll="false"><Frame class="ce-side-page"><VBox class="ce-side-content">
-                <Label class="ce-primary-structure-title" bind="scene.selected-name"/>
-                <Label class="ce-transform-heading" text="局部位置（米）"/>
-                <HBox class="ce-transform-row"><Label text="X"/><InputNumber class="ce-transform-input" id="scene-position-x" value="0" step="0.1"/></HBox>
-                <HBox class="ce-transform-row"><Label text="Y"/><InputNumber class="ce-transform-input" id="scene-position-y" value="0" step="0.1"/></HBox>
-                <HBox class="ce-transform-row"><Label text="Z"/><InputNumber class="ce-transform-input" id="scene-position-z" value="0" step="0.1"/></HBox>
-                <Label class="ce-transform-heading" text="局部旋转 XYZ（度）"/>
-                <HBox class="ce-transform-row"><Label text="X"/><InputNumber class="ce-transform-input" id="scene-rotation-x" value="0" step="1"/></HBox>
-                <HBox class="ce-transform-row"><Label text="Y"/><InputNumber class="ce-transform-input" id="scene-rotation-y" value="0" step="1"/></HBox>
-                <HBox class="ce-transform-row"><Label text="Z"/><InputNumber class="ce-transform-input" id="scene-rotation-z" value="0" step="1"/></HBox>
-                <Label class="ce-transform-heading" text="局部缩放"/>
-                <HBox class="ce-transform-row"><Label text="X"/><InputNumber class="ce-transform-input" id="scene-scale-x" value="1" step="0.1"/></HBox>
-                <HBox class="ce-transform-row"><Label text="Y"/><InputNumber class="ce-transform-input" id="scene-scale-y" value="1" step="0.1"/></HBox>
-                <HBox class="ce-transform-row"><Label text="Z"/><InputNumber class="ce-transform-input" id="scene-scale-z" value="1" step="0.1"/></HBox>
-                <Label id="scene-transform-hint" class="ce-muted" bind="scene.transform-hint"/>
-                <Label class="ce-material-heading" text="材质绑定"/>
-                <Label class="ce-material-state" bind="scene.material-state"/>
-                <SizeBox height="270" padding="0"><TabView id="scene-material-tabs" class="ce-material-tabs" tab-bar="hidden" selected-key="empty">
-                  <Tab key="binding" title="材质槽"><VBox class="ce-material-content">
-                    <VBox class="ce-material-row"><Label class="ce-material-label" text="材质槽"/><Select id="scene-material-slot" class="ce-material-select" placeholder="选择材质槽" disabled="true" show-search="true"/></VBox>
-                    <VBox class="ce-material-row"><Label class="ce-material-label" text="材质"/><Select id="scene-material-select" class="ce-material-select" placeholder="选择材质" disabled="true" show-search="true"/></VBox>
-                    <Checkbox id="scene-material-pin" class="ce-material-pin" text="固定当前版本" disabled="true"/>
-                    <Label class="ce-material-note" bind="scene.material-pin-status"/>
-                    <Label class="ce-material-note" bind="scene.material-inherited"/>
-                    <Label class="ce-material-note" bind="scene.material-effective"/>
-                  </VBox></Tab>
-                  <Tab key="legacy" title="启用材质覆盖"><VBox class="ce-material-content">
-                    <Label class="ce-material-note" text="启用后可为当前实例单独指定材质。"/>
-                    <Button id="scene-material-enable" class="ce-material-enable" text="升级场景格式" enabled="false"/>
-                    <Label class="ce-material-note" text="保留已保存内容与草稿备份。"/>
-                    <Label class="ce-material-note" text="旧撤销历史将归档。"/>
-                  </VBox></Tab>
-                  <Tab key="empty" title="材质状态"><Label class="ce-material-note" bind="scene.material-empty"/></Tab>
-                </TabView></SizeBox>
-              </VBox></Frame></ScrollView></Tab>
+              <!-- blueprint-inspector-template -->
+              <!-- scene-inspector-template -->
             </TabView>
           </SideBarPage>
         </SideBarHost>

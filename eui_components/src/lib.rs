@@ -5,6 +5,7 @@
 //! or GPU submission.
 
 mod activity_bar;
+mod anchor_preset_picker;
 mod command_input;
 mod console_drawer;
 mod declarative;
@@ -12,6 +13,7 @@ mod edit_toolbar;
 mod editor_workspace;
 mod floating_tool_panel;
 mod image_viewport;
+mod inspector_alignment;
 mod log_view;
 mod project_browser;
 mod project_drag;
@@ -29,6 +31,7 @@ pub use activity_bar::{
     ActivityBadge, ActivityBar, ActivityBarState, ActivityBarStyle, ActivityBarStylePatch,
     ActivityGroup, ActivityIcon, ActivityItem, ActivityTarget,
 };
+pub use anchor_preset_picker::AnchorPresetPicker;
 pub use command_input::{CommandInput, CommandSuggestion};
 pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
 pub use declarative::register_declarative_factories;
@@ -43,6 +46,7 @@ pub use floating_tool_panel::{
 pub use image_viewport::{
     ImageViewport, ImageViewportAction, ImageViewportGestureAction, ViewportIntent,
 };
+pub use inspector_alignment::{AlignmentAxis, AlignmentChoice, AlignmentStrip};
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
     ProjectBrowser, ProjectBrowserAction, ProjectBrowserDropTarget, ProjectBrowserDropTargetError,

@@ -3171,7 +3171,30 @@ impl Widget for View {
                                     .as_ref()
                                     .filter(|p| p.lease.node == n.id && p.lease.field == *field)
                                     .map_or(value.as_str(), |p| p.value.as_str());
-                                text(r, rect.min + Vec2::new(4., 6.), value, 12.);
+                                if field_editor_kind(n, *field) == FieldEditorKind::Boolean {
+                                    let box_rect = Rect::from_min_max(
+                                        rect.min + Vec2::new(7., 4.),
+                                        rect.min + Vec2::new(25., 22.),
+                                    );
+                                    r.draw_rounded_rect(
+                                        box_rect,
+                                        3.,
+                                        Some(Color32::from_rgb(37, 54, 68)),
+                                        Some(stroke(Color32::from_rgb(94, 127, 151), 1.)),
+                                    );
+                                    if value == "true" {
+                                        r.draw_rect(
+                                            Rect::from_min_max(
+                                                box_rect.min + Vec2::splat(4.),
+                                                box_rect.max - Vec2::splat(4.),
+                                            ),
+                                            Some(Color32::from_rgb(78, 169, 217)),
+                                            None,
+                                        );
+                                    }
+                                } else {
+                                    text(r, rect.min + Vec2::new(4., 6.), value, 12.);
+                                }
                                 r.pop_clip();
                             }
                         }
@@ -3624,7 +3647,31 @@ impl Widget for View {
             {
                 let y = pointer.position.y - self.bounds.min.y - 76. + self.scroll;
                 if y >= 0. && pointer.position.x >= self.bounds.min.x + 88. {
-                    self.begin_field((y / 32.) as usize, ctx);
+                    let index = (y / 32.) as usize;
+                    let selected = self.state.borrow().selected;
+                    if let Some(node) = selected.and_then(|id| document.node(id))
+                        && let Some((field, _, current)) = fields(node).get(index)
+                        && field_editor_kind(node, *field) == FieldEditorKind::Boolean
+                    {
+                        let context = self.state.borrow().context;
+                        if let Some(context) = context.filter(|context| self.editable(*context)) {
+                            let value =
+                                (!matches!(current.as_str(), "true" | "1" | "是")).to_string();
+                            let lease = FieldLease {
+                                context,
+                                node: node.id,
+                                field: *field,
+                            };
+                            if let Ok(kind) = parse_field(node, *field, &value) {
+                                self.cancel_field();
+                                self.state.borrow_mut().queue_field(lease, value, kind);
+                                ctx.request_paint();
+                            }
+                        }
+                        ctx.stop_propagation();
+                        return;
+                    }
+                    self.begin_field(index, ctx);
                     ctx.stop_propagation();
                 }
             }
@@ -5921,6 +5968,34 @@ mod tests {
         );
         key_event(&mut scene, eui::UiKey::Escape);
         assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn inspector_boolean_click_submits_once_without_opening_a_text_field() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Inspector);
+        let point = Vec2::new(120., 119.);
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        let edits = views.take_edit_actions();
+        assert!(
+            matches!(
+                edits.as_slice(),
+                [BlueprintEditAction {
+                    kind: BlueprintEditKind::SetProperty { node, name, value: cell_semantics::SemanticValue::Bool(false) },
+                    ..
+                }] if *node == first && name == "blueprint.enabled"
+            ),
+            "{edits:?}"
+        );
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .field
+                .is_none()
+        );
+        assert!(graph.node(first).unwrap().enabled);
     }
     #[test]
     fn canvas_value_double_click_edits_a_float_through_the_shared_field_contract() {

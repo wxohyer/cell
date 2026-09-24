@@ -195,6 +195,7 @@ pub struct SceneUi {
     frame_material: Option<Arc<MaterialPresentation>>,
     material_generation: u64,
     material_gesture_blocked: bool,
+    mesh_summary_cache: Option<((Version, Option<SceneEntityId>, u64), String)>,
     transform_draft: Option<TransformDraft>,
     submitted_transform: Option<TransformDraft>,
     displayed_transform: Option<TransformDraft>,
@@ -248,6 +249,7 @@ impl SceneUi {
             frame_material: None,
             material_generation: 0,
             material_gesture_blocked: false,
+            mesh_summary_cache: None,
             transform_draft: None,
             submitted_transform: None,
             displayed_transform: None,
@@ -419,6 +421,25 @@ impl SceneUi {
             .unwrap_or_else(|| "请选择场景对象".into());
         ui.view_model_mut()
             .insert("scene.selected-name".into(), UiValue::Text(name));
+        let mesh_summary = if let (Some(snapshot), Some(version)) = (current, version) {
+            let key = (version, selected, snapshot.residency_generation);
+            if self
+                .mesh_summary_cache
+                .as_ref()
+                .is_none_or(|(cached, _)| *cached != key)
+            {
+                self.mesh_summary_cache = Some((
+                    key,
+                    scene_editor_frontend::inspector::mesh_summary(Some(snapshot), selected),
+                ));
+            }
+            self.mesh_summary_cache.as_ref().unwrap().1.clone()
+        } else {
+            self.mesh_summary_cache = None;
+            scene_editor_frontend::inspector::mesh_summary(None, selected)
+        };
+        ui.view_model_mut()
+            .insert("scene.mesh-summary".into(), UiValue::Text(mesh_summary));
         ui.view_model_mut().insert(
             "scene.status".into(),
             UiValue::Text(

@@ -12,5 +12,6 @@ cell_project = { workspace = true }
 cell_semantics = { workspace = true }
 db = { path = "../../db" }
 eui = { path = "../../eui" }
+eui_components = { workspace = true }
 math = { path = "../../math" }
 ui_editor = { path = "../../editor/ui" }

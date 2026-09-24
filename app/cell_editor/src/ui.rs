@@ -198,7 +198,7 @@ impl CellEditor {
         let theme = ThemeDefinition::dark()
             .resolve()
             .expect("Cell Editor theme must remain valid");
-        let layout = if platform.kind == eui_winit::PlatformKind::Web {
+        let shell_layout = if platform.kind == eui_winit::PlatformKind::Web {
             LAYOUT_XML.to_owned()
         } else {
             LAYOUT_XML
@@ -207,9 +207,23 @@ impl CellEditor {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
+        let layout = shell_layout
+            .replace(
+                "<!-- ui-inspector-template -->",
+                ui_editor_frontend::INSPECTOR_TEMPLATE,
+            )
+            .replace(
+                "<!-- blueprint-inspector-template -->",
+                blueprint_editor_frontend::INSPECTOR_TEMPLATE,
+            )
+            .replace(
+                "<!-- scene-inspector-template -->",
+                scene_editor_frontend::INSPECTOR_TEMPLATE,
+            );
+        let styles = format!("{LAYOUT_CSS}\n{}", scene_editor_frontend::INSPECTOR_STYLES);
         let mut declarative = DeclarativeUi::new_with_theme(
             &layout,
-            LAYOUT_CSS,
+            &styles,
             &factories,
             BTreeMap::from([
                 (

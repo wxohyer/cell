@@ -92,7 +92,7 @@
     ],
     "editor_ui_shared": ["eui", "math", "input", "db"],
     "blueprint_editor_frontend": ["editor_ui_shared", "blueprint", "blueprint_editor", "cell_graphics", "cell_icons", "cell_id", "cell_project", "cell_semantics", "db", "eui", "eui_winit", "math", "render", "input"],
-    "ui_editor_frontend": ["editor_ui_shared", "cell_id", "cell_icons", "eui", "math", "ui_editor", "cell_project", "cell_semantics", "db"],
+    "ui_editor_frontend": ["editor_ui_shared", "cell_id", "cell_icons", "eui", "eui_components", "math", "ui_editor", "cell_project", "cell_semantics", "db"],
     "scene_editor_frontend": ["editor_ui_shared", "cell_3d", "cell_graphics", "cell_project", "cell_storage", "db", "editor_resources", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "scene_view", "cell_id", "input"],
     "scene_view": ["cell_3d", "cell_graphics", "cell_project", "db", "editor_resources", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "editor_ui_shared", "cell_id", "input"],
     "effect_render_shared": ["cell_3d", "db", "editor_resources", "render"],

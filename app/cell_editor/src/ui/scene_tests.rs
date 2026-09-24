@@ -813,32 +813,35 @@ fn rotation_and_scale_queued_input_cannot_retarget_on_selection_or_cancel() {
 fn all_nine_transform_inputs_have_usable_arranged_geometry() {
     let mut fixture = Fixture::new("SceneTransformLayout");
     queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), vec![]);
-    for name in [
-        "scene-position-x",
-        "scene-position-y",
-        "scene-position-z",
-        "scene-rotation-x",
-        "scene-rotation-y",
-        "scene-rotation-z",
-        "scene-scale-x",
-        "scene-scale-y",
-        "scene-scale-z",
-    ] {
-        let id = fixture.app.declarative.output().id(name).unwrap();
-        let bounds = fixture
-            .app
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(id, |w| w.bounds())
-            .unwrap();
+    for group in ["scene-position", "scene-rotation", "scene-scale"] {
+        let bounds: Vec<_> = ["x", "y", "z"]
+            .into_iter()
+            .map(|axis| {
+                let name = format!("{group}-{axis}");
+                let id = fixture.app.declarative.output().id(&name).unwrap();
+                let bounds = fixture
+                    .app
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |w| w.bounds())
+                    .unwrap();
+                assert!(
+                    bounds.width() >= 58. && bounds.height() >= 26.,
+                    "{name}: {bounds:?}"
+                );
+                assert!(
+                    bounds.max.x <= SIZE.x && bounds.max.y < SIZE.y - 30.,
+                    "{name}: {bounds:?}"
+                );
+                bounds
+            })
+            .collect();
+        assert!(bounds.windows(2).all(|pair| pair[0].max.x < pair[1].min.x));
         assert!(
-            bounds.width() >= 180. && bounds.height() >= 26.,
-            "{name}: {bounds:?}"
-        );
-        assert!(
-            bounds.max.x <= SIZE.x && bounds.max.y < SIZE.y - 30.,
-            "{name}: {bounds:?}"
+            bounds
+                .windows(2)
+                .all(|pair| (pair[0].min.y - pair[1].min.y).abs() < 1.)
         );
     }
 }

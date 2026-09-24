@@ -9,6 +9,9 @@ pub use author_view::{UiAuthorAction, UiAuthorInputActions, UiAuthorViews};
 mod font_receipt;
 pub use font_receipt::UiFontReceipt;
 
+/// Declarative UI Inspector slot; the retained author leaf owns dynamic fields.
+pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
+
 pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Ui,
     title: "UI Editor",

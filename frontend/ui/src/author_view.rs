@@ -11,6 +11,7 @@ use eui::{
     DeclarativeError, EventContext, Renderer, StrokeStyle, UiEvent, UiEventKind, UiEventPhase,
     UiFocusEventKind, Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
+use eui_components::{AlignmentAxis, AlignmentChoice, AlignmentStrip, AnchorPresetPicker};
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use ui_editor::{
@@ -781,6 +782,7 @@ struct AuthorView {
     field_lease: Option<(UiNodeId, u64)>,
     field_geometry: Option<PreviewGeneration>,
     field_selection: Vec<UiNodeId>,
+    preset_popup: Option<(usize, u64, Vec<UiNodeId>)>,
     transient: Option<LayoutPreview>,
     transient_revision: Option<u64>,
     painted_epoch: u64,
@@ -998,6 +1000,7 @@ impl AuthorView {
             field_lease: None,
             field_geometry: None,
             field_selection: vec![],
+            preset_popup: None,
             transient: None,
             transient_revision: None,
             painted_epoch: 0,
@@ -1014,6 +1017,14 @@ impl AuthorView {
             ctx.request_focus_for(self.field_input.id());
         }
     }
+    fn preset_popup_bounds(&self, row: usize) -> Rect {
+        let y = self.bounds.min.y + 42. + row as f32 * 26. - self.scroll;
+        let source = Rect::from_min_max(
+            Vec2::new(self.bounds.min.x + 4., y - 3.),
+            Vec2::new(self.bounds.max.x - 4., y + 22.),
+        );
+        AnchorPresetPicker::bounds(source, self.bounds)
+    }
     fn activate_field(&mut self, s: &mut State, row: usize) {
         self.keyboard_row = row;
         self.field = inspector_fields(s)
@@ -1025,11 +1036,9 @@ impl AuthorView {
             self.field = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if self
-            .field
-            .as_ref()
-            .is_some_and(|key| matches!(key.as_str(), "布局工具" | "移入规则"))
-        {
+        if self.field.as_ref().is_some_and(|key| {
+            matches!(key.as_str(), "布局工具" | "移入规则") || key.starts_with("Slot（")
+        }) {
             self.field = None;
         }
         self.field_lease = s.selected.map(|id| (id, s.revision));
@@ -1619,6 +1628,21 @@ fn inspector_fields(s: &State) -> Vec<(String, String)> {
         }
     }
     if let Some(slot) = incoming(s) {
+        let parent_types: std::collections::BTreeSet<_> = s
+            .selected_nodes
+            .iter()
+            .filter_map(|id| {
+                let document = s.document.as_ref()?;
+                let parent = document.parent_of(*id)?;
+                document.nodes.get(&parent).map(|node| node.tag.as_str())
+            })
+            .collect();
+        let parent_type = if parent_types.len() == 1 {
+            *parent_types.iter().next().unwrap()
+        } else {
+            "多个父容器"
+        };
+        rows.push((format!("Slot（{parent_type}）"), String::new()));
         let mut slot_fields = fields(slot);
         if s.selected_nodes.len() > 1 {
             slot_fields.retain_mut(|(key, value)| {
@@ -2093,6 +2117,56 @@ fn align_name(v: StoredAlign) -> &'static str {
         StoredAlign::End => "End",
         StoredAlign::Stretch => "Stretch",
     }
+}
+fn alignment_axis(key: &str) -> Option<AlignmentAxis> {
+    match key {
+        "水平对齐" => Some(AlignmentAxis::Horizontal),
+        "垂直对齐" => Some(AlignmentAxis::Vertical),
+        "交叉对齐" => Some(AlignmentAxis::Cross),
+        _ => None,
+    }
+}
+fn choose_alignment(s: &mut State, key: &str, choice: AlignmentChoice) -> bool {
+    if s.read_only || s.busy || s.selected_nodes.is_empty() {
+        return false;
+    }
+    let Some(document) = s.document.as_ref() else {
+        return false;
+    };
+    let edits: Vec<_> = s
+        .selected_nodes
+        .iter()
+        .filter_map(|id| {
+            document
+                .layout(*id)
+                .copied()
+                .and_then(|slot| edit_field(slot, key, choice.name()))
+                .map(|slot| (*id, slot))
+        })
+        .collect();
+    if edits.len() != s.selected_nodes.len()
+        || edits
+            .iter()
+            .all(|(id, slot)| document.layout(*id) == Some(slot))
+    {
+        return false;
+    }
+    if edits.len() == 1 {
+        let (node, slot) = edits[0];
+        s.actions.push(UiAuthorAction::SetSlot {
+            node,
+            revision: s.revision,
+            generation: None,
+            slot,
+        });
+    } else {
+        s.actions.push(UiAuthorAction::SetSlots {
+            edits,
+            revision: s.revision,
+            generation: None,
+        });
+    }
+    true
 }
 fn edit_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<StoredSlot> {
     let number = || value.trim().parse::<f32>().ok();
@@ -2789,12 +2863,31 @@ impl Widget for AuthorView {
                 if !rows.is_empty() {
                     for (i, (key, value)) in rows.iter().enumerate() {
                         let editing = self.field.as_ref() == Some(key);
-                        let text = if editing {
+                        let text = if key == "锚点预设" && !editing {
+                            "锚点预设   点击选择 ▾".to_owned()
+                        } else if editing {
+                            key.clone()
+                        } else if alignment_axis(key).is_some() {
                             key.clone()
                         } else {
                             format!("{key}   {value}")
                         };
                         draw_row(r, i, &text, editing || i == self.keyboard_row);
+                        if !editing {
+                            if let Some(axis) = alignment_axis(key) {
+                                let y = self.bounds.min.y + 42. + i as f32 * 26. - self.scroll;
+                                let row = Rect::from_min_max(
+                                    Vec2::new(self.bounds.min.x + 4., y - 3.),
+                                    Vec2::new(self.bounds.max.x - 4., y + 22.),
+                                );
+                                AlignmentStrip {
+                                    axis,
+                                    selected: AlignmentChoice::parse(value),
+                                    enabled: !s.read_only && !s.busy,
+                                }
+                                .paint(r, AlignmentStrip::bounds(row));
+                            }
+                        }
                         if editing {
                             r.push_clip(Rect::from_min_max(
                                 Vec2::new(self.bounds.min.x, self.bounds.min.y + 36.),
@@ -2814,6 +2907,13 @@ impl Widget for AuthorView {
                         },
                         false,
                     );
+                    if let Some((row, revision, selection)) = &self.preset_popup
+                        && *revision == s.revision
+                        && *selection == s.selected_nodes
+                        && rows.get(*row).is_some_and(|(key, _)| key == "锚点预设")
+                    {
+                        AnchorPresetPicker::paint(r, self.preset_popup_bounds(*row));
+                    }
                 } else {
                     draw_row(r, 0, "请选择控件", false);
                 }
@@ -3308,6 +3408,32 @@ impl AuthorView {
         }
         if pointer.phase == editor_input::PointerPhase::Begin {
             ctx.request_focus();
+            if matches!(self.kind, Kind::Inspector) {
+                if let Some((popup_row, revision, selection)) = self.preset_popup.take() {
+                    if revision == s.revision && selection == s.selected_nodes {
+                        let bounds = self.preset_popup_bounds(popup_row);
+                        if let Some(preset) = AnchorPresetPicker::hit(bounds, pointer.position) {
+                            let lease = s
+                                .preview
+                                .as_ref()
+                                .and_then(|p| p.geometry())
+                                .map(|g| g.generation);
+                            let revision = s.revision;
+                            match lower_layout_tool(&s, "锚点预设", preset, lease) {
+                                Ok(edits) => s.actions.push(UiAuthorAction::SetSlots {
+                                    edits,
+                                    revision,
+                                    generation: lease,
+                                }),
+                                Err(error) => s.error = Some(error),
+                            }
+                            s.epoch = s.epoch.wrapping_add(1);
+                            ctx.stop_propagation();
+                            return;
+                        }
+                    }
+                }
+            }
             let local = pointer.position - self.bounds.min;
             let row = ((local.y - 42. + self.scroll) / 26.).floor() as isize;
             match self.kind {
@@ -3339,6 +3465,43 @@ impl AuthorView {
                 }
                 Kind::Inspector => {
                     if !s.read_only && !s.busy && row >= 0 {
+                        let index = row as usize;
+                        if inspector_fields(&s)
+                            .get(index)
+                            .is_some_and(|(key, _)| key == "锚点预设")
+                        {
+                            self.keyboard_row = index;
+                            self.keyboard_revision = Some(s.revision);
+                            self.preset_popup = Some((index, s.revision, s.selected_nodes.clone()));
+                            s.epoch = s.epoch.wrapping_add(1);
+                            ctx.stop_propagation();
+                            return;
+                        }
+                        if let Some((key, value)) = inspector_fields(&s).get(index)
+                            && let Some(axis) = alignment_axis(key)
+                        {
+                            let y = self.bounds.min.y + 42. + index as f32 * 26. - self.scroll;
+                            let row_rect = Rect::from_min_max(
+                                Vec2::new(self.bounds.min.x + 4., y - 3.),
+                                Vec2::new(self.bounds.max.x - 4., y + 22.),
+                            );
+                            let picker = AlignmentStrip {
+                                axis,
+                                selected: AlignmentChoice::parse(value),
+                                enabled: true,
+                            };
+                            if let Some(choice) =
+                                picker.hit(AlignmentStrip::bounds(row_rect), pointer.position)
+                            {
+                                self.keyboard_row = index;
+                                self.keyboard_revision = Some(s.revision);
+                                if choose_alignment(&mut s, key, choice) {
+                                    s.epoch = s.epoch.wrapping_add(1);
+                                }
+                                ctx.stop_propagation();
+                                return;
+                            }
+                        }
                         self.begin_field(&mut s, row as usize, ctx);
                     }
                 }
@@ -3994,6 +4157,66 @@ mod tests {
         let mut scene = eui::UiScene::new(AuthorView::new(Kind::Inspector, views.state.clone()));
         scene.update(Vec2::new(360., 600.), eui::UiInput::default());
         (views, scene, node)
+    }
+    #[test]
+    fn overlay_alignment_strip_emits_one_revision_bound_slot_intent_without_editing_author() {
+        use ui_editor::layout_document::{ChildLink, UiLayoutNode};
+        let views = UiAuthorViews::new();
+        let mut doc = LayoutDocument::new("测试", UiLayoutNode::new("OverlayPanel"));
+        let button = UiLayoutNode::new("Button");
+        let node = button.id;
+        doc.nodes
+            .get_mut(&doc.root)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                child: node,
+                slot: StoredSlot::Overlay {
+                    item: StoredItemLayout::default(),
+                    horizontal: StoredAlign::Start,
+                    vertical: StoredAlign::Start,
+                },
+            });
+        doc.nodes.insert(node, button);
+        views.set_document(Some(Arc::new(doc)), 7);
+        views.set_selection(Some(node));
+        let fields = inspector_fields(&views.state.borrow());
+        assert!(fields.iter().any(|(key, _)| key == "Slot（OverlayPanel）"));
+        let row = fields
+            .iter()
+            .position(|(key, _)| key == "水平对齐")
+            .unwrap();
+        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Inspector, views.state.clone()));
+        scene.update(Vec2::new(360., 600.), eui::UiInput::default());
+        let x = 204. + 2. * 36. + 18.; // End segment in the 144 px value strip.
+        let y = 42. + row as f32 * 26. + 9.;
+        scene.update(Vec2::new(360., 600.), pointer(Vec2::new(x, y), true, false));
+        scene.update(Vec2::new(360., 600.), pointer(Vec2::new(x, y), false, true));
+        assert_eq!(
+            views
+                .state
+                .borrow()
+                .document
+                .as_ref()
+                .unwrap()
+                .layout(node)
+                .unwrap(),
+            &StoredSlot::Overlay {
+                item: StoredItemLayout::default(),
+                horizontal: StoredAlign::Start,
+                vertical: StoredAlign::Start,
+            }
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(),[UiAuthorAction::SetSlot {node: actual,revision:7,slot:StoredSlot::Overlay{horizontal:StoredAlign::End,vertical:StoredAlign::Start,..},..}] if *actual == node)
+        );
+        let root = views.state.borrow().document.as_ref().unwrap().root;
+        views.set_selection(Some(root));
+        assert!(
+            !inspector_fields(&views.state.borrow())
+                .iter()
+                .any(|(key, _)| key.starts_with("Slot（"))
+        );
     }
     fn begin_field(views: &UiAuthorViews, scene: &mut eui::UiScene, key: &str) {
         let row = inspector_fields(&views.state.borrow())
@@ -4865,6 +5088,46 @@ mod tests {
         s.read_only = true;
         let lease = s.preview.as_ref().unwrap().geometry().unwrap().generation;
         assert!(lower_layout_tool(&s, "宽度单位", "Auto", Some(lease)).is_err());
+    }
+    #[test]
+    fn anchor_popup_click_emits_one_revision_bound_command_without_mutating_document() {
+        let (views, _, id) = canvas_fixture();
+        views.set_selection(Some(id));
+        let original = views.state.borrow().document.clone().unwrap();
+        let revision = views.state.borrow().revision;
+        let row = inspector_fields(&views.state.borrow())
+            .iter()
+            .position(|(key, _)| key == "锚点预设")
+            .unwrap();
+        let size = Vec2::new(360., 1000.);
+        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Inspector, views.state.clone()));
+        scene.update(size, eui::UiInput::default());
+        let y = 42. + row as f32 * 26. + 9.;
+        scene.update(size, pointer(Vec2::new(24., y), true, false));
+        scene.update(size, pointer(Vec2::new(24., y), false, true));
+        let popup = scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .preset_popup_bounds(row);
+        let target = popup.min + Vec2::new(4. + 59. + 20., 4. + 27. + 12.);
+        scene.update(size, pointer(target, true, false));
+        scene.update(size, pointer(target, false, true));
+        let actions = views.drain_actions();
+        assert!(
+            matches!(
+                actions.as_slice(),
+                [UiAuthorAction::SetSlots { edits, revision: actual, generation: Some(_) }]
+                    if edits.len() == 1 && edits[0].0 == id && *actual == revision
+            ),
+            "{actions:?}, error={:?}",
+            views.state.borrow().error
+        );
+        assert!(Arc::ptr_eq(
+            &original,
+            views.state.borrow().document.as_ref().unwrap()
+        ));
     }
     #[test]
     fn multi_selection_field_edit_preserves_distinct_values_and_group_move_offsets_parent_once() {

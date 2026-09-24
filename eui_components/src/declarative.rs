@@ -148,6 +148,55 @@ pub fn register_declarative_factories(
             ..Default::default()
         },
     )?;
+    let mut axes_descriptor = WidgetDescriptor::custom("AxisTripleField");
+    axes_descriptor.child_policy = WidgetChildPolicy::Multiple;
+    registry.register_composite_descriptor(axes_descriptor, |context, element, _style| {
+        let mut fields = [None, None, None];
+        for region in &element.children {
+            let index = match region.tag.as_str() {
+                "X" => 0,
+                "Y" => 1,
+                "Z" => 2,
+                _ => return Err(build_error(region, "AxisTripleField accepts X, Y and Z")),
+            };
+            if fields[index].replace(region).is_some() || region.children.len() != 1 {
+                return Err(build_error(region, "each axis requires exactly one field"));
+            }
+        }
+        let mut row = eui::HBox::new();
+        row.set_padding(math::Vec2::ZERO);
+        row.set_spacing(4.);
+        for (index, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
+            let region = fields[index]
+                .ok_or_else(|| build_error(element, "AxisTripleField needs X, Y and Z"))?;
+            let mut axis_row = eui::HBox::new();
+            axis_row.set_padding(math::Vec2::ZERO);
+            axis_row.set_spacing(2.);
+            let mut label = eui::Label::new(axis);
+            let style = label.style_mut();
+            style.font_size = 11.;
+            style.padding = math::Vec2::new(1., 4.);
+            style.min_size = Some(math::Vec2::new(14., 26.));
+            style.text_color = match index {
+                0 => math::Color32::from_rgb(233, 117, 128),
+                1 => math::Color32::from_rgb(119, 194, 139),
+                _ => math::Color32::from_rgb(118, 171, 233),
+            };
+            axis_row.push(label);
+            axis_row.add_child(context.build_widget(&region.children[0])?);
+            row.push(axis_row);
+        }
+        Ok(Box::new(row))
+    })?;
+    registry.register_layout_descriptor(
+        "AxisTripleField",
+        eui::WidgetLayoutDescriptor {
+            capability: eui::WidgetLayoutCapability::Slot,
+            child_topology: eui::LayoutChildTopology::SingleContentRegions(&["X", "Y", "Z"]),
+            participation: Some(eui::LayoutParticipation::Flow),
+            ..Default::default()
+        },
+    )?;
     let mut browser_descriptor = WidgetDescriptor::custom("ProjectBrowser");
     browser_descriptor.properties = [
         "state",
@@ -1572,6 +1621,31 @@ mod tests {
     use eui::{StyleSheet, UiDocument};
 
     use super::*;
+
+    #[test]
+    fn axis_triple_field_preserves_declared_input_ids_and_requires_three_axes() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let source = r#"<AxisTripleField>
+            <X><InputNumber id="position-x" value="0"/></X>
+            <Y><InputNumber id="position-y" value="1"/></Y>
+            <Z><InputNumber id="position-z" value="2"/></Z>
+        </AxisTripleField>"#;
+        let mut output = UiDocument::parse(source)
+            .unwrap()
+            .build(&StyleSheet::default(), &registry)
+            .unwrap();
+        let root = output.take_root();
+        assert!(root.as_any().is::<eui::HBox>());
+        for name in ["position-x", "position-y", "position-z"] {
+            assert!(output.id(name).is_some());
+        }
+        let invalid = UiDocument::parse(
+            r#"<AxisTripleField><X><InputNumber/></X><Z><InputNumber/></Z></AxisTripleField>"#,
+        )
+        .unwrap();
+        assert!(invalid.build(&StyleSheet::default(), &registry).is_err());
+    }
 
     #[test]
     fn declared_viewport_tool_layer_uses_one_anchor_panel_and_all_tool_regions() {

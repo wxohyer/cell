@@ -2,10 +2,15 @@
 
 use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
 
+pub mod inspector;
 pub mod scene_execution;
 pub mod scene_execution_view;
 pub mod scene_tools;
 pub use scene_view::{scene_effects, scene_gizmo, scene_interaction, scene_preview};
+
+/// Declarative Scene Inspector contribution mounted into the shared Workbench.
+pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
+pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
 
 pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Scene,

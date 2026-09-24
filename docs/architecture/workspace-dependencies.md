@@ -287,6 +287,7 @@ flowchart LR
     p43 -->|"normal"| p22
     p43 -->|"normal"| p24
     p43 -->|"normal"| p26
+    p43 -->|"normal"| p27
     p43 -->|"normal"| p35
     p43 -->|"normal"| p42
     p44 -->|"normal"| p9

@@ -584,6 +584,35 @@ fn capture_full_cell_editor_blueprint_gpu() {
             "UI editor must display its authorized document"
         );
         capture(&mut app, &ctx, &adapter_info, "/tmp/cell-editor-visual-adjust-ui", "Full CellEditor, real ProjectSession UI document: basic widgets above layouts in Collapse card palette; floating UI toolbar and full-size canvas.", false).await;
+        let root = app
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .root;
+        let created = app
+            .project_controller
+            .ui_create_widget("Button", Some(root));
+        settle(&mut app, Some(created));
+        let button = app
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes
+            .values()
+            .find(|node| node.tag == "Button")
+            .unwrap()
+            .id;
+        let selected = app.project_controller.ui_select_node(button);
+        settle(&mut app, Some(selected));
+        app.inspector_owner = InspectorOwner::Editor;
+        app.refresh_scene_ui();
+        capture(&mut app, &ctx, &adapter_info, "/tmp/cell-editor-ui-inspector-m6", "M6 UI editor with one selected Button and its real Slot Inspector, using the current running Workbench as visual baseline.", false).await;
     });
 }
 

@@ -12,6 +12,9 @@ pub mod blueprint_runtime;
 pub mod blueprint_surface;
 pub mod input_intent;
 
+/// Declarative Blueprint Inspector slot; node-family fields stay domain owned.
+pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
+
 pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Blueprint,
     title: "Blueprint Editor",

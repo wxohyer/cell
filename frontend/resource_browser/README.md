@@ -1,5 +1,10 @@
 # Resource Browser frontend
 
-M5 will move navigation, selection, resource actions and thumbnail interest here. Until
-then the current Cell Editor browser implementation remains authoritative; this directory
-introduces no second browser state or project access path.
+Owns resource action routing to a narrow `BrowserProjectPort`, validated directory
+projection, versioned Browser view state, and visible thumbnail interest. The Cell
+Editor host implements the port with its one ProjectSession and executes every
+`ProjectCommand`; the Browser never writes assets or storage. The actual tree/tile
+Widget remains `eui_components::ProjectBrowser`, and catalog presentation comes from
+`eui_project`. Host-only file pickers, docking and preview tab activation stay in
+Cell Editor. Validate with `cargo test --locked -p resource_browser` and the
+Cell Editor Browser/document integration tests.

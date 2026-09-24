@@ -1053,15 +1053,12 @@ impl CellEditor {
             .runtime()
             .scene()
             .with_widget(self.ids.project_browser, |widget| {
-                widget
-                    .as_any()
-                    .downcast_ref::<ProjectBrowser>()
-                    .expect("project browser")
-                    .visible_asset_entries()
-                    .into_iter()
-                    .filter(|entry| entry.source_id == "project")
-                    .filter_map(|entry| entry.entry_key.parse::<db::AssetId>().ok())
-                    .collect::<Vec<_>>()
+                resource_browser::visible_asset_interest(
+                    widget
+                        .as_any()
+                        .downcast_ref::<ProjectBrowser>()
+                        .expect("project browser"),
+                )
             })
             .unwrap_or_default();
         let images_changed = self.project_controller.set_visible_images(&assets);

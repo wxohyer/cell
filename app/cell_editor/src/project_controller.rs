@@ -1,3 +1,4 @@
+mod browser_port;
 mod read_tasks;
 mod resource_packages;
 mod scene_edit_queue;
@@ -46,11 +47,11 @@ use std::{
 use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};
 use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
+use resource_browser::{BrowserProjection, decode_browser_state, encode_browser_state};
 
 const SCENE_TOOL_STATE_KEY: &str = "scene-viewport-tools-v1";
 
 const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "project-browser-view-v2";
-const PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION: u32 = 1;
 const PROJECT_BROWSER_SOURCE_ID: &str = "project";
 const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
 mod asset_thumbnails;
@@ -69,13 +70,6 @@ use images::ImageControllerState;
 use material_previews::MaterialPreviewState;
 use model_previews::ModelPreviewState;
 pub(crate) use scene_execution_read::{SceneExecutionRead, SceneExecutionReadStep};
-
-#[derive(Clone, Default, Eq, PartialEq)]
-enum BrowserProjection {
-    #[default]
-    Full,
-    Directory(Option<ProjectEntryRef>),
-}
 
 pub struct ProjectController {
     package_export: Option<Vec<u8>>,
@@ -385,28 +379,8 @@ impl ProjectController {
         let Some(session) = &self.session else {
             return false;
         };
-        let next = if !state.asset_view_visible {
-            BrowserProjection::Full
-        } else {
-            let location = match &state.current_location {
-                Some(location) if location.source_id != PROJECT_BROWSER_SOURCE_ID => return false,
-                Some(location)
-                    if location.entry_key == session.manifest().project_id.to_string() =>
-                {
-                    None
-                }
-                Some(location) => {
-                    let Some(path) = location.entry_key.strip_prefix("folder:") else {
-                        return false;
-                    };
-                    let Ok(path) = db::AssetPath::new(path) else {
-                        return false;
-                    };
-                    Some(ProjectEntryRef::Folder { path })
-                }
-                None => None,
-            };
-            BrowserProjection::Directory(location)
+        let Some(next) = BrowserProjection::from_state(state, session.manifest().project_id) else {
+            return false;
         };
         if next == self.browser_projection {
             return false;
@@ -2253,163 +2227,7 @@ impl ProjectController {
         if source_id != PROJECT_BROWSER_SOURCE_ID {
             return stale_source(source_id);
         }
-        self.handle_project(source_id, action)
-    }
-
-    fn handle_project(
-        &mut self,
-        source_id: &str,
-        action: ProjectExplorerAction,
-    ) -> ProjectControllerOutcome {
-        match action {
-            ProjectExplorerAction::CreateFolder { parent_key } => {
-                let parent_ref = browser_entry(source_id, parent_key);
-                let parent = match self.resolve_destination(Some(&parent_ref)) {
-                    Ok(parent) => parent,
-                    Err(error) => return error,
-                };
-                let parent_key = entry_key(&parent);
-                let name = self.unique_child_name(&parent_key, "New Folder", "");
-                self.execute(
-                    ProjectCommand::CreateFolder { parent, name },
-                    "新建文件夹",
-                    CommandCompletionEffects::default(),
-                )
-            }
-            ProjectExplorerAction::CreateAsset { parent_key } => {
-                let parent_ref = browser_entry(source_id, parent_key);
-                let parent = match self.resolve_destination(Some(&parent_ref)) {
-                    Ok(parent) => parent,
-                    Err(error) => return error,
-                };
-                let parent_key = entry_key(&parent);
-                let name = self.unique_child_name(&parent_key, "New Document", ".document");
-                self.execute(
-                    ProjectCommand::CreateAsset {
-                        parent,
-                        name,
-                        kind: AssetKind::Document,
-                    },
-                    "新建资源",
-                    CommandCompletionEffects::default(),
-                )
-            }
-            ProjectExplorerAction::CommitRename { key, name } => {
-                let entry = browser_entry(source_id, key);
-                let target = match self.resolve_entry(&entry) {
-                    Ok(target) => target,
-                    Err(error) => return error,
-                };
-                self.execute(
-                    ProjectCommand::RenameEntry { target, name },
-                    "重命名资源",
-                    CommandCompletionEffects::finish_rename(),
-                )
-            }
-            ProjectExplorerAction::Duplicate { key } => {
-                let entry = browser_entry(source_id, key);
-                let snapshot_entry = match self
-                    .resolve_entry_snapshot(&entry, ProjectControllerErrorCode::StaleEntry)
-                {
-                    Ok(entry) => entry,
-                    Err(error) => return error,
-                };
-                let ProjectEntryRef::Asset { id } = snapshot_entry.key else {
-                    return outcome("只能复制资源");
-                };
-                let Some(parent) = snapshot_entry.parent else {
-                    return controller_error(
-                        ProjectControllerErrorCode::StaleDestination,
-                        "复制目标的父目录已经变化，请刷新后重试",
-                    );
-                };
-                let parent = browser_entry(source_id, entry_key(&parent));
-                let destination = match self.resolve_destination(Some(&parent)) {
-                    Ok(destination) => destination,
-                    Err(error) => return error,
-                };
-                self.execute(
-                    ProjectCommand::DuplicateAssets {
-                        assets: vec![id],
-                        destination,
-                    },
-                    "复制资源",
-                    CommandCompletionEffects::default(),
-                )
-            }
-            ProjectExplorerAction::DeleteImpactRequested { key } => {
-                outcome(format!("{key} 将移入可撤销回收区；再次点击删除确认"))
-            }
-            ProjectExplorerAction::DeleteConfirmed { key } => {
-                let entry = browser_entry(source_id, key);
-                let target = match self.resolve_entry(&entry) {
-                    Ok(target) => target,
-                    Err(error) => return error,
-                };
-                self.execute(
-                    ProjectCommand::DeleteEntries {
-                        targets: vec![target],
-                    },
-                    "删除资源",
-                    CommandCompletionEffects::default(),
-                )
-            }
-            ProjectExplorerAction::DropEntries {
-                keys,
-                destination_key,
-                copy,
-            } => self.execute_drop(source_id, keys, destination_key, copy),
-            ProjectExplorerAction::ImportFiles {
-                destination_key,
-                files,
-            } => {
-                let destination = browser_entry(source_id, destination_key);
-                let destination = match self.resolve_destination(Some(&destination)) {
-                    Ok(destination) => destination,
-                    Err(error) => return error,
-                };
-                self.execute(
-                    ProjectCommand::ImportFiles {
-                        destination,
-                        files: files
-                            .into_iter()
-                            .map(|file| ProjectImportFile {
-                                name: file.name,
-                                bytes: file.bytes,
-                            })
-                            .collect(),
-                    },
-                    "导入资源",
-                    CommandCompletionEffects::default(),
-                )
-            }
-            ProjectExplorerAction::Undo => self.execute(
-                ProjectCommand::Undo,
-                "撤销",
-                CommandCompletionEffects::default(),
-            ),
-            ProjectExplorerAction::Redo => self.execute(
-                ProjectCommand::Redo,
-                "重做",
-                CommandCompletionEffects::default(),
-            ),
-            ProjectExplorerAction::Refresh => self.refresh_external(),
-            ProjectExplorerAction::BeginRename { key } => outcome(format!("正在重命名 {key}")),
-            ProjectExplorerAction::Select { key } => {
-                self.select_browser_asset(&browser_entry(source_id, key))
-            }
-            ProjectExplorerAction::OpenPreview { key } => {
-                self.open_asset(&browser_entry(source_id, key), false)
-            }
-            ProjectExplorerAction::OpenPinned { key } => {
-                self.open_asset(&browser_entry(source_id, key), true)
-            }
-            ProjectExplorerAction::ContextRequested { key } => outcome(format!("资源菜单 {key}")),
-            ProjectExplorerAction::Expanded { key } => outcome(format!("展开 {key}")),
-            ProjectExplorerAction::Collapsed { key } => outcome(format!("折叠 {key}")),
-            ProjectExplorerAction::CollapseAll => outcome("已折叠全部目录"),
-            ProjectExplorerAction::DropOnTarget { .. } => outcome("当前视图未接入资源放置"),
-        }
+        resource_browser::dispatch(self, source_id, action)
     }
 
     fn execute(
@@ -3784,24 +3602,6 @@ fn scene_tool_write_warning(error: ProjectStoreError) -> ProjectControllerOutcom
         ProjectControllerErrorCode::Store(error.code()),
         format!("场景工具偏好保存失败：{error}"),
     )
-}
-
-#[derive(Serialize, Deserialize)]
-struct StoredProjectBrowserViewState {
-    schema_version: u32,
-    state: ProjectBrowserState,
-}
-
-fn encode_browser_state(state: &ProjectBrowserState) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec(&StoredProjectBrowserViewState {
-        schema_version: PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION,
-        state: state.clone(),
-    })
-}
-
-fn decode_browser_state(bytes: &[u8]) -> Option<ProjectBrowserState> {
-    let stored = serde_json::from_slice::<StoredProjectBrowserViewState>(bytes).ok()?;
-    (stored.schema_version == PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION).then_some(stored.state)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -97,6 +97,7 @@
     "scene_view": ["cell_3d", "cell_graphics", "cell_project", "db", "editor_resources", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "editor_ui_shared", "cell_id", "input"],
     "effect_render_shared": ["cell_3d", "db", "editor_resources", "render"],
     "asset_preview": ["cell_3d", "cell_graphics", "cell_id", "cell_permission", "cell_project", "db", "editor_resources", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "scene_view", "cell_storage"],
+    "resource_browser": ["cell_project", "db", "eui_components", "eui_project"],
     "ui_editor": [
       "cell_id",
       "cell_semantics",

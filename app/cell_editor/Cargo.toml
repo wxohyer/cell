@@ -52,6 +52,7 @@ editor_ui_shared = { path = "../../frontend/shared" }
 editor_resources = { path = "../../editor/resources" }
 effect_render_shared = { path = "../../frontend/effect_runtime" }
 asset_preview = { path = "../../frontend/asset_preview" }
+resource_browser = { path = "../../frontend/resource_browser" }
 input = { path = "../../input" }
 image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "webp", "gif", "tiff", "hdr", "exr"] }
 bcdec_rs = { workspace = true }

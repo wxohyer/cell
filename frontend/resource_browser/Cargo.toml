@@ -1,0 +1,13 @@
+[package]
+name = "resource_browser"
+version = "0.1.0"
+edition = "2024"
+description = "Project Browser navigation and resource command intents"
+
+[dependencies]
+cell_project = { workspace = true }
+db = { path = "../../db" }
+eui_components = { workspace = true }
+eui_project = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

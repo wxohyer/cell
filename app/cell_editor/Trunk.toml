@@ -13,7 +13,7 @@ watch = [
     "../../db", "../../project", "../../core", "../../math",
     "../../graphics", "../../icons", "../../input", "../../animation",
     "../../eui", "../../eui_components", "../../eui_project", "../../eui_control",
-    "../../eui_winit", "../../render", "../../editor", "../../ui_editor",
+    "../../eui_winit", "../../render", "../../blueprint_editor", "../../ui_editor",
     "../../scene_editor", "../../three_d", "../../three_d_tools",
     "../../blueprint", "../../console", "../../perf",
 ]

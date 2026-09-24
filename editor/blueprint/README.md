@@ -35,7 +35,7 @@
 撤销和保存。提交会校验运行图、写 Content 源文件、不可变 Blob 和 AssetRevision。
 权威 Diff 使用完整内部快照；公开 Query 的 256 默认页和 4096 上限不影响事务比较。
 
-旧数字身份通过[项目领域迁移](../docs/architecture/project-domain-migration.md)显式升级；
+旧数字身份通过[项目领域迁移](../../docs/architecture/project-domain-migration.md)显式升级；
 普通加载和写引用不接受旧格式。复制同时重映射保存基线与草稿中的节点和 Pin。
 
 ## 验证
@@ -44,9 +44,9 @@
 cargo test -p blueprint_editor
 ```
 
-正式应用集成见 [`app/cell_editor`](../app/cell_editor/README.md)。
+正式应用集成见 [`app/cell_editor`](../../app/cell_editor/README.md)。
 
-授权查询和审阅后应用使用[项目领域发现端口](../docs/architecture/project-domain-discovery.md)，
+授权查询和审阅后应用使用[项目领域发现端口](../../docs/architecture/project-domain-discovery.md)，
 查询读取当前草稿，领域适配器不建立独立历史。
 
 ## Blueprint 属性与动态 Pin

@@ -66,4 +66,4 @@ Catalog 来自可信宿主完整视图，其复制、JSON 解码的内部开销�
 `GEOMETRY_ONLY`用于自定义工作室模型。被裁掉的Texture descriptor仍存在，但其payload不在blocks中，不能视为已就绪。
 Effect引用的纹理有独立用途，不随Mesh的无光照显示消失。已选Blob继续逐typed用途校验，旧缓存不授予权限。
 需求变化不改作者revision，调用方必须同时比较snapshot.demand并隔离迟到的读请求generation。
-具体显示映射见[视图显示策略](../../render/docs/view-policies.md)。
+具体显示映射见[视图显示策略](../../../render/docs/view-policies.md)。

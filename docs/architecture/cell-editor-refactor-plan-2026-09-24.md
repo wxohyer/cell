@@ -1,6 +1,6 @@
 # Cell Editor 功能模块、声明式界面与共享资源重构方案
 
-> **第三版已获批准，M0 基线施工中；后续阶段不是现状。** 修订日期 2026-09-25，源码基线
+> **第三版已获批准；M0 基线已提交，M1 目录与共用 UI 施工中；M2–M7 不是现状。** 修订日期 2026-09-25，源码基线
 > `main@df456436`，审查开始时工作区干净。用户基本认同第二版的功能划分；本版纳入目录、
 > 三层编辑界面、专属 Inspector、异步持久缩略图、CPU/GPU 资源复用和性能不得退步的要求，
 > 替代同路径前两版施工顺序。沿用原路径供评审，历史版本保留于 Git。
@@ -39,18 +39,18 @@
 | [EditorToolbar](../../app/cell_editor/src/editor_toolbar.rs) 是 app 私有通用包装；[EditorDocuments](../../app/cell_editor/src/editor_documents.rs) 逐个创建领域工具条 | 通用包装下沉 `eui_components::EditToolbar`，按钮与布局改由各前端声明式模板提供 |
 | [BuildOutput](../../eui/src/declarative/builder.rs) 保留 ID/命令/绑定；根 DeclarativeUi 不自动接收动态子模板命令，主题 prepare/apply 当前为 crate 内部 API | 做一次共用模板实例挂载；EUI 仅补通用最小接入 API，保留焦点和 Widget 身份 |
 | [缩略图控制器](../../app/cell_editor/src/project_controller/asset_thumbnails.rs) 当前只有 16 MiB/128 项内存缓存；[请求键](../../app/cell_editor/src/asset_thumbnail.rs) 含全局 ProjectRevision，默认输出 192×192 | 新增派生文件缓存；分开内容键与授权/请求键，取消无关项目修订造成的整批失效 |
-| [ResourceCache](../../scene_editor/src/resource_cache.rs) 已供 Scene、Model、Material、Effect、缩略图共享，具有内容证明、single-flight、预算与取消；[AssetResourceSnapshot](../../scene_editor/src/asset_resource_snapshot.rs) 已解析精确依赖 | 提升到中立 `editor_resources`；复用一套读取/解码，不在每个前端复制 cache |
+| [ResourceCache](../../editor/scene/src/resource_cache.rs) 已供 Scene、Model、Material、Effect、缩略图共享，具有内容证明、single-flight、预算与取消；[AssetResourceSnapshot](../../editor/scene/src/asset_resource_snapshot.rs) 已解析精确依赖 | 提升到中立 `editor_resources`；复用一套读取/解码，不在每个前端复制 cache |
 | [DeviceResources](../../render/src/core/device_resources.rs)、[静态辅助池](../../render/src/three_d/auxiliary.rs) 已共享几何、纹理、采样器、部分 pipeline/layout/studio；[material_key](../../render/src/three_d/shared_resources.rs) 仍分配 serial | 保留现有 GPU 基础，逐步补不可变材质 uniform/bind group 共池；不笼统宣称 GPU 已全量共享 |
 | Model/Material 文档 inactive 时释放预览资源，Scene 已有按文档缓存 | 统一“隐藏暂停、打开保留租约、关闭退租”的规则，并保留内存压力下明确降级 |
 | Prefab 只读预览没有实际文档分支；已有 Prefab Project Adapter 属于作者能力 | Prefab 预览单独补齐；预览归 `asset_preview`，Definition 编辑归 Scene 前端 |
 
-现有 CPU/GPU 合同见[共享 CPU 资源](../../scene_editor/docs/shared-cpu-resources.md)、
+现有 CPU/GPU 合同见[共享 CPU 资源](../../editor/scene/docs/shared-cpu-resources.md)、
 [设备资源域](../../render/docs/device-resources.md)及[静态 GPU 共享](../../render/docs/shared-static-resources.md)。
 文档中早期阶段的覆盖说明需与当前源码核对，不能因为旧文档说“后续实现”就重复建设已有池。
 
 ## 3. 目标目录与依赖边界
 
-以下是**目标目录**，本轮不移动文件。`editor/` 与 `frontend/` 是 workspace 分组目录，
+以下是**目标目录**，M1 已开始迁移。`editor/` 与 `frontend/` 是 workspace 分组目录，
 不是各自一个巨型 crate，也不恢复曾经名为 `editor` 的旧蓝图包。
 
 ```text

@@ -19,7 +19,7 @@ Web 项目使用 IndexedDB 逻辑 `ProjectId`、Web Locks 单写者租约和 Bro
 浏览器下载文件不等同于“保存项目”。
 
 Blueprint、UI 和 Scene 编辑器均集成在此应用中。领域模型与运行时分别见
-[`blueprint_editor`](../../blueprint_editor/README.md) 和 [`blueprint`](../../blueprint/README.md)。
+[`blueprint_editor`](../../editor/blueprint/README.md) 和 [`blueprint`](../../blueprint/README.md)。
 
 ## EUI 验证程序
 

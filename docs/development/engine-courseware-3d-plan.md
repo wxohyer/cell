@@ -48,7 +48,7 @@ S2–S4 落实本轮需要的 D3 画面能力，S5–S6 落实 D4 的基础播�
 
 核对入口：[来源解析](../../three_d_tools/src/source.rs)、[材质转换](../../three_d_tools/src/material.rs)、
 [资源格式](../../three_d/src/asset/mod.rs)、[场景投影](../../three_d/src/projection.rs)、
-[材质资源 Adapter](../../scene_editor/src/resource_adapter.rs)、[正式渲染](../../render/src/three_d/scene.rs)、
+[材质资源 Adapter](../../editor/scene/src/resource_adapter.rs)、[正式渲染](../../render/src/three_d/scene.rs)、
 [GUI 文件入口](../../app/cell_editor/src/scene_file_picker.rs)。
 
 [旧渲染设计](../architecture/three-d-rendering-system.md)的“现有能力”段仍有已退役 Playground/

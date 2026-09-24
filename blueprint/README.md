@@ -35,7 +35,7 @@
 cargo test -p blueprint
 ```
 
-编辑器模型见 [`blueprint_editor`](../blueprint_editor/README.md)，正式应用集成见
+编辑器模型见 [`blueprint_editor`](../editor/blueprint/README.md)，正式应用集成见
 [`app/cell_editor`](../app/cell_editor/README.md)。
 
 执行记录的墙钟时间使用共享 `web-time` 适配：桌面重导出标准库时间，浏览器使用其受支持的实现。

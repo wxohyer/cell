@@ -129,7 +129,7 @@ flowchart TD
 
 - [Blender Gizmo 操作与轴色](https://docs.blender.org/manual/en/latest/editors/3dview/display/gizmo.html)
 - [Blender 视图导航](https://docs.blender.org/manual/en/latest/editors/3dview/navigate/introduction.html)
-- [场景编辑契约](../../../../scene_editor/docs/scene-editing.md)
+- [场景编辑契约](../../../../editor/scene/docs/scene-editing.md)
 - [GPU 预览与坐标契约](../../../../render/docs/static-scene-preview.md)
 - [现有工具层实现](../../../../eui_components/src/viewport_tools.rs)
 

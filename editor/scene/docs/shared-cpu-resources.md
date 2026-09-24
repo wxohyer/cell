@@ -24,7 +24,7 @@ Snapshot的PreparedResources与SceneEffects保活服务，避免服务先消失�
 规范Mesh/Texture的Scene/Model/Material/Thumbnail、FX资源准备和Picker复用已验证结果。Gaussian源数据共池另在R10b接入。程序生成的地面/球体保留规范decoder fallback，
 Picker的独立BVH/转换缓存仍按其已有预算计费。GPU上传、GPU共享、GPU在途峰值由后续设备资源服务管理，不属于本服务。
 
-见[显示需求](static-scene-snapshot.md)、[实施计划](../../docs/development/render-pipeline-integration-plan.md)。
+见[显示需求](static-scene-snapshot.md)、[实施计划](../../../docs/development/render-pipeline-integration-plan.md)。
 
 `PreparedResources::from_verified` 只聚合已由规范 decoder 密封的 primitive/mip 对象，供离线或
 procedural 来源使用；不执行 IO、解码或授权。查询仍对 descriptor fingerprint，不能伪造 seal。
@@ -69,6 +69,6 @@ ModelBlobUses 证明。替换任务队列前释放所有借用，不使用裸地
 `SceneLoadProgress.payload_metadata_validations` 记录本 batch 实际构建次数；小 batch 不会预校验整队列。
 每 batch 的 header 重授权和每个 blob 当前 descriptor/role 的 typed 内容检查仍保留。
 
-本次只读 Engine 测量与完整验证口径见[性能证据](../../docs/development/evidence/render-pipeline/payload-proof-performance.md)：
+本次只读 Engine 测量与完整验证口径见[性能证据](../../../docs/development/evidence/render-pipeline/payload-proof-performance.md)：
 最终同二进制首次 CPU 快照 7.237 秒、第二次 1.944 秒，后者零 payload IO/零新增 decode；
 这不是 GPU 首帧，尚未达到 0.1 秒。

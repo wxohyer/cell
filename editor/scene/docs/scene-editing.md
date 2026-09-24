@@ -2,7 +2,7 @@
 
 调用方持有唯一 `ProjectSessionHandle` 和任务宿主；本模块不打开工程、不维护选择或第二份 Undo。
 授权场景读取见[静态场景快照](static-scene-snapshot.md)，来源转换见
-[静态 glTF](../../three_d_tools/docs/static-gltf.md)。
+[静态 glTF](../../../three_d_tools/docs/static-gltf.md)。
 
 ## 编辑准备
 

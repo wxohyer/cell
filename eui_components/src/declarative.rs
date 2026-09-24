@@ -41,6 +41,7 @@ pub fn register_declarative_factories(
     registry.register_composite_descriptor(tools_descriptor, |context, element, _style| {
         let mut content = None;
         let mut tools = None;
+        let mut tool_layer = None;
         for region in &element.children {
             if region.children.len() != 1 {
                 return Err(build_error(
@@ -55,17 +56,29 @@ pub fn register_declarative_factories(
                 "Tools" if tools.is_none() => {
                     tools = Some(context.build_widget(&region.children[0])?)
                 }
+                "ToolLayer" if tool_layer.is_none() => {
+                    tool_layer = Some(context.build_widget(&region.children[0])?)
+                }
                 _ => {
                     return Err(build_error(
                         region,
-                        "ViewportTools requires one Content and one Tools region",
+                        "ViewportTools requires Content and either Tools or ToolLayer",
                     ));
                 }
             }
         }
         let content = content.ok_or_else(|| build_error(element, "missing Content region"))?;
-        let tools = tools.ok_or_else(|| build_error(element, "missing Tools region"))?;
-        crate::ViewportTools::new(content, tools)
+        let viewport = match (tools, tool_layer) {
+            (Some(tools), None) => crate::ViewportTools::new(content, tools),
+            (None, Some(layer)) => crate::ViewportTools::from_tool_layer(content, layer),
+            _ => {
+                return Err(build_error(
+                    element,
+                    "choose exactly one Tools or ToolLayer region",
+                ));
+            }
+        };
+        viewport
             .map(|widget| Box::new(widget) as Box<dyn Widget>)
             .map_err(|error| build_error(element, error.to_string()))
     })?;
@@ -81,7 +94,56 @@ pub fn register_declarative_factories(
         "ViewportTools",
         eui::WidgetLayoutDescriptor {
             capability: eui::WidgetLayoutCapability::Slot,
-            child_topology: eui::LayoutChildTopology::SingleContentRegions(&["Content", "Tools"]),
+            child_topology: eui::LayoutChildTopology::SingleContentRegions(&[
+                "Content",
+                "Tools",
+                "ToolLayer",
+            ]),
+            participation: Some(eui::LayoutParticipation::Flow),
+            ..Default::default()
+        },
+    )?;
+    let mut floating_descriptor = WidgetDescriptor::custom("FloatingToolPanel");
+    floating_descriptor.child_policy = WidgetChildPolicy::Single;
+    registry.register_composite_descriptor(floating_descriptor, |context, element, _style| {
+        let body = element
+            .children
+            .first()
+            .ok_or_else(|| build_error(element, "FloatingToolPanel requires one body"))?;
+        Ok(Box::new(crate::FloatingToolPanel::new(
+            context.build_widget(body)?,
+        )))
+    })?;
+    registry.register_layout_descriptor(
+        "FloatingToolPanel",
+        eui::WidgetLayoutDescriptor {
+            capability: eui::WidgetLayoutCapability::Slot,
+            participation: Some(eui::LayoutParticipation::Flow),
+            ..Default::default()
+        },
+    )?;
+    let mut toolbar_descriptor = WidgetDescriptor::custom("EditToolbar");
+    toolbar_descriptor.child_policy = WidgetChildPolicy::Single;
+    toolbar_descriptor.properties = vec!["width".into()];
+    registry.register_composite_descriptor(toolbar_descriptor, |context, element, _style| {
+        let body = element
+            .children
+            .first()
+            .ok_or_else(|| build_error(element, "EditToolbar requires one body"))?;
+        let mut toolbar = crate::EditToolbar::new(context.build_widget(body)?);
+        if let Some(width) = element.attribute("width") {
+            let width = width
+                .parse::<f32>()
+                .map_err(|_| build_error(element, "invalid EditToolbar width"))?;
+            toolbar.set_width(width);
+        }
+        Ok(Box::new(toolbar))
+    })?;
+    registry.register_layout_descriptor(
+        "EditToolbar",
+        eui::WidgetLayoutDescriptor {
+            capability: eui::WidgetLayoutCapability::Slot,
+            child_topology: eui::LayoutChildTopology::Widgets,
             participation: Some(eui::LayoutParticipation::Flow),
             ..Default::default()
         },
@@ -1510,6 +1572,54 @@ mod tests {
     use eui::{StyleSheet, UiDocument};
 
     use super::*;
+
+    #[test]
+    fn declared_viewport_tool_layer_uses_one_anchor_panel_and_all_tool_regions() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let document = UiDocument::parse(
+            r#"<ViewportTools>
+                 <Content><ImageViewport alt="Preview"/></Content>
+                 <ToolLayer><AnchorPanel>
+                   <FloatingToolPanel>
+                     <EditToolbar width="320"><Button text="Move"/></EditToolbar>
+                   </FloatingToolPanel>
+                   <Button text="Navigate" slot-x="point(1, -12px)" slot-y="point(0, 12px)"/>
+                 </AnchorPanel></ToolLayer>
+               </ViewportTools>"#,
+        )
+        .unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        let mut root = output.take_root();
+        let viewport = root
+            .as_any_mut()
+            .downcast_mut::<crate::ViewportTools>()
+            .unwrap();
+        viewport
+            .arrange_checked(math::Rect::from_min_max(
+                math::Vec2::ZERO,
+                math::Vec2::new(800., 600.),
+            ))
+            .unwrap();
+        assert_eq!(viewport.tool_region_bounds().len(), 2);
+        assert_eq!(viewport.panel().id(), viewport.panel_id());
+    }
+
+    #[test]
+    fn declared_viewport_rejects_missing_or_multiple_floating_hosts() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        for layer in [
+            "<AnchorPanel><Button text=\"Fixed\"/></AnchorPanel>",
+            "<AnchorPanel><FloatingToolPanel><Button text=\"A\"/></FloatingToolPanel><FloatingToolPanel><Button text=\"B\"/></FloatingToolPanel></AnchorPanel>",
+        ] {
+            let xml = format!(
+                "<ViewportTools><Content><ImageViewport/></Content><ToolLayer>{layer}</ToolLayer></ViewportTools>"
+            );
+            let document = UiDocument::parse(&xml).unwrap();
+            assert!(document.build(&StyleSheet::default(), &registry).is_err());
+        }
+    }
 
     #[test]
     fn registered_factories_build_activity_and_sidebar_hosts() {

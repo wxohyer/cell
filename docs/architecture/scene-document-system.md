@@ -1,7 +1,7 @@
 # 轻量 Scene、Prefab 与 3D 资源文档系统
 
 当前 Scene/Prefab 权威文档与纯校验位于 [`cell_3d::document`](../../three_d/README.md)，
-Project Adapter、语义发现与编辑位于 [`scene_editor`](../../scene_editor/README.md)。
+Project Adapter、语义发现与编辑位于 [`scene_editor`](../../editor/scene/README.md)。
 默认 v1 格式和项目事务行为保留；显式迁移可采用[稳定材质绑定 v2](../../three_d/docs/material-bindings-v2.md)，
 需要项目 epoch 5。新格式的关系/复制/恢复与预览/编辑 UI 分批交付。
 

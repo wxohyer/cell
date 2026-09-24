@@ -1,24 +1,5 @@
 use db::AssetKind;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub enum EditorKind {
-    Blueprint,
-    Ui,
-    Scene,
-    Prefab,
-    Material,
-    Model,
-    Effect,
-    Asset,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct EditorDescriptor {
-    pub kind: EditorKind,
-    pub title: &'static str,
-    pub summary: &'static str,
-}
+pub use editor_ui_shared::{EditorDescriptor, EditorKind};
 
 #[derive(Default)]
 pub struct EditorRegistry;
@@ -30,21 +11,9 @@ impl EditorRegistry {
 
     pub fn descriptor(&self, kind: EditorKind) -> EditorDescriptor {
         match kind {
-            EditorKind::Blueprint => EditorDescriptor {
-                kind,
-                title: "Blueprint Editor",
-                summary: "节点、连线、属性与运行图",
-            },
-            EditorKind::Ui => EditorDescriptor {
-                kind,
-                title: "UI Editor",
-                summary: "层级、布局、属性与绑定",
-            },
-            EditorKind::Scene => EditorDescriptor {
-                kind,
-                title: "Scene Editor",
-                summary: "Hierarchy、Component、Prefab 与 Transform",
-            },
+            EditorKind::Blueprint => blueprint_editor_frontend::DESCRIPTOR,
+            EditorKind::Ui => ui_editor_frontend::DESCRIPTOR,
+            EditorKind::Scene => scene_editor_frontend::DESCRIPTOR,
             EditorKind::Prefab => EditorDescriptor {
                 kind,
                 title: "Prefab Definition",

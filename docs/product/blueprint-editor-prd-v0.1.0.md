@@ -651,7 +651,7 @@ Agent 不得直接修改当前图，不得绕过权限或错误检查，不得�
 - [CellEditor 总 PRD](cell-editor-prd-v0.1.0.md)
 - [Blueprint 编辑器 UI 规范](ui/blueprint-editor.md)
 - [Blueprint 当前运行时](../../blueprint/README.md)
-- [Blueprint 编辑模型](../../blueprint_editor/README.md)
+- [Blueprint 编辑模型](../../editor/blueprint/README.md)
 - [Blueprint 视觉方向](../../design/products/cell-blueprint/README.md)
 - [Cell 语义系统](../architecture/semantic-system.md)
 

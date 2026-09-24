@@ -54,8 +54,8 @@ Rust 构造使用相同值类型和校验构造器；图中的校验不是强制
 | [Canvas](../../eui/src/layout/canvas.rs)是单内容平移缩放工作区 | AnchorPanel 是新布局容器，不能替换现有 Canvas 职责 |
 | [Panel](../../eui/src/layout/panel/widget.rs)是纵向滚动布局 | 作者旧 Panel 的绝对定位必须显式转换，不能改全局同名容器 |
 | [OverlayManager](../../eui/docs/layer-management.md)已统一 Portal、排序与焦点 | 新增局部叠放不能维护第二份全局浮层列表 |
-| [UiNode 与 layout_node](../../ui_editor/src/lib.rs)有独立 position/size 和近似算法 | 新布局只保存一个权威来源，作者几何改为正式 EUI 结果 |
-| [validate_commit](../../ui_editor/src/project_adapter.rs)只 parse XML/CSS | 提交和重开都要校验 child policy、单位与 Slot 组合 |
+| [UiNode 与 layout_node](../../editor/ui/src/lib.rs)有独立 position/size 和近似算法 | 新布局只保存一个权威来源，作者几何改为正式 EUI 结果 |
+| [validate_commit](../../editor/ui/src/project_adapter.rs)只 parse XML/CSS | 提交和重开都要校验 child policy、单位与 Slot 组合 |
 | [声明式工厂](../../eui/src/declarative/builder/registry.rs)已有 Descriptor/child policy | 扩展现有注册表，不另建编辑器私有 Palette/schema |
 
 ## 3. 公共参数与 Slot 模型

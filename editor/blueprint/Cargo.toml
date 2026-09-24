@@ -8,9 +8,9 @@ cell_core = { workspace = true }
 cell_id = { workspace = true }
 cell_semantics = { workspace = true }
 cell_project = { workspace = true }
-blueprint = { path = "../blueprint" }
-db = { path = "../db" }
-math = { path = "../math" }
+blueprint = { path = "../../blueprint" }
+db = { path = "../../db" }
+math = { path = "../../math" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

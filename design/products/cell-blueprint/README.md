@@ -1,7 +1,7 @@
 # Cell Blueprint 编辑器视觉稿
 
 本目录保存 Blueprint 编辑体验的页面和业务状态设计。当前可视模型与应用集成分别见
-[`blueprint_editor`](../../../blueprint_editor/README.md) 和
+[`blueprint_editor`](../../../editor/blueprint/README.md) 和
 [`Cell Editor`](../../../app/cell_editor/README.md)，视觉稿不得把提案描述为已实现功能。
 
 ## 资源分区

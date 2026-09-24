@@ -1,7 +1,7 @@
 # 单根 Prefab Definition
 
 当前 Scene/Prefab 权威文档与纯校验位于 [`cell_3d::document`](../../three_d/README.md)，
-Project Adapter、语义发现与编辑位于 [`scene_editor`](../../scene_editor/README.md)。
+Project Adapter、语义发现与编辑位于 [`scene_editor`](../../editor/scene/README.md)。
 默认 v1 格式和项目事务行为保留；显式迁移可采用[稳定材质绑定 v2](../../three_d/docs/material-bindings-v2.md)，
 需要项目 epoch 5。
 
@@ -26,7 +26,7 @@ Definition 支持根下层级、兄弟排序、Transform、内建/自定义组�
 Prefab 的实体/组件编辑直接复用 Scene 的文档操作内核；没有第二套事务或 Undo。
 嵌套 Prefab、variant、自动传播和 Unpack 不支持；包含 PrefabSource 或 PrefabInstance 的
 Definition 编码被拒绝。Scene 当前实例保存 Definition AssetId、稳定实例根和 root local key；
-已有[静态定义树展开](../../scene_editor/docs/static-scene-snapshot.md)，新材质绑定预览仍明确拒绝。
+已有[静态定义树展开](../../editor/scene/docs/static-scene-snapshot.md)，新材质绑定预览仍明确拒绝。
 
 ## 跨资源引用
 

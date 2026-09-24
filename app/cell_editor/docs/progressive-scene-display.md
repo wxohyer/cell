@@ -1,6 +1,6 @@
 # 场景资源渐进显示
 
-场景编辑器使用 [SceneLoadPlan](../../../scene_editor/docs/progressive-scene-loading.md) 分批消费完整已授权的
+场景编辑器使用 [SceneLoadPlan](../../../editor/scene/docs/progressive-scene-loading.md) 分批消费完整已授权的
 作者和 descriptor 图。Project/Scene 正文、Undo、Revision 仍由 ProjectSession 管理。
 
 ## 调度与身份

@@ -25,7 +25,7 @@
 | L6 | 综合矩阵、100/1000 子项 Release 基线、Desktop/Web 保存重开、真实 IME 与作者无障碍验收完成；见 [L6 记录](eui-layout-l6-acceptance.md) |
 
 作者 schema 3 已持久化 Anchor、Overlay、Linear、Grid（含 UniformGrid）、Dock、Wrap 和 Content 关系。
-新增容器的 Palette、属性和 Slot 由同一能力筛选及整体校验覆盖；字段边界见 [ui_editor](../../ui_editor/README.md)。
+新增容器的 Palette、属性和 Slot 由同一能力筛选及整体校验覆盖；字段边界见 [ui_editor](../../editor/ui/README.md)。
 自定义作者控件缺少完整属性 schema 时拒绝保存。不能等价的旧格式迁移按具体字段阻断并保留原文。
 
 验证证据：
@@ -84,8 +84,8 @@
 | [Canvas](../../eui/src/layout/canvas.rs) | 工作画布坐标、平移缩放、单内容宿主 | 保持职责，不把它改造成 UMG 式锚点容器 |
 | [浮层规范](../../eui/docs/layer-management.md) | 局部覆盖与全局 OverlayManager 已有区分 | 不新增第二套全局排序、焦点或输入系统 |
 | [声明式注册](../../eui/src/declarative/builder/registry.rs) | 属性名、child policy、工厂与适配器 | 增加布局属性类型、单位、默认值和适用 Slot 描述 |
-| [UI 作者模型](../../ui_editor/src/lib.rs) | 八种节点、position/size、attributes、自有 layout_node | 新布局不继续扩充独立预览算法 |
-| [UI 项目 Adapter](../../ui_editor/src/project_adapter.rs) | schema 校验、事务、语义操作、保存与迁移入口 | 增加布局操作与显式文档迁移，不绕开会话 |
+| [UI 作者模型](../../editor/ui/src/lib.rs) | 八种节点、position/size、attributes、自有 layout_node | 新布局不继续扩充独立预览算法 |
+| [UI 项目 Adapter](../../editor/ui/src/project_adapter.rs) | schema 校验、事务、语义操作、保存与迁移入口 | 增加布局操作与显式文档迁移，不绕开会话 |
 
 ### 2.1 现有预览与运行差异
 

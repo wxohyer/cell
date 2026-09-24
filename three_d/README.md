@@ -7,7 +7,7 @@
 默认仍为 v1，持久升级由 Project epoch 5 屏障保护，静态投影解析稳定绑定，正式编辑入口由 scene_editor / Cell Editor 提供。
 `PrefabImportDraft` 只在候选图中以真实 Model binding 生成规范 Prefab，不持久化导入局部 key。
 
-持久修改继续由 [`scene_editor`](../scene_editor/README.md) 的 Project Adapter 经权限、
+持久修改继续由 [`scene_editor`](../editor/scene/README.md) 的 Project Adapter 经权限、
 Revision、事务与恢复边界执行；本 crate 不提供第二个项目写入入口。
 `PrefabDocumentError`、`SceneDocumentError` 是纯领域错误，项目错误映射由 Adapter 拥有。
 
@@ -36,7 +36,7 @@ Primitive、stream 和 chunk 中的所有 typed 用途继续验证。
 
 `import_record` 提供 [来源记录 v1](docs/import-record-v1.md) 及候选绑定解析。
 `projection` 提供只读静态 Scene/Prefab 展开、稳定实例身份、共享 Primitive 引用与 f64 世界边界；
-契约与限制见[静态场景快照](../scene_editor/docs/static-scene-snapshot.md)。
+契约与限制见[静态场景快照](../editor/scene/docs/static-scene-snapshot.md)。
 `project_static_model` 从已授权的精确 Model 版本生成独立 `ModelProjection`，复用节点变换、
 默认材质槽和 rest-pose skin palette，返回包围盒与具名 Primitive draw。身份只包含 Model 版本与
 node/primitive LocalId，不生成 Scene Entity/Component 或持久 ID，也不读取资源或求值动画。

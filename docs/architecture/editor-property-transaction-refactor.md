@@ -140,8 +140,8 @@ UI 字号/宽度仍可能使祖先和兄弟重新布局：< 1 ms 覆盖属性安
   持久成功后才安装权威状态。
 - [关系门禁](../../project/src/relation_validation.rs)和[关系遍历](../../project/src/domain_relations.rs)：
   全候选、所有启用关系校验的根；同时验证保存基线和不同的作者正文。
-- [UI 布局文档](../../ui_editor/src/layout_document.rs)：已有 NodeId 映射，但 `parent_of`/`layout`
-  仍扫所有边。[布局 Adapter](../../ui_editor/src/layout_adapter.rs)逐节点调用，并投影完整 children。
+- [UI 布局文档](../../editor/ui/src/layout_document.rs)：已有 NodeId 映射，但 `parent_of`/`layout`
+  仍扫所有边。[布局 Adapter](../../editor/ui/src/layout_adapter.rs)逐节点调用，并投影完整 children。
 - [应用控制器](../../app/cell_editor/src/project_controller.rs)、[UI 作者视图](../../app/cell_editor/src/ui_author_view.rs)：
   通用刷新使局部编辑重新读取/重建正文，busy/revision 变化可能取消正在编辑的输入。
 

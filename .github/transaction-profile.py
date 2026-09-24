@@ -68,7 +68,7 @@ instrument('project/src/author_read.rs', ['read_author_document'], 'author')
 instrument('project/src/domain_query.rs', ['read_document_with_context'], 'author')
 instrument('project/src/publication.rs', ['load_state', 'prepare_checked_at_epoch', 'publish', 'finish', 'ensure_settled', 'store_object', 'object', 'verify_targets', 'verify_installed_objects', 'verify_state_objects', 'write_journal', 'archive'], 'publication')
 instrument('storage/src/desktop.rs', ['read', 'write_atomic', 'metadata', 'list', 'flush'], 'storage')
-instrument('editor/src/project_adapter.rs', ['apply_action', 'decode', 'encode', 'snapshot', 'validate_document', 'validate_identities', 'apply_semantic_request'], 'adapter', crate='cell_project')
+instrument('editor/blueprint/src/project_adapter.rs', ['apply_action', 'decode', 'encode', 'snapshot', 'validate_document', 'validate_identities', 'apply_semantic_request'], 'adapter', crate='cell_project')
 # The file operation timers are nested under write_atomic (inclusive/exclusive are both output).
 p = Path('storage/src/desktop.rs'); t = p.read_text();
 t = t.replace('file.sync_all()', 'crate::tx_probe::timed("storage.fsync_file", || file.sync_all())')
@@ -78,7 +78,7 @@ p = Path('project/src/history.rs'); t = p.read_text();
 t = t.replace('serde_json::to_vec(&self.state)', 'crate::tx_probe::timed("state.serialize", || serde_json::to_vec(&self.state))')
 t = t.replace('self.history.clone()', 'crate::tx_probe::timed("history.clone", || self.history.clone())')
 p.write_text(t)
-p = Path('editor/src/project_adapter.rs'); t = p.read_text();
+p = Path('editor/blueprint/src/project_adapter.rs'); t = p.read_text();
 t = t.replace('cell_semantics::diff_complete_snapshots(&before, &after)', 'cell_project::tx_probe::timed("adapter.diff_forward", || cell_semantics::diff_complete_snapshots(&before, &after))')
 t = t.replace('cell_semantics::diff_complete_snapshots(&after, &before)', 'cell_project::tx_probe::timed("adapter.diff_reverse", || cell_semantics::diff_complete_snapshots(&after, &before))')
 p.write_text(t)
@@ -181,7 +181,7 @@ fn main() {
     }
 }
 '''
-p=Path('editor/examples/transaction_profile.rs');p.parent.mkdir(exist_ok=True);p.write_text(example)
+p=Path('editor/blueprint/examples/transaction_profile.rs');p.parent.mkdir(exist_ok=True);p.write_text(example)
 
 # Existing production Controller test fixture, no synthetic GUI shortcuts. Foreground vs delivery.
 p=Path('app/cell_editor/src/project_controller/blueprint_latency_tests.rs')

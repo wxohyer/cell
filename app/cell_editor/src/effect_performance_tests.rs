@@ -381,8 +381,8 @@ async fn run(allow_author_dirty: bool, demand: cell_3d::display::ResourceDemand)
             "effect_evaluate":db::BlobId::for_bytes(include_bytes!("../../../three_d/src/effects/evaluate.rs")).to_string(),
             "effect_validate":db::BlobId::for_bytes(include_bytes!("../../../three_d/src/effects/validate.rs")).to_string(),
             "effect_schema":db::BlobId::for_bytes(include_bytes!("../../../three_d/docs/effect-format-v1.schema.json")).to_string(),
-            "scene_snapshot":db::BlobId::for_bytes(include_bytes!("../../../scene_editor/src/resource_snapshot.rs")).to_string(),
-            "effect_snapshot":db::BlobId::for_bytes(include_bytes!("../../../scene_editor/src/effect_snapshot.rs")).to_string()},
+            "scene_snapshot":db::BlobId::for_bytes(include_bytes!("../../../editor/scene/src/resource_snapshot.rs")).to_string(),
+            "effect_snapshot":db::BlobId::for_bytes(include_bytes!("../../../editor/scene/src/effect_snapshot.rs")).to_string()},
         "read_only_author_invariants":"catalog assets and project revision unchanged",
         "samples":counts,
     });

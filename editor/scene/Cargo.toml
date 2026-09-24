@@ -1,16 +1,18 @@
 [package]
-name = "ui_editor"
+name = "scene_editor"
 version = "0.1.0"
 edition = "2024"
-description = "UI-neutral Cell UI document model and project adapter"
+description = "Project and semantic editing adapters for Cell 3D documents"
+readme = "README.md"
 
 [dependencies]
+cell_3d = { workspace = true }
+cell_3d_tools = { workspace = true }
+cell_storage = { workspace = true }
 cell_id = { workspace = true }
 cell_project = { workspace = true }
 cell_semantics = { workspace = true }
-db = { path = "../db" }
-eui = { path = "../eui" }
-math = { path = "../math" }
+db = { path = "../../db" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
@@ -19,3 +21,7 @@ cell_permission = { workspace = true }
 cell_storage = { workspace = true }
 chrono = { workspace = true }
 pollster = { workspace = true }
+tempfile = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }

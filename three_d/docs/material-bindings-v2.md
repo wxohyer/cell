@@ -5,8 +5,8 @@ Scene/Prefab 默认仍创建 v1；`SCENE_DOCUMENT_SCHEMA_VERSION` 仍为 1。
 版本必须相同。Model、Material、Texture 继续使用[静态资源 v1](asset-format-v1.md)。
 
 当前已提供文档格式、纯校验、Project 关系校验、引用枚举、复制与迁移，以及正式材质绑定
-Action、属性区和静态继承解析。编辑流程见[场景编辑](../../scene_editor/docs/scene-editing.md)，
-读取与显示规则见[静态场景快照](../../scene_editor/docs/static-scene-snapshot.md)。
+Action、属性区和静态继承解析。编辑流程见[场景编辑](../../editor/scene/docs/scene-editing.md)，
+读取与显示规则见[静态场景快照](../../editor/scene/docs/static-scene-snapshot.md)。
 
 ## 目标与值
 

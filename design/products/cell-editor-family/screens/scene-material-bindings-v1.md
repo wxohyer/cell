@@ -4,7 +4,7 @@
 - 日期：2026-09-09
 - 目标：Cell Editor 现有深色 Inspector；Desktop 与 Web 共享 XML/CSS
 - 视觉基线：[编辑器家族](../README.md)、[设计系统](../../../../docs/product/ui/design-system.md)
-- 领域语义：[场景编辑](../../../../scene_editor/docs/scene-editing.md)
+- 领域语义：[场景编辑](../../../../editor/scene/docs/scene-editing.md)
 
 ![材质绑定的可写、未启用与只读状态](scene-material-bindings-v1.png)
 

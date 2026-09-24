@@ -51,4 +51,4 @@ Project revision 93、author revision 7、dirty=true 和 Catalog/Scene 一致性
 - 覆盖污染 previous、授权撤销、错误身份、同 Blob 不同布局/typed bounds、证明独立保活、
   超额输出在 hash 前拒绝，以及多 blob 同 resource 的 batch metadata 计数。
 - Native app 测试构建、`scene_editor`/`cell_3d` Web 库检查通过；未将它们冒充浏览器画面验收。
-- [原始验证日志](payload-proof-validation.txt)。实现合同见[共享 CPU 资源](../../../../scene_editor/docs/shared-cpu-resources.md)。
+- [原始验证日志](payload-proof-validation.txt)。实现合同见[共享 CPU 资源](../../../../editor/scene/docs/shared-cpu-resources.md)。

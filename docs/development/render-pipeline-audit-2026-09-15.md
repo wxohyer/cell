@@ -17,12 +17,12 @@ CPU 解码、GPU 准备、缓存、预算、绘制、时钟、文档激活与工
 
 | ID / 优先级 | 源码结论 | 证据与影响 | 修复边界 |
 | --- | --- | --- | --- |
-| A01 / P1 | BaseColor 仍读取、解码、上传完整 PBR 贴图 | [resource_snapshot.rs](../../scene_editor/src/resource_snapshot.rs) 73–80、152–165、579–614；[asset/mod.rs](../../three_d/src/asset/mod.rs) 200–211；[scene.rs](../../render/src/three_d/scene.rs) 631–680、899–917。显示选择发生在资源准备之后，关闭光照没有减少 MR/normal/AO/emissive 驻留 | 把完整作者/引用验证与当前显示所需 payload 分开。不能通过少验证身份、UV 或摘要来加速 |
+| A01 / P1 | BaseColor 仍读取、解码、上传完整 PBR 贴图 | [resource_snapshot.rs](../../editor/scene/src/resource_snapshot.rs) 73–80、152–165、579–614；[asset/mod.rs](../../three_d/src/asset/mod.rs) 200–211；[scene.rs](../../render/src/three_d/scene.rs) 631–680、899–917。显示选择发生在资源准备之后，关闭光照没有减少 MR/normal/AO/emissive 驻留 | 把完整作者/引用验证与当前显示所需 payload 分开。不能通过少验证身份、UV 或摘要来加速 |
 | A02 / P1 | 各视图拥有独立 GPU 缓存，没有设备总账 | [scene.rs](../../render/src/three_d/scene.rs) 181–207；[scene_preview.rs](../../app/cell_editor/src/scene_preview.rs) 318–335；[model_preview.rs](../../app/cell_editor/src/model_preview.rs) 155–178；[material_preview.rs](../../app/cell_editor/src/material_preview.rs) 127；[effect_preview.rs](../../app/cell_editor/src/effect_preview.rs) 167。相同资源跨 renderer 重复准备，局部预算不能限制合计 | 共用设备服务与消费方租约，保留每场景/视图工作集限额 |
 | A03 / P1 | 蒙皮 palette 每次 update 重建且未计入预算 | [scene.rs](../../render/src/three_d/scene.rs) 53–54、755–771、1141–1159；[mod.rs](../../render/src/three_d/mod.rs) 44–62。每份固定 256×64 = 16KiB，临时 cache 只在本次 update 内共享；不同 pose 累积可绕过 geometry/texture 限额 | 增加 skin/dynamic bytes 准入和统计，跨 update 复用不变 pose；不同实例的 pose 仍须隔离 |
-| A04 / P1 | Picker 缓存保留旧几何版本，没有总预算与正常淘汰 | [picking.rs](../../three_d/src/picking.rs) 179–182、214–217、399–405；[scene_editor/picking.rs](../../scene_editor/src/picking.rs) 19–48；[scene_preview.rs](../../app/cell_editor/src/scene_preview.rs) 41。单 primitive 解码限额不能限制长期多版本累积 | 先 prune 当前投影不再引用的 key，加 bytes/entries 上限；后续接共享 CPU 几何缓存 |
+| A04 / P1 | Picker 缓存保留旧几何版本，没有总预算与正常淘汰 | [picking.rs](../../three_d/src/picking.rs) 179–182、214–217、399–405；[scene_editor/picking.rs](../../editor/scene/src/picking.rs) 19–48；[scene_preview.rs](../../app/cell_editor/src/scene_preview.rs) 41。单 primitive 解码限额不能限制长期多版本累积 | 先 prune 当前投影不再引用的 key，加 bytes/entries 上限；后续接共享 CPU 几何缓存 |
 | A05 / P1 | 静止、暂停或停止后，Scene 仍可能完整求值和更新资源 | [scene_preview.rs](../../app/cell_editor/src/scene_preview.rs) 348–365 的条件包含 `self.playback.is_some()`；[editor_documents.rs](../../app/cell_editor/src/editor_documents.rs) 617–624 会建立预览钟。相机或 UI 重绘可触发不变动画/特效重采样、投影克隆、renderer.update | 使用资源/时间/clip/Draft 的评价 key；相机变化仅更新视图及相机相关排序 |
-| A06 / P1 | 首帧等待完整图，异步 I/O 后还有集中同步解码/上传 | [resource_snapshot.rs](../../scene_editor/src/resource_snapshot.rs) 128–233；[project_controller.rs](../../app/cell_editor/src/project_controller.rs) 1517–1540、2739–2783；[model_previews.rs](../../app/cell_editor/src/project_controller/model_previews.rs) 455–481；[scene.rs](../../render/src/three_d/scene.rs) 555–708。一个资源慢会延迟整幅场景，GPU 回调还承担批量 CPU 工作 | 先分离 descriptor / readiness，再按可见资源分批 decode/upload；保留上一有效画面 |
+| A06 / P1 | 首帧等待完整图，异步 I/O 后还有集中同步解码/上传 | [resource_snapshot.rs](../../editor/scene/src/resource_snapshot.rs) 128–233；[project_controller.rs](../../app/cell_editor/src/project_controller.rs) 1517–1540、2739–2783；[model_previews.rs](../../app/cell_editor/src/project_controller/model_previews.rs) 455–481；[scene.rs](../../render/src/three_d/scene.rs) 555–708。一个资源慢会延迟整幅场景，GPU 回调还承担批量 CPU 工作 | 先分离 descriptor / readiness，再按可见资源分批 decode/upload；保留上一有效画面 |
 | A07 / P1 | MatCap 非均匀贴图映射错误 | [static_preview.wgsl](../../render/src/three_d/static_preview.wgsl) 63–66、118–130：世界法线直接用于 MatCap UV；同一 MatCap 又被 mesh UV 与法线 UV 采样连乘。[scene.rs](../../render/src/three_d/scene.rs) 883–897 将 MatCap 绑入 base_texture | 视空间映射、一次捕获贴图采样；用非均匀 MatCap、相机绕转、无 UV 几何做 GPU 回归。旧测试注释称纯红，但浮动贴图已切到四象限；原红色期望恰好掩盖二次采样，R01会修正该期望 |
 | A08 / P1（新功能前置） | 普通覆盖层不会挂起底层 UI/预览 | [application_layer_host.rs](../../eui/src/widgets/application_layer_host.rs) 81–119 仍 layout/render content；[editor_documents.rs](../../app/cell_editor/src/editor_documents.rs) 1046–1059 只看组 bounds；[ui.rs](../../app/cell_editor/src/ui.rs) 2388–2404、2471–2487、3074–3083 仍 tick、启动缩略图并 encode | 新增通用独占工作区展示和明确 Visible/Covered/Suspended 调度；不能只画黑色遮罩或 Modal |
 | A09 / P2 | 过期读取结果被拒绝，但无用读取仍继续 | [project_controller.rs](../../app/cell_editor/src/project_controller.rs) 1320–1327、1535；[model_previews.rs](../../app/cell_editor/src/project_controller/model_previews.rs) 275–287。递增 generation 不等于取消工作，串行读任务还会阻塞前台需求 | 接现有取消 token / 优先级。只读任务可协作退出；作品写 Command 的完成回执仍必须消费 |
@@ -39,7 +39,7 @@ A07 是已有 Material MatCap 路径的问题，不代表当前 Scene 默认已�
   [context.rs](../../render/src/core/context.rs) 9–15、45–49。
 - Scene/Asset snapshot 已有冻结 Catalog、精确版本、每次授权、摘要/块校验以及结束重验；
   Scene completion 会核对 request generation、项目、场景与 revision，见
-  [resource_snapshot.rs](../../scene_editor/src/resource_snapshot.rs) 224–233、520–542、636–669，
+  [resource_snapshot.rs](../../editor/scene/src/resource_snapshot.rs) 224–233、520–542、636–669，
   [project_controller.rs](../../app/cell_editor/src/project_controller.rs) 2739–2770。缓存命中不得绕过这些检查。
 - 读取失败可保留旧 Scene 画面；过期画面不能作为编辑事实来源，见
   [project_controller.rs](../../app/cell_editor/src/project_controller.rs) 1242–1274。
@@ -77,7 +77,7 @@ Gaussian 的不可变数据可共享，但排序、相机及实例缓冲应按 v
 | 文档 | 漂移 | 处理方式 |
 | --- | --- | --- |
 | [三维渲染设计](../architecture/three-d-rendering-system.md) 第1、2节 | 仍把已退役的 `render::graph/Playground` 当现有事实，把现已存在的 three_d/effects 标成拟建 | 加当前审计说明；保留其配置、依赖图、色彩和资源生命周期的目标合同，以新分步计划推进 |
-| [静态场景快照](../../scene_editor/docs/static-scene-snapshot.md) | 描述早期静态里程碑，含拒绝 SkinnedMeshRenderer 的旧限制 | 标明历史阶段适用范围；运行/渐进资源设计以当前代码为基线，不另造静态/动态平行读取器 |
+| [静态场景快照](../../editor/scene/docs/static-scene-snapshot.md) | 描述早期静态里程碑，含拒绝 SkinnedMeshRenderer 的旧限制 | 标明历史阶段适用范围；运行/渐进资源设计以当前代码为基线，不另造静态/动态平行读取器 |
 
 ## 6. 实施前应记录的基线
 

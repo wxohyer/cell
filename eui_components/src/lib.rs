@@ -8,6 +8,7 @@ mod activity_bar;
 mod command_input;
 mod console_drawer;
 mod declarative;
+mod edit_toolbar;
 mod editor_workspace;
 mod floating_tool_panel;
 mod image_viewport;
@@ -31,6 +32,7 @@ pub use activity_bar::{
 pub use command_input::{CommandInput, CommandSuggestion};
 pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
 pub use declarative::register_declarative_factories;
+pub use edit_toolbar::EditToolbar;
 pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
 };

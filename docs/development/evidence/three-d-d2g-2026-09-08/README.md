@@ -1,7 +1,7 @@
 # D2g 正式编辑器场景接入证据
 
 基线 `b7bd2e1` 加本批候选。详细契约见
-[场景编辑](../../../../scene_editor/docs/scene-editing.md)与
+[场景编辑](../../../../editor/scene/docs/scene-editing.md)与
 [正式 Cell Editor](../../../../app/cell_editor/README.md)。
 
 ## 本批结果

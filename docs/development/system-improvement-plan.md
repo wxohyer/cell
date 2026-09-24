@@ -241,8 +241,8 @@ prepare、执行和 Undo/Redo 按当前策略检查；批量操作先检查全�
 
 ### E1 · 完整目标绑定与 Scene 不变量（C08/C09）
 
-范围：[UI Adapter](../../ui_editor/src/project_adapter.rs)、[Scene Adapter](../../scene_editor/src/project_adapter.rs)、
-[Scene 模型](../../scene_editor/src/lib.rs)、project 的领域上下文。
+范围：[UI Adapter](../../editor/ui/src/project_adapter.rs)、[Scene Adapter](../../editor/scene/src/project_adapter.rs)、
+[Scene 模型](../../editor/scene/src/lib.rs)、project 的领域上下文。
 引入经验证的领域 Target，校验 asset、kind、完整路径及组件 owner；参数中的引用使用同一入口。
 文档内部节点/组件的持久 UUID 引用也必须解析到当前 asset 所属对象，不能因 UUID 唯一就跳过归属检查。
 材质、模型、Prefab 等跨资源引用则由项目服务检查被引用资产的存在性、类型与访问范围，不能要求属于当前文档。
@@ -256,7 +256,7 @@ Scene 校验补齐 roots/parent/children 双向一致、map key 与内部 ID 一
 ### E2 · 完整投影、通用 Diff 与排序（C10–C12/D03）
 
 范围：三个 `project_adapter.rs`、Blueprint 语义投影、
-[语义变更协议](../../semantics/src/action.rs)、[UI 模型](../../ui_editor/src/lib.rs)。
+[语义变更协议](../../semantics/src/action.rs)、[UI 模型](../../editor/ui/src/lib.rs)。
 
 - 内部权威比较使用完整领域投影，禁止经过分页 Query。公开查询仍分页；提高默认页大小不能修复 C10。
 - UI/Scene 投影包含所有持久作者字段、有序 children/roots、材质/动画等引用。

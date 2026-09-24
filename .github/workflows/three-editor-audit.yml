@@ -32,9 +32,9 @@ jobs:
           python3 .github/three-editor-audit-ready.py
           rustup toolchain install 1.90.0 --profile minimal
           rustc --version >> /tmp/three-editor-audit/environment.txt
-          cp editor/examples/transaction_audit.rs /tmp/three-editor-audit/blueprint-fixture.rs
-          cp ui_editor/examples/transaction_audit.rs /tmp/three-editor-audit/ui-fixture.rs
-          cp scene_editor/examples/transaction_audit.rs /tmp/three-editor-audit/scene-fixture.rs
+          cp editor/blueprint/examples/transaction_audit.rs /tmp/three-editor-audit/blueprint-fixture.rs
+          cp editor/ui/examples/transaction_audit.rs /tmp/three-editor-audit/ui-fixture.rs
+          cp editor/scene/examples/transaction_audit.rs /tmp/three-editor-audit/scene-fixture.rs
       - uses: actions/cache/restore@v4
         id: cache
         with:

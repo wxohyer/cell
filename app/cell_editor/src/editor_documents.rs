@@ -300,7 +300,7 @@ impl EditorDocuments {
                             crate::editor_toolbar::button("重置位置", "cell/navigation/refresh");
                         commands.push((reset.id(), "scene-tools-reset"));
                         toolbar.push(reset);
-                        let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(toolbar));
+                        let toolbar = eui_components::EditToolbar::new(Box::new(toolbar));
                         let toolbar_id = toolbar.id();
                         let mut tools = eui_components::ViewportTools::new(
                             Box::new(viewport),
@@ -325,8 +325,7 @@ impl EditorDocuments {
                         let mut display_slot =
                             crate::scene_tools::fixed_slot(Vec2::new(296., 28.), true, 132.);
                         display_slot.item.size.height = eui::layout::LayoutLength::Auto;
-                        let mut display_host =
-                            crate::editor_toolbar::EditorToolbar::new(display_panel);
+                        let mut display_host = eui_components::EditToolbar::new(display_panel);
                         display_host.set_width(296.);
                         tools
                             .add_anchored_tool(Box::new(display_host), display_slot)
@@ -411,7 +410,7 @@ impl EditorDocuments {
                         let status = eui::Label::new("未运行");
                         let status_id = status.id();
                         toolbar.push(status);
-                        let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(toolbar));
+                        let toolbar = eui_components::EditToolbar::new(Box::new(toolbar));
                         let toolbar_id = toolbar.id();
                         let tools = eui_components::ViewportTools::new(
                             views.canvas_widget(),
@@ -448,7 +447,7 @@ impl EditorDocuments {
                             commands.push((button.id(), command));
                             toolbar.push(button);
                         }
-                        let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(toolbar));
+                        let toolbar = eui_components::EditToolbar::new(Box::new(toolbar));
                         let toolbar_id = toolbar.id();
                         let tools =
                             eui_components::ViewportTools::new(Box::new(canvas), Box::new(toolbar))
@@ -1989,7 +1988,7 @@ impl EditorDocuments {
                 .with_widget_mut_preserving_structure(toolbar, |widget| {
                     changed |= widget
                         .as_any_mut()
-                        .downcast_mut::<crate::editor_toolbar::EditorToolbar>()
+                        .downcast_mut::<eui_components::EditToolbar>()
                         .unwrap()
                         .set_width(available.max(0.).min(720.));
                 });

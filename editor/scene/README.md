@@ -2,23 +2,23 @@
 
 `scene_editor` 拥有 Scene/Prefab 的项目 Adapter、语义发现、Action 与历史接入。
 权威文档、稳定 ID、层级、组件、Transform 与纯校验由
-[`cell_3d::document`](../three_d/README.md) 提供；调用方直接依赖新内核，本包不重导出旧路径。
+[`cell_3d::document`](../../three_d/README.md) 提供；调用方直接依赖新内核，本包不重导出旧路径。
 `SceneProjectAdapter` 将 Scene 接入 ProjectSession。
-`ThreeDResourceAdapter` 将 [Model/Material/Texture v1](../three_d/docs/asset-format-v1.md)
+`ThreeDResourceAdapter` 将 [Model/Material/Texture v1](../../three_d/docs/asset-format-v1.md)
 接入候选资源图，校验分块与具名引用。`ImportRecordAdapter` 留存来源与固定 baseline；
-`StaticGltfImport` 将 [静态来源转换](../three_d_tools/docs/static-gltf.md) 接入正式暂存和准备端口；
+`StaticGltfImport` 将 [静态来源转换](../../three_d_tools/docs/static-gltf.md) 接入正式暂存和准备端口；
 其 `begin_animated` 入口沿用同一协议导入节点 TRS Animation 与骨骼蒙皮 Model 资源，
 同时生成引用真实 Model 的单根 Prefab，并将来源和初始 baseline 纳入同一次发布。
 `SceneResourceSnapshot` 从授权端口读取作者草稿与固定资源版本，展开静态实例并复用不可变几何块，
 见[静态场景快照](docs/static-scene-snapshot.md)。
 `SceneLoadPlan` 提供完整 descriptor 验证后的有界资源批次与独立就绪度，见[渐进场景读取](docs/progressive-scene-loading.md)。
 `AssetResourceSnapshot::load` 以精确 Model、Material 或 Effect 版本为根读取完整 Material/Texture 依赖图，
-供[资源缩略图](../docs/development/image-resource-browser-plan.md)使用，无需作者 Scene 或工作副本。
+供[资源缩略图](../../docs/development/image-resource-browser-plan.md)使用，无需作者 Scene 或工作副本。
 它与 Scene 快照共用读取器、来源预算、descriptor/manifest/hash 校验和依赖解析；浮动引用仅在
 本次冻结的 Catalog 中解析，精确版本不回退为 current。复用旧快照的不可变块仍需重新授权描述，
 完成前再次读取根描述并检查物理 Head、epoch 与 ProjectRevision；调用方核对会话/请求身份后
 才替换显示。此快照不创建 Session、Transaction 或 Undo，也不持有 GPU 资源；
-应用将解码或离屏结果交给[RGBA 图片合成](../render/docs/raster-images.md)。
+应用将解码或离屏结果交给[RGBA 图片合成](../../render/docs/raster-images.md)。
 
 `prepare_scene_edit` 经同一授权端口准备
 绑定 Project/Scene/Revision 的实体、完整局部 TRS、Prefab 实例化、稳定材质覆盖和保存操作；完整变换修改形成一次历史。
@@ -31,10 +31,10 @@ Cell Editor 使用 `import_gltf_source_auto_into`：来源声明节点动画时�
 基础作者编辑支持有预算的不可变子树片段、同项目跨 Scene 粘贴、完整子树副本和原子批量删除；
 组件、Prefab 实例与稳定材质绑定一并保留，新 Entity/Component/Instance 身份和片段内部实体引用
 统一重映射。选择集合由应用视图持有，所有批量作者修改仍是一条正式 Project Command。
-Scene/Prefab Adapter 已接入[稳定材质绑定 v2](../three_d/docs/material-bindings-v2.md)的关系校验、
+Scene/Prefab Adapter 已接入[稳定材质绑定 v2](../../three_d/docs/material-bindings-v2.md)的关系校验、
 引用/Diff、复制与显式迁移；新绑定要求项目 epoch 5；快照解析三层继承并加载精确覆盖 Material，正式 Action 维护单目标历史。
 调用约束和取消/预算边界见[场景编辑与自包含 GLB 接入](docs/scene-editing.md)。
-独立 `PrefabProjectAdapter` 支持[单根 Prefab Definition](../docs/architecture/prefab-definition.md)，
+独立 `PrefabProjectAdapter` 支持[单根 Prefab Definition](../../docs/architecture/prefab-definition.md)，
 与 Scene 共享实体/组件操作内核，格式、语义路径和领域注册独立。
 
 加载/操作验证父子双向关系、根归属、ID 与 map key、组件唯一所有权及唯一 Transform。
@@ -49,9 +49,9 @@ cargo test --locked -p scene_editor
 cargo check --locked -p scene_editor --target wasm32-unknown-unknown
 ```
 
-架构见[轻量 Scene、Prefab 与 3D 资源文档系统](../docs/architecture/scene-document-system.md)。
+架构见[轻量 Scene、Prefab 与 3D 资源文档系统](../../docs/architecture/scene-document-system.md)。
 
-授权查询和审阅后应用使用[项目领域发现端口](../docs/architecture/project-domain-discovery.md)，
+授权查询和审阅后应用使用[项目领域发现端口](../../docs/architecture/project-domain-discovery.md)，
 查询读取当前草稿，领域适配器不建立独立历史。
 
 `EffectAdapter` 以 `Custom("cell.effect")` 接入严格特效描述与依赖校验。
@@ -66,7 +66,7 @@ Scene/Prefab v4 的 typed `EffectComponent` 通过 `SceneEditRequest::AddEffect/
 领域 Action 编辑。`SceneProjectAdapter::new_effects` / `PrefabProjectAdapter::new_effects` 注册
 迁移能力，仍不会自动升级作者文档；显式 `ProjectCommand::MigrateDomains` 建立 epoch 7 屏障、
 保留身份和历史备份后才能保存特效绑定。复制重新映射实体、组件与 Prefab 实例路径，无法保持
-精确 revision 的资源复制明确拒绝。格式和预算见[特效规格](../docs/architecture/courseware-effect-format-v1.md)。
+精确 revision 的资源复制明确拒绝。格式和预算见[特效规格](../../docs/architecture/courseware-effect-format-v1.md)。
 
 可移植资源包通过 `ProjectDomainAdapter::prepare_package_document` 接入上述领域：
 Scene/Prefab 重新分配作者实体、组件和实例身份，3D 描述保留资源内部的模型节点、材质槽与

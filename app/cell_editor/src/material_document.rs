@@ -65,7 +65,7 @@ impl MaterialDocument {
             row.push(button);
         }
         row.push(ground);
-        let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(row));
+        let toolbar = eui_components::EditToolbar::new(Box::new(row));
         let toolbar_id = toolbar.id();
         let tools = eui_components::ViewportTools::new(Box::new(viewport), Box::new(toolbar))
             .expect("material preview toolbar");

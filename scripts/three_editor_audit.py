@@ -56,7 +56,7 @@ def prepare(root):
     finally:
         os.chdir(previous)
     outputs = set(git(root, "diff", "--name-only").splitlines())
-    outputs.update([f"{p}/examples/transaction_audit.rs" for p in ["editor", "ui_editor", "scene_editor"]])
+    outputs.update([f"{p}/examples/transaction_audit.rs" for p in ["editor/blueprint", "editor/ui", "editor/scene"]])
     outputs.add("storage/src/tx_probe.rs")
     manifest.write_text(json.dumps({"identity": identity, "state": "complete",
         "outputs": {name: digest(root / name) for name in sorted(outputs)}}, indent=2) + "\n")

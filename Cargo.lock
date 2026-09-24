@@ -408,6 +408,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "blueprint_editor_frontend"
+version = "0.1.0"
+dependencies = [
+ "editor_ui_shared",
+]
+
+[[package]]
 name = "bs58"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -562,6 +569,7 @@ dependencies = [
  "bcdec_rs",
  "blueprint",
  "blueprint_editor",
+ "blueprint_editor_frontend",
  "cell_3d",
  "cell_3d_tools",
  "cell_graphics",
@@ -572,6 +580,7 @@ dependencies = [
  "cell_storage",
  "console_error_panic_hook",
  "db",
+ "editor_ui_shared",
  "eui",
  "eui_components",
  "eui_project",
@@ -586,11 +595,13 @@ dependencies = [
  "render",
  "rfd",
  "scene_editor",
+ "scene_editor_frontend",
  "serde",
  "serde_json",
  "tempfile",
  "texture2ddecoder",
  "ui_editor",
+ "ui_editor_frontend",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -1266,6 +1277,13 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
+name = "editor_ui_shared"
+version = "0.1.0"
+dependencies = [
+ "eui",
+]
 
 [[package]]
 name = "either"
@@ -3643,6 +3661,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "scene_editor_frontend"
+version = "0.1.0"
+dependencies = [
+ "editor_ui_shared",
+]
+
+[[package]]
 name = "schemars"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4278,6 +4303,13 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ui_editor_frontend"
+version = "0.1.0"
+dependencies = [
+ "editor_ui_shared",
 ]
 
 [[package]]

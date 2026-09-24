@@ -619,7 +619,7 @@ Instance State、运行时 Transform、GPU Handle、空间索引、选中和 Giz
 ### 5.3 关联依据
 
 - [CellEditor 总 PRD](cell-editor-prd-v0.1.0.md)
-- [Scene Editor 当前模块](../../scene_editor/README.md)
+- [Scene Editor 当前模块](../../editor/scene/README.md)
 - [轻量 Scene、Prefab 与 3D 资源文档系统](../architecture/scene-document-system.md)
 - [Scene Editor 视觉方向](../../design/products/cell-editor-family/README.md)
 - [UI Editor PRD](ui-editor-prd-v0.1.0.md)

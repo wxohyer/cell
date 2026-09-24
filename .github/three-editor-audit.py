@@ -5,11 +5,11 @@ import re
 # the disposable runner working tree and is never pushed to main/test branches.
 prior = Path('.github/transaction-profile.py').read_text()
 exec(compile(prior.split("example = r'''")[0], 'prior-probe-prefix', 'exec'))
-instrument('ui_editor/src/project_adapter.rs', ['apply_action', 'validate_document', 'validate_identities'], 'ui.adapter', crate='cell_project')
-instrument('ui_editor/src/layout_adapter.rs', ['decode_layout', 'encode_layout', 'validate_build', 'snapshot', 'apply'], 'ui.layout', crate='cell_project')
-instrument('scene_editor/src/project_adapter.rs', ['apply_action', 'decode', 'encode', 'snapshot', 'edit_document', 'apply_request', 'validate_document', 'validate_identities'], 'scene.adapter', crate='cell_project')
-instrument('scene_editor/src/editing.rs', ['prepare_scene_edit'], 'scene.helper', crate='cell_project')
-for path in ['ui_editor/src/layout_adapter.rs', 'scene_editor/src/project_adapter.rs']:
+instrument('editor/ui/src/project_adapter.rs', ['apply_action', 'validate_document', 'validate_identities'], 'ui.adapter', crate='cell_project')
+instrument('editor/ui/src/layout_adapter.rs', ['decode_layout', 'encode_layout', 'validate_build', 'snapshot', 'apply'], 'ui.layout', crate='cell_project')
+instrument('editor/scene/src/project_adapter.rs', ['apply_action', 'decode', 'encode', 'snapshot', 'edit_document', 'apply_request', 'validate_document', 'validate_identities'], 'scene.adapter', crate='cell_project')
+instrument('editor/scene/src/editing.rs', ['prepare_scene_edit'], 'scene.helper', crate='cell_project')
+for path in ['editor/ui/src/layout_adapter.rs', 'editor/scene/src/project_adapter.rs']:
     p=Path(path); t=p.read_text(); tag='ui' if path.startswith('ui_') else 'scene'
     for a,b,label in [('before','after','forward'),('after','before','reverse')]:
         old=f'cell_semantics::diff_complete_snapshots(&{a}, &{b})'

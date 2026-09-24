@@ -1,0 +1,8 @@
+[package]
+name = "editor_ui_shared"
+version = "0.1.0"
+edition = "2024"
+description = "Common presentation contracts for Cell editor frontends"
+
+[dependencies]
+eui = { path = "../../eui" }

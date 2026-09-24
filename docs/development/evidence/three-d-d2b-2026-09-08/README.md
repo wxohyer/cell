@@ -1,7 +1,7 @@
 # D2b 静态场景输入验证
 
 基线 `1c1f205`。本批建立授权完整作者读取、f64 仿射数学、只读 Scene/Prefab 展开和固定版本
-资源快照。实现细节与实际边界见[静态场景快照](../../../../scene_editor/docs/static-scene-snapshot.md)。
+资源快照。实现细节与实际边界见[静态场景快照](../../../../editor/scene/docs/static-scene-snapshot.md)。
 
 | 检查 | 结果与日志 |
 | --- | --- |

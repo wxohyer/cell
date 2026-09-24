@@ -55,6 +55,55 @@ impl ViewportTools {
             last_error: None,
         })
     }
+    /// Uses the application's declared AnchorPanel as the sole interaction layer.
+    /// Exactly one FloatingToolPanel supplies the movable primary toolbar; all
+    /// other children keep their declared anchor slots and input behavior.
+    pub fn from_tool_layer(content: WidgetRef, layer: WidgetRef) -> Result<Self, LayoutError> {
+        if content.layout_support() != LayoutSupport::Slot {
+            return Err(LayoutError::new(
+                "content",
+                "ViewportTools requires exact slot arrangement",
+            ));
+        }
+        let panel_id = {
+            let anchor = layer
+                .as_any()
+                .downcast_ref::<AnchorPanel>()
+                .ok_or_else(|| LayoutError::new("tool-layer", "requires an AnchorPanel"))?;
+            let mut panels = anchor
+                .children()
+                .filter(|child| child.as_any().is::<FloatingToolPanel>());
+            let panel_id = panels
+                .next()
+                .ok_or_else(|| LayoutError::new("tool-layer", "missing FloatingToolPanel"))?
+                .id();
+            if panels.next().is_some() {
+                return Err(LayoutError::new(
+                    "tool-layer",
+                    "multiple FloatingToolPanel children",
+                ));
+            }
+            panel_id
+        };
+        let content_id = content.id();
+        let layer_id = layer.id();
+        let mut overlay = OverlayPanel::new();
+        let fill = OverlaySlot {
+            horizontal: Align::Stretch,
+            vertical: Align::Stretch,
+            ..Default::default()
+        };
+        overlay.add_child(content, fill)?;
+        overlay.add_child(layer, fill)?;
+        Ok(Self {
+            overlay,
+            layer_id,
+            panel_id,
+            content_id,
+            transform_generation: 0,
+            last_error: None,
+        })
+    }
     pub fn content_id(&self) -> WidgetId {
         self.content_id
     }

@@ -90,6 +90,10 @@
       "db",
       "math"
     ],
+    "editor_ui_shared": ["eui"],
+    "blueprint_editor_frontend": ["editor_ui_shared"],
+    "ui_editor_frontend": ["editor_ui_shared"],
+    "scene_editor_frontend": ["editor_ui_shared"],
     "ui_editor": [
       "cell_id",
       "cell_semantics",

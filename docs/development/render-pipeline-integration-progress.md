@@ -304,7 +304,7 @@ retain_ready_draws过滤已求值draw而不替换动画变换。完整load_with_
 Scene快照11/11、Asset17/17及scene_editor Web库检查通过；step_with_yield允许Host提供真实
 浏览器timer让步，Ready Future不算让步。应用渐进显示后续R14接入。
 证据：[Scene](evidence/render-pipeline/r13-plan.txt)、[Asset](evidence/render-pipeline/r13-asset.txt)，
-合同见[分批加载](../../scene_editor/docs/progressive-scene-loading.md)。
+合同见[分批加载](../../editor/scene/docs/progressive-scene-loading.md)。
 
 ## R12 · 缩略图使用窗口设备（原生已验证）
 

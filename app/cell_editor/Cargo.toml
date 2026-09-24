@@ -46,7 +46,9 @@ db = { path = "../../db" }
 eui = { path = "../../eui" }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
-blueprint_editor = { path = "../../blueprint_editor" }
+blueprint_editor = { path = "../../editor/blueprint" }
+blueprint_editor_frontend = { path = "../../frontend/blueprint" }
+editor_ui_shared = { path = "../../frontend/shared" }
 input = { path = "../../input" }
 image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "webp", "gif", "tiff", "hdr", "exr"] }
 bcdec_rs = { workspace = true }
@@ -56,8 +58,10 @@ uuid = { workspace = true, features = ["v4", "js"] }
 math = { path = "../../math" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-scene_editor = { path = "../../scene_editor" }
-ui_editor = { path = "../../ui_editor" }
+scene_editor = { path = "../../editor/scene" }
+scene_editor_frontend = { path = "../../frontend/scene" }
+ui_editor = { path = "../../editor/ui" }
+ui_editor_frontend = { path = "../../frontend/ui" }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

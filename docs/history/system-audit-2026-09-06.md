@@ -113,7 +113,7 @@ MemoryStorage 的同路径行为则保留文件，跨后端契约不一致。
 [execution.rs](../../blueprint/src/execution.rs) 331、553 行递归求上游值，未检查 active node、
 数据深度或求值预算。执行流的步数限制不能约束这条数据递归路径。
 
-编辑器在 [model.rs](../../blueprint_editor/src/model.rs) 821 行附近只禁止同节点自连；
+编辑器在 [model.rs](../../editor/blueprint/src/model.rs) 821 行附近只禁止同节点自连；
 1051–1078 行编译数据连接，1136 行只调用控制流校验。
 历史正式调用路径见 `app/cell_blueprint/src/ui.rs` 463 行附近；独立应用已移除。
 
@@ -143,7 +143,7 @@ EUI 声明式入口见 [builder.rs](../../eui/src/declarative/builder.rs) 1268�
 
 [execution.rs](../../blueprint/src/execution.rs) 242–249、507 行附近只检查 finite/non-negative，
 然后调用 `Duration::from_secs_f64`；编辑器编译在
-[model.rs](../../blueprint_editor/src/model.rs) 970、1000 行附近也只有相同检查。
+[model.rs](../../editor/blueprint/src/model.rs) 970、1000 行附近也只有相同检查。
 
 **复现：** Delay 接收 f64::MAX，转换发生 panic；PrintString 同类路径由源码确认。
 
@@ -151,8 +151,8 @@ EUI 声明式入口见 [builder.rs](../../eui/src/declarative/builder.rs) 1268�
 
 ### C08 · P2 · UI/Scene Action 未绑定完整 SemanticRef
 
-[UI reference_widget](../../ui_editor/src/project_adapter.rs) 407–418 行和
-[Scene reference_path](../../scene_editor/src/project_adapter.rs) 625–655 行只解析 path，
+[UI reference_widget](../../editor/ui/src/project_adapter.rs) 407–418 行和
+[Scene reference_path](../../editor/scene/src/project_adapter.rs) 625–655 行只解析 path，
 忽略 document/kind。Scene component 路径还没有核对所属 entity。
 上层 [transaction.rs](../../project/src/transaction.rs) 57 行没有补充此校验。
 
@@ -167,9 +167,9 @@ UI/Scene 操作仍应用于 A；UI 错误 kind 也被接受。不同 UI 文档�
 
 ### C09 · P1 · Scene decode 接受不一致层级，后续编辑 panic
 
-[SceneDocument::validate](../../scene_editor/src/lib.rs) 296–340 行从 roots 沿 children 遍历，
+[SceneDocument::validate](../../editor/scene/src/lib.rs) 296–340 行从 roots 沿 children 遍历，
 没有核对 root.parent、child.parent 与实际父节点是否一致。
-[reorder](../../scene_editor/src/lib.rs) 197–204 行却直接 `expect("parent exists")`。
+[reorder](../../editor/scene/src/lib.rs) 197–204 行却直接 `expect("parent exists")`。
 
 已有局部复现：root.parent 指向不存在的实体，decode 返回 Ok，reorder 随后 panic，已用
 catch_unwind 捕获。父环、map key/内部 ID、组件清单双向一致性与 Transform 唯一性是额外源码风险，
@@ -180,8 +180,8 @@ catch_unwind 捕获。父环、map key/内部 ID、组件清单双向一致性�
 
 ### C10 · P1 · Blueprint 使用分页快照计算权威 Diff
 
-[project_adapter.rs](../../blueprint_editor/src/project_adapter.rs) 120–133 行调用默认 SemanticQuery；
-[semantics.rs](../../blueprint_editor/src/semantics.rs) 579 行默认 limit=256，Adapter 没有消费 next_cursor，
+[project_adapter.rs](../../editor/blueprint/src/project_adapter.rs) 120–133 行调用默认 SemanticQuery；
+[semantics.rs](../../editor/blueprint/src/semantics.rs) 579 行默认 limit=256，Adapter 没有消费 next_cursor，
 随后直接比较两个有限页。
 
 **复现：** 300 个普通节点产生 601 个语义节点，移动第一页以外的普通节点，持久字节改变，
@@ -195,8 +195,8 @@ forward Diff 却为空。不能简单说“几十个图节点必定触发”，�
 
 ### C11 · P1 · UI/Scene 快照省略作者数据，真实修改返回空 Diff
 
-[UI 节点投影](../../ui_editor/src/project_adapter.rs) 265–305 行缺少同级顺序；
-[Scene entity 投影](../../scene_editor/src/project_adapter.rs) 370–395 行同样没有顺序；
+[UI 节点投影](../../editor/ui/src/project_adapter.rs) 265–305 行缺少同级顺序；
+[Scene entity 投影](../../editor/scene/src/project_adapter.rs) 370–395 行同样没有顺序；
 同文件 479–500 行附近只投影部分 Renderer/Animator 字段。
 
 **运行确认：** UI 同级排序、Scene root 排序、MeshRenderer material 替换均改变文档字节，
@@ -212,8 +212,8 @@ Light kind/color、Prefab mapping/overrides。属性名 normalize 还存在有�
 
 ### C12 · P2 · UI 任意位置 reorder 实现成交换
 
-[widget_reorder](../../ui_editor/src/project_adapter.rs) 200–213 行把绝对 index 转成偏移，
-调用 [move_sibling](../../ui_editor/src/lib.rs) 398–411 行的 `swap`。
+[widget_reorder](../../editor/ui/src/project_adapter.rs) 200–213 行把绝对 index 转成偏移，
+调用 [move_sibling](../../editor/ui/src/lib.rs) 398–411 行的 `swap`。
 
 **复现：** `[A,B,C]` 把 A 移到 index 2，实际 `[C,B,A]`，预期 `[B,C,A]`。
 Scene 相同概念使用 remove/insert，跨领域行为不一致。
@@ -223,12 +223,12 @@ Scene 相同概念使用 remove/insert，跨领域行为不一致。
 
 ### C13 · P2 · 删除后新对象会重用旧的语义身份
 
-[UI 编码](../../ui_editor/src/project_adapter.rs) 27–49 行不保存 ID 分配状态；
-[from_document_parts](../../ui_editor/src/lib.rs) 204–218 行用现存最大 ID+1 重建。
+[UI 编码](../../editor/ui/src/project_adapter.rs) 27–49 行不保存 ID 分配状态；
+[from_document_parts](../../editor/ui/src/lib.rs) 204–218 行用现存最大 ID+1 重建。
 每次 Adapter Action 都 decode/encode，所以无需关闭重开就能发生重用。
 
 **复现：** 删除 Button ID=2，下一次创建 Label 又得到 ID=2，同 asset/path 指向另一个对象。
-Blueprint [model.rs](../../blueprint_editor/src/model.rs) 730–740、762–767 行存在相同设计，后者仅源码确认。
+Blueprint [model.rs](../../editor/blueprint/src/model.rs) 730–740、762–767 行存在相同设计，后者仅源码确认。
 
 **建议：** 使用类型化持久 ID，或保证分配历史在删除、重载和 Undo 后都不回退。
 不能只加一个会被 Undo 回滚的 next_id 字段。Undo 恢复原对象的同一 ID 属于正确行为，
@@ -296,7 +296,7 @@ can_cast_from/cast_to 一致性。
 ### C19 · P2 · Prefab 路由与 Adapter 能力不一致
 
 [EditorRegistry](../../app/cell_editor/src/editor_registry.rs) 53–57 行将 Scene/Prefab 都路由到 Scene，
-但 [SceneProjectAdapter](../../scene_editor/src/project_adapter.rs) 57–59 行只支持 Scene。
+但 [SceneProjectAdapter](../../editor/scene/src/project_adapter.rs) 57–59 行只支持 Scene。
 [transaction.rs](../../project/src/transaction.rs) 31–39 行会拒绝 Prefab 领域写入。
 
 **运行确认：** supports(Scene)=true、supports(Prefab)=false；最终事务拒绝路径源码确认。
@@ -353,9 +353,9 @@ db 的 AuthorizedResourceRepository 则按资源 scope 授权。
 ### D03 · 三套语义比较器及手工字段表重复维护
 
 Blueprint/UI/Scene 各自实现 snapshot_diff，见
-[editor](../../blueprint_editor/src/project_adapter.rs) 273 行、
-[ui_editor](../../ui_editor/src/project_adapter.rs) 315 行、
-[scene_editor](../../scene_editor/src/project_adapter.rs) 557 行。
+[editor](../../editor/blueprint/src/project_adapter.rs) 273 行、
+[ui_editor](../../editor/ui/src/project_adapter.rs) 315 行、
+[scene_editor](../../editor/scene/src/project_adapter.rs) 557 行。
 领域字段、Action 分派与投影重复手工维护，C11 已证实字段投影遗漏。
 C10 另暴露内部权威快照与外部分页查询边界混用，需要分别修复。
 

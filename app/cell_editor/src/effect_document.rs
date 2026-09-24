@@ -88,7 +88,7 @@ impl EffectDocument {
         let guides = eui::Checkbox::new("路径");
         let guides_id = guides.id();
         row.push(guides);
-        let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(row));
+        let toolbar = eui_components::EditToolbar::new(Box::new(row));
         let toolbar_id = toolbar.id();
         let tools = eui_components::ViewportTools::new(Box::new(viewport), Box::new(toolbar))
             .expect("effect tools");

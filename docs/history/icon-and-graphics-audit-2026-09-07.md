@@ -103,7 +103,7 @@ probe 原程序和原输出保存在[证据文本](icon-and-graphics-audit-2026-
 | --- | --- |
 | Mesh3d 已含材质/纹理与文件 I/O | [mesh3d.rs](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/math/src/mesh3d.rs) 5、53、75、91、139；[io/mesh3d.rs](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/math/src/io/mesh3d.rs) 574 直接读取 mtllib 文件；纯数据与宿主 resolver 应分开 |
 | math::Mesh3d 尚非公共渲染入口 | math 外精确类型族检索 Mesh3d/SubMesh/Vertex3d/GltfDocument 为 0 个 Rust 文件；Render 使用自己的 ModelVertex/SkinnedVertex 与 gltf::import，见 [model.rs](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/playground/model.rs) 16、41、103 |
-| 已有 Scene/Prefab 权威内核 | [scene_editor/lib.rs](../../scene_editor/src/lib.rs) 14、21、304、410；[prefab.rs](../../scene_editor/src/prefab.rs) 17、57；需迁移这些定义，不能另造 Scene |
+| 已有 Scene/Prefab 权威内核 | [scene_editor/lib.rs](../../editor/scene/src/lib.rs) 14、21、304、410；[prefab.rs](../../editor/scene/src/prefab.rs) 17、57；需迁移这些定义，不能另造 Scene |
 | 三维资源分类存在，schema 尚不完整 | [db/resource.rs](../../db/src/resource.rs) 13 已有 Model/Material/Texture/Animation；[project_controller.rs](../../app/cell_editor/src/project_controller.rs) 1529 当前只注册 Blueprint/UI/Scene/Prefab adapters |
 | 资源身份实际在 db | [resource_id.rs](../../db/src/resource_id.rs) 8；迁移保持同一 AssetId，不新造 ID |
 | 当前导入只是文件登记 | [command.rs](../../project/src/command.rs) 42、80 接 name/bytes；[transaction.rs](../../project/src/transaction.rs) 653–719 逐文件分配身份，1003 行按扩展名分类；尚非规范化三维资源图/重导入 |
@@ -120,7 +120,7 @@ probe 原程序和原输出保存在[证据文本](icon-and-graphics-audit-2026-
 
 Blueprint 同样存在前置差距：[NodeKind](../../blueprint/src/graph.rs) 10 为固定枚举，
 [ExecutionContext](../../blueprint/src/execution.rs) 152 没有场景端口，
-[BlueprintNodeRegistry](../../blueprint_editor/src/semantics.rs) 154–181 只是固定模板元数据，
+[BlueprintNodeRegistry](../../editor/blueprint/src/semantics.rs) 154–181 只是固定模板元数据，
 [Value::Object](../../blueprint/src/value.rs) 70 是字符串。
 蓝图驱动场景需新增通用宿主操作、类型化引用与编译桥接，不能只“注册几个图标/节点”便称完成。
 

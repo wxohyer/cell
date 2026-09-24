@@ -59,7 +59,7 @@ Breadcrumb 的原异键释放测试在 `b92ba915` 独立复现失败；同基线
 
 本轮基线 `76a2610`。补齐 Grid/UniformGrid、Wrap、Dock 的持久 Slot、发现与创建、
 Inspector、单位转换和真实预览几何；父边唯一拥有网格坐标及 Dock 区域参数。
-新增字段与兼容边界见 [ui_editor README](../../ui_editor/README.md)。
+新增字段与兼容边界见 [ui_editor README](../../editor/ui/README.md)。
 
 - 自动验证：EUI 全 targets 589 passed、2 ignored，15 个基准冒烟通过；
   ui_editor 全 targets 53 passed；最终 Cell Editor 全 targets 109 passed。

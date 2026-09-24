@@ -12,40 +12,40 @@
 
 | 入口 | 已核实事实 | 对重构的约束 |
 | --- | --- | --- |
-| [Scene 内核](../../scene_editor/src/lib.rs)，14–27 行 | SceneEntityId、SceneComponentId、PrefabInstanceId 在本 crate 定义；SceneDocument 为 schema v1 | 抽取时保留 ID 前缀、字节格式和根/兄弟顺序，旧路径可 re-export |
-| [Prefab 文档](../../scene_editor/src/prefab.rs)，17–85 行 | `cell.prefab` v1，固定单根、内嵌 Scene；根身份由 AssetId 命名空间派生 | 迁纯文档与校验，不能把 Project Adapter 也拖入数据核心 |
-| [Scene Adapter](../../scene_editor/src/project_adapter.rs)，27–75、178–195 行 | 编解码校验、完整 SemanticRef、Revision 和正反 Diff | 留在 scene_editor；继续经过统一 ProjectSession |
+| [Scene 内核](../../editor/scene/src/lib.rs)，14–27 行 | SceneEntityId、SceneComponentId、PrefabInstanceId 在本 crate 定义；SceneDocument 为 schema v1 | 抽取时保留 ID 前缀、字节格式和根/兄弟顺序，旧路径可 re-export |
+| [Prefab 文档](../../editor/scene/src/prefab.rs)，17–85 行 | `cell.prefab` v1，固定单根、内嵌 Scene；根身份由 AssetId 命名空间派生 | 迁纯文档与校验，不能把 Project Adapter 也拖入数据核心 |
+| [Scene Adapter](../../editor/scene/src/project_adapter.rs)，27–75、178–195 行 | 编解码校验、完整 SemanticRef、Revision 和正反 Diff | 留在 scene_editor；继续经过统一 ProjectSession |
 | [资源身份](../../db/src/resource_id.rs)，7–17 行 | AssetId、AssetRevisionId、BlobId 正式定义在 db，内容摘要与对象身份不同 | 不在 cell_3d 另造同名资源 ID |
 | [资源目录](../../db/src/resource.rs)，13–27、94–139 行 | 已有 Model/Material/Texture/Animation 等 AssetKind、版本、依赖与 Checkpoint | 保留唯一 Catalog；三维格式只定义领域语义 |
 | [领域适配契约](../../project/src/domain.rs)，29–89 行 | 提供引用、复制、迁移、动作与提交校验 | Project 不反向依赖三维、渲染或具体来源格式 |
 | [动画入口](../../animation/src/lib.rs)，10–22 行 | 通用曲线/补间与骨骼类型共存 | 通用能力留 animation，三维骨骼/片段可迁 cell_3d |
 | [运行时 World](../../core/src/ecs/world.rs)，13–17 行 | 基于 TypeId/HashMap/Any 的轻量 ECS | 是可重建运行容器，不是作者文档或持久 ID |
 
-依赖事实以 manifest 为准：[scene_editor](../../scene_editor/Cargo.toml) 依赖项目/语义/db，
+依赖事实以 manifest 为准：[scene_editor](../../editor/scene/Cargo.toml) 依赖项目/语义/db，
 不直接依赖 render、wgpu 或 core；[animation](../../animation/Cargo.toml) 依赖 math，glTF 为可选 feature。
 [db](../../db/Cargo.toml) 还依赖 core、权限与存储，因此复用 db::AssetId 会保留相应构建耦合。
 若另批抽取公共资源 ID，必须保持旧入口 re-export 与序列化，不能与数据格式迁移混为一个提交。
 
 ## 2. Scene 与 Prefab 可复用能力及缺口
 
-- SceneDocument 使用 BTreeMap，父子与同级顺序显式保存；[结构校验](../../scene_editor/src/lib.rs)
+- SceneDocument 使用 BTreeMap，父子与同级顺序显式保存；[结构校验](../../editor/scene/src/lib.rs)
   304–356 行验证无环、完整根归属、组件唯一所有权、唯一 Transform 与规范化四元数。
-- [引用发现](../../scene_editor/src/discovery.rs) 156–214 行为 Model、Material、Animation、Prefab
+- [引用发现](../../editor/scene/src/discovery.rs) 156–214 行为 Model、Material、Animation、Prefab
   声明预期 AssetKind；Custom 与 override 的类型化 Asset 引用也被收集。
-- [Prefab 实例创建](../../scene_editor/src/lib.rs) 85–120 行只建立实例根、Definition 引用、
+- [Prefab 实例创建](../../editor/scene/src/lib.rs) 85–120 行只建立实例根、Definition 引用、
   `local_key = root` 和空覆盖；没有加载、展开或绘制完整 Definition 树。
-- [Prefab 校验](../../scene_editor/src/prefab.rs) 71–83 行显式拒绝嵌套与 variant。
+- [Prefab 校验](../../editor/scene/src/prefab.rs) 71–83 行显式拒绝嵌套与 variant。
   定义自动传播、实例冲突解决与 Unpack 不能从已有字段推断为已实现。
 - 首个静态场景闭环需要有深度/实体数/依赖预算的 Prefab resolver，生成可重建实例投影。
   未修改的继承内容不复制成第二份作者实体；运行句柄绑定场景实例与 generation。
-- [组件格式](../../scene_editor/src/lib.rs) 410–450 行的材质覆盖仍是顺序列表，skin 是可选字符串；
+- [组件格式](../../editor/scene/src/lib.rs) 410–450 行的材质覆盖仍是顺序列表，skin 是可选字符串；
   Camera 缺正交 size，Light 缺 spot cone 与完整物理单位定义，尚无 BlueprintBehaviour。
 - 当前 Scene 校验只对 Transform 做数值语义检查，未全面检查 Camera near/far/FOV、灯光值、
   Animator 参数和 Prefab 两处实例记录的一致性。渲染编译前需增补组件校验。
 - PrefabDocument::validate 当前返回 ProjectCommandError（prefab.rs 57 行）；抽取时改为纯领域错误，
   scene_editor 再转译项目错误，避免三维核心依赖项目事务层。
 
-已有回归入口 [project_session.rs](../../scene_editor/tests/project_session.rs) 覆盖千实体 roundtrip、
+已有回归入口 [project_session.rs](../../editor/scene/tests/project_session.rs) 覆盖千实体 roundtrip、
 复制身份映射、审阅后应用、独立 Prefab 格式、跨资源引用和保存重开；本次只查看测试源码，未重新运行。
 
 ## 3. 大 Blob 与导入事务是首期前置工作

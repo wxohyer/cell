@@ -1,0 +1,584 @@
+{
+  "baseline": "M0 d0deb5a6 test binary cell_editor-ab880f3f908b459c",
+  "candidate": "M1 working tree test binary cell_editor-04b662d301e87be6",
+  "device": "Apple M4 Metal",
+  "profile": "dev/test",
+  "pairs": 5,
+  "warmup_frames": 12,
+  "samples_per_scenario": 60,
+  "scenarios": [
+    {
+      "name": "fit_200_visible",
+      "metrics": {
+        "cpu_frame_ms": {
+          "p95": {
+            "pairs": [
+              {
+                "m0_ms": 5.504459,
+                "m1_ms": 5.539416,
+                "change_percent": 0.64
+              },
+              {
+                "m0_ms": 5.390625,
+                "m1_ms": 7.715584,
+                "change_percent": 43.13
+              },
+              {
+                "m0_ms": 5.301,
+                "m1_ms": 5.406167,
+                "change_percent": 1.98
+              },
+              {
+                "m0_ms": 5.494334,
+                "m1_ms": 5.611208,
+                "change_percent": 2.13
+              },
+              {
+                "m0_ms": 5.749833000000001,
+                "m1_ms": 5.425415999999999,
+                "change_percent": -5.64
+              }
+            ],
+            "median_paired_change_percent": 1.98
+          },
+          "p99": {
+            "pairs": [
+              {
+                "m0_ms": 5.780291,
+                "m1_ms": 5.870334,
+                "change_percent": 1.56
+              },
+              {
+                "m0_ms": 5.540417,
+                "m1_ms": 13.959416000000001,
+                "change_percent": 151.96
+              },
+              {
+                "m0_ms": 5.452458,
+                "m1_ms": 5.545083,
+                "change_percent": 1.7
+              },
+              {
+                "m0_ms": 8.959958,
+                "m1_ms": 7.368666,
+                "change_percent": -17.76
+              },
+              {
+                "m0_ms": 10.902833000000001,
+                "m1_ms": 6.181041,
+                "change_percent": -43.31
+              }
+            ],
+            "median_paired_change_percent": 1.56
+          }
+        },
+        "input_to_gpu_complete_ms": {
+          "p95": {
+            "pairs": [
+              {
+                "m0_ms": 16.862125,
+                "m1_ms": 15.353917,
+                "change_percent": -8.94
+              },
+              {
+                "m0_ms": 16.756375000000002,
+                "m1_ms": 16.915834,
+                "change_percent": 0.95
+              },
+              {
+                "m0_ms": 16.756833,
+                "m1_ms": 16.7165,
+                "change_percent": -0.24
+              },
+              {
+                "m0_ms": 16.836666,
+                "m1_ms": 17.502625000000002,
+                "change_percent": 3.96
+              },
+              {
+                "m0_ms": 16.93,
+                "m1_ms": 16.679,
+                "change_percent": -1.48
+              }
+            ],
+            "median_paired_change_percent": -0.24
+          },
+          "p99": {
+            "pairs": [
+              {
+                "m0_ms": 16.970667,
+                "m1_ms": 16.667792000000002,
+                "change_percent": -1.78
+              },
+              {
+                "m0_ms": 16.803124999999998,
+                "m1_ms": 20.424416,
+                "change_percent": 21.55
+              },
+              {
+                "m0_ms": 16.883542000000002,
+                "m1_ms": 16.867166,
+                "change_percent": -0.1
+              },
+              {
+                "m0_ms": 18.823375,
+                "m1_ms": 18.642208,
+                "change_percent": -0.96
+              },
+              {
+                "m0_ms": 17.569042,
+                "m1_ms": 16.9615,
+                "change_percent": -3.46
+              }
+            ],
+            "median_paired_change_percent": -0.96
+          }
+        },
+        "ui_mesh_ms": {
+          "p95": {
+            "pairs": [
+              {
+                "m0_ms": 3.425958,
+                "m1_ms": 3.4047919999999996,
+                "change_percent": -0.62
+              },
+              {
+                "m0_ms": 3.38125,
+                "m1_ms": 4.709834000000001,
+                "change_percent": 39.29
+              },
+              {
+                "m0_ms": 3.3505000000000003,
+                "m1_ms": 3.422583,
+                "change_percent": 2.15
+              },
+              {
+                "m0_ms": 3.395042,
+                "m1_ms": 3.490958,
+                "change_percent": 2.83
+              },
+              {
+                "m0_ms": 3.4630419999999997,
+                "m1_ms": 3.492541,
+                "change_percent": 0.85
+              }
+            ],
+            "median_paired_change_percent": 2.15
+          },
+          "p99": {
+            "pairs": [
+              {
+                "m0_ms": 3.60025,
+                "m1_ms": 3.484791,
+                "change_percent": -3.21
+              },
+              {
+                "m0_ms": 3.405958,
+                "m1_ms": 8.240584,
+                "change_percent": 141.95
+              },
+              {
+                "m0_ms": 3.39575,
+                "m1_ms": 3.490417,
+                "change_percent": 2.79
+              },
+              {
+                "m0_ms": 3.466541,
+                "m1_ms": 3.5462089999999997,
+                "change_percent": 2.3
+              },
+              {
+                "m0_ms": 3.687958,
+                "m1_ms": 3.679167,
+                "change_percent": -0.24
+              }
+            ],
+            "median_paired_change_percent": 2.3
+          }
+        }
+      }
+    },
+    {
+      "name": "one_to_one_local",
+      "metrics": {
+        "cpu_frame_ms": {
+          "p95": {
+            "pairs": [
+              {
+                "m0_ms": 5.403084,
+                "m1_ms": 5.462083000000001,
+                "change_percent": 1.09
+              },
+              {
+                "m0_ms": 5.6965829999999995,
+                "m1_ms": 5.588958,
+                "change_percent": -1.89
+              },
+              {
+                "m0_ms": 5.489375,
+                "m1_ms": 5.3477500000000004,
+                "change_percent": -2.58
+              },
+              {
+                "m0_ms": 5.5589580000000005,
+                "m1_ms": 5.444709,
+                "change_percent": -2.06
+              },
+              {
+                "m0_ms": 5.320208,
+                "m1_ms": 5.557625,
+                "change_percent": 4.46
+              }
+            ],
+            "median_paired_change_percent": -1.89
+          },
+          "p99": {
+            "pairs": [
+              {
+                "m0_ms": 5.662625,
+                "m1_ms": 5.695875,
+                "change_percent": 0.59
+              },
+              {
+                "m0_ms": 6.083417,
+                "m1_ms": 5.894041,
+                "change_percent": -3.11
+              },
+              {
+                "m0_ms": 5.601458,
+                "m1_ms": 5.377333,
+                "change_percent": -4.0
+              },
+              {
+                "m0_ms": 6.022917,
+                "m1_ms": 5.5755,
+                "change_percent": -7.43
+              },
+              {
+                "m0_ms": 5.403041,
+                "m1_ms": 5.754792,
+                "change_percent": 6.51
+              }
+            ],
+            "median_paired_change_percent": -3.11
+          }
+        },
+        "input_to_gpu_complete_ms": {
+          "p95": {
+            "pairs": [
+              {
+                "m0_ms": 15.884125,
+                "m1_ms": 15.997207999999999,
+                "change_percent": 0.71
+              },
+              {
+                "m0_ms": 16.175790999999997,
+                "m1_ms": 17.551084000000003,
+                "change_percent": 8.5
+              },
+              {
+                "m0_ms": 16.023292,
+                "m1_ms": 15.997250000000001,
+                "change_percent": -0.16
+              },
+              {
+                "m0_ms": 16.061458000000002,
+                "m1_ms": 16.082167000000002,
+                "change_percent": 0.13
+              },
+              {
+                "m0_ms": 15.994458999999999,
+                "m1_ms": 15.987791000000001,
+                "change_percent": -0.04
+              }
+            ],
+            "median_paired_change_percent": 0.13
+          },
+          "p99": {
+            "pairs": [
+              {
+                "m0_ms": 16.262542,
+                "m1_ms": 16.590334000000002,
+                "change_percent": 2.02
+              },
+              {
+                "m0_ms": 16.511333,
+                "m1_ms": 17.927292,
+                "change_percent": 8.58
+              },
+              {
+                "m0_ms": 16.496666,
+                "m1_ms": 16.056041999999998,
+                "change_percent": -2.67
+              },
+              {
+                "m0_ms": 16.618292,
+                "m1_ms": 16.265459,
+                "change_percent": -2.12
+              },
+              {
+                "m0_ms": 16.116708,
+                "m1_ms": 16.19775,
+                "change_percent": 0.5
+              }
+            ],
+            "median_paired_change_percent": 0.5
+          }
+        },
+        "ui_mesh_ms": {
+          "p95": {
+            "pairs": [
+              {
+                "m0_ms": 3.385834,
+                "m1_ms": 3.4142080000000004,
+                "change_percent": 0.84
+              },
+              {
+                "m0_ms": 3.440417,
+                "m1_ms": 3.3964580000000004,
+                "change_percent": -1.28
+              },
+              {
+                "m0_ms": 3.402375,
+                "m1_ms": 3.4038340000000002,
+                "change_percent": 0.04
+              },
+              {
+                "m0_ms": 3.4616249999999997,
+                "m1_ms": 3.431959,
+                "change_percent": -0.86
+              },
+              {
+                "m0_ms": 3.422625,
+                "m1_ms": 3.426334,
+                "change_percent": 0.11
+              }
+            ],
+            "median_paired_change_percent": 0.04
+          },
+          "p99": {
+            "pairs": [
+              {
+                "m0_ms": 3.484333,
+                "m1_ms": 3.4760839999999997,
+                "change_percent": -0.24
+              },
+              {
+                "m0_ms": 3.667417,
+                "m1_ms": 3.488083,
+                "change_percent": -4.89
+              },
+              {
+                "m0_ms": 3.5244999999999997,
+                "m1_ms": 3.4755,
+                "change_percent": -1.39
+              },
+              {
+                "m0_ms": 3.6275,
+                "m1_ms": 3.47325,
+                "change_percent": -4.25
+              },
+              {
+                "m0_ms": 3.441375,
+                "m1_ms": 3.483708,
+                "change_percent": 1.23
+              }
+            ],
+            "median_paired_change_percent": -1.39
+          }
+        }
+      }
+    },
+    {
+      "name": "mouse_drag_fit_200_visible",
+      "metrics": {
+        "cpu_frame_ms": {
+          "p95": {
+            "pairs": [
+              {
+                "m0_ms": 5.519125,
+                "m1_ms": 5.353625,
+                "change_percent": -3.0
+              },
+              {
+                "m0_ms": 5.4125,
+                "m1_ms": 5.536625,
+                "change_percent": 2.29
+              },
+              {
+                "m0_ms": 5.523625,
+                "m1_ms": 5.5937920000000005,
+                "change_percent": 1.27
+              },
+              {
+                "m0_ms": 10.381124999999999,
+                "m1_ms": 5.3740000000000006,
+                "change_percent": -48.23
+              },
+              {
+                "m0_ms": 5.325041,
+                "m1_ms": 5.406583,
+                "change_percent": 1.53
+              }
+            ],
+            "median_paired_change_percent": 1.27
+          },
+          "p99": {
+            "pairs": [
+              {
+                "m0_ms": 5.6132919999999995,
+                "m1_ms": 5.527583,
+                "change_percent": -1.53
+              },
+              {
+                "m0_ms": 5.699708,
+                "m1_ms": 6.362167,
+                "change_percent": 11.62
+              },
+              {
+                "m0_ms": 5.616916,
+                "m1_ms": 5.996584,
+                "change_percent": 6.76
+              },
+              {
+                "m0_ms": 15.123332999999999,
+                "m1_ms": 5.453875,
+                "change_percent": -63.94
+              },
+              {
+                "m0_ms": 5.398708,
+                "m1_ms": 5.520708,
+                "change_percent": 2.26
+              }
+            ],
+            "median_paired_change_percent": 2.26
+          }
+        },
+        "input_to_gpu_complete_ms": {
+          "p95": {
+            "pairs": [
+              {
+                "m0_ms": 16.819333,
+                "m1_ms": 16.637084,
+                "change_percent": -1.08
+              },
+              {
+                "m0_ms": 16.664749999999998,
+                "m1_ms": 16.602791,
+                "change_percent": -0.37
+              },
+              {
+                "m0_ms": 16.718833999999998,
+                "m1_ms": 16.557583,
+                "change_percent": -0.96
+              },
+              {
+                "m0_ms": 17.743042,
+                "m1_ms": 16.765459,
+                "change_percent": -5.51
+              },
+              {
+                "m0_ms": 16.580375,
+                "m1_ms": 16.831542000000002,
+                "change_percent": 1.51
+              }
+            ],
+            "median_paired_change_percent": -0.96
+          },
+          "p99": {
+            "pairs": [
+              {
+                "m0_ms": 16.942249999999998,
+                "m1_ms": 17.036833,
+                "change_percent": 0.56
+              },
+              {
+                "m0_ms": 16.981083,
+                "m1_ms": 17.011167,
+                "change_percent": 0.18
+              },
+              {
+                "m0_ms": 16.984292,
+                "m1_ms": 16.852124999999997,
+                "change_percent": -0.78
+              },
+              {
+                "m0_ms": 20.261416,
+                "m1_ms": 16.838542,
+                "change_percent": -16.89
+              },
+              {
+                "m0_ms": 16.725333,
+                "m1_ms": 17.088625,
+                "change_percent": 2.17
+              }
+            ],
+            "median_paired_change_percent": 0.18
+          }
+        },
+        "ui_mesh_ms": {
+          "p95": {
+            "pairs": [
+              {
+                "m0_ms": 3.3738330000000003,
+                "m1_ms": 3.3655,
+                "change_percent": -0.25
+              },
+              {
+                "m0_ms": 3.372583,
+                "m1_ms": 3.4369169999999998,
+                "change_percent": 1.91
+              },
+              {
+                "m0_ms": 3.378792,
+                "m1_ms": 3.3956250000000003,
+                "change_percent": 0.5
+              },
+              {
+                "m0_ms": 5.845708,
+                "m1_ms": 3.363291,
+                "change_percent": -42.47
+              },
+              {
+                "m0_ms": 3.388833,
+                "m1_ms": 3.369084,
+                "change_percent": -0.58
+              }
+            ],
+            "median_paired_change_percent": -0.25
+          },
+          "p99": {
+            "pairs": [
+              {
+                "m0_ms": 3.4770830000000004,
+                "m1_ms": 3.435291,
+                "change_percent": -1.2
+              },
+              {
+                "m0_ms": 3.475917,
+                "m1_ms": 3.663333,
+                "change_percent": 5.39
+              },
+              {
+                "m0_ms": 3.5023329999999997,
+                "m1_ms": 3.758458,
+                "change_percent": 7.31
+              },
+              {
+                "m0_ms": 7.82625,
+                "m1_ms": 3.388375,
+                "change_percent": -56.7
+              },
+              {
+                "m0_ms": 3.403334,
+                "m1_ms": 3.399833,
+                "change_percent": -0.1
+              }
+            ],
+            "median_paired_change_percent": -0.1
+          }
+        }
+      }
+    }
+  ]
+}

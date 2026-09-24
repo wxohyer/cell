@@ -1,0 +1,8 @@
+[package]
+name = "scene_editor_frontend"
+version = "0.1.0"
+edition = "2024"
+description = "Scene editor presentation registration"
+
+[dependencies]
+editor_ui_shared = { path = "../shared" }

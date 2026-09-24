@@ -30,7 +30,7 @@ Center 固定剩余区域，持久参数为 size=0、min=0、max=None、resizabl
 所有目标必须属于同一文档并带当前 revision，一次批量修改只生成一条历史；失败保留原字节。
 `ui.widget_clone` 复制完整子树，重新生成持久 ID 并分配全文件唯一的 `_copy` 名称；
 Grid 与 Dock 的新父边使用空单元/区域，内部子树的 Slot 保持。旧 schema 2 的发现结果
-不发布该操作。复制、重排和重设父级的正式应用入口见 [Cell Editor](../app/cell_editor/README.md)。
+不发布该操作。复制、重排和重设父级的正式应用入口见 [Cell Editor](../../app/cell_editor/README.md)。
 
 基础剪贴板使用独立版本的 `LayoutFragment`，提取是只读查询；片段保存复制时的有序子树、
 属性、根边 Slot 和样式来源，不要求源节点在粘贴时仍然存在。作者根节点排除，重叠选择
@@ -46,7 +46,7 @@ Grid 与 Dock 的新父边使用空单元/区域，内部子树的 Slot 保持�
 外观。平台剪贴板信封负责同项目、同领域的传输限制；取消、写剪贴板失败与文本输入抢占
 由正式应用输入/Host 处理，剪切成功后仍通过原有批量删除 Command。
 来源 key 与 XML id/name 分离，`to_ir` 直接生成声明式树及 NodeId 来源映射。
-实际预览和几何租约由 [正式应用预览宿主](../app/cell_editor/src/ui_author_preview.rs)持有。
+实际预览和几何租约由 [正式应用预览宿主](../../app/cell_editor/src/ui_author_preview.rs)持有。
 
 迁移复用项目的保存/草稿双镜像、备份和历史屏障。Canvas 增加稳定身份的单一内容容器，
 Panel 转为 AnchorPanel。原 ID、名称、样式来源和小数保留；无法等价的 Panel 装饰、
@@ -63,7 +63,7 @@ Canvas 动态参数、外部尺寸冲突或新增包装节点的样式污染返�
 - 旧 `cell_ui_editor` 的直接保存入口已禁用，只保留视觉/行为验证用途。
 
 作者节点使用 `UiNodeId` 类型化 UUID；schema 2 编码不再保存可重用数字计数器。
-旧格式通过[项目领域迁移](../docs/architecture/project-domain-migration.md)升级；
+旧格式通过[项目领域迁移](../../docs/architecture/project-domain-migration.md)升级；
 复制为保存基线和草稿中的同一节点派生相同的新身份。
 
 运行验证：
@@ -73,5 +73,5 @@ cargo test --locked -p ui_editor
 cargo check --locked -p ui_editor --target wasm32-unknown-unknown
 ```
 
-授权查询和审阅后应用使用[项目领域发现端口](../docs/architecture/project-domain-discovery.md)，
+授权查询和审阅后应用使用[项目领域发现端口](../../docs/architecture/project-domain-discovery.md)，
 查询读取当前草稿，领域适配器不建立独立历史。

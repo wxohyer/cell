@@ -551,7 +551,7 @@ V1 允许单页课件；多页不是上线阻塞项。单页至少包含标题/�
 - [CellEditor 总 PRD](cell-editor-prd-v0.1.0.md)
 - [UI 设计系统](ui/design-system.md)
 - [UI 交互规范](ui/interaction-guidelines.md)
-- [UI Editor 当前模块](../../ui_editor/README.md)
+- [UI Editor 当前模块](../../editor/ui/README.md)
 - [UI Editor 视觉方向](../../design/products/cell-ui-editor/README.md)
 - [轻量 Scene 文档系统](../architecture/scene-document-system.md)
 

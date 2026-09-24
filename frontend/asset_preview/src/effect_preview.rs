@@ -8,7 +8,7 @@ use render::{effects::*, three_d::*};
 use scene_editor::AssetResourceSnapshot;
 use std::sync::Arc;
 
-pub(crate) struct EffectPreview {
+pub struct EffectPreview {
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
     pub ground: bool,
@@ -141,13 +141,13 @@ impl EffectPreview {
         self.frame = frame;
         Ok(count)
     }
-    pub(crate) fn suspend_gpu_preparation(&mut self) {
+    pub fn suspend_gpu_preparation(&mut self) {
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.effects.cancel_pending_uploads();
         }
         self.deferred = false;
     }
-    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+    pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         eui_winit::FrameDemand {
             cpu_preparation_pending: self
                 .gpu

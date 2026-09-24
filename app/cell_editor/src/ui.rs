@@ -1007,6 +1007,7 @@ impl CellEditor {
             crate::editor_registry::EditorKind::Material
                 | crate::editor_registry::EditorKind::Model
                 | crate::editor_registry::EditorKind::Effect
+                | crate::editor_registry::EditorKind::Prefab
         ) {
             return;
         }

@@ -1,7 +1,8 @@
 //! A disposable material document view. Resource reads belong to the project controller.
 use crate::{
+    material_data::MaterialPreviewData,
     material_preview::{MaterialPreview, PreviewShape},
-    project_controller::ProjectController,
+    project_port::PreviewProjectPort,
 };
 use cell_graphics::paint_image::ExternalImageId;
 use db::AssetId;
@@ -13,7 +14,7 @@ use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
 use math::{Rect, Vec2};
 use std::sync::Arc;
 
-pub(crate) struct MaterialDocument {
+pub struct MaterialDocument {
     pub viewport: WidgetId,
     pub toolbar: WidgetId,
     image: ExternalImageId,
@@ -24,7 +25,7 @@ pub(crate) struct MaterialDocument {
     models: Vec<(AssetId, String)>,
     selected_model: Option<AssetId>,
     preview: MaterialPreview,
-    data: Option<Arc<crate::project_controller::MaterialPreviewData>>,
+    data: Option<Arc<MaterialPreviewData>>,
     active: bool,
     exposure_ev: f32,
     message: String,
@@ -60,7 +61,7 @@ impl MaterialDocument {
             ("曝光 +", "brighter", "cell/navigation/zoom-in"),
             ("重试", "retry", "cell/navigation/refresh"),
         ] {
-            let button = crate::editor_toolbar::button(label, icon);
+            let button = eui_components::edit_toolbar_button(label, icon);
             commands.push((button.id(), key));
             row.push(button);
         }
@@ -101,15 +102,12 @@ impl MaterialDocument {
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,
-        controller: &mut ProjectController,
+        controller: &mut impl PreviewProjectPort,
         asset: AssetId,
         active: bool,
     ) {
         self.active = active;
         if !active {
-            self.data = None;
-            self.preview.clear_resources();
-            self.set_message(ui, "点击此页加载材质预览".into());
             return;
         }
         let models = controller.material_preview_models();
@@ -234,7 +232,7 @@ impl MaterialDocument {
     pub fn action(
         &mut self,
         ui: &mut DeclarativeUi,
-        controller: &mut ProjectController,
+        controller: &mut impl PreviewProjectPort,
         asset: AssetId,
         action: &UiAction,
     ) -> bool {
@@ -352,10 +350,10 @@ impl MaterialDocument {
         self.feedback_pending
     }
 
-    pub(crate) fn suspend_gpu_preparation(&mut self) {
+    pub fn suspend_gpu_preparation(&mut self) {
         self.preview.suspend_gpu_preparation();
     }
-    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+    pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         if !self.active || self.render_error.is_some() {
             return Default::default();
         }
@@ -369,7 +367,6 @@ impl MaterialDocument {
         self.image
     }
 
-    #[cfg(test)]
     pub fn is_ready(&self) -> bool {
         self.data.is_some() && self.render_error.is_none()
     }

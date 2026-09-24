@@ -61,8 +61,8 @@
 - [效果 shader](../../render/src/effects/effects.wgsl)：只有相机、图片与 sampler 输入，执行 UV、采样和颜色/alpha 运算。
   [EffectRenderer](../../render/src/effects/mod.rs)接收已冻结几何，可以复用静态流带 mesh，不是通用流体或 ribbon 求解器。
 - [HDR 显示映射](../../render/src/three_d/tonemap.wgsl)：单像素读取、曝光/ACES，没有 Bloom 的邻域处理。
-- [着色默认值](../../render/src/three_d/lighting.rs)为 BaseColor；[ScenePreview](../../frontend/scene/src/scene_preview.rs)
-  创建默认 view。[ModelPreview](../../app/cell_editor/src/model_preview.rs)则显式设置 MaterialPreview 与工作室环境。
+- [着色默认值](../../render/src/three_d/lighting.rs)为 BaseColor；[ScenePreview](../../frontend/scene_view/src/scene_preview.rs)
+  创建默认 view。[ModelPreview](../../frontend/asset_preview/src/model_preview.rs)则显式设置 MaterialPreview 与工作室环境。
   所以“渲染器已有 PBR”不等于当前 Scene 已呈现参考图中的金属质感。
 - [既有输出限制](../../render/docs/courseware-effects.md)明确无体积、soft particles 和全局透明交织排序。
   场景已有灯光基础，但 EffectFrame 不向它输出按效果时间变化的光源。

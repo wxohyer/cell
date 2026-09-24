@@ -12,4 +12,6 @@ implementations remain the only live path. Frontends may produce device-independ
 edit intents but may not own project author state, persistence, undo history or GPU submission.
 
 `effect_runtime` is a small CPU-only resource-binding module shared by Scene and Effect
-asset preview; it never queries a project or owns a GPU device.
+asset preview; it never queries a project or owns a GPU device. `scene_view` is a shared
+read-only 3D viewport used by Scene editing and Prefab preview; high-level frontends
+remain independent of one another.

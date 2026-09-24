@@ -1,0 +1,41 @@
+[package]
+name = "asset_preview"
+version = "0.1.0"
+edition = "2024"
+description = "Read-only asset preview and derived thumbnail generation"
+
+[features]
+gpu-acceptance = ["dep:pollster"]
+
+[dependencies]
+cell_3d = { workspace = true }
+cell_graphics = { workspace = true }
+cell_id = { workspace = true }
+cell_project = { workspace = true }
+cell_storage = { workspace = true }
+db = { path = "../../db" }
+editor_resources = { path = "../../editor/resources" }
+effect_render_shared = { path = "../effect_runtime" }
+eui = { path = "../../eui" }
+eui_components = { workspace = true }
+eui_winit = { workspace = true }
+math = { path = "../../math" }
+render = { path = "../../render" }
+scene_editor = { path = "../../editor/scene" }
+scene_view = { path = "../scene_view" }
+image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "webp", "gif", "tiff", "hdr", "exr"] }
+bcdec_rs = { workspace = true }
+texture2ddecoder = { workspace = true }
+astc-decode = { workspace = true }
+uuid = { workspace = true, features = ["v4", "js"] }
+wgpu = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+pollster = { workspace = true, optional = true }
+
+[dev-dependencies]
+cell_permission = { workspace = true }
+pollster = { workspace = true }
+tempfile = { workspace = true }

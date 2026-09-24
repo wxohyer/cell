@@ -1,0 +1,27 @@
+[package]
+name = "scene_view"
+version = "0.1.0"
+edition = "2024"
+description = "Reusable Scene and Prefab preview presentation"
+
+[dependencies]
+cell_3d = { workspace = true }
+cell_graphics = { workspace = true }
+cell_project = { workspace = true }
+db = { path = "../../db" }
+editor_resources = { path = "../../editor/resources" }
+effect_render_shared = { path = "../effect_runtime" }
+eui = { path = "../../eui" }
+eui_components = { workspace = true }
+eui_winit = { workspace = true }
+math = { path = "../../math" }
+render = { path = "../../render" }
+scene_editor = { path = "../../editor/scene" }
+wgpu = { workspace = true }
+
+[dev-dependencies]
+editor_ui_shared = { path = "../shared" }
+cell_id = { workspace = true }
+input = { path = "../../input" }
+pollster = { workspace = true }
+serde_json = { workspace = true }

@@ -1,5 +1,10 @@
 # Asset Preview frontend
 
-M4 will move read-only Image, Model, Gaussian, Material, Effect and Prefab preview here.
-Until then the Cell Editor document host remains authoritative; this directory introduces
-no second renderer, CPU cache or ProjectSession.
+Owns read-only Image, Model, Gaussian, Material, Effect and Prefab views, their document
+toolbars, image decoding, and the derived thumbnail generator/cache protocol. `PreviewProjectPort`
+is a narrow request/read boundary; the Cell Editor host retains its one ProjectSession,
+author commands and GPU submission. Scene editing and Prefab preview reuse `scene_view`;
+CPU content and static GPU representations reuse `editor_resources` and DeviceResources.
+No cached thumbnail is author state or a permission token. Validate with
+`cargo test --locked -p asset_preview`, Cell Editor integration tests and the M4 browser
+acceptance paths in `docs/development/cell-editor-modularization-m4-2026-09-25.md`.

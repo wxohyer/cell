@@ -4,12 +4,12 @@ use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use db::BlobId;
 use std::sync::Arc;
 
-pub(super) struct PreviewGeometry {
+pub struct PreviewGeometry {
     pub model: Versioned<ModelAsset>,
     pub bytes: Arc<[u8]>,
     pub verified: std::collections::BTreeMap<LocalId, Arc<VerifiedPrimitive>>,
 }
-pub(super) fn version() -> ResourceVersion {
+pub fn version() -> ResourceVersion {
     let mut ids = SystemIdGenerator;
     ResourceVersion {
         asset: ids.generate(),
@@ -102,7 +102,7 @@ impl Mesh {
         }
     }
 }
-pub(super) fn cylinder() -> PreviewGeometry {
+pub fn cylinder() -> PreviewGeometry {
     const SEGMENTS: u32 = 64;
     let mut mesh = Mesh::default();
     for row in 0..2 {
@@ -155,7 +155,7 @@ pub(super) fn cylinder() -> PreviewGeometry {
         Transform::default(),
     )
 }
-pub(super) fn floor(bounds: WorldBounds, prefix: &str) -> Result<PreviewGeometry, String> {
+pub fn floor(bounds: WorldBounds, prefix: &str) -> Result<PreviewGeometry, String> {
     let radius = (0..3)
         .map(|i| bounds.max[i] - bounds.min[i])
         .fold(0_f64, f64::max)

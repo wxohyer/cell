@@ -257,6 +257,45 @@ async fn load(
 }
 
 #[test]
+fn prefab_root_loads_as_read_only_scene_projection_without_author_changes() {
+    pollster::block_on(async {
+        let fixture = Fixture::new().await;
+        let project = fixture.session.manifest().project_id;
+        execute(
+            &fixture.session,
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Preview.prefab".into(),
+                kind: AssetKind::Prefab,
+            },
+        );
+        let catalog = fixture.session.current_catalog();
+        let prefab = catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Prefab)
+            .unwrap()
+            .id;
+        let revision = fixture.session.revision();
+        let history = fixture.session.history_state();
+        let snapshot = load(
+            &fixture.session,
+            prefab,
+            revision,
+            SceneSnapshotLimits::default(),
+            OperationContext::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(snapshot.scene.roots.len(), 1);
+        assert!(snapshot.projection.draws.is_empty());
+        assert_eq!(fixture.session.revision(), revision);
+        assert_eq!(fixture.session.history_state(), history);
+    });
+}
+
+#[test]
 fn real_import_author_edits_reuse_geometry_and_read_only_reopen_preserves_draws() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;

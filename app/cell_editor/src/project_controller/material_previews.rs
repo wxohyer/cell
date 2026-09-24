@@ -10,12 +10,6 @@ const DESCRIPTOR_BYTES: u64 = 8 * 1024 * 1024;
 const SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 const MODEL_OPTIONS: usize = 2048;
 
-#[derive(Clone, Debug)]
-pub struct MaterialPreviewData {
-    pub material: Arc<AssetResourceSnapshot>,
-    pub model: Option<Arc<AssetResourceSnapshot>>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PreviewKey {
     project: ProjectId,

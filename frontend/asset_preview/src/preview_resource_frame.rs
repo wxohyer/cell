@@ -1,11 +1,11 @@
 //! Shared frame preparation for asset views. The window host alone pumps the device upload queue.
 use eui_winit::UiGpuFrame;
 use render::three_d::StaticSceneRenderer;
-pub(crate) struct Preparation {
+pub struct Preparation {
     pub ready: bool,
     pub budget_deferred: bool,
 }
-pub(crate) fn prepare(
+pub fn prepare(
     renderer: &mut StaticSceneRenderer,
     frame: &mut UiGpuFrame<'_>,
 ) -> Result<Preparation, String> {
@@ -42,7 +42,7 @@ pub(crate) fn prepare(
             && status.ready_resources == status.total_resources,
     })
 }
-pub(crate) fn reserve_draw(frame: &mut UiGpuFrame<'_>, bytes: u64) -> Result<bool, String> {
+pub fn reserve_draw(frame: &mut UiGpuFrame<'_>, bytes: u64) -> Result<bool, String> {
     if bytes > frame.resources.limits().upload_bytes {
         return Err(format!("视图动态数据超过每帧上传预算（{bytes} 字节）"));
     }
@@ -56,8 +56,8 @@ pub(crate) fn reserve_draw(frame: &mut UiGpuFrame<'_>, bytes: u64) -> Result<boo
     Ok(true)
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) fn settle(
+#[cfg(not(target_arch = "wasm32"))]
+pub fn settle(
     context: &render::RenderContext<'_>,
     images: &mut render::ui::external_image::ExternalImageRegistry,
     mut encode: impl FnMut(&mut UiGpuFrame<'_>) -> Result<bool, String>,

@@ -60,12 +60,14 @@ mod material_previews;
 mod model_previews;
 mod scene_execution_read;
 pub use crate::image_decode::{ImagePreview, ImageRaster};
+pub use asset_preview::material_data::MaterialPreviewData;
+pub use asset_preview::model_data::{
+    GaussianPreviewResource, ModelPreviewAnimation, ModelPreviewData,
+};
 use asset_thumbnails::AssetThumbnailState;
 use images::ImageControllerState;
-pub use material_previews::MaterialPreviewData;
 use material_previews::MaterialPreviewState;
 use model_previews::ModelPreviewState;
-pub use model_previews::{GaussianPreviewResource, ModelPreviewData};
 pub(crate) use scene_execution_read::{SceneExecutionRead, SceneExecutionReadStep};
 
 #[derive(Clone, Default, Eq, PartialEq)]
@@ -603,7 +605,10 @@ impl ProjectController {
                 .is_none_or(|(_, _, kind)| {
                     !matches!(
                         kind,
-                        EditorKind::Asset | EditorKind::Model | EditorKind::Effect
+                        EditorKind::Asset
+                            | EditorKind::Model
+                            | EditorKind::Effect
+                            | EditorKind::Prefab
                     )
                 })
                 || self.image_document_is_pinned(asset),
@@ -2154,7 +2159,10 @@ impl ProjectController {
             .editor_registry
             .route_asset(&asset.kind, asset.path.as_str());
         if (is_raster_asset(&asset.kind)
-            || matches!(descriptor.kind, EditorKind::Model | EditorKind::Effect))
+            || matches!(
+                descriptor.kind,
+                EditorKind::Model | EditorKind::Effect | EditorKind::Prefab
+            ))
             && pinned
         {
             self.pin_image_document(id);
@@ -3674,6 +3682,7 @@ fn document_metadata_from_snapshot(
             (matches!(
                 kind,
                 EditorKind::Scene
+                    | EditorKind::Prefab
                     | EditorKind::Ui
                     | EditorKind::Blueprint
                     | EditorKind::Material
@@ -3798,6 +3807,7 @@ fn decode_browser_state(bytes: &[u8]) -> Option<ProjectBrowserState> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use cell_id::IdGeneratorExt;
 
     #[test]
     fn image_preview_decode_builds_rgba_thumbnail_and_preview() {
@@ -5097,6 +5107,93 @@ mod tests {
             .parse()
             .unwrap();
         (temporary, controller, first, second)
+    }
+
+    #[test]
+    fn prefab_preview_uses_saved_scene_projection_without_author_mutation() {
+        let (_dir, mut controller) = controller_fixture("PrefabPreview");
+        let project = controller.current_project_id().unwrap();
+        let initial = controller.execute(
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Preview.prefab".into(),
+                kind: AssetKind::Prefab,
+            },
+            "创建预构建",
+            CommandCompletionEffects::default(),
+        );
+        complete_task(&mut controller, initial);
+        let session = controller.session.as_ref().unwrap().clone();
+        let catalog = session.current_catalog().unwrap();
+        let prefab = catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Prefab)
+            .unwrap()
+            .id;
+        let root = cell_3d::document::PrefabDocument::new(prefab, "Preview").root;
+        let edited = controller.execute(
+            ProjectCommand::ApplySemanticAction {
+                asset: prefab,
+                request: cell_semantics::SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: cell_semantics::SemanticRef::document_path(
+                        "prefab.entity".parse().unwrap(),
+                        prefab.into_raw(),
+                        cell_semantics::SemanticPath::new(format!("prefab/entity/{root}")).unwrap(),
+                    ),
+                    operation: "prefab.entity_create".parse().unwrap(),
+                    arguments: [(
+                        "prefab.name".parse().unwrap(),
+                        cell_semantics::SemanticValue::Text("Child".into()),
+                    )]
+                    .into(),
+                    expected_revision: Some(0),
+                    dry_run: false,
+                },
+            },
+            "编辑预构建",
+            CommandCompletionEffects::default(),
+        );
+        complete_task(&mut controller, edited);
+        let saved = controller.execute(
+            ProjectCommand::CommitWorkingCopy {
+                asset: prefab,
+                message: "Save Prefab for preview".into(),
+            },
+            "保存预构建",
+            CommandCompletionEffects::default(),
+        );
+        complete_task(&mut controller, saved);
+        let revision = session.current_explorer_snapshot().unwrap().generation;
+        let history = session.history_state();
+        assert!(controller.request_model_preview(prefab));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while controller.model_preview_data(prefab).is_none() {
+            let _ = controller.poll_async();
+            assert!(
+                controller.model_preview_error(prefab).is_none(),
+                "{:?}",
+                controller.model_preview_error(prefab)
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Prefab preview did not settle"
+            );
+            std::thread::yield_now();
+        }
+        let data = controller.model_preview_data(prefab).unwrap();
+        let asset_preview::model_data::ModelPreviewData::Prefab(snapshot) = data.as_ref() else {
+            panic!("Prefab must use a frozen SceneResourceSnapshot");
+        };
+        assert_eq!(snapshot.scene_asset, prefab);
+        assert_eq!(snapshot.scene.roots.len(), 1);
+        assert_eq!(snapshot.scene.entities.len(), 2);
+        assert_eq!(
+            session.current_explorer_snapshot().unwrap().generation,
+            revision
+        );
+        assert_eq!(session.history_state(), history);
     }
 
     #[test]

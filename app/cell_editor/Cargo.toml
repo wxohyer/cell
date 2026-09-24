@@ -51,6 +51,7 @@ blueprint_editor_frontend = { path = "../../frontend/blueprint" }
 editor_ui_shared = { path = "../../frontend/shared" }
 editor_resources = { path = "../../editor/resources" }
 effect_render_shared = { path = "../../frontend/effect_runtime" }
+asset_preview = { path = "../../frontend/asset_preview" }
 input = { path = "../../input" }
 image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "webp", "gif", "tiff", "hdr", "exr"] }
 bcdec_rs = { workspace = true }
@@ -79,5 +80,6 @@ web-sys = { workspace = true, features = ["UrlSearchParams", "HtmlInputElement",
 js-sys = { workspace = true }
 
 [dev-dependencies]
+asset_preview = { path = "../../frontend/asset_preview", features = ["gpu-acceptance"] }
 tempfile = { workspace = true }
 winit = { workspace = true }

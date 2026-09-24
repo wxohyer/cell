@@ -1,13 +1,12 @@
 //! Window-owned Model/Gaussian viewer. It consumes authorized immutable data and writes only GPU
 //! targets; camera, lighting and sampled animation are disposable view state, never author state.
-#[path = "material_preview/geometry.rs"]
-#[allow(dead_code)]
-mod geometry;
+use crate::material_preview::geometry;
 mod pose;
-#[cfg(test)]
+#[cfg(any(test, feature = "gpu-acceptance"))]
+#[allow(dead_code, unused_imports)]
 mod tests;
 
-use crate::project_controller::GaussianPreviewResource;
+use crate::model_data::GaussianPreviewResource;
 use cell_3d::{animation::AnimationClip, asset::*, projection::*};
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
@@ -87,15 +86,12 @@ struct PreparedSource {
     ground: bool,
 }
 impl ModelPreview {
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn verify_loaded_on_gpu(data: &crate::project_controller::ModelPreviewData) {
+    #[cfg(all(any(test, feature = "gpu-acceptance"), not(target_arch = "wasm32")))]
+    pub fn verify_loaded_on_gpu(data: &crate::model_data::ModelPreviewData) {
         tests::verify_loaded_on_gpu(data);
     }
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn benchmark_loaded_on_gpu(
-        data: &crate::project_controller::ModelPreviewData,
-        round: usize,
-    ) {
+    #[cfg(all(any(test, feature = "gpu-acceptance"), not(target_arch = "wasm32")))]
+    pub fn benchmark_loaded_on_gpu(data: &crate::model_data::ModelPreviewData, round: usize) {
         tests::benchmark_loaded_on_gpu(data, round);
     }
     pub fn clear_resources(&mut self) {
@@ -132,7 +128,7 @@ impl ModelPreview {
         }
         result
     }
-    pub(crate) fn suspend_gpu_preparation(&mut self) {
+    pub fn suspend_gpu_preparation(&mut self) {
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.renderer.cancel_streamed_update();
             if let Some(gaussian) = gpu.gaussian.as_mut() {
@@ -142,7 +138,7 @@ impl ModelPreview {
         }
         self.deferred = false;
     }
-    pub(crate) fn cpu_preparation_pending(&self) -> bool {
+    pub fn cpu_preparation_pending(&self) -> bool {
         self.gpu.as_ref().is_some_and(|gpu| {
             gpu.renderer.streamed_cpu_preparation_pending()
                 || gpu
@@ -151,7 +147,7 @@ impl ModelPreview {
                     .is_some_and(|g| g.cpu_preparation_pending())
         })
     }
-    pub(crate) fn budget_deferred(&self) -> bool {
+    pub fn budget_deferred(&self) -> bool {
         self.deferred
             || self
                 .gpu

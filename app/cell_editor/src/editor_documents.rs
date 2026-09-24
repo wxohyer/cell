@@ -49,6 +49,7 @@ enum Surface {
     Effect(crate::effect_document::EffectDocument),
     Material(crate::material_document::MaterialDocument),
     Model(crate::model_document::ModelDocument),
+    Prefab(asset_preview::prefab_document::PrefabDocument),
     Scene {
         image: ExternalImageId,
         ids: SceneCanvasIds,
@@ -202,7 +203,10 @@ impl EditorDocuments {
             self.records.get(key).is_none_or(|record| {
                 !matches!(
                     record.surface,
-                    Surface::Asset { .. } | Surface::Model(_) | Surface::Effect(_)
+                    Surface::Asset { .. }
+                        | Surface::Model(_)
+                        | Surface::Prefab(_)
+                        | Surface::Effect(_)
                 ) || controller.image_document_is_pinned(record.asset)
             })
         }) {
@@ -227,6 +231,11 @@ impl EditorDocuments {
                     EditorKind::Model => {
                         let (content, document) = crate::model_document::ModelDocument::new();
                         (content, Surface::Model(document))
+                    }
+                    EditorKind::Prefab => {
+                        let (content, document) =
+                            asset_preview::prefab_document::PrefabDocument::new();
+                        (content, Surface::Prefab(document))
                     }
                     EditorKind::Material => {
                         let (content, document) = crate::material_document::MaterialDocument::new();
@@ -461,7 +470,6 @@ impl EditorDocuments {
                             },
                         )
                     }
-                    _ => return,
                 };
                 let root = content.id();
                 let title = catalog
@@ -514,7 +522,10 @@ impl EditorDocuments {
                 }
             }
         }
-        if let Some((asset, EditorKind::Asset | EditorKind::Model | EditorKind::Effect)) = active
+        if let Some((
+            asset,
+            EditorKind::Asset | EditorKind::Model | EditorKind::Prefab | EditorKind::Effect,
+        )) = active
             && !controller.image_document_is_pinned(asset)
             && let Some(key) = active_key
                 .as_ref()
@@ -599,8 +610,12 @@ impl EditorDocuments {
             .as_ref()
             .is_some_and(|d| d.is_open() && d.wants_preview_read());
         if !binding_read
-            && !active
-                .is_some_and(|(_, kind)| matches!(kind, EditorKind::Model | EditorKind::Effect))
+            && !active.is_some_and(|(_, kind)| {
+                matches!(
+                    kind,
+                    EditorKind::Model | EditorKind::Effect | EditorKind::Prefab
+                )
+            })
         {
             controller.clear_model_preview();
         }
@@ -613,6 +628,12 @@ impl EditorDocuments {
                     Some(key) == active_key.as_ref(),
                 ),
                 Surface::Model(document) => document.sync(
+                    ui,
+                    controller,
+                    record.asset,
+                    Some(key) == active_key.as_ref(),
+                ),
+                Surface::Prefab(document) => document.sync(
                     ui,
                     controller,
                     record.asset,
@@ -1049,6 +1070,7 @@ impl EditorDocuments {
             Surface::Material(document) => document.feedback_pending(),
             Surface::Model(document) => document.feedback_pending(),
             Surface::Effect(document) => document.feedback_pending(),
+            Surface::Prefab(document) => document.feedback_pending(),
             Surface::Scene { preview, .. } => preview.feedback_pending(),
             _ => false,
         })
@@ -1058,6 +1080,7 @@ impl EditorDocuments {
         self.records.values().any(|record| match &record.surface {
             Surface::Model(d) => d.is_playing(),
             Surface::Effect(d) => d.is_playing(),
+            Surface::Prefab(d) => d.is_playing(),
             _ => false,
         })
     }
@@ -1068,6 +1091,9 @@ impl EditorDocuments {
                 document.tick(ui, dt);
             }
             if let Surface::Effect(document) = &mut record.surface {
+                document.tick(ui, dt);
+            }
+            if let Surface::Prefab(document) = &mut record.surface {
                 document.tick(ui, dt);
             }
         }
@@ -1100,6 +1126,9 @@ impl EditorDocuments {
             if let Surface::Effect(document) = &mut record.surface {
                 document.flush_feedback(ui);
             }
+            if let Surface::Prefab(document) = &mut record.surface {
+                document.acknowledge_feedback();
+            }
             if let Surface::Material(document) = &mut record.surface {
                 document.flush_feedback(ui);
             }
@@ -1127,6 +1156,8 @@ impl EditorDocuments {
         };
 
         if let Surface::Effect(document) = &mut record.surface {
+            document.action(ui, controller, record.asset, action)
+        } else if let Surface::Prefab(document) = &mut record.surface {
             document.action(ui, controller, record.asset, action)
         } else if let Surface::Model(document) = &mut record.surface {
             let handled = document.action(ui, controller, record.asset, action);
@@ -1243,6 +1274,7 @@ impl EditorDocuments {
             match &mut record.surface {
                 Surface::Scene { preview, .. } => preview.suspend_gpu_preparation(),
                 Surface::Model(document) => document.suspend_gpu_preparation(),
+                Surface::Prefab(document) => document.suspend_gpu_preparation(),
                 Surface::Material(document) => document.suspend_gpu_preparation(),
                 Surface::Effect(document) => document.suspend_gpu_preparation(),
                 _ => {}
@@ -1273,6 +1305,7 @@ impl EditorDocuments {
                 }
                 Surface::Effect(document) => document.gpu_frame_demand(),
                 Surface::Model(document) => document.gpu_frame_demand(),
+                Surface::Prefab(document) => document.gpu_frame_demand(),
                 Surface::Material(document) => document.gpu_frame_demand(),
                 _ => Default::default(),
             };
@@ -1452,6 +1485,7 @@ impl EditorDocuments {
                 | Surface::Asset { .. }
                 | Surface::Material(_)
                 | Surface::Model(_)
+                | Surface::Prefab(_)
                 | Surface::Effect(_) => {}
             }
         }
@@ -1969,6 +2003,7 @@ impl EditorDocuments {
                 | Surface::Asset { toolbar, .. } => *toolbar,
                 Surface::Material(document) => document.toolbar,
                 Surface::Model(document) => document.toolbar,
+                Surface::Prefab(document) => document.toolbar,
                 Surface::Effect(document) => document.toolbar,
                 _ => continue,
             };
@@ -2047,6 +2082,8 @@ impl EditorDocuments {
                     Some(document.image())
                 } else if let Surface::Model(document) = &record.surface {
                     Some(document.image())
+                } else if let Surface::Prefab(document) = &record.surface {
+                    Some(document.image())
                 } else {
                     None
                 }
@@ -2071,6 +2108,9 @@ impl EditorDocuments {
                     document.encode(ui, frame);
                 }
                 if let Surface::Model(document) = &mut record.surface {
+                    document.encode(ui, frame);
+                }
+                if let Surface::Prefab(document) = &mut record.surface {
                     document.encode(ui, frame);
                 }
                 if let Surface::Material(document) = &mut record.surface {

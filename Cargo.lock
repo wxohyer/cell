@@ -259,6 +259,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "asset_preview"
+version = "0.1.0"
+dependencies = [
+ "astc-decode",
+ "bcdec_rs",
+ "cell_3d",
+ "cell_graphics",
+ "cell_id",
+ "cell_permission",
+ "cell_project",
+ "cell_storage",
+ "db",
+ "editor_resources",
+ "effect_render_shared",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "hex",
+ "image",
+ "math",
+ "pollster",
+ "render",
+ "scene_editor",
+ "scene_view",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "texture2ddecoder",
+ "uuid",
+ "wgpu",
+]
+
+[[package]]
 name = "astc-decode"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -582,6 +616,7 @@ name = "cell_editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "asset_preview",
  "astc-decode",
  "bcdec_rs",
  "blueprint",
@@ -3712,6 +3747,31 @@ dependencies = [
  "cell_id",
  "cell_project",
  "cell_storage",
+ "db",
+ "editor_resources",
+ "editor_ui_shared",
+ "effect_render_shared",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "input",
+ "math",
+ "pollster",
+ "render",
+ "scene_editor",
+ "scene_view",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
+name = "scene_view"
+version = "0.1.0"
+dependencies = [
+ "cell_3d",
+ "cell_graphics",
+ "cell_id",
+ "cell_project",
  "db",
  "editor_resources",
  "editor_ui_shared",

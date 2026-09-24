@@ -1,15 +1,13 @@
 //! Authorized, disposable mesh/animation and Gaussian reads for one active document.
 use super::*;
 use cell_3d::{
-    animation::AnimationAsset,
     asset::{AssetData, AssetDocument},
-    gaussian::GaussianCloud,
     import_record::{IMPORT_RECORD_KIND, ImportRecord},
     projection::{ProjectionLimits, ResourceVersion},
 };
 use cell_3d_tools::gaussian::{GaussianDecodeLimits, GaussianFormat, decode_gaussian};
 use cell_project::ProjectRevision;
-use scene_editor::AssetResourceSnapshot;
+use scene_editor::{AssetResourceSnapshot, SceneResourceSnapshot};
 use std::collections::BTreeSet;
 
 const DESCRIPTOR_BYTES: u64 = 8 * 1024 * 1024;
@@ -18,36 +16,6 @@ const MESH_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_BUSY_RETRIES: u8 = 32;
 const MAX_ANIMATIONS: usize = 128;
 const MAX_IMPORT_RECORDS: usize = 32;
-
-#[derive(Clone, Debug)]
-pub struct ModelPreviewAnimation {
-    pub version: ResourceVersion,
-    pub clip: Arc<AnimationAsset>,
-}
-
-#[derive(Clone, Debug)]
-pub enum ModelPreviewData {
-    Mesh {
-        snapshot: Arc<AssetResourceSnapshot>,
-        animations: Vec<ModelPreviewAnimation>,
-    },
-    Gaussian(Arc<GaussianPreviewResource>),
-    Effect(Arc<AssetResourceSnapshot>),
-}
-
-/// Authorized source identity is retained separately from physical content sharing.
-#[derive(Clone, Debug)]
-pub struct GaussianPreviewResource {
-    pub project: ProjectId,
-    pub version: ResourceVersion,
-    pub cloud: Arc<GaussianCloud>,
-}
-impl std::ops::Deref for GaussianPreviewResource {
-    type Target = GaussianCloud;
-    fn deref(&self) -> &Self::Target {
-        &self.cloud
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PreviewKey {
@@ -298,7 +266,7 @@ impl ProjectController {
                 self.editor_registry
                     .route_asset(&asset.kind, asset.path.as_str())
                     .kind,
-                EditorKind::Model | EditorKind::Effect
+                EditorKind::Model | EditorKind::Effect | EditorKind::Prefab
             )
         {
             return Err("预览资源不是模型或高斯来源".into());
@@ -568,6 +536,21 @@ async fn load_preview_with_cache(
             snapshot: Arc::new(snapshot),
             animations,
         }
+    } else if asset.kind == AssetKind::Prefab {
+        let snapshot = SceneResourceSnapshot::load_with_cache(
+            session.as_ref(),
+            key.project,
+            key.model.asset,
+            key.project_revision,
+            SceneSnapshotLimits::default(),
+            context.clone().with_budget(600 * 1024 * 1024),
+            None,
+            cell_3d::display::ResourceDemand::FULL,
+            cache.clone(),
+        )
+        .await
+        .map_err(PreviewReadError::from)?;
+        ModelPreviewData::Prefab(Arc::new(snapshot))
     } else if asset.kind == AssetKind::Custom("cell.effect".into()) {
         let snapshot = AssetResourceSnapshot::load_with_cache(
             session.as_ref(),

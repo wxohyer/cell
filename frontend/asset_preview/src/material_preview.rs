@@ -1,5 +1,5 @@
 //! Disposable material studio on the window's shared GPU. No project or storage writes.
-mod geometry;
+pub mod geometry;
 #[path = "asset_thumbnail/sphere.rs"]
 mod sphere;
 #[cfg(test)]
@@ -101,19 +101,19 @@ impl MaterialPreview {
         }
         result
     }
-    pub(crate) fn suspend_gpu_preparation(&mut self) {
+    pub fn suspend_gpu_preparation(&mut self) {
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.renderer.cancel_streamed_update();
             gpu.needs_resource_update = true;
         }
         self.deferred = false;
     }
-    pub(crate) fn cpu_preparation_pending(&self) -> bool {
+    pub fn cpu_preparation_pending(&self) -> bool {
         self.gpu
             .as_ref()
             .is_some_and(|gpu| gpu.renderer.streamed_cpu_preparation_pending())
     }
-    pub(crate) fn budget_deferred(&self) -> bool {
+    pub fn budget_deferred(&self) -> bool {
         self.deferred
     }
     fn encode_inner(

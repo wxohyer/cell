@@ -377,7 +377,7 @@ async fn run(allow_author_dirty: bool, demand: cell_3d::display::ResourceDemand)
             "paired_scene_minus_mechanical":distribution(&extra)},
         "comparison_note":"Scene-minus-mechanical includes Scene coordination, lookup, anchor work, extra projection ownership, and FX. It is not a GPU number or an isolated particle cost. Effect-kernel uses the real saved asset and authored appearance overrides with preview anchor transforms, excluding Scene anchor resolution. Timers bracket API calls; output inspection/destruction is outside.",
         "compiled_source_blobs":{
-            "scene_effects":db::BlobId::for_bytes(include_bytes!("../../../frontend/scene/src/scene_effects.rs")).to_string(),
+            "scene_effects":db::BlobId::for_bytes(include_bytes!("../../../frontend/scene_view/src/scene_effects.rs")).to_string(),
             "effect_evaluate":db::BlobId::for_bytes(include_bytes!("../../../three_d/src/effects/evaluate.rs")).to_string(),
             "effect_validate":db::BlobId::for_bytes(include_bytes!("../../../three_d/src/effects/validate.rs")).to_string(),
             "effect_schema":db::BlobId::for_bytes(include_bytes!("../../../three_d/docs/effect-format-v1.schema.json")).to_string(),

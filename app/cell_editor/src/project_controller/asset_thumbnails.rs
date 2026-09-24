@@ -4,6 +4,7 @@ use super::*;
 use crate::asset_thumbnail::{
     THUMBNAIL_EDGE, THUMBNAIL_PROFILE, ThumbnailRequestKey, ThumbnailResult,
 };
+use asset_preview::thumbnail_cache::{self, CacheLimits, ThumbnailCacheHit, ThumbnailIdentity};
 use cell_3d::projection::{ProjectionLimits, ResourceVersion};
 use cell_project::ProjectRevision;
 use scene_editor::AssetResourceSnapshot;
@@ -40,20 +41,29 @@ struct ThumbnailResource {
 struct CachedThumbnail {
     key: ThumbnailRequestKey,
     raster: ImageRaster,
+    dependencies: BTreeMap<AssetId, ResourceVersion>,
     touched: u64,
 }
 
 struct ThumbnailReadEvent {
     key: ThumbnailRequestKey,
-    result: Result<Arc<AssetResourceSnapshot>, ProjectSessionPortError>,
+    result: Result<ThumbnailReadResult, ProjectSessionPortError>,
+}
+enum ThumbnailReadResult {
+    Disk(ThumbnailCacheHit),
+    Snapshot(Arc<AssetResourceSnapshot>),
 }
 
 pub(super) struct AssetThumbnailState {
     tasks: ProjectTaskHost<ThumbnailReadEvent>,
+    cache_writes: ProjectTaskHost<()>,
+    #[cfg(not(target_arch = "wasm32"))]
+    cache_store: Option<Arc<cell_storage::DesktopFsStorage>>,
     pending: Option<ThumbnailRequestKey>,
     read: ReadTaskControl,
     ready: Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)>,
     gpu_pending: Option<ThumbnailRequestKey>,
+    gpu_dependencies: Option<BTreeMap<AssetId, ResourceVersion>>,
     scope: Option<ThumbnailScope>,
     generation: u64,
     raw_interest: Vec<AssetId>,
@@ -70,10 +80,14 @@ impl Default for AssetThumbnailState {
     fn default() -> Self {
         Self {
             tasks: ProjectTaskHost::new(),
+            cache_writes: ProjectTaskHost::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            cache_store: native_thumbnail_cache_store(),
             pending: None,
             read: ReadTaskControl::default(),
             ready: None,
             gpu_pending: None,
+            gpu_dependencies: None,
             scope: None,
             generation: 0,
             raw_interest: Vec::new(),
@@ -93,7 +107,7 @@ impl AssetThumbnailState {
         self.read.cancel();
     }
     pub(super) fn worker_pending(&self) -> bool {
-        self.tasks.is_pending()
+        self.tasks.is_pending() || self.cache_writes.is_pending()
     }
     pub(super) fn drain_cancelled_read(&mut self) -> bool {
         if !self.read.is_cancelled() || self.tasks.poll().is_none() {
@@ -122,8 +136,39 @@ impl AssetThumbnailState {
         self.scope = None;
         self.resources.clear();
         self.ready = None;
+        self.gpu_dependencies = None;
         self.cache.clear();
         self.clear_failures();
+    }
+
+    fn rebase_same_project(&mut self) {
+        self.read.cancel();
+        self.scope = None;
+        self.resources.clear();
+        self.ready = None;
+        self.gpu_dependencies = None;
+        self.clear_failures();
+    }
+
+    fn reauthorize_cache(
+        &mut self,
+        scope: ThumbnailScope,
+        current_revision: impl Fn(AssetId) -> Option<AssetRevisionId>,
+    ) {
+        let resources = &self.resources;
+        self.cache.retain(|asset, cached| {
+            resources
+                .get(asset)
+                .is_some_and(|resource| resource.revision == cached.key.revision)
+                && cached
+                    .dependencies
+                    .iter()
+                    .all(|(id, version)| current_revision(*id) == Some(version.revision))
+        });
+        for cached in self.cache.values_mut() {
+            cached.key.project_revision = scope.revision;
+            cached.key.generation = scope.generation;
+        }
     }
 
     pub(super) fn clear_failures(&mut self) {
@@ -155,6 +200,7 @@ impl AssetThumbnailState {
     /// remains visible while its GPU task owns the serial gate; that is not new CPU work.
     pub(super) fn needs_background_poll(&self) -> bool {
         self.read_in_flight()
+            || self.cache_writes.is_pending()
             || (self.gpu_pending.is_none()
                 && (self.ready.is_some() || self.next_candidate().is_some()))
     }
@@ -267,6 +313,7 @@ impl AssetThumbnailState {
             return false;
         }
         self.gpu_pending = None;
+        let dependencies = self.gpu_dependencies.take().unwrap_or_default();
         if !self.key_is_current(&result.key) {
             return false;
         }
@@ -281,6 +328,7 @@ impl AssetThumbnailState {
                     CachedThumbnail {
                         key: result.key,
                         raster,
+                        dependencies,
                         touched: self.tick,
                     },
                 );
@@ -289,6 +337,27 @@ impl AssetThumbnailState {
             Err(error) => self.fail(&result.key, error),
         }
         true
+    }
+
+    fn complete_disk(&mut self, key: ThumbnailRequestKey, hit: ThumbnailCacheHit) {
+        if !self.key_is_current(&key) {
+            return;
+        }
+        if let Ok(raster) = validate_raster(hit.raster) {
+            self.tick = self.tick.wrapping_add(1);
+            self.failures.remove(&key.asset);
+            self.retries.remove(&key.asset);
+            self.cache.insert(
+                key.asset,
+                CachedThumbnail {
+                    key,
+                    raster,
+                    dependencies: hit.dependencies,
+                    touched: self.tick,
+                },
+            );
+            self.trim();
+        }
     }
 }
 
@@ -366,7 +435,15 @@ impl ProjectController {
             generation: self.asset_thumbnails.generation,
         };
         if self.asset_thumbnails.scope != Some(scope) {
-            self.asset_thumbnails.invalidate_scope();
+            if self
+                .asset_thumbnails
+                .scope
+                .is_some_and(|old| old.project == scope.project)
+            {
+                self.asset_thumbnails.rebase_same_project();
+            } else {
+                self.asset_thumbnails.invalidate_scope();
+            }
             self.asset_thumbnails.scope = Some(scope);
         }
         let Ok(catalog) = session.current_catalog() else {
@@ -409,6 +486,13 @@ impl ProjectController {
                 ))
             })
             .collect();
+        self.asset_thumbnails.reauthorize_cache(scope, |id| {
+            catalog
+                .assets
+                .get(&id)
+                .filter(|record| record.id == id)
+                .and_then(|record| record.current_revision)
+        });
         self.asset_thumbnails
             .retries
             .retain(|asset, _| self.asset_thumbnails.resources.contains_key(asset));
@@ -427,6 +511,7 @@ impl ProjectController {
     pub fn request_idle_asset_thumbnail(&mut self) -> bool {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
+            || self.asset_thumbnails.cache_writes.is_pending()
             || self.asset_thumbnails.pending.is_some()
             || self.asset_thumbnails.ready.is_some()
             || self.asset_thumbnails.gpu_pending.is_some()
@@ -437,6 +522,7 @@ impl ProjectController {
         if !self.refresh_asset_thumbnail_read_context()
             || !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
+            || self.asset_thumbnails.cache_writes.is_pending()
             || self.asset_thumbnails.pending.is_some()
             || self.asset_thumbnails.ready.is_some()
             || self.asset_thumbnails.gpu_pending.is_some()
@@ -459,7 +545,54 @@ impl ProjectController {
             .begin(cell_storage::OperationPriority::Low);
         let worker_key = key.clone();
         let cache = self.resource_cache.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let cache_store = self.asset_thumbnails.cache_store.clone();
         let dispatch = self.asset_thumbnails.tasks.dispatch(move || async move {
+            if let Ok(catalog) = session.current_catalog() {
+                let root = catalog.assets.get(&worker_key.asset);
+                let authorized = catalog.project_id == worker_key.project
+                    && root.is_some_and(|record| {
+                        record.id == worker_key.asset
+                            && record.kind == kind
+                            && record.current_revision == Some(worker_key.revision)
+                    })
+                    && catalog
+                        .revisions
+                        .get(&worker_key.revision)
+                        .is_some_and(|revision| {
+                            revision.id == worker_key.revision
+                                && revision.asset_id == worker_key.asset
+                        });
+                if authorized {
+                    let identity = ThumbnailIdentity::from(&worker_key);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let hit = if let Some(store) = cache_store.as_ref() {
+                        thumbnail_cache::load(store.as_ref(), identity, &catalog, &context)
+                            .await
+                            .ok()
+                            .flatten()
+                    } else {
+                        None
+                    };
+                    #[cfg(target_arch = "wasm32")]
+                    let hit = if let Ok(store) =
+                        cell_storage::WebStorage::open("cell-editor-derived-thumbnails-v1").await
+                    {
+                        thumbnail_cache::load(&store, identity, &catalog, &context)
+                            .await
+                            .ok()
+                            .flatten()
+                    } else {
+                        None
+                    };
+                    if let Some(hit) = hit {
+                        return ThumbnailReadEvent {
+                            key: worker_key,
+                            result: Ok(ThumbnailReadResult::Disk(hit)),
+                        };
+                    }
+                }
+            }
             let result = AssetResourceSnapshot::load_with_cache(
                 session.as_ref(),
                 worker_key.project,
@@ -476,7 +609,8 @@ impl ProjectController {
                 Some(cache),
             )
             .await
-            .map(Arc::new);
+            .map(Arc::new)
+            .map(ThumbnailReadResult::Snapshot);
             ThumbnailReadEvent {
                 key: worker_key,
                 result,
@@ -527,6 +661,7 @@ impl ProjectController {
             return None;
         }
         self.asset_thumbnails.gpu_pending = Some(key.clone());
+        self.asset_thumbnails.gpu_dependencies = Some(snapshot.current_versions.clone());
         Some((key, snapshot))
     }
 
@@ -536,16 +671,70 @@ impl ProjectController {
             // un-revalidated result. Its candidate remains available after the model read.
             if self.asset_thumbnails.gpu_pending.as_ref() == Some(&result.key) {
                 self.asset_thumbnails.gpu_pending = None;
+                self.asset_thumbnails.gpu_dependencies = None;
             }
             return false;
         }
         if self.document_revision != Some(result.key.project_revision) {
             if self.asset_thumbnails.gpu_pending.as_ref() == Some(&result.key) {
                 self.asset_thumbnails.gpu_pending = None;
+                self.asset_thumbnails.gpu_dependencies = None;
             }
             return false;
         }
-        self.asset_thumbnails.complete_gpu(result)
+        let key = result.key.clone();
+        let accepted = self.asset_thumbnails.complete_gpu(result);
+        if accepted && !self.asset_thumbnails.cache_writes.is_pending() {
+            let cached = self
+                .asset_thumbnails
+                .cache
+                .get(&key.asset)
+                .filter(|entry| entry.key == key);
+            if let Some(cached) = cached {
+                let identity = ThumbnailIdentity::from(&key);
+                let raster = cached.raster.clone();
+                let dependencies = cached.dependencies.clone();
+                let context = OperationContext {
+                    priority: cell_storage::OperationPriority::Low,
+                    ..Default::default()
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let store = self.asset_thumbnails.cache_store.clone();
+                let _ = self
+                    .asset_thumbnails
+                    .cache_writes
+                    .dispatch(move || async move {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some(store) = store {
+                            let _ = thumbnail_cache::save(
+                                store.as_ref(),
+                                identity,
+                                &dependencies,
+                                &raster,
+                                &context,
+                                CacheLimits::NATIVE,
+                            )
+                            .await;
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        if let Ok(store) =
+                            cell_storage::WebStorage::open("cell-editor-derived-thumbnails-v1")
+                                .await
+                        {
+                            let _ = thumbnail_cache::save(
+                                &store,
+                                identity,
+                                &dependencies,
+                                &raster,
+                                &context,
+                                CacheLimits::WEB,
+                            )
+                            .await;
+                        }
+                    });
+            }
+        }
+        accepted
     }
 
     pub fn asset_thumbnail_previews(&self) -> Vec<(AssetId, ImageRaster)> {
@@ -562,6 +751,7 @@ impl ProjectController {
     }
 
     pub(super) fn poll_asset_thumbnails(&mut self) -> Option<ProjectControllerOutcome> {
+        let _ = self.asset_thumbnails.cache_writes.poll();
         let event = self.asset_thumbnails.tasks.poll()?;
         let pending = self.asset_thumbnails.pending.take();
         if self.asset_thumbnails.read.finish() {
@@ -577,7 +767,10 @@ impl ProjectController {
                     && self.document_revision == Some(event.key.project_revision) =>
             {
                 match event.result {
-                    Ok(snapshot) => {
+                    Ok(ThumbnailReadResult::Disk(hit)) => {
+                        self.asset_thumbnails.complete_disk(event.key, hit);
+                    }
+                    Ok(ThumbnailReadResult::Snapshot(snapshot)) => {
                         if snapshot.project == event.key.project
                             && snapshot.project_revision == event.key.project_revision
                             && snapshot.root.asset == event.key.asset
@@ -675,6 +868,36 @@ fn validate_raster(raster: ImageRaster) -> Result<ImageRaster, String> {
     Ok(raster)
 }
 
+#[cfg(all(not(target_arch = "wasm32"), test))]
+fn native_thumbnail_cache_store() -> Option<Arc<cell_storage::DesktopFsStorage>> {
+    // Unit tests inject an isolated mount explicitly; never touch the user's cache.
+    None
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+fn native_thumbnail_cache_store() -> Option<Arc<cell_storage::DesktopFsStorage>> {
+    use std::{path::PathBuf, sync::OnceLock};
+    static STORE: OnceLock<Option<Arc<cell_storage::DesktopFsStorage>>> = OnceLock::new();
+    STORE
+        .get_or_init(|| {
+            let root = if cfg!(target_os = "macos") {
+                PathBuf::from(std::env::var_os("HOME")?).join("Library/Caches/Cell")
+            } else if cfg!(target_os = "windows") {
+                PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Cell/Cache")
+            } else if let Some(root) = std::env::var_os("XDG_CACHE_HOME") {
+                PathBuf::from(root).join("cell")
+            } else {
+                PathBuf::from(std::env::var_os("HOME")?).join(".cache/cell")
+            };
+            cell_storage::DesktopFsStorage::builder()
+                .mount(cell_storage::StorageScheme::Cache, root)
+                .build()
+                .ok()
+                .map(Arc::new)
+        })
+        .clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -723,6 +946,54 @@ mod tests {
             width: THUMBNAIL_EDGE,
             height: THUMBNAIL_EDGE,
         }
+    }
+
+    #[test]
+    fn unrelated_project_revision_reuses_thumbnail_but_dependency_head_change_invalidates_it() {
+        let root = key(10);
+        let dependent = asset(99);
+        let pinned = AssetRevisionId::from_bytes(199_u128.to_be_bytes()).unwrap();
+        let mut current = state(std::slice::from_ref(&root));
+        current.cache.insert(
+            root.asset,
+            CachedThumbnail {
+                key: root.clone(),
+                raster: raster(),
+                dependencies: BTreeMap::from([(
+                    dependent,
+                    ResourceVersion {
+                        asset: dependent,
+                        revision: pinned,
+                    },
+                )]),
+                touched: 1,
+            },
+        );
+        current.rebase_same_project();
+        let scope = ThumbnailScope {
+            project: root.project,
+            revision: ProjectRevision::new(root.project_revision.value() + 1),
+            generation: root.generation,
+        };
+        current.scope = Some(scope);
+        current.resources.insert(
+            root.asset,
+            ThumbnailResource {
+                revision: root.revision,
+                kind: AssetKind::Model,
+            },
+        );
+        current.reauthorize_cache(scope, |id| (id == dependent).then_some(pinned));
+        assert!(current.next_candidate().is_none());
+        assert_eq!(
+            current.cache[&root.asset].key.project_revision,
+            scope.revision
+        );
+
+        let newer = AssetRevisionId::from_bytes(200_u128.to_be_bytes()).unwrap();
+        current.reauthorize_cache(scope, |id| (id == dependent).then_some(newer));
+        assert!(current.cache.is_empty());
+        assert_eq!(current.next_candidate().unwrap().0.asset, root.asset);
     }
 
     #[test]
@@ -837,6 +1108,7 @@ mod tests {
             CachedThumbnail {
                 key: old.clone(),
                 raster: raster(),
+                dependencies: Default::default(),
                 touched: 1,
             },
         );
@@ -912,6 +1184,7 @@ mod tests {
                 CachedThumbnail {
                     key,
                     raster: pixels.clone(),
+                    dependencies: Default::default(),
                     touched: value as u64,
                 },
             );

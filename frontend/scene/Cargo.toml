@@ -19,6 +19,7 @@ eui_winit = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }
 scene_editor = { path = "../../editor/scene" }
+scene_view = { path = "../scene_view" }
 wgpu = { workspace = true }
 
 [dev-dependencies]

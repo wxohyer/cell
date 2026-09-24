@@ -1,7 +1,8 @@
 //! Model viewing and playback are transient; all source reads belong to ProjectController.
 use crate::{
+    model_data::ModelPreviewData,
     model_preview::{ModelPreview, ModelPreviewSource},
-    project_controller::{ModelPreviewData, ProjectController},
+    project_port::PreviewProjectPort,
 };
 use cell_3d::{
     animation::{LoopMode, PlaybackSession},
@@ -18,7 +19,7 @@ use math::{Rect, Vec2};
 use render::three_d::StudioEnvironment;
 use std::sync::Arc;
 
-pub(crate) struct ModelDocument {
+pub struct ModelDocument {
     pub viewport: WidgetId,
     pub toolbar: WidgetId,
     image: ExternalImageId,
@@ -82,7 +83,7 @@ impl ModelDocument {
             ("旋转环境", "rotate-environment", "cell/navigation/refresh"),
             ("重试", "retry", "cell/navigation/refresh"),
         ] {
-            let button = crate::editor_toolbar::button(label, icon);
+            let button = eui_components::edit_toolbar_button(label, icon);
             commands.push((button.id(), key));
             row.push(button);
         }
@@ -125,7 +126,7 @@ impl ModelDocument {
         clips.style_mut().popup_width = 340.;
         let clips_id = clips.id();
         animation.push(clips);
-        let play = crate::editor_toolbar::button("播放", "cell/actions/play");
+        let play = eui_components::edit_toolbar_button("播放", "cell/actions/play");
         commands.push((play.id(), "play"));
         animation.push(play);
         let mut looping = eui::Checkbox::new("循环");
@@ -200,16 +201,13 @@ impl ModelDocument {
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,
-        controller: &mut ProjectController,
+        controller: &mut impl PreviewProjectPort,
         asset: AssetId,
         active: bool,
     ) {
         self.active = active;
         if !active {
             self.playback.pause();
-            self.data = None;
-            self.preview.clear_resources();
-            self.set_message(ui, "点击此页加载模型预览".into());
             return;
         }
         controller.request_model_preview(asset);
@@ -293,6 +291,7 @@ impl ModelDocument {
                 cloud.splats().len()
             ),
             Some(ModelPreviewData::Effect(_)) => "请在特效预览器中打开此资源".into(),
+            Some(ModelPreviewData::Prefab(_)) => "请在预构建预览器中打开此资源".into(),
             None => "正在读取模型及依赖…".into(),
         };
         let message = if let Some(error) = controller
@@ -397,7 +396,7 @@ impl ModelDocument {
     pub fn action(
         &mut self,
         ui: &mut DeclarativeUi,
-        controller: &mut ProjectController,
+        controller: &mut impl PreviewProjectPort,
         asset: AssetId,
         action: &UiAction,
     ) -> bool {
@@ -559,7 +558,7 @@ impl ModelDocument {
                     .map(|a| (&a.clip.clip, self.playback.time)),
             ),
             ModelPreviewData::Gaussian(cloud) => (ModelPreviewSource::Gaussian(cloud), None),
-            ModelPreviewData::Effect(_) => return,
+            ModelPreviewData::Effect(_) | ModelPreviewData::Prefab(_) => return,
         };
         if let Err(error) = self
             .preview
@@ -593,10 +592,10 @@ impl ModelDocument {
             }
         }
     }
-    pub(crate) fn suspend_gpu_preparation(&mut self) {
+    pub fn suspend_gpu_preparation(&mut self) {
         self.preview.suspend_gpu_preparation();
     }
-    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+    pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         if !self.active || self.render_error.is_some() {
             return Default::default();
         }
@@ -615,7 +614,6 @@ impl ModelDocument {
     pub fn is_playing(&self) -> bool {
         self.active && self.data.is_some() && self.render_error.is_none() && self.playback.playing
     }
-    #[cfg(test)]
     pub fn is_ready(&self) -> bool {
         self.data.is_some() && self.render_error.is_none()
     }

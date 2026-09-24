@@ -1,0 +1,22 @@
+//! Read-only previews and derived thumbnail generation.
+//!
+//! ProjectSession authorization, editor documents, GPU device and frame submission
+//! remain with the host. All view state is disposable.
+
+pub mod asset_thumbnail;
+pub mod effect_document;
+pub mod effect_preview;
+pub mod image_decode;
+pub mod image_preview;
+pub mod image_view_input;
+pub mod image_view_state;
+pub mod material_data;
+pub mod material_document;
+pub mod material_preview;
+pub mod model_data;
+pub mod model_document;
+pub mod model_preview;
+pub mod prefab_document;
+pub mod preview_resource_frame;
+pub mod project_port;
+pub mod thumbnail_cache;

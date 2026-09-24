@@ -22,6 +22,8 @@ members = [
     "frontend/ui",
     "frontend/scene",
     "frontend/effect_runtime",
+    "frontend/asset_preview",
+    "frontend/scene_view",
     "three_d",
     "three_d_tools",
     "eui",

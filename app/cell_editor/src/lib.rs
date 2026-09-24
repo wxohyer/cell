@@ -1,6 +1,6 @@
 //! Unified Cell editor composition root with one project session and Explorer.
 
-mod asset_thumbnail;
+use asset_preview::asset_thumbnail;
 use blueprint_editor_frontend::blueprint_actions;
 use blueprint_editor_frontend::blueprint_messages;
 #[cfg(test)]
@@ -16,25 +16,23 @@ mod editor_toolbar;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
 mod effect_binding_dialog;
-mod effect_document;
+use asset_preview::effect_document;
 mod effect_file_picker;
-mod effect_preview;
 mod gltf_source;
 mod hierarchy_views;
 #[cfg(all(feature = "image-browser-acceptance", not(target_arch = "wasm32")))]
 pub mod image_browser_acceptance;
-mod image_decode;
+use asset_preview::image_decode;
 mod image_file_picker;
-mod image_preview;
-mod image_view_input;
-mod image_view_state;
-mod material_document;
-mod material_preview;
-mod model_document;
-mod model_preview;
+use asset_preview::image_preview;
+use asset_preview::image_view_state;
+use asset_preview::material_document;
+use asset_preview::model_document;
+#[cfg(test)]
+use asset_preview::model_preview;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod model_preview_fixtures;
-mod preview_resource_frame;
+mod preview_project_port;
 mod project_controller;
 #[cfg(target_arch = "wasm32")]
 mod project_import_picker;

@@ -1,9 +1,9 @@
 //! Read-only image viewer. Decoded pixels and navigation are disposable view projections.
 
 use crate::{
+    image_decode::{ImagePreview, ImageRaster},
     image_view_input::ImageViewInput,
     image_view_state::{ImageBackground, ImageViewIntent, ImageViewState},
-    project_controller::{ImagePreview, ImageRaster},
 };
 use eui::layout::LayoutSupport;
 use eui::{
@@ -171,7 +171,6 @@ impl ImagePreviewCanvas {
         true
     }
 
-    #[cfg(test)]
     pub fn view_state(&self) -> &ImageViewState {
         &self.view
     }

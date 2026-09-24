@@ -8,11 +8,8 @@ use render::{
 
 const EDGE: u32 = 192;
 
-pub(super) fn benchmark_loaded_on_gpu(
-    data: &crate::project_controller::ModelPreviewData,
-    round: usize,
-) {
-    let crate::project_controller::ModelPreviewData::Mesh { snapshot, .. } = data else {
+pub(super) fn benchmark_loaded_on_gpu(data: &crate::model_data::ModelPreviewData, round: usize) {
+    let crate::model_data::ModelPreviewData::Mesh { snapshot, .. } = data else {
         return;
     };
     // Device/UI creation is application startup, not opening a model in an existing workbench.
@@ -76,8 +73,8 @@ pub(super) fn benchmark_loaded_on_gpu(
 
 /// Opt-in, read-only regression against a caller-selected published project. Exercise the same
 /// shared GPU path as the document, including every clip and full-resolution source textures.
-pub(super) fn verify_loaded_on_gpu(data: &crate::project_controller::ModelPreviewData) {
-    let crate::project_controller::ModelPreviewData::Mesh {
+pub(super) fn verify_loaded_on_gpu(data: &crate::model_data::ModelPreviewData) {
+    let crate::model_data::ModelPreviewData::Mesh {
         snapshot,
         animations,
     } = data

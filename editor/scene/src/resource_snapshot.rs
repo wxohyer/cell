@@ -204,11 +204,16 @@ impl SceneResourceSnapshot {
             cache: cache.clone(),
         };
         let author = loader.author(scene_asset).await?;
-        if author.document.domain != "cell.scene" {
-            return Err(invalid("author document is not a Scene"));
-        }
-        let scene: SceneDocument =
-            serde_json::from_slice(&author.document.bytes).map_err(invalid)?;
+        let scene: SceneDocument = if author.document.domain == "cell.scene" {
+            serde_json::from_slice(&author.document.bytes).map_err(invalid)?
+        } else if author.document.domain == "cell.prefab" {
+            let prefab: PrefabDocument =
+                serde_json::from_slice(&author.document.bytes).map_err(invalid)?;
+            prefab.validate().map_err(invalid)?;
+            prefab.scene
+        } else {
+            return Err(invalid("author document is not a Scene or Prefab"));
+        };
         check_scene_size(&scene, &limits.projection)?;
         scene.validate().map_err(invalid)?;
         validate_static_instances(&scene).map_err(invalid)?;
@@ -216,6 +221,18 @@ impl SceneResourceSnapshot {
         check_generation(port, project, revision)?;
         if catalog.project_id != project {
             return Err(error(Code::InvalidTarget, "Catalog project mismatch"));
+        }
+        let expected_kind = if author.document.domain == "cell.prefab" {
+            AssetKind::Prefab
+        } else {
+            AssetKind::Scene
+        };
+        if catalog
+            .assets
+            .get(&scene_asset)
+            .is_none_or(|asset| asset.id != scene_asset || asset.kind != expected_kind)
+        {
+            return Err(invalid("author root kind does not match Catalog"));
         }
         let mut snapshot = Self {
             project,

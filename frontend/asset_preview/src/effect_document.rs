@@ -1,7 +1,6 @@
 //! Effect inspection is a transient document view. Author writes remain Project Commands.
 use crate::{
-    effect_preview::EffectPreview,
-    project_controller::{ModelPreviewData, ProjectController},
+    effect_preview::EffectPreview, model_data::ModelPreviewData, project_port::PreviewProjectPort,
 };
 use cell_3d::{projection::ResourceVersion, runtime::PlaybackGroup};
 use cell_graphics::paint_image::ExternalImageId;
@@ -13,7 +12,7 @@ use eui::{
 use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
 use math::{Rect, Vec2};
 
-pub(crate) struct EffectDocument {
+pub struct EffectDocument {
     pub viewport: WidgetId,
     pub toolbar: WidgetId,
     image: ExternalImageId,
@@ -52,7 +51,7 @@ impl EffectDocument {
             ("适应", "fit", "cell/navigation/fit-view"),
             ("重试", "retry", "cell/navigation/refresh"),
         ] {
-            let button = crate::editor_toolbar::button(label, icon);
+            let button = eui_components::edit_toolbar_button(label, icon);
             commands.push((button.id(), key));
             row.push(button);
         }
@@ -126,7 +125,7 @@ impl EffectDocument {
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,
-        controller: &mut ProjectController,
+        controller: &mut impl PreviewProjectPort,
         asset: AssetId,
         active: bool,
     ) {
@@ -135,7 +134,6 @@ impl EffectDocument {
             if let Some(c) = &mut self.clock {
                 c.playing = false;
             }
-            self.preview.clear_resources();
             return;
         }
         controller.request_model_preview(asset);
@@ -206,7 +204,7 @@ impl EffectDocument {
     pub fn action(
         &mut self,
         ui: &mut DeclarativeUi,
-        controller: &mut ProjectController,
+        controller: &mut impl PreviewProjectPort,
         asset: AssetId,
         action: &UiAction,
     ) -> bool {
@@ -409,10 +407,10 @@ impl EffectDocument {
             }
         }
     }
-    pub(crate) fn suspend_gpu_preparation(&mut self) {
+    pub fn suspend_gpu_preparation(&mut self) {
         self.preview.suspend_gpu_preparation();
     }
-    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+    pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         if self.active && self.error.is_none() {
             self.preview.gpu_frame_demand()
         } else {

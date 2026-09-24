@@ -202,7 +202,7 @@ mod native {
             ProjectWorkingCopy {
                 domain: "acceptance.bytes".into(),
                 revision: 7,
-                bytes: b"dirty draft".to_vec(),
+                bytes: b"dirty draft".to_vec().into(),
                 dirty: true,
             },
         );

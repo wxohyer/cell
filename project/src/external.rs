@@ -85,6 +85,14 @@ impl DesktopProjectWatcher {
         // baseline.  A listed path that changed after publication remains detectable
         // because acknowledge replaces its baseline with the published image.
         self.acknowledge(receipt);
+        if let Some(hash) = receipt.head_storage_image {
+            self.baseline.insert(
+                crate::publication::PROJECT_HEAD_PATH.into(),
+                FileStamp {
+                    hash: *hash.as_bytes(),
+                },
+            );
+        }
     }
 
     #[cfg(test)]
@@ -265,6 +273,7 @@ mod tests {
         // a was committed to "new", then an external editor put the old bytes back.
         watcher.acknowledge(&crate::ProjectPublicationReceipt {
             paths: BTreeMap::from([("Content/a".into(), Some(db::BlobId::for_bytes(b"new")))]),
+            ..Default::default()
         });
         assert_eq!(
             watcher.poll(false).unwrap(),
@@ -338,6 +347,7 @@ mod tests {
                 "Content/written.cell".into(),
                 Some(db::BlobId::for_bytes(b"written")),
             )]),
+            ..Default::default()
         });
 
         assert_eq!(

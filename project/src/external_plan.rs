@@ -377,7 +377,7 @@ pub(crate) async fn build<S: AsyncStorage, G: IdGenerator>(
         };
         let bytes = if *resolution == ExternalChangeResolution::KeepLocal {
             if let Some(copy) = state.working_copies.get(&asset) {
-                copy.bytes.clone()
+                copy.bytes.as_ref().clone()
             } else {
                 let revision = state.catalog.assets[&asset]
                     .current_revision
@@ -424,7 +424,7 @@ pub(crate) async fn build<S: AsyncStorage, G: IdGenerator>(
             ProjectWorkingCopy {
                 domain,
                 revision: copy_revision,
-                bytes: bytes.clone(),
+                bytes: bytes.clone().into(),
                 dirty: false,
             },
         );

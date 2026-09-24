@@ -5,12 +5,17 @@ edition = "2024"
 description = "UI-neutral project session, command, revision, and diff contracts for Cell"
 readme = "README.md"
 
+[features]
+# Staged ProjectSession authoring migration. Do not enable in product apps before Save/Recovery gates.
+memory-first-authoring = []
+
 [dependencies]
 cell_id = { workspace = true }
 cell_permission = { workspace = true }
 cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 chrono = { workspace = true }
+crc32fast = { workspace = true }
 db = { path = "../db" }
 flate2 = { workspace = true }
 serde = { workspace = true }

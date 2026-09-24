@@ -295,7 +295,7 @@ impl Fixture {
         assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
         let draft = &self.session.state().working_copies[&self.asset];
         assert!(draft.dirty);
-        assert_eq!(draft.bytes, b"descriptor version 1 edited");
+        assert_eq!(draft.bytes.as_slice(), b"descriptor version 1 edited");
     }
 
     fn assert_saved_roles(&self) {

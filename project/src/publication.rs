@@ -73,24 +73,37 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     pub async fn head(&self) -> Result<Option<ProjectHead>, ProjectCommitError> {
+        Ok(self.head_with_image().await?.map(|(head, _)| head))
+    }
+
+    async fn head_with_image(&self) -> Result<Option<(ProjectHead, Vec<u8>)>, ProjectCommitError> {
         let Some(bytes) = self.optional(&path(PROJECT_HEAD_PATH)?).await? else {
             return Ok(None);
         };
         let head: ProjectHead = serde_json::from_slice(&bytes)?;
         self.validate_head(&head)?;
-        Ok(Some(head))
+        Ok(Some((head, bytes)))
     }
 
     pub async fn load_state(
         &self,
     ) -> Result<Option<(ProjectHead, Vec<u8>, Vec<u8>)>, ProjectCommitError> {
+        Ok(self
+            .load_state_with_head_image()
+            .await?
+            .map(|(head, _, catalog, session)| (head, catalog, session)))
+    }
+
+    pub(crate) async fn load_state_with_head_image(
+        &self,
+    ) -> Result<Option<(ProjectHead, Vec<u8>, Vec<u8>, Vec<u8>)>, ProjectCommitError> {
         self.ensure_settled(None).await?;
-        let Some(head) = self.head().await? else {
+        let Some((head, head_bytes)) = self.head_with_image().await? else {
             return Ok(None);
         };
         let catalog = self.object(head.catalog_hash).await?;
         let session = self.object(head.session_hash).await?;
-        Ok(Some((head, catalog, session)))
+        Ok(Some((head, head_bytes, catalog, session)))
     }
 
     pub async fn prepare(

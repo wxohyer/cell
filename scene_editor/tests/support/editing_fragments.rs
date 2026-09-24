@@ -197,7 +197,11 @@ fn fragment_cross_scene_copy_and_raw_semantic_command_preserve_the_same_author_c
         assert_eq!(destination.roots, vec![root]);
         assert_eq!(destination.entities[&root].children.len(), 1);
         assert_eq!(
-            author(&f.session, source_scene).await.document.bytes,
+            author(&f.session, source_scene)
+                .await
+                .document
+                .bytes
+                .as_slice(),
             serde_json::to_vec(&source).unwrap()
         );
         let revision = author(&f.session, f.scene).await.document.revision;

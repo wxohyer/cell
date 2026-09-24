@@ -312,8 +312,9 @@ fn scene_prefab_components_transform_and_explorer_share_history() {
                 .session
                 .storage()
                 .read(&source, &OperationContext::default())
-                .unwrap(),
-            saved.bytes
+                .unwrap()
+                .as_slice(),
+            saved.bytes.as_slice()
         );
 
         let storage = fixture.session.into_storage();

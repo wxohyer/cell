@@ -246,7 +246,7 @@ impl Fixture {
             ProjectWorkingCopy {
                 domain: DOMAIN.into(),
                 revision: 7,
-                bytes: DRAFT.to_vec(),
+                bytes: DRAFT.to_vec().into(),
                 dirty: true,
             },
         );
@@ -334,7 +334,7 @@ fn complete_initial_saved_and_dirty_documents_preserve_authority_and_publication
                 ProjectWorkingCopy {
                     domain: DOMAIN.into(),
                     revision,
-                    bytes: bytes.to_vec(),
+                    bytes: bytes.to_vec().into(),
                     dirty
                 }
             );
@@ -602,7 +602,7 @@ fn managed_read_only_reopen_keeps_saved_and_unsaved_author_revisions_separate() 
                 .read_author_document(&f.principal, &request, &OperationContext::default())
                 .await
                 .unwrap();
-            assert_eq!(response.document.bytes, expected_bytes);
+            assert_eq!(response.document.bytes.as_slice(), expected_bytes);
             assert_eq!(
                 response.saved_revision,
                 state.catalog.assets[&request.asset].current_revision
@@ -691,7 +691,7 @@ fn desktop_query_port_reads_actual_edits_save_and_read_only_reopen_without_side_
             response
         }
         let initial = read(&session, asset).await;
-        assert_eq!(initial.document.bytes, INITIAL);
+        assert_eq!(initial.document.bytes.as_slice(), INITIAL);
         assert_eq!(initial.document.revision, 0);
         assert!(!initial.document.dirty);
         assert_eq!(initial.saved_revision, None);
@@ -718,7 +718,7 @@ fn desktop_query_port_reads_actual_edits_save_and_read_only_reopen_without_side_
             .unwrap();
         assert_eq!(edited.status, ProjectCommandStatus::Applied, "{edited:?}");
         let draft = read(&session, asset).await;
-        assert_eq!(draft.document.bytes, DRAFT);
+        assert_eq!(draft.document.bytes.as_slice(), DRAFT);
         assert!(draft.document.dirty);
         assert!(draft.document.revision > 0);
         assert_eq!(draft.saved_revision, None);
@@ -737,7 +737,7 @@ fn desktop_query_port_reads_actual_edits_save_and_read_only_reopen_without_side_
             "{committed:?}"
         );
         let saved = read(&session, asset).await;
-        assert_eq!(saved.document.bytes, DRAFT);
+        assert_eq!(saved.document.bytes.as_slice(), DRAFT);
         assert!(!saved.document.dirty);
         assert!(saved.saved_revision.is_some());
         let head = std::fs::read(root.join(HEAD)).unwrap();

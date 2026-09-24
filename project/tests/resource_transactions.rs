@@ -21,6 +21,28 @@ const CAPABILITIES: &[&str] = &[
     "project.checkpoint",
 ];
 
+#[test]
+fn prepared_command_is_invalid_after_same_revision_session_reload() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new(HistoryLimits::default()).await;
+        let request = fixture.request(ProjectCommand::CreateFolder {
+            parent: ProjectEntryRef::Project {
+                id: fixture.project,
+            },
+            name: "AfterReload".into(),
+        });
+        let prepared = fixture.session.prepare_command(&request).await.unwrap();
+        fixture.session.reload_from_storage().await.unwrap();
+        assert_eq!(fixture.session.revision(), request.expected_revision);
+        let result = fixture.session.apply_prepared(prepared).await;
+        assert_ne!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(
+            result.diagnostics[0].code,
+            ProjectErrorCode::RevisionConflict
+        );
+    });
+}
+
 struct Fixture {
     principal: PrincipalContext,
     other_principal: PrincipalContext,

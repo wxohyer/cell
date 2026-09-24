@@ -8,6 +8,31 @@ pub(super) struct PendingField {
     pub accepted: bool,
 }
 
+pub(super) fn painted_node(node: &BlueprintNode, pending: &PendingField) -> Option<BlueprintNode> {
+    let BlueprintEditKind::SetProperty {
+        node: target,
+        name,
+        value,
+    } = &pending.kind
+    else {
+        return None;
+    };
+    if *target != node.id {
+        return None;
+    }
+    let mut shown = node.clone();
+    match (pending.lease.field, name.as_str(), value) {
+        (Field::Title, "blueprint.title", cell_semantics::SemanticValue::Text(title)) => {
+            shown.title = title.clone();
+        }
+        (Field::Enabled, "blueprint.enabled", cell_semantics::SemanticValue::Bool(enabled)) => {
+            shown.enabled = *enabled;
+        }
+        _ => return None,
+    }
+    Some(shown)
+}
+
 pub(super) fn unchanged(node: &BlueprintNode, field: Field, kind: &BlueprintEditKind) -> bool {
     fields(node)
         .into_iter()
@@ -91,6 +116,48 @@ impl View {
 mod tests {
     use super::*;
     use cell_id::IdGeneratorExt;
+
+    #[test]
+    fn title_and_enabled_feedback_only_change_painted_node() {
+        let (_, _, graph, lease, _) = fixture();
+        let author = graph.node(lease.node).unwrap();
+        for (field, name, value) in [
+            (
+                Field::Title,
+                "blueprint.title",
+                cell_semantics::SemanticValue::Text("Draft title".into()),
+            ),
+            (
+                Field::Enabled,
+                "blueprint.enabled",
+                cell_semantics::SemanticValue::Bool(false),
+            ),
+        ] {
+            let pending = PendingField {
+                lease: FieldLease { field, ..lease },
+                kind: BlueprintEditKind::SetProperty {
+                    node: lease.node,
+                    name: name.into(),
+                    value,
+                },
+                value: "draft".into(),
+                accepted: true,
+            };
+            let painted = painted_node(author, &pending).unwrap();
+            match field {
+                Field::Title => {
+                    assert_eq!(painted.title, "Draft title");
+                    assert_ne!(author.title, painted.title);
+                }
+                Field::Enabled => {
+                    assert!(!painted.enabled);
+                    assert!(author.enabled);
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
     fn fixture() -> (
         BlueprintViews,
         eui::UiRuntime,

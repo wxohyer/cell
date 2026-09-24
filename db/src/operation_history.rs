@@ -82,11 +82,22 @@ pub struct OperationHistory<O> {
 }
 
 /// An operation already applied to an isolated candidate target. The history itself is
-/// unchanged until `OperationHistory::commit_prepared` is called after persistence succeeds.
+/// unchanged until `OperationHistory::commit_prepared` crosses its declared acceptance barrier.
 pub struct PreparedHistoryExecution<O> {
     operation: Option<O>,
     merged: Option<O>,
     estimated_bytes: usize,
+}
+
+impl<O> PreparedHistoryExecution<O> {
+    /// The operation which will become the latest history entry. Callers that need
+    /// an exact per-command recovery delta must prohibit merge keys first.
+    pub fn operation_for_acceptance(&self) -> &O {
+        self.merged
+            .as_ref()
+            .or(self.operation.as_ref())
+            .expect("prepared execution always retains an operation")
+    }
 }
 
 impl<O> Default for OperationHistory<O> {
@@ -182,7 +193,8 @@ impl<O> OperationHistory<O> {
     }
 
     /// Installs a previously prepared history mutation. The caller must invoke this only
-    /// after the corresponding candidate has crossed its persistence barrier.
+    /// after the candidate has crossed its declared acceptance barrier (durable publication
+    /// for published commands, or atomic ProjectSession memory installation for session edits).
     pub fn commit_prepared<T>(&mut self, prepared: PreparedHistoryExecution<O>)
     where
         O: ReversibleOperation<T>,

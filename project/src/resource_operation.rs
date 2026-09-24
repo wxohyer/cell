@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use chrono::{DateTime, Utc};
 use db::{
@@ -51,7 +54,7 @@ pub struct ProjectResourceState {
 pub struct ProjectWorkingCopy {
     pub domain: String,
     pub revision: u64,
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<Vec<u8>>,
     pub dirty: bool,
 }
 
@@ -238,7 +241,7 @@ impl ProjectResourceState {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ProjectResourceOperation {
     SetFolder {
         path: AssetPath,
@@ -637,4 +640,28 @@ pub enum ProjectResourceOperationError {
     Invariant(String),
     #[error("injected project resource operation failure: {0}")]
     Injected(String),
+}
+
+#[cfg(test)]
+mod shared_copy_tests {
+    use super::ProjectWorkingCopy;
+    use std::sync::Arc;
+
+    #[test]
+    fn cloned_draft_shares_bytes_without_changing_stored_json() {
+        let copy = ProjectWorkingCopy {
+            domain: "test.bytes".into(),
+            revision: 4,
+            bytes: vec![1, 2, 3].into(),
+            dirty: true,
+        };
+        let cloned = copy.clone();
+        assert!(Arc::ptr_eq(&copy.bytes, &cloned.bytes));
+        let stored = serde_json::to_value(&copy).unwrap();
+        assert_eq!(stored["bytes"], serde_json::json!([1, 2, 3]));
+        assert_eq!(
+            serde_json::from_value::<ProjectWorkingCopy>(stored).unwrap(),
+            copy
+        );
+    }
 }

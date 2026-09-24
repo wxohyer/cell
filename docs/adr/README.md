@@ -62,3 +62,4 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0028：EUI 父级 Slot 与精确排列兼容边界](0028-eui-slot-layout.md)
 
 - [ADR-0029：统一 Editor Input、Command 与作品权威边界](0029-editor-input-command-authority.md)
+- [ADR-0030：内存优先作者会话与延迟项目发布](0030-memory-first-editor-authoring.md)

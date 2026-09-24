@@ -184,7 +184,7 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
         context
             .check(copy.bytes.len() as u64)
             .map_err(storage_error)?;
-        (copy.bytes.clone(), copy.revision, copy.dirty)
+        (copy.bytes.as_ref().clone(), copy.revision, copy.dirty)
     } else if let Some(saved) = asset.current_revision {
         let blob = state
             .catalog
@@ -260,7 +260,7 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
     Ok(ProjectWorkingCopy {
         domain: adapter.domain().to_string(),
         revision: document_revision,
-        bytes,
+        bytes: bytes.into(),
         dirty,
     })
 }
@@ -603,7 +603,7 @@ mod document_read_tests {
             let saved = read_document(&storage, &state, &principal, &adapters, asset)
                 .await
                 .unwrap();
-            assert_eq!(saved.bytes, b"saved");
+            assert_eq!(saved.bytes.as_slice(), b"saved");
             assert_eq!(saved.revision, 0);
             assert!(!saved.dirty);
             assert!(state.working_copies.is_empty());
@@ -630,7 +630,7 @@ mod document_read_tests {
                 asset,
                 ProjectWorkingCopy {
                     domain: "test.document".into(),
-                    bytes: b"draft".to_vec(),
+                    bytes: b"draft".to_vec().into(),
                     revision: 7,
                     dirty: true,
                 },
@@ -638,7 +638,7 @@ mod document_read_tests {
             let draft = read_document(&storage, &state, &principal, &adapters, asset)
                 .await
                 .unwrap();
-            assert_eq!(draft.bytes, b"draft");
+            assert_eq!(draft.bytes.as_slice(), b"draft");
             assert_eq!(draft.revision, 7);
             assert!(draft.dirty);
             state.working_copies.clear();
@@ -666,7 +666,8 @@ mod document_read_tests {
                 read_document(&storage, &state, &principal, &adapters, asset)
                     .await
                     .unwrap()
-                    .bytes,
+                    .bytes
+                    .as_slice(),
                 b"initial"
             );
             assert!(state.working_copies.is_empty());

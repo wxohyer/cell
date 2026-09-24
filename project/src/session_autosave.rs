@@ -1,0 +1,216 @@
+//! Pure, platform-neutral scheduling for recovery batches and full project autosave.
+//! The host supplies a monotonic millisecond clock and executes returned work off the input path.
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AutosavePolicy {
+    pub idle_ms: u64,
+    pub max_wait_ms: u64,
+    pub recovery_flush_ms: u64,
+    pub recovery_batch_size: usize,
+    pub retry_backoff_ms: u64,
+}
+
+impl Default for AutosavePolicy {
+    fn default() -> Self {
+        Self {
+            idle_ms: 5_000,
+            max_wait_ms: 60_000,
+            recovery_flush_ms: 250,
+            recovery_batch_size: 32,
+            retry_backoff_ms: 5_000,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SessionAutosaveScheduler {
+    policy: AutosavePolicy,
+    latest_edit_seq: u64,
+    saved_through_seq: u64,
+    recovery_synced_seq: u64,
+    first_dirty_at_ms: Option<u64>,
+    last_edit_at_ms: Option<u64>,
+    first_recovery_pending_at_ms: Option<u64>,
+    recovery_pending_count: usize,
+    save_in_flight: Option<u64>,
+    recovery_in_flight: Option<u64>,
+    retry_after_ms: Option<u64>,
+}
+
+impl SessionAutosaveScheduler {
+    pub fn new(policy: AutosavePolicy) -> Self {
+        Self {
+            policy,
+            latest_edit_seq: 0,
+            saved_through_seq: 0,
+            recovery_synced_seq: 0,
+            first_dirty_at_ms: None,
+            last_edit_at_ms: None,
+            first_recovery_pending_at_ms: None,
+            recovery_pending_count: 0,
+            save_in_flight: None,
+            recovery_in_flight: None,
+            retry_after_ms: None,
+        }
+    }
+
+    pub fn accepted(&mut self, seq: u64, now_ms: u64) -> bool {
+        if seq != self.latest_edit_seq.saturating_add(1) {
+            return false;
+        }
+        if self.latest_edit_seq <= self.saved_through_seq {
+            self.first_dirty_at_ms = Some(now_ms);
+        }
+        if self.latest_edit_seq <= self.recovery_synced_seq {
+            self.first_recovery_pending_at_ms = Some(now_ms);
+        }
+        self.latest_edit_seq = seq;
+        self.last_edit_at_ms = Some(now_ms);
+        self.recovery_pending_count = self.recovery_pending_count.saturating_add(1);
+        true
+    }
+
+    /// The caller must atomically freeze `through_seq` before starting background publication.
+    pub fn take_save_due(&mut self, now_ms: u64, interaction_active: bool) -> Option<u64> {
+        if interaction_active
+            || self.save_in_flight.is_some()
+            || self.latest_edit_seq <= self.saved_through_seq
+            || self
+                .retry_after_ms
+                .is_some_and(|deadline| now_ms < deadline)
+        {
+            return None;
+        }
+        let idle = self
+            .last_edit_at_ms
+            .is_some_and(|last| now_ms.saturating_sub(last) >= self.policy.idle_ms);
+        let maximum = self
+            .first_dirty_at_ms
+            .is_some_and(|first| now_ms.saturating_sub(first) >= self.policy.max_wait_ms);
+        if !(idle || maximum) {
+            return None;
+        }
+        self.save_in_flight = Some(self.latest_edit_seq);
+        self.save_in_flight
+    }
+
+    pub fn saved(&mut self, through_seq: u64, now_ms: u64) -> bool {
+        if self.save_in_flight != Some(through_seq) {
+            return false;
+        }
+        self.save_in_flight = None;
+        self.saved_through_seq = self.saved_through_seq.max(through_seq);
+        self.retry_after_ms = None;
+        self.first_dirty_at_ms = (self.latest_edit_seq > self.saved_through_seq).then_some(now_ms);
+        true
+    }
+
+    pub fn save_failed(&mut self, through_seq: u64, now_ms: u64) -> bool {
+        if self.save_in_flight != Some(through_seq) {
+            return false;
+        }
+        self.save_in_flight = None;
+        self.retry_after_ms = Some(now_ms.saturating_add(self.policy.retry_backoff_ms));
+        true
+    }
+
+    pub fn take_recovery_due(&mut self, now_ms: u64) -> Option<u64> {
+        if self.recovery_in_flight.is_some() || self.latest_edit_seq <= self.recovery_synced_seq {
+            return None;
+        }
+        let time_due = self
+            .first_recovery_pending_at_ms
+            .is_some_and(|first| now_ms.saturating_sub(first) >= self.policy.recovery_flush_ms);
+        if !time_due && self.recovery_pending_count < self.policy.recovery_batch_size {
+            return None;
+        }
+        self.recovery_in_flight = Some(self.latest_edit_seq);
+        self.recovery_in_flight
+    }
+
+    pub fn recovery_synced(&mut self, through_seq: u64, now_ms: u64) -> bool {
+        if self.recovery_in_flight != Some(through_seq) {
+            return false;
+        }
+        self.recovery_in_flight = None;
+        self.recovery_synced_seq = self.recovery_synced_seq.max(through_seq);
+        if self.latest_edit_seq > through_seq {
+            self.first_recovery_pending_at_ms = Some(now_ms);
+            self.recovery_pending_count =
+                usize::try_from(self.latest_edit_seq - through_seq).unwrap_or(usize::MAX);
+        } else {
+            self.first_recovery_pending_at_ms = None;
+            self.recovery_pending_count = 0;
+        }
+        true
+    }
+
+    pub fn recovery_failed(&mut self, through_seq: u64, now_ms: u64) -> bool {
+        if self.recovery_in_flight != Some(through_seq) {
+            return false;
+        }
+        self.recovery_in_flight = None;
+        self.first_recovery_pending_at_ms = Some(now_ms);
+        self.recovery_pending_count = 0;
+        true
+    }
+
+    pub fn saved_through_seq(&self) -> u64 {
+        self.saved_through_seq
+    }
+    pub fn recovery_synced_seq(&self) -> u64 {
+        self.recovery_synced_seq
+    }
+    pub fn latest_edit_seq(&self) -> u64 {
+        self.latest_edit_seq
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_and_maximum_saves_freeze_only_confirmed_seq() {
+        let mut clock = SessionAutosaveScheduler::new(AutosavePolicy::default());
+        assert!(clock.accepted(1, 0));
+        assert_eq!(clock.take_save_due(4_999, false), None);
+        assert_eq!(clock.take_save_due(5_000, true), None);
+        assert_eq!(clock.take_save_due(5_000, false), Some(1));
+        assert!(clock.accepted(2, 5_001));
+        assert_eq!(
+            clock.take_save_due(65_000, false),
+            None,
+            "one save at a time"
+        );
+        assert!(clock.saved(1, 5_200));
+        assert_eq!(clock.saved_through_seq(), 1);
+        assert_eq!(clock.take_save_due(10_000, false), None);
+        assert_eq!(clock.take_save_due(10_001, false), Some(2));
+        assert!(clock.save_failed(2, 10_050));
+        assert_eq!(clock.take_save_due(15_049, false), None);
+        assert_eq!(clock.take_save_due(15_050, false), Some(2));
+
+        let mut continuous = SessionAutosaveScheduler::new(AutosavePolicy::default());
+        assert!(continuous.accepted(1, 0));
+        assert!(continuous.accepted(2, 59_900));
+        assert_eq!(continuous.take_save_due(60_000, true), None);
+        assert_eq!(continuous.take_save_due(60_000, false), Some(2));
+    }
+
+    #[test]
+    fn recovery_batches_do_not_mark_later_edits_as_synced() {
+        let mut clock = SessionAutosaveScheduler::new(AutosavePolicy::default());
+        assert!(clock.accepted(1, 100));
+        assert_eq!(clock.take_recovery_due(349), None);
+        assert_eq!(clock.take_recovery_due(350), Some(1));
+        assert!(clock.accepted(2, 351));
+        assert!(clock.recovery_synced(1, 360));
+        assert_eq!(clock.recovery_synced_seq(), 1);
+        assert_eq!(clock.take_recovery_due(609), None);
+        assert_eq!(clock.take_recovery_due(610), Some(2));
+        assert!(clock.recovery_failed(2, 611));
+        assert_eq!(clock.take_recovery_due(860), None);
+        assert_eq!(clock.take_recovery_due(861), Some(2));
+    }
+}

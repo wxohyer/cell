@@ -1,8 +1,10 @@
-use cell_id::{IdGenerator, SystemIdGenerator};
+use cell_id::{IdGenerator, IdGeneratorExt, SystemIdGenerator};
 use cell_permission::{AuthorizationRequest, CapabilityId, PrincipalContext, ScopePath};
 use cell_storage::{AsyncStorage, StorageCapabilities, StorageScheme};
 use db::{HistoryLimits, OperationHistory, OperationHistoryError};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "memory-first-authoring")]
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use crate::{
@@ -19,6 +21,9 @@ mod domain_epoch_tests;
 #[cfg(test)]
 #[path = "import_publication_session_tests.rs"]
 mod import_publication_session_tests;
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+#[path = "recovery_split_tests.rs"]
+mod recovery_split_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "relation_publication_tests.rs"]
 mod relation_publication_tests;
@@ -31,10 +36,24 @@ mod import_prepare;
 mod import_staging;
 #[path = "relation_validation.rs"]
 mod relation_validation;
+#[path = "session_edit.rs"]
+mod session_edit;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "session_restore.rs"]
+mod session_restore;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "session_save.rs"]
+mod session_save;
 pub use author_read::{ProjectAuthorDocument, ProjectAuthorDocumentRequest};
 pub use import_staging::{
     ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
 };
+pub use session_edit::{
+    ProjectEditCursor, ProjectEditSessionId, ProjectSessionAuthorImage, ProjectSessionEditRequest,
+    ProjectSessionEditResult, ProjectSessionEditStatus,
+};
+#[cfg(feature = "memory-first-authoring")]
+pub use session_save::ProjectSessionSaveResult;
 
 pub(crate) const RESOURCE_STATE_PATH: &str = ".cell/session/resource-state.json";
 pub(crate) const RESOURCE_STATE_SCHEMA_VERSION: u32 = 1;
@@ -51,6 +70,26 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     ids: G,
     state: ProjectResourceState,
     revision: ProjectRevision,
+    state_epoch: u64,
+    edit_session: ProjectEditSessionId,
+    edit_seq: u64,
+    saved_through_seq: u64,
+    published_state: Option<ProjectResourceState>,
+    #[cfg(feature = "memory-first-authoring")]
+    edit_receipts:
+        BTreeMap<crate::ProjectCommandId, (ProjectSessionEditRequest, ProjectSessionEditResult)>,
+    #[cfg(feature = "memory-first-authoring")]
+    edit_receipt_order: VecDeque<crate::ProjectCommandId>,
+    #[cfg(feature = "memory-first-authoring")]
+    accepted_edit_ids: BTreeSet<crate::ProjectCommandId>,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_log: Option<crate::session_recovery::RecoveryLog>,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_pending: Vec<crate::session_recovery::PendingRecoveryFrame>,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_disabled: bool,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_synced_seq: u64,
     history: OperationHistory<ProjectChangeSet>,
     access_mode: ProjectAccessMode,
     recovery_required: bool,
@@ -119,6 +158,25 @@ where
             ids,
             state,
             revision: ProjectRevision::INITIAL,
+            state_epoch: 0,
+            edit_session: SystemIdGenerator.generate(),
+            edit_seq: 0,
+            saved_through_seq: 0,
+            published_state: None,
+            #[cfg(feature = "memory-first-authoring")]
+            edit_receipts: BTreeMap::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            edit_receipt_order: VecDeque::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            accepted_edit_ids: BTreeSet::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_log: None,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_pending: Vec::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_disabled: false,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_synced_seq: 0,
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
@@ -150,6 +208,25 @@ where
             ids,
             state: stored.state,
             revision: stored.revision,
+            state_epoch: 0,
+            edit_session: SystemIdGenerator.generate(),
+            edit_seq: 0,
+            saved_through_seq: 0,
+            published_state: None,
+            #[cfg(feature = "memory-first-authoring")]
+            edit_receipts: BTreeMap::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            edit_receipt_order: VecDeque::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            accepted_edit_ids: BTreeSet::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_log: None,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_pending: Vec::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_disabled: false,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_synced_seq: 0,
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
@@ -164,16 +241,17 @@ where
     async fn authoritative_receipt(
         &self,
     ) -> Result<crate::ProjectPublicationReceipt, ProjectResourceSessionError> {
+        let published = self.published_state.as_ref().unwrap_or(&self.state);
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));
-        let (head, catalog, session) = publisher
-            .load_state()
+        let (head, head_bytes, catalog, session) = publisher
+            .load_state_with_head_image()
             .await?
             .ok_or_else(|| crate::ProjectCommitError::InvalidPlan("managed Head missing".into()))?;
         if head.generation != self.revision.value()
-            || serde_json::from_slice::<db::ResourceCatalog>(&catalog)? != self.state.catalog
-            || !crate::managed::session_matches(&session, &self.state, self.revision)?
+            || serde_json::from_slice::<db::ResourceCatalog>(&catalog)? != published.catalog
+            || !crate::managed::session_matches(&session, published, self.revision)?
         {
             return Err(crate::ProjectCommitError::RecoveryRequired {
                 path: crate::publication::PROJECT_HEAD_PATH.into(),
@@ -181,21 +259,26 @@ where
             }
             .into());
         }
+        // The Head is a parsed record, but the desktop watcher compares actual
+        // file bytes. Older valid projects can retain a pretty-printed Head;
+        // hashing its canonical re-serialization would reject every edit as
+        // an external modification immediately after opening.
         let mut receipt = crate::ProjectPublicationReceipt::default();
+        receipt.head_storage_image = Some(db::BlobId::for_bytes(&head_bytes));
         receipt.paths.insert(
             crate::publication::PROJECT_HEAD_PATH.into(),
             Some(db::BlobId::for_bytes(
                 &serde_json::to_vec(&head).map_err(crate::ProjectCommitError::from)?,
             )),
         );
-        for asset in self.state.catalog.assets.values() {
+        for asset in published.catalog.assets.values() {
             let hash = asset
                 .current_revision
-                .and_then(|revision| self.state.catalog.revisions.get(&revision))
+                .and_then(|revision| published.catalog.revisions.get(&revision))
                 .and_then(|revision| revision.blobs.iter().find(|blob| blob.role == "content"))
                 .map(|blob| blob.blob)
                 .or_else(|| {
-                    self.state
+                    published
                         .working_copies
                         .get(&asset.id)
                         .filter(|copy| !copy.dirty)
@@ -222,6 +305,15 @@ where
 
     pub const fn revision(&self) -> ProjectRevision {
         self.revision
+    }
+
+    fn install_state(&mut self, state: ProjectResourceState, revision: ProjectRevision) {
+        self.state = state;
+        self.revision = revision;
+        self.state_epoch = self
+            .state_epoch
+            .checked_add(1)
+            .expect("state epoch exhausted");
     }
 
     pub const fn access_mode(&self) -> ProjectAccessMode {
@@ -340,8 +432,7 @@ where
         candidate.catalog.policies = policies;
         let next_revision = self.next_revision()?;
         self.persist_candidate(next_revision, &candidate).await?;
-        self.state = candidate;
-        self.revision = next_revision;
+        self.install_state(candidate, next_revision);
         Ok(())
     }
 
@@ -356,8 +447,7 @@ where
         stored.state.validate()?;
         let before_state = self.state.clone();
         let before_revision = self.revision;
-        self.state = stored.state;
-        self.revision = stored.revision;
+        self.install_state(stored.state, stored.revision);
         let receipt = match self.authoritative_receipt().await {
             Ok(mut receipt) => {
                 for asset in before_state.catalog.assets.values() {
@@ -369,8 +459,7 @@ where
                 receipt
             }
             Err(error) => {
-                self.state = before_state;
-                self.revision = before_revision;
+                self.install_state(before_state, before_revision);
                 return Err(error);
             }
         };
@@ -545,8 +634,7 @@ where
                 return self.failure(&request, persistence_error(error.into()));
             }
         };
-        self.state = loaded.state;
-        self.revision = loaded.revision;
+        self.install_state(loaded.state, loaded.revision);
         self.history.clear();
         self.last_publication = match self.authoritative_receipt().await {
             Ok(receipt) => Some(receipt),
@@ -685,6 +773,12 @@ where
         &self,
         request: &ProjectCommandRequest,
     ) -> Result<crate::PreparedProjectCommand<G>, ProjectCommandError> {
+        if self.has_unpublished_edits() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "session has unpublished edits; publish before a durable command",
+            ));
+        }
         self.validate_request(request)?;
         if request.dry_run
             || matches!(
@@ -739,16 +833,12 @@ where
                 "Head changed while preparing command",
             ));
         }
-        let state_hash =
-            db::BlobId::for_bytes(&serde_json::to_vec(&self.state).map_err(|error| {
-                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
-            })?);
         Ok(crate::PreparedProjectCommand {
             request: request.clone(),
             change,
             next_ids,
             head,
-            state_hash,
+            state_epoch: self.state_epoch,
             adapter_count: self.domain_adapters.len(),
             import: None,
         })
@@ -759,22 +849,22 @@ where
         prepared: crate::PreparedProjectCommand<G>,
     ) -> ProjectCommandResult {
         let request = &prepared.request;
+        if self.has_unpublished_edits() {
+            return self.failure(
+                request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "session has unpublished edits; publish before a durable command",
+                ),
+            );
+        }
         if let Err(error) = self.validate_request(request) {
             return self.failure(request, error);
         }
-        let current_hash = match serde_json::to_vec(&self.state) {
-            Ok(bytes) => db::BlobId::for_bytes(&bytes),
-            Err(error) => {
-                return self.failure(
-                    request,
-                    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string()),
-                );
-            }
-        };
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));
-        if current_hash != prepared.state_hash
+        if self.state_epoch != prepared.state_epoch
             || self.domain_adapters.len() != prepared.adapter_count
             || !matches!(publisher.head().await, Ok(Some(head)) if head == prepared.head)
         {
@@ -859,6 +949,15 @@ where
     }
 
     pub async fn execute(&mut self, request: &ProjectCommandRequest) -> ProjectCommandResult {
+        if self.has_unpublished_edits() {
+            return self.failure(
+                request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "session has unpublished edits; publish before a durable command",
+                ),
+            );
+        }
         if let Err(error) = self.validate_request(request) {
             return self.failure(request, error);
         }
@@ -1235,9 +1334,8 @@ where
         {
             return self.failure(request, persistence_error(error));
         }
-        self.state = candidate;
+        self.install_state(candidate, next_revision);
         self.ids = ids;
-        self.revision = next_revision;
         self.applied(
             request,
             next_revision,
@@ -1297,11 +1395,10 @@ where
         )
         .await
         .map_err(persistence_error)?;
-        self.state = candidate_state;
+        self.install_state(candidate_state, next_revision);
         self.history
             .commit_prepared::<ProjectResourceState>(prepared_history);
         self.ids = next_ids;
-        self.revision = next_revision;
         Ok((next_revision, changes, self.history_state()))
     }
 
@@ -1356,13 +1453,12 @@ where
         )
         .await
         .map_err(persistence_error)?;
-        self.state = candidate_state;
+        self.install_state(candidate_state, next_revision);
         if undo {
             self.history.commit_undo::<ProjectResourceState>();
         } else {
             self.history.commit_redo::<ProjectResourceState>();
         }
-        self.revision = next_revision;
         Ok((next_revision, changes, self.history_state()))
     }
 
@@ -1551,7 +1647,7 @@ where
                     });
             let cached = changed_copy.unwrap_or_else(|| self.state.working_copies.get(&record.id));
             let bytes = if let Some(copy) = cached {
-                copy.bytes.clone()
+                copy.bytes.as_ref().clone()
             } else if let Some(revision) = record.current_revision {
                 let blob = self.state.catalog.revisions[&revision]
                     .blobs

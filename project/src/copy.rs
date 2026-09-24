@@ -174,14 +174,14 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             Some(ProjectWorkingCopy {
                 domain,
                 revision: 0,
-                bytes,
+                bytes: bytes.into(),
                 dirty: copy.dirty || original.current_revision.is_none(),
             })
         } else if let Some(bytes) = baselines.get(source) {
             Some(ProjectWorkingCopy {
                 domain,
                 revision: 0,
-                bytes: bytes.clone(),
+                bytes: bytes.clone().into(),
                 dirty: false,
             })
         } else if let Some(adapter) = adapter {
@@ -196,7 +196,8 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
                     &source_bytes,
                     &mapping,
                     false,
-                )?,
+                )?
+                .into(),
                 dirty: true,
             })
         } else {

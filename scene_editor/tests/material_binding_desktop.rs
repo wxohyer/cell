@@ -317,7 +317,7 @@ fn migrated_scene_and_prefab_reopen_read_only_and_keep_editing_through_desktop()
         let old_prefab = images(&writer, prefab).await;
         for image in [&old_scene, &old_prefab] {
             assert!(image.author.document.dirty);
-            assert_ne!(image.author.document.bytes, image.saved.bytes);
+            assert_ne!(image.author.document.bytes.as_slice(), image.saved.bytes);
         }
         assert_eq!(
             decode_scene(&old_scene.saved.bytes)
@@ -442,8 +442,11 @@ fn migrated_scene_and_prefab_reopen_read_only_and_keep_editing_through_desktop()
             save(&writer, asset);
             let saved = images(&writer, asset).await;
             assert!(!saved.author.document.dirty);
-            assert_eq!(saved.saved.bytes, edited.author.document.bytes);
-            assert_eq!(saved.author.document.bytes, saved.saved.bytes);
+            assert_eq!(
+                saved.saved.bytes.as_slice(),
+                edited.author.document.bytes.as_slice()
+            );
+            assert_eq!(saved.author.document.bytes.as_slice(), saved.saved.bytes);
             assert_eq!(writer.revision().value(), revision.value() + 4);
             assert_epoch_five(&root, writer.revision());
         }

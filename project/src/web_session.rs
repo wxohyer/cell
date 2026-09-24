@@ -39,6 +39,55 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    #[cfg(feature = "memory-first-authoring")]
+    fn edit_cursor(&self) -> Result<crate::ProjectEditCursor, ProjectSessionPortError> {
+        Ok(self
+            .resource
+            .try_borrow()
+            .map_err(|_| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "edit cursor",
+                    "resource session is busy",
+                )
+            })?
+            .edit_cursor())
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn session_author_image(
+        &self,
+        project: db::ProjectId,
+        asset: db::AssetId,
+        expected_published: ProjectRevision,
+        expected_cursor: crate::ProjectEditCursor,
+        max_bytes: u64,
+    ) -> Result<crate::ProjectSessionAuthorImage, ProjectSessionPortError> {
+        self.resource
+            .try_borrow()
+            .map_err(|_| web_port_error("session author image", WebProjectError::SessionBusy))?
+            .session_author_image(
+                &self.principal,
+                project,
+                asset,
+                expected_published,
+                expected_cursor,
+                max_bytes,
+            )
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn recovery_candidates(
+        &self,
+    ) -> ProjectSessionFuture<'_, Vec<crate::session_recovery::RecoveryCandidate>> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("recovery candidates", error))?;
+            resource.recovery_candidates().await.map_err(|error| {
+                crate::session_port::recovery_port_error("recovery candidates", error)
+            })
+        })
+    }
     fn resource_package_companions(
         &self,
         assets: &[db::AssetId],
@@ -190,6 +239,149 @@ impl ProjectSessionAdapterPort for WebProjectSession {
 }
 
 impl ProjectSessionCommandPort for WebProjectSession {
+    #[cfg(feature = "memory-first-authoring")]
+    fn accept_session_edit(
+        &self,
+        command_id: crate::ProjectCommandId,
+        command: ProjectCommand,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
+        Box::pin(async move {
+            let mut resource = self
+                .writable_resource()
+                .map_err(|error| web_port_error("accept session edit", error))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "accept session edit",
+                    "external project generation changed",
+                ));
+            }
+            let request = crate::ProjectSessionEditRequest {
+                command: ProjectCommandRequest {
+                    command_id,
+                    expected_revision: expected_published_revision,
+                    principal: self.principal.clone(),
+                    label,
+                    merge_key: None,
+                    dry_run: false,
+                    command,
+                },
+                expected: expected_edit,
+            };
+            Ok(resource.accept_in_session(&request).await)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn save_all_session_edits(
+        &self,
+        command_id: crate::ProjectCommandId,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        Box::pin(async move {
+            let mut resource = self
+                .writable_resource()
+                .map_err(|error| web_port_error("save all session edits", error))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "save all session edits",
+                    "external project generation changed",
+                ));
+            }
+            let request = ProjectCommandRequest {
+                command_id,
+                expected_revision: expected_published_revision,
+                principal: self.principal.clone(),
+                label,
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::SaveAll,
+            };
+            resource.begin_write();
+            let mut result = resource.save_all_in_session(&request, expected_edit).await;
+            resource.finish();
+            if result.command.status == ProjectCommandStatus::Applied {
+                if let Err(error) = self.generation.publish(result.command.revision) {
+                    result
+                        .command
+                        .diagnostics
+                        .push(crate::ProjectDiagnostic::new(
+                            crate::ProjectErrorCode::OperationFailed,
+                            format!(
+                                "generation notification failed after save: {}",
+                                js_message(error)
+                            ),
+                        ));
+                }
+            }
+            Ok(result)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
+        Box::pin(async move {
+            let (snapshot, already_synced) = {
+                let resource = self
+                    .writable_resource()
+                    .map_err(|error| web_port_error("flush session recovery", error))?;
+                (
+                    resource.freeze_recovery_batch().map_err(|error| {
+                        crate::session_port::recovery_port_error("flush session recovery", error)
+                    })?,
+                    resource.recovery_synced_seq(),
+                )
+            };
+            let Some(snapshot) = snapshot else {
+                return Ok(already_synced);
+            };
+            let prepared = snapshot.prepare().map_err(|error| {
+                crate::session_port::recovery_port_error("flush session recovery", error)
+            })?;
+            let storage = WebStorage::open(&self.database).await.map_err(|error| {
+                crate::session_port::recovery_port_error("flush session recovery", error.into())
+            })?;
+            prepared.persist(&storage).await.map_err(|error| {
+                crate::session_port::recovery_port_error("flush session recovery", error)
+            })?;
+            self.writable_resource()
+                .map_err(|error| web_port_error("flush session recovery", error))?
+                .ack_recovery_batch(prepared)
+                .map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error)
+                })
+        })
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn restore_session_recovery(
+        &self,
+        paths: Vec<cell_storage::VirtualPath>,
+    ) -> ProjectSessionFuture<'_, crate::session_recovery::RecoveryRestoreReport> {
+        Box::pin(async move {
+            let mut resource = self
+                .writable_resource()
+                .map_err(|error| web_port_error("restore session recovery", error))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "restore session recovery",
+                    "external project generation changed",
+                ));
+            }
+            resource
+                .restore_recovery_segments(&self.principal, &paths)
+                .await
+                .map_err(|error| {
+                    crate::session_port::recovery_port_error("restore session recovery", error)
+                })
+        })
+    }
     fn begin_import(
         &self,
         budget: crate::ImportBudget,
@@ -543,6 +735,7 @@ impl WebProjectIndex {
 
 pub struct WebProjectSession {
     manifest: ProjectManifest,
+    database: String,
     principal: PrincipalContext,
     resource: crate::web_resource_cell::WebResourceCell,
     command_ids: RefCell<SystemIdGenerator>,
@@ -611,6 +804,7 @@ impl WebProjectSession {
             .map_err(|error| WebProjectError::Browser(js_message(error)))?;
         Ok(Self {
             manifest,
+            database: project_database_name(project),
             principal,
             resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
@@ -676,6 +870,7 @@ impl WebProjectSession {
             .map_err(|error| WebProjectError::Browser(js_message(error)))?;
         Ok(Self {
             manifest,
+            database: database.to_owned(),
             principal,
             resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),

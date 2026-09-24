@@ -47,8 +47,8 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
             domain: adapter.domain().to_string(),
             revision: 0,
             bytes: match baseline {
-                Some(bytes) => bytes,
-                None => adapter.create_document(asset)?,
+                Some(bytes) => bytes.into(),
+                None => adapter.create_document(asset)?.into(),
             },
             dirty: false,
         },
@@ -66,30 +66,34 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
     }
     let applied = adapter.apply_action(asset, &before_copy.bytes, before_copy.revision, request)?;
     adapter.validate_document(&applied.bytes)?;
-    let source_reads = validate_domain_references(state, principal, adapter, &applied.bytes)?;
+    let source_reads =
+        validate_domain_reference_details(state, principal, adapter, &applied.bytes)?;
+    let source_read_pairs = source_reads
+        .iter()
+        .map(|reference| (reference.asset, reference.pinned_revision))
+        .collect::<BTreeSet<_>>();
     let next_revision = before_copy
         .revision
         .checked_add(1)
         .ok_or_else(|| invalid("working copy revision overflow"))?;
-    let dependency_change = if source_reads.is_empty() {
-        None
-    } else {
-        let role = format!("domain:{}", adapter.domain());
-        let before = state.catalog.dependencies.clone();
-        let mut after = before.clone();
-        after.retain(|edge| !(edge.source == asset && edge.role == role));
-        after.extend(source_reads.iter().map(|target| db::DependencyEdge {
+    let role = format!("domain:{}", adapter.domain());
+    let before_dependencies = state.catalog.dependencies.clone();
+    let mut after_dependencies = before_dependencies.clone();
+    after_dependencies.retain(|edge| !(edge.source == asset && edge.role == role));
+    after_dependencies.extend(source_read_pairs.iter().map(|(target, pinned_revision)| {
+        db::DependencyEdge {
             source: asset,
             target: *target,
-            pinned_revision: None,
+            pinned_revision: *pinned_revision,
             role: role.clone(),
-        }));
-        Some((before, after))
-    };
+        }
+    }));
+    let dependency_change = (before_dependencies != after_dependencies)
+        .then_some((before_dependencies, after_dependencies));
     let after_copy = ProjectWorkingCopy {
         domain: before_copy.domain.clone(),
         revision: next_revision,
-        bytes: applied.bytes,
+        bytes: applied.bytes.into(),
         dirty: true,
     };
     let before_working_copy = state.working_copies.get(&asset).cloned();
@@ -131,7 +135,10 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
             blocking_dependents: Vec::new(),
         },
     )
-    .with_source_reads(&state.catalog, source_reads))
+    .with_source_reads(
+        &state.catalog,
+        source_reads.into_iter().map(|reference| reference.asset),
+    ))
 }
 
 pub(crate) fn prepare_commit_working_copy<G: IdGenerator>(
@@ -706,7 +713,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                     ProjectWorkingCopy {
                         domain: "cell.import".into(),
                         revision: 0,
-                        bytes: file.bytes.clone(),
+                        bytes: file.bytes.clone().into(),
                         dirty: false,
                     },
                 );

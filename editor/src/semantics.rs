@@ -342,6 +342,25 @@ impl<'a> BlueprintSemanticAdapter<'a> {
         snapshot
     }
 
+    /// The complete semantic footprint of one node when its pin inventory and
+    /// graph connections are unchanged. This is enough for ordinary property
+    /// edits; structural Format Text edits still use the full graph snapshot.
+    pub(crate) fn node_family_snapshot(&self, id: NodeId) -> Option<SemanticSnapshot> {
+        let node = self.editor.node(id)?;
+        let reference = node_ref(self.document, id);
+        let mut snapshot = SemanticSnapshot::new(self.domain(), self.revision);
+        snapshot
+            .nodes
+            .push(self.node_snapshot(node, self.graph_ref(), reference.clone()));
+        for (index, port) in node.pins().into_iter().enumerate() {
+            snapshot
+                .nodes
+                .push(self.port_snapshot(node, index, port, reference.clone()));
+        }
+        snapshot.canonicalize();
+        Some(snapshot)
+    }
+
     fn graph_node(&self, reference: SemanticRef) -> SemanticNode {
         SemanticNode {
             reference,

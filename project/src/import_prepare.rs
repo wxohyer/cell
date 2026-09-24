@@ -429,7 +429,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ProjectWorkingCopy {
                     domain: adapter.domain().to_string(),
                     revision: 0,
-                    bytes: bytes.clone(),
+                    bytes: bytes.clone().into(),
                     dirty: false,
                 },
             );
@@ -632,15 +632,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.validate_import_seal(&seal, &request.principal, context)
             .await
             .map_err(import_error)?;
-        let state_hash = BlobId::for_bytes(
-            &serde_json::to_vec(&self.state).map_err(|e| invalid(e.to_string()))?,
-        );
         Ok(crate::PreparedProjectCommand {
             request: request.clone(),
             change,
             next_ids: self.ids.clone(),
             head,
-            state_hash,
+            state_epoch: self.state_epoch,
             adapter_count: self.domain_adapters.len(),
             import: Some(crate::import_graph::PreparedImport {
                 seal,

@@ -2728,24 +2728,30 @@ impl View {
             .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
             .collect();
         for node in &document.nodes[range] {
+            let position = self.node_position(node);
+            let state = self.state.borrow();
+            let pending = state
+                .pending_field
+                .as_ref()
+                .filter(|p| p.lease.node == node.id);
+            let painted = pending.and_then(|p| field_feedback::painted_node(node, p));
             BlueprintPaint::draw_node_with_pin_state(
                 renderer,
                 &connected,
                 self.bounds,
-                node,
+                painted.as_ref().unwrap_or(node),
                 selected.contains(&node.id),
-                self.node_position(node),
+                position,
                 origin,
                 scale,
             );
-            let state = self.state.borrow();
-            if let Some(pending) = state.pending_field.as_ref().filter(|p| {
-                p.lease.node == node.id && matches!(p.lease.field, Field::Value | Field::PrintText)
-            }) {
+            if let Some(pending) =
+                pending.filter(|p| matches!(p.lease.field, Field::Value | Field::PrintText))
+            {
                 BlueprintPaint::draw_value_label(
                     renderer,
                     node,
-                    self.node_position(node),
+                    position,
                     origin,
                     scale,
                     &pending.value,

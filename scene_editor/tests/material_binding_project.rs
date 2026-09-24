@@ -467,7 +467,7 @@ impl Fixture {
                 ProjectWorkingCopy {
                     domain: "cell.scene".into(),
                     revision: 7,
-                    bytes: SceneProjectAdapter::new().encode(&scene).unwrap(),
+                    bytes: SceneProjectAdapter::new().encode(&scene).unwrap().into(),
                     dirty: true,
                 },
             );
@@ -609,7 +609,7 @@ impl Fixture {
             .state()
             .working_copies
             .get(&self.identity.scene)
-            .map(|copy| copy.bytes.clone())
+            .map(|copy| copy.bytes.as_ref().clone())
             .unwrap_or_else(|| self.saved(self.identity.scene));
         SceneProjectAdapter::new().decode(&bytes).unwrap()
     }
@@ -1062,7 +1062,10 @@ fn four_copy_combinations_anchor_definition_targets_to_the_copied_definition_onl
                 for (bytes, slot) in [
                     (f.saved(copied), "slot:a"),
                     (
-                        f.session.state().working_copies[&copied].bytes.clone(),
+                        f.session.state().working_copies[&copied]
+                            .bytes
+                            .as_ref()
+                            .clone(),
                         "slot:b",
                     ),
                 ] {

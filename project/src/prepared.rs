@@ -10,7 +10,9 @@ pub struct PreparedProjectCommand<G = cell_id::SystemIdGenerator> {
     pub(crate) change: ProjectChangeSet,
     pub(crate) next_ids: G,
     pub(crate) head: crate::publication::ProjectHead,
-    pub(crate) state_hash: db::BlobId,
+    /// Session-local generation of the in-memory author state. Every state replacement
+    /// advances it, including a reload that retains the same published revision.
+    pub(crate) state_epoch: u64,
     pub(crate) adapter_count: usize,
     pub(crate) import: Option<crate::import_graph::PreparedImport>,
 }

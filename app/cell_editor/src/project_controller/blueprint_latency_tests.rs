@@ -186,7 +186,7 @@ fn property_submission_has_no_foreground_project_queries_and_one_worker_delivery
     );
 }
 #[test]
-fn post_apply_read_failure_does_not_replay_or_lose_successful_property_write() {
+fn unavailable_read_does_not_replay_or_lose_locally_confirmed_property() {
     let (_tmp, mut controller, _) = fixture();
     let node = create(&mut controller, editor::NodeTemplate::Float);
     let before = controller.blueprint_edit_context().unwrap();
@@ -200,6 +200,7 @@ fn post_apply_read_failure_does_not_replay_or_lose_successful_property_write() {
             value: SemanticValue::Number(71.),
         },
     );
+    assert!(fail.load(Ordering::SeqCst));
     assert_eq!(writes.load(Ordering::SeqCst), 1);
     assert_eq!(
         controller.blueprint_snapshot().unwrap().document_revision,
@@ -295,4 +296,73 @@ fn confirmed_node_move_skips_full_delivery_and_matches_author_read() {
             .position,
         Vec2::new(249., 119.)
     );
+}
+
+#[test]
+fn confirmed_property_skips_full_delivery_and_matches_author_read() {
+    let (_tmp, mut controller, asset) = fixture();
+    let node = create(&mut controller, editor::NodeTemplate::Text);
+    let before = controller.blueprint_edit_context().unwrap();
+    let (_, writes, fail_read) = install_probe(&mut controller);
+    fail_read.store(true, Ordering::SeqCst);
+    edit(
+        &mut controller,
+        BlueprintEditKind::SetProperty {
+            node,
+            name: "blueprint.value".into(),
+            value: SemanticValue::Text("native and web".into()),
+        },
+    );
+    edit(
+        &mut controller,
+        BlueprintEditKind::SetProperty {
+            node,
+            name: "blueprint.title".into(),
+            value: SemanticValue::Text("Fast feedback".into()),
+        },
+    );
+    edit(
+        &mut controller,
+        BlueprintEditKind::SetProperty {
+            node,
+            name: "blueprint.enabled".into(),
+            value: SemanticValue::Bool(false),
+        },
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 3);
+    assert!(
+        fail_read.load(Ordering::SeqCst),
+        "property should use the confirmed diff"
+    );
+    let projected = controller.blueprint_snapshot().unwrap();
+    assert_eq!(projected.document_revision, before.document_revision + 3);
+    assert_eq!(
+        projected.document.node(node).unwrap().property,
+        editor::NodeProperty::Text("native and web".into())
+    );
+    assert_eq!(
+        projected.document.node(node).unwrap().title,
+        "Fast feedback"
+    );
+    assert!(!projected.document.node(node).unwrap().enabled);
+    fail_read.store(false, Ordering::SeqCst);
+    let session = controller.session.as_ref().unwrap().clone();
+    let actual = pollster::block_on(session.read_author_document(
+        ProjectAuthorDocumentRequest {
+            project: before.project,
+            asset,
+            expected_project_revision: projected.project_revision,
+            max_bytes: 8 * 1024 * 1024,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap();
+    let decoded = BlueprintProjectAdapter::new()
+        .decode(&actual.document.bytes)
+        .unwrap();
+    let saved = decoded.node(node).unwrap();
+    let displayed = projected.document.node(node).unwrap();
+    assert_eq!(saved.property, displayed.property);
+    assert_eq!(saved.title, displayed.title);
+    assert_eq!(saved.enabled, displayed.enabled);
 }

@@ -224,7 +224,7 @@ fn external_update_preserves_identity_and_survives_history_rename_and_reopen() {
             previous
         );
         assert_eq!(
-            f.session.state().working_copies[&f.asset].bytes,
+            f.session.state().working_copies[&f.asset].bytes.as_slice(),
             b"external"
         );
         f.applied(ProjectCommand::Undo).await;
@@ -248,7 +248,10 @@ fn external_update_preserves_identity_and_survives_history_rename_and_reopen() {
             reopened.state().catalog.assets[&f.asset].path.as_str(),
             "new.bin"
         );
-        assert_eq!(reopened.state().working_copies[&f.asset].bytes, b"external");
+        assert_eq!(
+            reopened.state().working_copies[&f.asset].bytes.as_slice(),
+            b"external"
+        );
     });
 }
 
@@ -259,7 +262,7 @@ fn dirty_conflict_requires_a_choice_and_preserves_each_selected_image() {
             let mut f = Fixture::new().await;
             f.edit().await;
             assert_eq!(
-                f.session.state().working_copies[&f.asset].bytes,
+                f.session.state().working_copies[&f.asset].bytes.as_slice(),
                 b"baseline draft"
             );
             f.write("Content/old.bin", b"external").await;
@@ -301,7 +304,9 @@ fn dirty_conflict_requires_a_choice_and_preserves_each_selected_image() {
                     .find(|asset| asset.id != f.asset)
                     .unwrap();
                 assert_eq!(
-                    f.session.state().working_copies[&copied.id].bytes,
+                    f.session.state().working_copies[&copied.id]
+                        .bytes
+                        .as_slice(),
                     b"baseline draft"
                 );
                 assert!(f.session.state().working_copies[&copied.id].dirty);
@@ -312,7 +317,7 @@ fn dirty_conflict_requires_a_choice_and_preserves_each_selected_image() {
             }
             f.applied(ProjectCommand::Undo).await;
             assert_eq!(
-                f.session.state().working_copies[&f.asset].bytes,
+                f.session.state().working_copies[&f.asset].bytes.as_slice(),
                 b"baseline draft"
             );
             assert!(f.session.state().working_copies[&f.asset].dirty);
@@ -400,7 +405,10 @@ fn invalid_and_stale_plans_preserve_author_bytes_and_head() {
         assert_eq!(f.read(".cell/HEAD.json").await, before);
         assert!(!f.session.recovery_required());
         f.resolve(ExternalChangeResolution::AcceptExternal).await;
-        assert_eq!(f.session.state().working_copies[&f.asset].bytes, b"second");
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].bytes.as_slice(),
+            b"second"
+        );
     });
 }
 
@@ -439,7 +447,7 @@ fn editing_a_saved_asset_without_a_cached_working_copy_loads_its_baseline() {
             .unwrap();
         f.edit().await;
         assert_eq!(
-            f.session.state().working_copies[&f.asset].bytes,
+            f.session.state().working_copies[&f.asset].bytes.as_slice(),
             b"baseline draft"
         );
         f.applied(ProjectCommand::Undo).await;

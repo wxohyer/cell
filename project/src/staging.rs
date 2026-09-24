@@ -139,6 +139,9 @@ pub struct ProjectStaging<S, G = SystemIdGenerator> {
 #[derive(Clone, Debug, Default)]
 pub struct ProjectPublicationReceipt {
     pub paths: std::collections::BTreeMap<String, Option<BlobId>>,
+    /// Exact on-disk Head bytes observed while opening an existing project.
+    /// `paths[HEAD]` remains the canonical semantic Head digest used by reads.
+    pub head_storage_image: Option<BlobId>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -264,7 +267,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                     } else if let Some(copy) =
                         copy.filter(|copy| BlobId::for_bytes(&copy.bytes) == blob.blob)
                     {
-                        copy.bytes.clone()
+                        copy.bytes.as_ref().clone()
                     } else {
                         storage
                             .read_async(&object_path(blob.blob)?, &OperationContext::default())
@@ -278,7 +281,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                     Some(bytes)
                 } else {
                     copy.filter(|copy| !copy.dirty)
-                        .map(|copy| copy.bytes.clone())
+                        .map(|copy| copy.bytes.as_ref().clone())
                 };
                 if let Some(bytes) = bytes {
                     sources.insert(content_path(&after_asset.path)?, Some(bytes));
@@ -297,7 +300,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             if !staged_objects.contains_key(&blob.blob)
                 && db::BlobId::for_bytes(&copy.bytes) == blob.blob
             {
-                sources.insert(object_path(blob.blob)?, Some(copy.bytes.clone()));
+                sources.insert(object_path(blob.blob)?, Some(copy.bytes.as_ref().clone()));
             }
         }
     }
@@ -379,6 +382,8 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                 *value
             } else {
                 let relative = &path.path()["Content/".len()..];
+                // An initial clean working copy without an AssetRevision is still
+                // virtual: it has no committed Content image to protect yet.
                 before_state
                     .catalog
                     .assets
@@ -392,13 +397,6 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                                 revision.blobs.iter().find(|blob| blob.role == "content")
                             })
                             .map(|blob| blob.blob)
-                            .or_else(|| {
-                                before_state
-                                    .working_copies
-                                    .get(&asset.id)
-                                    .filter(|copy| !copy.dirty)
-                                    .map(|copy| BlobId::for_bytes(&copy.bytes))
-                            })
                     })
             };
         expectations.insert(path.clone(), expected);
@@ -462,7 +460,10 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
         crate::publication::PROJECT_HEAD_PATH.into(),
         Some(BlobId::for_bytes(&serde_json::to_vec(&head)?)),
     );
-    Ok(ProjectPublicationReceipt { paths })
+    Ok(ProjectPublicationReceipt {
+        paths,
+        head_storage_image: None,
+    })
 }
 
 fn content_path(path: &db::AssetPath) -> Result<VirtualPath, StorageError> {

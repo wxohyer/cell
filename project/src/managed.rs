@@ -186,7 +186,7 @@ pub(crate) async fn open_or_migrate<S: AsyncStorage>(
                 .working_copies
                 .get(&asset.id)
                 .filter(|copy| !copy.dirty)
-                .map(|copy| copy.bytes.clone())
+                .map(|copy| copy.bytes.as_ref().clone())
         };
         if let Some(bytes) = baseline {
             match recovered.get(&content_path) {

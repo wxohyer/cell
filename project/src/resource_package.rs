@@ -367,7 +367,7 @@ pub async fn export_resource_package(
                 path: record.path.clone(),
                 display_name: record.display_name.clone(),
                 tags: record.tags.clone(),
-                document: author.document.bytes,
+                document: author.document.bytes.as_ref().clone(),
                 raw_content: None,
                 references: author.references,
                 blobs,

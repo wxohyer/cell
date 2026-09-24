@@ -226,7 +226,7 @@ fn schema_two_dirty_migration_uses_barrier_and_reopens_schema_three() {
             cell_project::ProjectWorkingCopy {
                 domain: "cell.ui".into(),
                 revision: 9,
-                bytes: old.clone(),
+                bytes: old.clone().into(),
                 dirty: true,
             },
         );
@@ -759,7 +759,7 @@ fn l6_multi_child_canvas_migration_builds_hits_and_reopens_with_stable_sources()
             cell_project::ProjectWorkingCopy {
                 domain: "cell.ui".into(),
                 revision: 0,
-                bytes: legacy.encode(&old).unwrap(),
+                bytes: legacy.encode(&old).unwrap().into(),
                 dirty: true,
             },
         );

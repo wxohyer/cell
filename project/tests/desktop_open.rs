@@ -294,6 +294,60 @@ fn external_content_stays_pending_until_resolved_and_conflicts_with_local_histor
 }
 
 #[test]
+fn pretty_printed_head_is_accepted_at_open_but_later_disk_edits_are_detected() {
+    let (_temporary, root) = project_fixture();
+    // First open completes the managed-state migration and host policy bootstrap.
+    drop(
+        pollster::block_on(DesktopProjectSession::open(
+            &root,
+            ProjectAccessMode::Writable,
+        ))
+        .unwrap(),
+    );
+    let head_path = root.join(".cell/HEAD.json");
+    let head: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&head_path).unwrap()).unwrap();
+    let pretty = serde_json::to_vec_pretty(&head).unwrap();
+    assert_ne!(pretty, std::fs::read(&head_path).unwrap());
+    std::fs::write(&head_path, &pretty).unwrap();
+
+    let session = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::Writable,
+    ))
+    .unwrap();
+    assert_eq!(
+        session.poll_external_changes().unwrap(),
+        ProjectExternalChangeState::Unchanged,
+        "the accepted Head image must be the exact bytes already on disk"
+    );
+    let result = session
+        .execute_command(
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                name: "Editable".into(),
+            },
+            "Native edit",
+        )
+        .unwrap();
+    assert_eq!(result.status, ProjectCommandStatus::Applied);
+    assert_eq!(
+        session.poll_external_changes().unwrap(),
+        ProjectExternalChangeState::Unchanged
+    );
+
+    let mut changed = std::fs::read(&head_path).unwrap();
+    changed.push(b' ');
+    std::fs::write(&head_path, changed).unwrap();
+    assert_ne!(
+        session.poll_external_changes().unwrap(),
+        ProjectExternalChangeState::Unchanged
+    );
+}
+
+#[test]
 fn desktop_port_prepared_commands_keep_reviewed_diff_and_reject_stale_application() {
     use cell_project::ProjectSessionCommandPort;
     let (_temporary, root) = project_fixture();

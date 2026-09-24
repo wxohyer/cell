@@ -21,6 +21,7 @@ members = [
     "frontend/blueprint",
     "frontend/ui",
     "frontend/scene",
+    "frontend/effect_runtime",
     "three_d",
     "three_d_tools",
     "eui",

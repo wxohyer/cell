@@ -9,13 +9,13 @@ use std::{
 
 /// Runtime-only choices. These never alter Animator author components.
 #[derive(Default)]
-pub(crate) struct ExecutionAnimationSampling {
+pub struct ExecutionAnimationSampling {
     pub clips: BTreeMap<ProjectedComponentId, ResourceVersion>,
     pub held: BTreeSet<ProjectedComponentId>,
 }
 
 #[derive(Default)]
-pub(crate) struct SceneEffects {
+pub struct SceneEffects {
     cache_owner: Option<std::sync::Arc<editor_resources::resource_cache::ResourceCache>>,
     pub warning: Option<String>,
     pub warning_changed: bool,
@@ -73,10 +73,7 @@ impl SceneEffects {
         Ok(())
     }
     /// Refresh residency for already evaluated FX frames without resampling time or poses.
-    pub(crate) fn refresh_resources(
-        &mut self,
-        snapshot: &SceneResourceSnapshot,
-    ) -> Result<(), String> {
+    pub fn refresh_resources(&mut self, snapshot: &SceneResourceSnapshot) -> Result<(), String> {
         let generation = (snapshot.residency_generation, snapshot.demand);
         if self.residency == Some(generation) {
             return Ok(());
@@ -98,7 +95,7 @@ impl SceneEffects {
     ) -> Result<SceneProjection, String> {
         self.sample_inner(snapshot, selected, time, looping, fit, draft, None)
     }
-    pub(crate) fn sample_execution(
+    pub fn sample_execution(
         &mut self,
         snapshot: &SceneResourceSnapshot,
         time: TimeSample,
@@ -232,7 +229,7 @@ impl SceneEffects {
                     .ok_or("特效锚点实体不存在或未启用")?;
                 let node_world = if let Some(node) = &anchor.model_node {
                     let version =
-                        crate::effect_preview::resolve(&node.model, &snapshot.current_versions)
+                        effect_render_shared::resolve(&node.model, &snapshot.current_versions)
                             .ok_or("锚点模型版本不存在")?;
                     let model = snapshot
                         .resources
@@ -269,7 +266,7 @@ impl SceneEffects {
             let ticks = if let Some(animator) = instance.animator {
                 let runtime = animators.get(&animator).ok_or("特效机械时间源尚未就绪")?;
                 let mapping = instance.binding.clip_phase_maps.iter().find(|m| {
-                    crate::effect_preview::resolve(&m.clip, &snapshot.current_versions)
+                    effect_render_shared::resolve(&m.clip, &snapshot.current_versions)
                         == Some(runtime.clip)
                 });
                 let Some(mapping) = mapping else {
@@ -301,7 +298,7 @@ impl SceneEffects {
             .map_err(|e| e.to_string())?;
             if fit && let Some(resources) = self.resources.get(&instance.effect) {
                 if let Some(b) =
-                    crate::effect_preview::program_bounds_instance(program, resources, &evaluated)?
+                    effect_render_shared::program_bounds_instance(program, resources, &evaluated)?
                 {
                     if let Some(previous) = &mut bounds {
                         for i in 0..3 {
@@ -341,7 +338,7 @@ impl SceneEffects {
     }
     /// Cheap immutable frame for a GPU-accepted mechanical projection. A newer CPU sample can
     /// prepare in parallel without moving effects relative to the still-displayed old pose.
-    pub(crate) fn freeze_frame(&self) -> SceneEffectsFrame {
+    pub fn freeze_frame(&self) -> SceneEffectsFrame {
         SceneEffectsFrame {
             frames: self.frames.clone(),
             resources: self.resources.clone(),
@@ -362,13 +359,13 @@ impl SceneEffects {
     }
 }
 #[derive(Clone, Default)]
-pub(crate) struct SceneEffectsFrame {
+pub struct SceneEffectsFrame {
     frames: Arc<Vec<(u64, ResourceVersion, EffectFrame)>>,
     resources: Arc<BTreeMap<ResourceVersion, EffectRenderResources>>,
     _cache_owner: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
 }
 impl SceneEffectsFrame {
-    pub(crate) fn inputs(&self) -> Vec<EffectRenderInput<'_>> {
+    pub fn inputs(&self) -> Vec<EffectRenderInput<'_>> {
         self.frames
             .iter()
             .filter_map(|(id, version, frame)| {
@@ -403,9 +400,9 @@ fn ready_effect_resources(
             .effects
             .get(&instance.effect)
             .ok_or("Scene特效资源缺失")?;
-        let resources = crate::effect_preview::build_render_resources(
+        let resources = effect_render_shared::build_render_resources(
             asset,
-            |r| crate::effect_preview::resolve(r, &snapshot.current_versions),
+            |r| effect_render_shared::resolve(r, &snapshot.current_versions),
             |v| snapshot.textures.get(&v).map(AsRef::as_ref),
             |v| snapshot.effect_models.get(&v).map(AsRef::as_ref),
             |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
@@ -457,10 +454,7 @@ fn append_animators(
 }
 
 /// Duration of the controlled group, accounting for authored per-Animator speeds.
-pub(crate) fn group_duration(
-    snapshot: &SceneResourceSnapshot,
-    selected: Option<ResourceVersion>,
-) -> f64 {
+pub fn group_duration(snapshot: &SceneResourceSnapshot, selected: Option<ResourceVersion>) -> f64 {
     let mut configs = Vec::new();
     append_animators(&snapshot.scene, None, &snapshot.projection, &mut configs);
     for c in snapshot.scene.components.values() {

@@ -26,7 +26,7 @@ GPU 模拟、体积和碰撞需要历史状态及更复杂的同步，不应为�
 | [ProjectDomainAdapter](../../project/src/domain.rs) | 候选导入、引用关系、Action/Diff、复制、迁移 | 注册 Effect Adapter，接齐同一生命周期 |
 | [曲线数学](../../math/src/geometry/curve/mod.rs) | Bezier 等曲线 | 有界三次曲线、弧长表；避免每粒子分配高阶曲线临时数组 |
 | [动画采样](../../three_d/src/animation.rs) | 按时间求姿态、基础 PlaybackSession | 机械和特效的共享播放组、绝对时间与原子 Seek |
-| [场景预览](../../app/cell_editor/src/scene_preview.rs) | 文档自身动画时钟 | 明确目标实例，不能把同 Model 的所有实例当一台发动机 |
+| [场景预览](../../frontend/scene/src/scene_preview.rs) | 文档自身动画时钟 | 明确目标实例，不能把同 Model 的所有实例当一台发动机 |
 | [HDR overlay](../../render/src/three_d/view.rs) | 显示变换前线性颜色、只读深度 | 粒子实例绘制、UV 代理层；不需要通用 RenderGraph |
 | [Scene 组件](../../three_d/src/document/scene.rs) | 场景/Prefab 与现有模型动画组件 | 类型化 EffectComponent、稳定锚点和时钟引用 |
 

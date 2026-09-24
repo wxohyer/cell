@@ -14,7 +14,7 @@ use render::{
 use std::sync::Arc;
 
 #[derive(Default)]
-pub(crate) struct SceneExecutionView {
+pub struct SceneExecutionView {
     gpu: Option<RuntimeGpu>,
     initialization_deferred: bool,
 }

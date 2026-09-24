@@ -1,7 +1,6 @@
 //! Shell-specific input command routing and Scene frame policy.
 pub use editor_ui_shared::input_intent::*;
 use input::{UiInputEventKind, UiPointerButton};
-use math::Vec2;
 
 /// Device-independent commands in input order, including browser clipboard events.
 /// Configured bindings fill in commands not emitted by the generic text-input adapter.
@@ -72,19 +71,4 @@ pub fn scene_frame_input(input: &input::UiInputFrame) -> SceneFrameInput {
         }
     }
     frame
-}
-
-/// Passive hover is suppressed while navigating/manipulating or outside a focused window.
-pub fn scene_hover_probe(input: &input::UiInputFrame, window_focused: bool) -> Option<Vec2> {
-    if !window_focused
-        || input.window_focused() == Some(false)
-        || input.cancel_requested()
-        || input.pointer_left()
-        || input.pointer_down()
-        || input.secondary_pointer_down()
-    {
-        None
-    } else {
-        input.pointer_position()
-    }
 }

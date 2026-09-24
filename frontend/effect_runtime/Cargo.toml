@@ -1,0 +1,11 @@
+[package]
+name = "effect_render_shared"
+version = "0.1.0"
+edition = "2024"
+description = "Authorized Effect CPU presentation shared by Scene and asset preview"
+
+[dependencies]
+cell_3d = { workspace = true }
+db = { path = "../../db" }
+editor_resources = { path = "../../editor/resources" }
+render = { path = "../../render" }

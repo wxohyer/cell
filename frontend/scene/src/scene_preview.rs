@@ -22,8 +22,7 @@ use std::{
 
 #[derive(Default)]
 pub struct ScenePreview {
-    #[cfg(test)]
-    pub(crate) scene_evaluations: usize,
+    pub scene_evaluations: usize,
     gpu: Option<PreviewGpu>,
     display_request: Option<cell_3d::display::DisplayRequest>,
     pub selected: Option<SceneEntityId>,
@@ -118,7 +117,7 @@ struct PreviewGpu {
 impl ScenePreview {
     /// Hidden editor views release only unfinished work. Accepted GPU/presented images and the
     /// CPU evaluation/clock remain intact; the same source can restart preparation after Stop.
-    pub(crate) fn suspend_gpu_preparation(&mut self) {
+    pub fn suspend_gpu_preparation(&mut self) {
         if let Some(gpu) = &mut self.gpu {
             gpu.renderer.cancel_streamed_update();
             gpu.effects_renderer.cancel_pending_uploads();
@@ -130,7 +129,7 @@ impl ScenePreview {
         self.gpu_budget_deferred = false;
         self.gpu_prepare_warning = None;
     }
-    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+    pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         eui_winit::FrameDemand {
             cpu_preparation_pending: self.gpu.as_ref().is_some_and(|g| {
                 g.renderer.streamed_cpu_preparation_pending()
@@ -144,8 +143,7 @@ impl ScenePreview {
             ..Default::default()
         }
     }
-    #[cfg(test)]
-    pub(crate) fn gpu_resources_pending_for_test(&self) -> bool {
+    pub fn gpu_resources_pending_for_test(&self) -> bool {
         self.gpu.as_ref().is_some_and(|g| {
             g.renderer.streamed_status().pending || g.effects_renderer.pending_resources() > 0
         })
@@ -166,7 +164,7 @@ impl ScenePreview {
         }
         Ok(())
     }
-    pub(crate) fn display_request(&self) -> cell_3d::display::DisplayRequest {
+    pub fn display_request(&self) -> cell_3d::display::DisplayRequest {
         self.display_request.unwrap_or_else(|| {
             render::three_d::ResolvedRenderPlan::legacy_request(
                 Default::default(),
@@ -175,10 +173,10 @@ impl ScenePreview {
             )
         })
     }
-    pub(crate) fn display_shadow_status(&self) -> Option<render::three_d::DirectionalShadowStatus> {
+    pub fn display_shadow_status(&self) -> Option<render::three_d::DirectionalShadowStatus> {
         self.gpu.as_ref().map(|gpu| gpu.view.shadow_status())
     }
-    pub(crate) fn display_preparing(&self) -> bool {
+    pub fn display_preparing(&self) -> bool {
         self.gpu.as_ref().is_some_and(|gpu| {
             gpu.pending_scene.is_some()
                 || gpu.renderer.streamed_status().pending
@@ -203,7 +201,7 @@ impl ScenePreview {
         )
         .map_err(|e| e.to_string())
     }
-    pub(crate) fn accept_snapshot(&mut self, snapshot: &SceneResourceSnapshot) {
+    pub fn accept_snapshot(&mut self, snapshot: &SceneResourceSnapshot) {
         let scope = (snapshot.project, snapshot.scene_asset);
         if self.picker_scope != Some(scope) {
             self.picker.clear();
@@ -221,24 +219,20 @@ impl ScenePreview {
             self.picker.retain_for_projection(&snapshot.projection);
         }
     }
-    #[cfg(test)]
-    pub(crate) fn resource_update_generation(&self) -> u64 {
+    pub fn resource_update_generation(&self) -> u64 {
         self.gpu
             .as_ref()
             .map_or(0, |g| g.renderer.stats().update_generation)
     }
-    #[cfg(test)]
-    pub(crate) fn pick_cache_stats(&self) -> cell_3d::picking::PickStats {
+    pub fn pick_cache_stats(&self) -> cell_3d::picking::PickStats {
         self.picker.stats()
     }
 
-    #[cfg(test)]
-    pub(crate) fn hovered_for_test(&self) -> Option<SceneEntityId> {
+    pub fn hovered_for_test(&self) -> Option<SceneEntityId> {
         self.hovered
     }
 
-    #[cfg(test)]
-    pub(crate) fn animation_time_for_test(&self) -> Option<f64> {
+    pub fn animation_time_for_test(&self) -> Option<f64> {
         self.playback
             .as_ref()
             .map(|playback| playback.time_seconds())
@@ -288,8 +282,7 @@ impl ScenePreview {
             .pick(projection, &request, &SnapshotPickGeometry::new(snapshot))
             .map_err(|error| error.to_string())
     }
-    #[cfg(test)]
-    pub(crate) fn seed_picker_for_test(&mut self, snapshot: &SceneResourceSnapshot) {
+    pub fn seed_picker_for_test(&mut self, snapshot: &SceneResourceSnapshot) {
         self.pick_projection(
             snapshot,
             &snapshot.ready_projection(),
@@ -646,7 +639,6 @@ impl ScenePreview {
         // scene. Fit is a one-shot bounds request, not a true/false component of the saved key.
         if gpu.evaluation.as_ref() != Some(&requested) || self.fit_requested {
             if let Some(snapshot) = snapshot {
-                #[cfg(test)]
                 {
                     self.scene_evaluations += 1;
                 }
@@ -1003,7 +995,7 @@ impl ScenePreview {
     }
 }
 
-pub(crate) fn merged_gaussian_cloud(
+pub fn merged_gaussian_cloud(
     snapshot: &SceneResourceSnapshot,
     projection: &SceneProjection,
 ) -> Result<Option<Arc<GaussianCloud>>, String> {
@@ -1065,7 +1057,7 @@ fn available_animation_clips(snapshot: &SceneResourceSnapshot) -> Vec<(ResourceV
     clips
 }
 
-pub(crate) struct SnapshotSource<'a>(pub(crate) &'a SceneResourceSnapshot);
+pub struct SnapshotSource<'a>(pub &'a SceneResourceSnapshot);
 impl SceneRenderSource for SnapshotSource<'_> {
     fn model_owner(&self, version: ResourceVersion) -> Option<SourceModelOwner> {
         self.0

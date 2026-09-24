@@ -43,14 +43,15 @@ mod project_picker;
 mod resource_package_picker;
 #[cfg(feature = "scene-demo")]
 mod scene_demo;
-mod scene_effects;
-mod scene_execution;
-mod scene_execution_view;
+#[cfg(test)]
+use scene_editor_frontend::scene_effects;
+use scene_editor_frontend::scene_execution;
+use scene_editor_frontend::scene_execution_view;
 mod scene_file_picker;
-mod scene_gizmo;
-mod scene_interaction;
-mod scene_preview;
-mod scene_tools;
+use scene_editor_frontend::scene_gizmo;
+use scene_editor_frontend::scene_interaction;
+use scene_editor_frontend::scene_preview;
+use scene_editor_frontend::scene_tools;
 mod scene_ui;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod three_d_acceptance;

@@ -1,7 +1,9 @@
 //! Effect preview CPU preparation and bounds tests; GPU coverage has its own explicit harness.
 use super::*;
+use cell_3d::projection::ResourceVersion;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 fn fixture() -> Arc<AssetResourceSnapshot> {
     let mut ids = SystemIdGenerator;

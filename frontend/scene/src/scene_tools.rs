@@ -1,5 +1,5 @@
 //! Scene-local tool regions. Buttons retain EUI focus/actions; tooltips also describe disabled tools.
-use crate::editor_input;
+use editor_ui_shared::input_intent as editor_input;
 use eui::layout::{AnchorAxis, AnchorSlot, ItemLayout, LayoutLength, LayoutSize, LayoutSupport};
 use eui::{
     Button, EventContext, HitTestBehavior, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
@@ -121,7 +121,7 @@ pub struct SceneToolStrip {
     dirty: bool,
 }
 impl SceneToolStrip {
-    pub(crate) fn set_transform_state(&mut self, enabled: bool, tool: crate::scene_gizmo::Tool) {
+    pub fn set_transform_state(&mut self, enabled: bool, tool: crate::scene_gizmo::Tool) {
         use crate::scene_gizmo::Tool;
         let selected = match tool {
             Tool::Move => 0,
@@ -146,7 +146,7 @@ impl SceneToolStrip {
         let buttons = entries
             .iter()
             .map(|&(label, icon, command)| {
-                let mut button = crate::editor_toolbar::button("", icon);
+                let mut button = eui_components::edit_toolbar_button("", icon);
                 button.set_icon_ref(None);
                 button.set_enabled(false);
                 button.style_mut().padding = Vec2::splat(6.);

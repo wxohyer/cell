@@ -14,7 +14,7 @@ use render::three_d::{GizmoMesh, GizmoVertex, StaticCamera};
 use scene_editor::SceneResourceSnapshot;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Tool {
+pub enum Tool {
     #[default]
     Move,
     Rotate,
@@ -23,7 +23,7 @@ pub(crate) enum Tool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Handle {
+pub enum Handle {
     Axis(usize),
     Plane(usize, usize),
     RotateAxis(usize),
@@ -31,7 +31,7 @@ pub(crate) enum Handle {
     ScaleUniform,
 }
 impl Handle {
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Axis(0) | Self::RotateAxis(0) | Self::ScaleAxis(0) => "X",
             Self::Axis(1) | Self::RotateAxis(1) | Self::ScaleAxis(1) => "Y",

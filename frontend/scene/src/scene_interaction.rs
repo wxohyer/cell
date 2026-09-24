@@ -11,7 +11,7 @@ use scene_editor::SceneResourceSnapshot;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Lease {
+pub struct Lease {
     pub project: db::ProjectId,
     pub asset: db::AssetId,
     pub revision: cell_project::ProjectRevision,
@@ -43,7 +43,7 @@ struct Drag {
     value: Option<SceneTransform>,
 }
 #[derive(Default)]
-pub(crate) struct SceneInteraction {
+pub struct SceneInteraction {
     pub owner: Option<Lease>,
     tool: Tool,
     unavailable: Option<String>,
@@ -323,7 +323,6 @@ impl SceneInteraction {
         }
         Ok(None)
     }
-    #[cfg(test)]
     pub fn test_axis_point(&self) -> Option<Vec2> {
         self.test_handle_point(match self.tool {
             Tool::Move | Tool::Universal => Handle::Axis(0),
@@ -331,7 +330,6 @@ impl SceneInteraction {
             Tool::Scale => Handle::ScaleAxis(0),
         })
     }
-    #[cfg(test)]
     pub fn test_handle_point(&self, handle: Handle) -> Option<Vec2> {
         let p = self.presented.as_ref()?;
         for y in (0..p.bounds.height() as i32).step_by(3) {

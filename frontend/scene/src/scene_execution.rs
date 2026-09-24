@@ -24,7 +24,7 @@ use scene_editor::SceneResourceSnapshot;
 
 static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SceneRunId(u64);
+pub struct SceneRunId(u64);
 impl SceneRunId {
     #[cfg(test)]
     pub fn value(self) -> u64 {
@@ -33,7 +33,7 @@ impl SceneRunId {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum SceneExecutionState {
+pub enum SceneExecutionState {
     #[default]
     Stopped,
     Preparing,
@@ -42,7 +42,7 @@ pub(crate) enum SceneExecutionState {
     Failed,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum SceneAutoPlay {
+pub enum SceneAutoPlay {
     /// Preview each active Animator, without writing the author's autoplay flag.
     #[default]
     PreviewAutoPlay,
@@ -50,18 +50,18 @@ pub(crate) enum SceneAutoPlay {
     Authored,
 }
 #[derive(Clone, Debug, Default)]
-pub(crate) struct SceneExecutionOptions {
+pub struct SceneExecutionOptions {
     pub autoplay: SceneAutoPlay,
     /// Exact, per-instance choices. Absent entries use Animator.clips author order.
     pub clips: BTreeMap<ProjectedComponentId, ResourceVersion>,
 }
 #[derive(Clone)]
-pub(crate) struct SceneExecutionStart {
+pub struct SceneExecutionStart {
     pub source: Arc<SceneResourceSnapshot>,
     pub observer: OrbitCamera,
     pub options: SceneExecutionOptions,
 }
-pub(crate) enum SceneExecutionControl {
+pub enum SceneExecutionControl {
     Start(SceneExecutionStart),
     Pause,
     Resume,
@@ -69,7 +69,7 @@ pub(crate) enum SceneExecutionControl {
 }
 /// An independent high-priority read request. Completion must return this exact run identity.
 #[derive(Clone, Debug)]
-pub(crate) struct ScenePreparationTicket {
+pub struct ScenePreparationTicket {
     pub run_id: SceneRunId,
     pub project: db::ProjectId,
     pub scene: db::AssetId,
@@ -95,7 +95,7 @@ impl Drop for Running {
     }
 }
 #[derive(Default)]
-pub(crate) struct SceneExecutionSession {
+pub struct SceneExecutionSession {
     state: SceneExecutionState,
     run_id: Option<SceneRunId>,
     preparing: Option<Preparing>,
@@ -111,7 +111,6 @@ impl SceneExecutionSession {
     pub fn run_id(&self) -> Option<SceneRunId> {
         self.run_id
     }
-    #[cfg(test)]
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }

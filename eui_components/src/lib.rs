@@ -32,7 +32,7 @@ pub use activity_bar::{
 pub use command_input::{CommandInput, CommandSuggestion};
 pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
 pub use declarative::register_declarative_factories;
-pub use edit_toolbar::EditToolbar;
+pub use edit_toolbar::{EditToolbar, edit_toolbar_button};
 pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
 };

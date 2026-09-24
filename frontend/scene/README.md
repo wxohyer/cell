@@ -1,7 +1,11 @@
 # Scene frontend
 
-Owns the Scene editor's view registration. M3 will move viewport presentation,
-Gizmo, anchored tools, hierarchy and Scene Inspector out of `app/cell_editor` while
-retaining the current running UI. Scene/Prefab author semantics and Adapter remain in
-`editor/scene`; ProjectSession and GPU submission remain in the shell/host. The public
-entry point is `DESCRIPTOR`; validate with `cargo test --locked -p scene_editor_frontend`.
+Owns Scene view registration, Gizmo geometry and Draft, anchored tools, static viewport,
+animation/Effect frame composition, execution session and runtime rendering. It retains
+the M0 current running UI. Scene/Prefab author semantics and Adapter remain in
+`editor/scene`; ProjectSession, accepted commands, and GPU submission remain in the
+shell/host. The current app `scene_ui`, document routing and ProjectController code are
+host adapters pending Shell slimming in M5. Public modules are `scene_gizmo`,
+`scene_interaction`, `scene_tools`, `scene_preview`, `scene_effects`, `scene_execution`
+and `scene_execution_view`. Validate with `cargo test --locked -p scene_editor_frontend`
+and the Cell Editor integration/visual tests.

@@ -14,7 +14,7 @@
 | Scene 视口 | [ImageViewportAction / Gesture](../../eui_components/src/image_viewport.rs) 与 [ViewportIntent](../../eui_components/src/image_viewport.rs) | 文档宿主消费 Orbit/Pan/Zoom/Activate 等语义意图，设备按钮映射留在适配层 |
 | Scene 属性输入 | [SceneUi](../../app/cell_editor/src/scene_ui.rs) 的 begin_input 接收 [SceneFrameInput](../../app/cell_editor/src/editor_input.rs) | 场景生命周期由有序语义帧驱动；连续 Draft/确认事务仍由 SceneInteraction 与 Project Command 负责 |
 | 项目命令和领域 | [ProjectCommand](../../project/src/command.rs)、[Session Port](../../project/src/session_port.rs)、[Domain Adapter](../../project/src/domain.rs) | 已有正式 prepare/apply/execute 路径；前端能力对等仍需逐操作验收，不能仅靠类型存在证明 |
-| 连续 Scene 变换 | [SceneInteraction](../../app/cell_editor/src/scene_interaction.rs)与[Controller](../../app/cell_editor/src/project_controller.rs) | 已有临时预览、最终完整 TRS prepared 提交和 Applied 结果消费基础，输入语义仍待收敛 |
+| 连续 Scene 变换 | [SceneInteraction](../../frontend/scene/src/scene_interaction.rs)与[Controller](../../app/cell_editor/src/project_controller.rs) | 已有临时预览、最终完整 TRS prepared 提交和 Applied 结果消费基础，输入语义仍待收敛 |
 | 项目生命周期 | [ProjectStoreProvider](../../project/src/store.rs) 已提供类型化创建/删除等请求 | 仍需核对并纳入统一 Command 接入合同，不能把 Provider 方法天然视为已满足前端能力对等 |
 | 作品权威 | [资源工作状态](../../project/src/resource_operation.rs)、[项目历史](../../project/src/history.rs) | WorkingCopy、Revision 与历史已有项目托管；不应另建 Editor 作者栈 |
 | 存储和偏好 | [ProjectStoreProvider](../../project/src/store.rs)、[Storage 规范](../architecture/storage-system.md) | 用户状态端口、跨平台字节端口与 Web 镜像边界已存在，应复用 |

@@ -134,3 +134,18 @@ pub fn is_focus_out(event: &UiEvent) -> bool {
         UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out
     )
 }
+
+/// Passive hover is suppressed while navigating/manipulating or outside a focused window.
+pub fn scene_hover_probe(input: &input::UiInputFrame, window_focused: bool) -> Option<Vec2> {
+    if !window_focused
+        || input.window_focused() == Some(false)
+        || input.cancel_requested()
+        || input.pointer_left()
+        || input.pointer_down()
+        || input.secondary_pointer_down()
+    {
+        None
+    } else {
+        input.pointer_position()
+    }
+}

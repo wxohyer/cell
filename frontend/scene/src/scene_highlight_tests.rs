@@ -181,7 +181,10 @@ fn malformed_prefab_parent_chain_cannot_select_an_unrelated_author() {
 }
 
 fn probe(input: &mut UiInputCollector, focused: bool) -> Option<Vec2> {
-    crate::editor_input::scene_hover_probe(&input.next_frame_with_delta(None, 0.), focused)
+    editor_ui_shared::input_intent::scene_hover_probe(
+        &input.next_frame_with_delta(None, 0.),
+        focused,
+    )
 }
 
 #[test]

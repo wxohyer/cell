@@ -115,7 +115,7 @@ MemoryStorage 的同路径行为则保留文件，跨后端契约不一致。
 
 编辑器在 [model.rs](../../blueprint_editor/src/model.rs) 821 行附近只禁止同节点自连；
 1051–1078 行编译数据连接，1136 行只调用控制流校验。
-正式调用路径见 [cell_blueprint/ui.rs](../../app/cell_blueprint/src/ui.rs) 463 行附近。
+历史正式调用路径见 `app/cell_blueprint/src/ui.rs` 463 行附近；独立应用已移除。
 
 **复现：** 两个 Add 互连，Graph::connect 都成功，求值子进程以 stack overflow / SIGABRT 退出。
 
@@ -364,9 +364,9 @@ C10 另暴露内部权威快照与外部分页查询边界混用，需要分别�
 
 ### D04 · 三个 Arena Controller 重复项目接入，验证入口逐渐偏离正式应用
 
-三个 [Blueprint](../../arena/cell_blueprint_workbench/src/project_controller.rs)、
-[UI](../../arena/cell_ui_workbench/src/project_controller.rs)、
-[Scene](../../arena/cell_scene_workbench/src/project_controller.rs) Controller 从 30 行附近开始
+三个历史 Arena Controller（`arena/cell_blueprint_workbench/src/project_controller.rs`、
+`arena/cell_ui_workbench/src/project_controller.rs`、
+`arena/cell_scene_workbench/src/project_controller.rs`）从 30 行附近开始
 重复 Desktop session、Explorer view state 和错误处理。
 正式 cell_editor 则使用 ProjectSessionHandle/异步任务队列。
 

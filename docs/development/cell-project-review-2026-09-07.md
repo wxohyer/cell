@@ -102,7 +102,7 @@ Native HTTP 的阻塞调用已由正式应用的 ProjectTaskHost 放到工作线
 最小回归建议：进入非零 Delay 后反复以 `Duration::ZERO` 推进；仍处于等待状态时不应仅因
 轮询次数耗尽“图执行步数”。取消检查仍须在等待期间生效，不能为了节省 fuel 而取消检查。
 
-[独立蓝图应用](../../app/cell_blueprint/src/ui.rs) 的 `tick` 还会每次构造 Executor；构造计算
+历史独立蓝图应用 `app/cell_blueprint/src/ui.rs` 的 `tick` 还会每次构造 Executor；构造计算
 纯节点集合，推进又校验图。等待阶段重复这些工作没有必要。总运行步数上限也不是单帧耗时保证。
 
 建议把取消检查、真正执行的指令 fuel、等待计时和单次推进预算分开；为长计算增加可恢复 Yield。
@@ -113,8 +113,8 @@ Native HTTP 的阻塞调用已由正式应用的 ProjectTaskHost 放到工作线
 
 ### R5 — P1：独立 Blueprint 应用失焦后保留拖拽状态
 
-**源码推导，作用域是 `app/cell_blueprint`，不是整个 EUI。**
-[ui.rs](../../app/cell_blueprint/src/ui.rs) 把 PointerLeave 与 WindowFocus(false) 都映射到
+**历史源码推导，作用域是已移除的 `app/cell_blueprint`，不是整个 EUI。**
+当时的 `ui.rs` 把 PointerLeave 与 WindowFocus(false) 都映射到
 `pointer_left()`；该方法只清空指针位置，没有取消 DragState 或 details_pointer_down。
 随后 `pointer_moved()` 在 DragState::Node 时直接移动节点，没有要求新的按下事件。
 

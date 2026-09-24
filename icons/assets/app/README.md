@@ -37,10 +37,10 @@ python3 scripts/generate_app_icons.py --check
 
 ```sh
 python3 scripts/package_macos_app.py cell_editor
-python3 scripts/package_macos_app.py cell_ui_workbench --theme light --output /tmp/cell-light
+python3 scripts/package_macos_app.py cell_editor --theme light --output /tmp/cell-light
 ```
 
-支持上述六个程序，默认输出 `target/app-bundles/<程序名>.app`，已有输出不会覆盖。
+当前为正式 Cell Editor 应用包生成图标。默认输出 `target/app-bundles/<程序名>.app`，已有输出不会覆盖。
 `--release` 生成优化构建。脚本写入 `CFBundleIconFile` 并复制 ICNS，执行本机临时签名；
 生成物用于本机开发运行，未做发布公证。直接 `cargo run` 启动裸二进制不会拥有 Finder 应用包图标。
 

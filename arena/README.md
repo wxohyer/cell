@@ -9,9 +9,6 @@
 | `altas/` | UI 素材生成流程的功能回归测试，验证 `render` 模块中的资产导出能力。 | `cargo test -p altas` | [Altas 功能测试说明](altas/README.md) |
 | `console/` | `cell_core::control` 的终端适配器，验证变量、命令、历史与真实交互。 | `cargo run -p console` | [Console 终端适配器](console/README.md) |
 | `cell_eui_console/` | 基于 EUI 的本地 Console 工作台，验证结构化输出、补全、变量编辑与任务进度。 | `cargo run -p cell_eui_console` | [Cell EUI Console](cell_eui_console/README.md) |
-| `cell_blueprint_workbench/` | Blueprint 编辑器独立试炼与项目事务回归入口。 | `cargo run -p cell_blueprint_workbench` | [Blueprint Workbench](cell_blueprint_workbench/README.md) |
-| `cell_ui_workbench/` | UI 编辑器独立试炼与项目事务回归入口。 | `cargo run -p cell_ui_workbench` | [UI Workbench](cell_ui_workbench/README.md) |
-| `cell_scene_workbench/` | Scene/Prefab 编辑器独立试炼与项目事务回归入口。 | `cargo run -p cell_scene_workbench` | [Scene Workbench](cell_scene_workbench/README.md) |
 | `sdf/` | 使用 wgpu 演示 SDF 网格渲染及相关着色器实验。 | `cargo run -p sdf` | [SDF 实验说明](sdf/README.md) |
 | `gaussian_splatting/` | 真实 3D Gaussian 数据、屏幕过滤和 Mesh 共享深度/HDR 的只读渲染实验。 | `cargo run --locked -p gaussian_splatting` | [Gaussian Splatting Lab](gaussian_splatting/README.md) |
 

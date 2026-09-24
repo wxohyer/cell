@@ -68,7 +68,7 @@ python3 scripts/workspace_dependencies.py --check
 设备像素倍率、图集身份和绘制前准备，图标注册表无需直接引用 Widget、`math` 或 wgpu。
 应用直接依赖 `cell_icons` 的 `builtin` feature，用于选择和注册 Cell 公共资源；
 `eui_components` 通过 EUI 公开的 `IconRef` 接入，不另建包管理层。
-`cell_blueprint` 也通过该入口取得品牌窗口图标 RGBA；winit 接入仍由各应用
+`cell_editor` 也通过该入口取得品牌窗口图标 RGBA；winit 接入仍由各应用
 宿主负责，`cell_icons` 不依赖平台窗口库。
 
 SVG 解析与光栅化复用 resvg，关闭默认字体、系统字体和外部位图能力；PNG 解码只开启
@@ -88,7 +88,7 @@ math 不重导出 graphics，不存在反向依赖。G1 保留旧行为，SVG �
 迁移决策见 [ADR-0026](../adr/0026-cpu-graphics.md)。
 
 `cell_icons → cell_graphics` 共享一次规范化文档及严格 SVG 校验，保持注册/修订与几何算法分工。
-`ui_showcase → cell_graphics` 用于同源 Vector Lab 验证，`cell_blueprint → cell_graphics` 用于节点标题表现；
+`ui_showcase → cell_graphics` 用于同源 Vector Lab 验证，`cell_editor → cell_graphics` 用于节点标题表现；
 两者均属于应用组合，Blueprint 运行时与 editor 模型没有新增图形依赖。
 
 ## 三维文档内核

@@ -74,9 +74,9 @@ View 复制和 Floating Window 是跨层操作：ViewGrid 生成带稳定 View/G
 
 ## eui_project
 
-[eui_project](../../eui_project/README.md) 统一四个入口的 Explorer 投影，按只读状态生成能力，
-不把项目依赖引入基础 Widget。三个 Arena 共用 Desktop 集成宿主、用户目录提供器和视图状态
-编解码；各自保留领域工具栏和布局。正式应用继续采用异步 Controller，复用
+[eui_project](../../eui_project/README.md) 为正式应用提供 Explorer 投影，按只读状态生成能力，
+不把项目依赖引入基础 Widget。正式应用由 `app/cell_editor` 装配 Desktop 集成宿主、用户目录提供器
+和视图状态编解码，并采用异步 Controller，复用
 `cell_project::task_host::ProjectTaskHost`，不使用同步验证宿主作为生产调度器。
 
 ## app 与 arena

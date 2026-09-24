@@ -3,6 +3,8 @@
 日期：2026-09-07。基线：`70a3b9d`，分支：`codex/icon-resource-management`。
 本记录承接[首批验证](icon-resource-management-validation.md)，记录产品迁移后的当前状态。
 
+> 以下 Workbench 测试命令和结果是 2026-09-07 的历史记录；对应的三个独立包现已移除。
+
 ## 本批交付
 
 | 边界 | 结果 |
@@ -123,3 +125,6 @@ Showcase 是宽桌面验证工具；1100 CSS 宽度低于宿主最小逻辑宽�
 [9 项通过、0 失败](evidence/icon-followup-2026-09-07/icon-lab-final.txt)，退出 0。
 Web 构建记录：[Cell Editor](evidence/icon-followup-2026-09-07/editor-web.txt)、
 [Showcase](evidence/icon-followup-2026-09-07/showcase-web.txt)。
+# Icon resource management follow-up
+
+> 下方命令与结果是 2026-09-07 的历史验收记录；其中提到的三个 Editor Workbench 包已移除。

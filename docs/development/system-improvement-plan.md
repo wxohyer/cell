@@ -313,7 +313,7 @@ Unpack 分别保持 Unsupported。不通过放宽 `supports()` 假装已有格�
 
 | 工作包 | 文件范围与拟议设计 | 必须证明的结果 |
 | --- | --- | --- |
-| R1 图合法性与基础保护（C05/C07/C16/C17） | blueprint Graph/Executor、editor 编译器、cell_blueprint 错误展示；迭代 `Graph::validate()` 检查 pin 存在/方向/类型、数据环；运行时保留 active set/深度限制；共用可失败的 Duration 转换；ValueType 先接受恒等转换 | 两节点环、深链、错误 pin、超大有限时长可控失败；Vector/Object 恒等连接成立；合法图不回归；验证器本身不递归溢出 |
+| R1 图合法性与基础保护（C05/C07/C16/C17） | blueprint Graph/Executor、blueprint_editor 编译器、Cell Editor 错误展示；迭代 `Graph::validate()` 检查 pin 存在/方向/类型、数据环；运行时保留 active set/深度限制；共用可失败的 Duration 转换；ValueType 先接受恒等转换 | 两节点环、深链、错误 pin、超大有限时长可控失败；Vector/Object 恒等连接成立；合法图不回归；验证器本身不递归溢出 |
 | R2 效果执行与预算（C15，依赖 R1） | GraphAnalysis 区分纯依赖与 Effect；缓存限定求值阶段；Loop 每轮、异步恢复、新输入重置阶段；ExecutionContext 持总节点/循环/深度/输出预算，子图共享；协作取消 | count=3 日志执行三次；纯共享依赖可缓存；事件不被旧缓存替代；超限/取消后无后续效果；预算不因每帧重建 Executor 归零 |
 | R3 几何边界（C06） | math Path/SVG/UiMeshBuilder、EUI 调用方；`TessellationLimits` 与 `GeometryError` 约束有限数、中间溢出、深度、顶点数和无进展退出 | NaN、有限极值、退化曲线在预算内结束；失败无部分网格；普通图标/曲线有数值及实际视觉回归 |
 | R4a 公共脱敏（C14） | core control/variable；内部 VariableSnapshot 与对外 ControlEntryView 分离；同步 console 的 complete_local 与 arena/cell_eui_console 等消费者；显式 Redacted 覆盖 current/default/layers、Response、Event 和错误 | 直接检查 payload/error、drain_events、历史及序列化展示均不含合成秘密；内部业务读取保持功能；不声称已存在真实凭证泄露 |

@@ -50,7 +50,7 @@ GUI 与无窗口执行等价、连续 Update 不改作品、取消/冲突、Appl
 ```bash
 cargo test --locked -p math
 cargo test --locked -p input
-cargo test --locked -p blueprint_editor -p cell_blueprint
+cargo test --locked -p blueprint_editor -p cell_editor
 # 项目创建、保存、租约或恢复相关修改
 cargo test --locked -p db -p cell_storage -p cell_project -p cell_editor
 ```
@@ -66,7 +66,7 @@ Windows 项目工作区相关修复必须运行真实 Windows 测试，不能用
 
 ```bash
 cargo check --locked -p cell_editor --target wasm32-unknown-unknown
-cargo check --locked -p cell_blueprint --target wasm32-unknown-unknown
+cargo check --locked -p cell_editor --target wasm32-unknown-unknown
 ```
 
 具体应用可能还需要 Trunk。参见[桌面与 Web](desktop-and-web.md)。

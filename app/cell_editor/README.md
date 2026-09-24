@@ -1,7 +1,7 @@
 # Cell Editor
 
-`cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS，不复用三个 Arena 试炼应用的
-页面布局；系统层只创建一个平台 ProjectSession、一个 ProjectBrowser、一个全局 History 和
+`cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS 与页面布局；
+系统层只创建一个平台 ProjectSession、一个 ProjectBrowser、一个全局 History 和
 一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 迁移时复用的 v1 树组件，不能作为
 第二份项目视图或状态所有者。
 
@@ -45,9 +45,8 @@ EditorRegistry 按 AssetKind 路由：
 - Model / Gaussian 来源 → 单击打开中央模型预览器，双击固定；保留原材质或高斯外观，支持模型自带动画；
 - 其它资源 → 通用 Asset Inspector。
 
-切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。三个独立 Workbench 位于
-`arena/cell_blueprint_workbench`、`arena/cell_ui_workbench` 和 `arena/cell_scene_workbench`，作为
-领域开发、视觉试炼和回归入口。
+切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。Blueprint、UI 和 Scene 的
+正式工作流都通过此应用组合；领域模型分别由 `blueprint_editor`、`ui_editor` 和 `scene_editor` 提供。
 
 Project Browser 默认作为 Bottom Panel 的 `Project` View，初始高度约 280 logical px。左侧
 Source Tree 与右侧 Asset View 可分别显隐；两者同显时 Tree 只显示目录，Asset View 显示当前目录
@@ -204,7 +203,7 @@ Blueprint 通过 ProjectSession 有预算地读取真实作者文档。节点库
 搜索同时匹配节点名称、描述和模板名，清空搜索恢复折叠状态；节点可拖入当前蓝图画布，或通过
 节点库激活操作添加。拖放冻结完整文档身份与可见画布几何，旧修订、其他分屏文档及无效落点被拒绝。
 
-蓝图执行引脚、节点及选中态、连线采样/线芯/渐变羽化均沿用 `cell_blueprint` 的绘制算法；
+蓝图执行引脚、节点及选中态、连线采样/线芯/渐变羽化由 `blueprint_paint` 绘制；
 节点悬停显示细边缘高亮并在其后重绘未被前景节点遮住的引脚；选中态使用亮边和外发光；
 网格直接复用同一个 `UiGridRenderer` 和 WGSL 的分级网格参数；绘制与命中共用引脚几何。
 画布支持选择、节点移动、类型化 Pin 拖连、Alt 点击断线和 Delete 删除。Inspector 使用真实

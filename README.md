@@ -5,18 +5,10 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 
 ## 快速开始
 
-运行蓝图编辑器：
+运行 Cell Editor：
 
 ```bash
-cargo run -p cell_blueprint
-```
-
-运行三个 Arena Workbench 试炼应用：
-
-```bash
-cargo run -p cell_blueprint_workbench
-cargo run -p cell_ui_workbench
-cargo run -p cell_scene_workbench
+cargo run -p cell_editor
 ```
 
 运行 EUI 验证程序：

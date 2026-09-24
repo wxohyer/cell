@@ -9,8 +9,8 @@
 
 Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目标是在桌面端与 Web 端提供统一的
 项目管理、节点编辑、UI 编辑、Scene/Prefab 编辑、执行、调试、输入和渲染体验。
-当前统一产品组合根是 `app/cell_editor`；Blueprint、UI 和 Scene 三个 Arena Workbench 继续承担
-独立试炼、视觉验证和回归入口。
+当前唯一正式编辑器组合根是 `app/cell_editor`。Blueprint、UI 和 Scene 的产品编辑流程均在其中；
+之前的三个独立 Arena Workbench 包已移除。
 
 ## 架构原则
 

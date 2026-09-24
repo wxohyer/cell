@@ -1,7 +1,7 @@
 # Cell UI Editor 视觉稿
 
-本目录保存 Cell UI Editor 的页面视觉设计。当前独立试炼实现能力与边界以
-[`../../../arena/cell_ui_workbench/README.md`](../../../arena/cell_ui_workbench/README.md)
+本目录保存 Cell UI Editor 的页面视觉设计。当前实现能力与边界以
+[`../../../app/cell_editor/README.md`](../../../app/cell_editor/README.md)
 为准，视觉稿不得把提案描述为已实现功能。
 
 配色、字体层级、面板/字段/芯片规则直接复用

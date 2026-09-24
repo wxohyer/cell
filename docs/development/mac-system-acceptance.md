@@ -3,6 +3,7 @@
 日期：2026-09-06。起点 `9eda629`，保留用户对工具链组件的调整。
 本页补充[系统改进验收](system-improvement-acceptance.md)，只记录当前可达功能，
 不将事务工具栏描述成完整 UI 画布、Blueprint 节点画布或 Scene Viewport。
+下文的 Arena Workbench 构建和运行记录是 2026-09-06 的历史验收；三个独立 Workbench 包现已移除。
 
 ## 环境与方法
 
@@ -89,12 +90,12 @@ Scene revision 5 / 2 实体 / 4 组件 / 1 Prefab 引用实例。原生对话框
 Blueprint 收尾时确认新进程不保留上一进程内 Undo 栈，dirty 草稿仍保留；随后通过添加/连接/保存
 还原可复验的两节点图。此项不宣称 Undo 历史跨进程持久化。
 
-在仓库根目录可用以下命令重开，另将包名改成 `cell_blueprint_workbench` 或 `cell_scene_workbench`：
+当前从仓库根目录通过正式 Cell Editor 重开：
 
 ```bash
 CELL_PROJECT_PATH=/tmp/cell-mac-acceptance-20260906/Native.cell \
 CELL_USER_DATA_PATH=/tmp/cell-mac-acceptance-20260906/User \
-  cargo run --locked -p cell_ui_workbench
+  cargo run --locked -p cell_editor
 ```
 
 先退出当前写者再启动另一个可写入口；同时只读复验额外设置 `CELL_PROJECT_ACCESS=read-only`。

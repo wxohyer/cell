@@ -8,7 +8,7 @@
 - 设计画布：1600 × 1000
 - 视觉稿：[blueprint-node-visual-system-v1.svg](blueprint-node-visual-system-v1.svg)
 - 关联规范：[`../../../../docs/product/ui/blueprint-editor.md`](../../../../docs/product/ui/blueprint-editor.md)
-- 关联实现：`app/cell_blueprint/src/shape.rs`
+- 关联实现：`app/cell_editor/src/blueprint_paint.rs`
 
 ## 视觉稿预览
 

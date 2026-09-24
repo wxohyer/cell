@@ -11,10 +11,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APPS = {
     'cell_editor': ('Cell Editor', 'cell_editor_desktop'),
-    'cell_blueprint': ('Cell Blueprint', 'cell_blueprint'),
-    'cell_blueprint_workbench': ('Cell Blueprint Workbench', 'cell_blueprint_workbench'),
-    'cell_ui_workbench': ('Cell UI Workbench', 'cell_ui_workbench'),
-    'cell_scene_workbench': ('Cell Scene Workbench', 'cell_scene_workbench'),
 }
 
 

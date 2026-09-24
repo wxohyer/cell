@@ -18,10 +18,10 @@ EUI 覆盖层尚未实现。
 
 游戏/渲染引擎的开发者控制台（Quake、Source、Unreal 均有对应实现）用一套统一命令语法
 覆盖“查看状态”“修改参数”“触发动作”三类需求，且不需要为每个新增的运行时状态单独
-设计界面。Cell 的应用（`cell_blueprint` 运行时等）需要同样的能力：
+设计界面。Cell 的 Blueprint 运行和调试界面需要同样的能力：
 在不重新编译、不额外搭 UI 的前提下检查和调整系统变量、执行系统命令。
 
-**与 `cell_blueprint` 现有 DEBUG CONSOLE 的区别**：蓝图调试工作台底部面板中的
+**与 Blueprint 运行调试区的区别**：蓝图调试工作台底部面板中的
 “DEBUG CONSOLE”（见
 [运行调试工作台](../../products/cell-blueprint/screens/debug-workspace-v1.svg)）是限定在
 蓝图 `ExecutionContext` 内的表达式求值器，仅在暂停时可用，作用域是单个蓝图运行实例。

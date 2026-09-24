@@ -6,7 +6,7 @@
 - 最后更新：2026-08-13
 - 目标平台：macOS / Web
 - 设计画布：1600 × 1000
-- 关联实现：`app/cell_blueprint/src/layout.rs`、`ui.rs`、`shape.rs`
+- 关联实现：`blueprint_editor` 可视模型与 `app/cell_editor` Blueprint 工作区
 - 关联视觉系统：[蓝图节点视觉系统](../states/blueprint-node-visual-system-v1.md)
 - Agent 能力：未来提案，尚未实现
 
@@ -98,7 +98,7 @@ Agent 面板默认宽 380 px；对话过长时独立滚动，不压缩输入框�
 
 - `blueprint_editor` 继续拥有图、选择、事务和编译输入，不依赖 Agent 服务。
 - `blueprint` 继续拥有执行语义和调试事件，不读取 UI 对话。
-- `app/cell_blueprint` 组合停靠布局、调试视图和 Agent 适配器。
+- `app/cell_editor` 组合 Blueprint 画布、调试视图和 Agent 适配器。
 - Agent 输出先解析成平台无关的 `GraphChangeSet`，经验证后才能形成编辑器事务。
 - 对话历史、模型请求和网络状态不得进入 `shape.rs`；Shape 只表现已计算的视觉状态。
 

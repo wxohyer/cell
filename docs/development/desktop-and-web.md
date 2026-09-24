@@ -1,24 +1,6 @@
 # 桌面与 Web 开发
 
-## Blueprint 编辑器
-
-桌面端：
-
-```bash
-cargo run -p cell_blueprint
-```
-
-Web 端：
-
-```bash
-rustup target add wasm32-unknown-unknown
-cd app/cell_blueprint
-trunk serve
-```
-
-详细说明见 [`app/cell_blueprint/README.md`](../../app/cell_blueprint/README.md)。
-
-## 统一 Cell Editor
+## Cell Editor
 
 桌面端：
 
@@ -35,6 +17,9 @@ trunk serve
 
 Web 项目使用 IndexedDB 逻辑 `ProjectId`、Web Locks 单写者租约和 BroadcastChannel generation；
 浏览器下载文件不等同于“保存项目”。
+
+Blueprint、UI 和 Scene 编辑器均集成在此应用中。领域模型与运行时分别见
+[`blueprint_editor`](../../blueprint_editor/README.md) 和 [`blueprint`](../../blueprint/README.md)。
 
 ## EUI 验证程序
 
@@ -54,7 +39,7 @@ trunk serve
 EUI、Input、Blueprint 和 Showcase 的 Web 兼容性可通过实际 WASM 目标编译验证：
 
 ```bash
-cargo check -p eui -p input -p cell_blueprint -p ui_showcase --target wasm32-unknown-unknown
+cargo check -p eui -p input -p cell_editor -p ui_showcase --target wasm32-unknown-unknown
 ```
 
 桌面控件示例见 [`examples/eui/widgets`](../../examples/eui/widgets/README.md)。

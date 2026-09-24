@@ -32,9 +32,9 @@
 | [math/src/io/svg_icon.rs](../../graphics/src/legacy/svg_icon.rs) | 旧解析循环主要识别 svg/path；部分形状、组与变换被跳过 | 不能直接把注册包交给旧接口并宣称矢量支持完成 |
 | [math/src/uimesh.rs](../../graphics/src/paint.rs) | 各闭合轮廓独立三角扇填充；Vertex 含 shader mode、clip、UV；另有 painter order 与 glyph | 需要健壮填充；UI Mesh 是二维绘制协议，应整体调整所有权 |
 | [eui/src/renderer.rs](../../eui/src/renderer.rs) | 直接 SVG 入口依赖旧 math 实现；已有受检 mesh 绘制 | 新准备结果应接入现有 Renderer，避免控件内解析 |
-| [app/cell_blueprint/src/shape.rs](../../app/cell_blueprint/src/shape.rs) | 已绘制真实节点、Pin、连线 | 选择一个节点标题图形作产品验证 |
+| [app/cell_editor/src/blueprint_paint.rs](../../app/cell_editor/src/blueprint_paint.rs) | 已绘制真实节点、Pin、连线 | 选择一个节点标题图形作产品验证 |
 | [blueprint_editor/src/model.rs](../../blueprint_editor/src/model.rs) | CanvasView 默认缩放范围 0.25–2.5 | 产品按 25%–250% 验证；更大倍率在实验页验证 |
-| [Arena Blueprint README](../../arena/cell_blueprint_workbench/README.md) | 完整节点画布尚未接入 | 本批不以补齐 Workbench 画布作为前置工作 |
+| [Cell Editor README](../../app/cell_editor/README.md) | Blueprint 节点画布已集成到正式应用 | SVG 接入在正式 Blueprint 绘制层验证 |
 
 旧解析器还存在默认 fill、单位、继承、Arc 后接平滑曲线的语义核查点；旧 SVG 非等比
 缩放的描边按两轴平均倍率处理。G0 将它们转为明确样本。本轮没有运行反例测试，
@@ -179,7 +179,7 @@ Renderer 和重开窗口要释放对应派生资源。新代码保留多 Rendere
 | G1 二维所有权迁移 | 新建 cell_graphics；迁移 UiMesh/Builder/旧 SVG/必要导出；切换所有调用方与依赖检查 | 数据布局、绘制顺序、atlas 版本和既有画面不变；workspace/all-targets、相关测试及 wasm 通过；单独可回退提交 |
 | G2 SVG 语义和矢量后端 | 提取一套规范化/光栅后端；icons 使用它；实现受限 fill/stroke、诊断、事务式输出与预算 | 孔洞/凹形/曲线/变换等 fixtures 正确；图标原有光栅/注册回归保持；新后端失败不破坏已有 mesh |
 | G3 EUI 准备与 Vector Lab | 绘制前可见请求收集、源坐标缓存、误差分档、绘制适配和 AA；复用 ui_showcase 加二维图形页 | 25%–800% 连续缩放、平移/旋转/裁剪/主题及坏输入恢复；真实三角数、准备次数、缓存/上传统计；原生/Web 图像对照 |
-| G4 一个真实蓝图节点 | 在 app/cell_blueprint 节点标题接入已注册的简单 SVG，映射留在应用表现层；根据调用清单处理旧接口 | 产品 25%–250% 下拖动、缩放、选中、连线、运行正确；图形与标题不挤占；Icon Lab 无退化；双端可运行交付 |
+| G4 一个真实蓝图节点 | 在 Cell Editor Blueprint 节点标题接入已注册的简单 SVG，映射留在应用表现层；根据调用清单处理旧接口 | 产品 25%–250% 下拖动、缩放、选中、连线、运行正确；图形与标题不挤占；Icon Lab 无退化；双端可运行交付 |
 
 G0 可并行做样本/参考和只读调用审计；G1–G2 的 math、graphics、icons 和 manifest 变更
 必须串行整合。G3 的实验页可以在接口冻结后独立开发；主代理复核跨模块契约和运行证据。
@@ -222,7 +222,7 @@ Raster 对照使用独立、受限的实验图像/纹理域，不向产品小图
 | --- | --- |
 | 文档与依赖 | check_docs、依赖边界检查、fmt/diff；新边与新 ADR 一致 |
 | 测试与构建 | 锁定工具链，受影响包/测试/bench 调用方；G1 与整合时 workspace/all-targets；共享 crate 和产品 wasm 检查 |
-| 实际运行 | macOS Vector Lab + cell_blueprint；Web 启动、首帧及操作；不能仅交编译成功 |
+| 实际运行 | macOS Vector Lab + Cell Editor；Web 启动、首帧及操作；不能仅交编译成功 |
 | 视觉 | 固定样本、倍率、DPR、主题、前后截图；分别标注真实设备与模拟环境 |
 | 性能 | 冷准备、热命中、mesh/上传字节、峰值和清理后占用；提交计数不冒充 GPU 耗时 |
 

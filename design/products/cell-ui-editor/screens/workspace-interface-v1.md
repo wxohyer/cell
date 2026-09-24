@@ -6,13 +6,13 @@
 - 最后更新：2026-08-14
 - 目标平台：macOS / Web
 - 设计画布：1440 × 900
-- 关联实现：`arena/cell_ui_workbench/ui/cell_ui_workbench.eui.xml`、`cell_ui_workbench.eui.css`
+- 关联实现：`app/cell_editor` 中的 UI Editor 工作区
 - 关联视觉系统：[Cell Blueprint 视觉设计](../../cell-blueprint/README.md)（颜色、字体、面板/字段/芯片令牌一致复用）
-- 关联产品说明：[`../../../../arena/cell_ui_workbench/README.md`](../../../../arena/cell_ui_workbench/README.md)
+- 关联产品说明：[`../../../../app/cell_editor/README.md`](../../../../app/cell_editor/README.md)
 
 ## 设计主张
 
-`cell_ui_editor` 与 `cell_blueprint` 共享同一套 `eui` 视觉基础，本稿把两者的专业工作台
+UI 编辑与 Blueprint 编辑共享同一套 `eui` 视觉基础，本稿把两者的专业工作台
 壳层统一起来，同时保留 UI Editor 自身的三段能力演进（V1 控件编排 → V2 主题/设备预览 →
 V3 数据绑定与 `BlueprintUiBridge`）作为三种可切换的工作状态：
 

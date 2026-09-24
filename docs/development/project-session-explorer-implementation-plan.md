@@ -4,6 +4,8 @@
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0、M1、M2、M3A、M3B、M3C、
 > M4A、M4B、M4C、M5、M6U、M6S-0、M6S、M7 和 M8 已完成。
 
+> 后续清理：Blueprint、UI、Scene Arena Workbench 包已移除；当前应用级验收统一通过 `app/cell_editor`。
+
 ## 目标
 
 按可独立测试和回退的顺序实现：
@@ -23,7 +25,7 @@
 
 - 每个任务完成后依次：格式检查、自动化测试、跨平台检查、实际运行、视觉/交互检查、提交；
 - 一次提交只改变一个可解释边界；
-- 三个 Arena Workbench 继续独立布局，不引入共享 Scaffold；
+- 早期三个 Arena Workbench 各自独立布局；这些试炼包现已移除，正式界面由 `cell_editor` 组合；
 - 新旧写路径不能同时成为权威；双轨期只允许测试比较；
 - 失败、权限拒绝、dry-run 和 Revision 冲突必须零副作用；
 - 没有完成当前 Stop Gate 不进入下一任务；
@@ -445,8 +447,8 @@ arena/cell_scene_workbench/{...}
 验证：
 
 ```bash
-cargo test -p cell_blueprint_workbench -p cell_ui_workbench -p cell_scene_workbench
-cargo check -p cell_blueprint_workbench -p cell_ui_workbench -p cell_scene_workbench --target wasm32-unknown-unknown
+cargo test -p cell_editor
+cargo check -p cell_editor --target wasm32-unknown-unknown
 ```
 
 运行：依次启动三个应用，检查同一项目树、项目图标、展开/选择、Preview、属性页和空 Panel。
@@ -569,7 +571,7 @@ Escape 或失焦取消。视图状态按 ProjectId + `CARGO_PKG_NAME` 写入 `us
 测试：语义 dry-run、expected Revision、操作 Undo/Redo、跨 Explorer/Blueprint 历史顺序、编译结果、
 引用、保存重开。
 
-运行：仅 `cell_blueprint_workbench`，执行真实节点操作和项目文件操作。
+运行：当时通过 `cell_blueprint_workbench` 执行；该入口现已移除，使用 `cell_editor`。
 
 Stop Gate：不存在第二套可写 Blueprint 历史；旧入口不能绕过 Session。
 
@@ -597,7 +599,7 @@ Workbench 的 M5 工具栏用于实际运行验证，完整图画布仍由后续
 
 测试：序列化、层级、引用、Undo、跨 Explorer/UI 顺序、1k 节点性能。
 
-运行：仅 `cell_ui_workbench`，实际检查 Hierarchy/Canvas/Inspector 同步。
+运行：当时通过 `cell_ui_workbench` 检查；该入口现已移除，使用 `cell_editor`。
 
 Stop Gate：UI 改动和 Explorer 改名共享一个 HistoryState。
 
@@ -634,7 +636,7 @@ ProjectSession 内发明 Scene 业务结构。
 
 测试：实体层级、组件、Transform、资源引用、Undo、保存重开和固定场景性能。
 
-运行：仅 `cell_scene_workbench`，检查 Viewport 与 Explorer/Inspector 同步。
+运行：当时通过 `cell_scene_workbench` 检查；该入口现已移除，使用 `cell_editor`。
 
 Stop Gate：Scene 派生 GPU 状态不进入 ProjectChangeSet；权威 Scene 文档可确定性序列化。
 
@@ -681,11 +683,10 @@ feat(app): add unified editor composition root
 refactor(app): move standalone editor workbenches to arena
 ```
 
-实现说明：采用批准建议名 `app/cell_editor`。统一 app 拥有独立 `ce-*` XML/CSS，不复用三个过渡
-app 的页面布局；只创建一个 DesktopProjectSession、一个 ProjectExplorer、一个 History 和一个
+实现说明：采用批准建议名 `app/cell_editor`。统一 app 拥有独立 `ce-*` XML/CSS；只创建一个 DesktopProjectSession、一个 ProjectExplorer、一个 History 和一个
 EditorRegistry。Blueprint/UI/Scene 三个 Adapter 注册到同一 Session，AssetKind 路由不会重开项目
-或重建 Undo。三个独立 Workbench 已移入 `arena/`，保留为领域开发、视觉试炼和回归入口；成熟
-能力提升到正式 crate 后再由 `cell_editor` 集成，是否删除这些 Arena 应用另行评审。
+或重建 Undo。Blueprint/UI/Scene 曾分别通过独立 Workbench 试炼；这些包现已移除，成熟能力由
+正式 crate 测试和 `cell_editor` 集成验证。
 
 ## M8：恢复、外部变化、拖放与导入（已完成）
 

@@ -554,7 +554,7 @@ mod tests {
     #[test]
     fn repository_config_files_stay_valid() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let relative = "app/cell_blueprint/input.ron";
+        let relative = "app/cell_editor/input/cell_editor.input.ron";
         let config = InputConfig::load_from_file(root.join(relative));
         assert!(config.is_ok(), "{relative}: {config:?}");
     }

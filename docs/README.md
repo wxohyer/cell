@@ -124,7 +124,6 @@
 - [Animation](../animation/README.md)
 - [Performance](../perf/README.md)
 - [Cell Editor 统一正式应用](../app/cell_editor/README.md)
-- [Cell Blueprint 独立画布应用](../app/cell_blueprint/README.md)
 
 阅读顺序建议：开发功能时先看系统概览，再进入目标模块 README；实现界面时同时
 查看 UI 产品规范和对应视觉稿。Editor 输入与作品操作必须同时遵守[统一边界契约](architecture/editor-interaction-command-contract.md)。只有需要理解历史决策时才阅读 ADR。

@@ -51,7 +51,7 @@
   见[完整日志](evidence/three-d-d0-2026-09-08/native.txt)。
 - cell_3d + scene_editor 共 18 项通过，含固定 v1 字节/派生 ID、纯错误分类、项目引用、
   复制、权限、Diff、Undo/Redo、保存/重开；见[领域日志](evidence/three-d-d0-2026-09-08/documents.txt)。
-- 输入示例从旧实验改为 cell_blueprint 的有效配置；最终单项复验通过，
+- 输入示例从旧实验改为 Cell Editor 的有效配置；最终单项复验通过，
   见[配置回归](evidence/three-d-d0-2026-09-08/input-fixture.txt)。
 - Web：cell_3d、scene_editor、cell_editor、三个 Workbench、animation_showcase 的
   wasm32 检查通过，见[编译日志](evidence/three-d-d0-2026-09-08/wasm.txt)。

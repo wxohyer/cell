@@ -1,8 +1,8 @@
 # Cell Blueprint 编辑器视觉稿
 
-本目录保存 `cell_blueprint` 的页面和业务状态设计。当前实现能力与边界以
-[`../../../app/cell_blueprint/README.md`](../../../app/cell_blueprint/README.md)
-为准，视觉稿不得把提案描述为已实现功能。
+本目录保存 Blueprint 编辑体验的页面和业务状态设计。当前可视模型与应用集成分别见
+[`blueprint_editor`](../../../blueprint_editor/README.md) 和
+[`Cell Editor`](../../../app/cell_editor/README.md)，视觉稿不得把提案描述为已实现功能。
 
 ## 资源分区
 
@@ -22,9 +22,9 @@
 
 | 视觉范围 | 实现位置 |
 | --- | --- |
-| 工具栏、侧栏、画布和状态栏尺寸 | `app/cell_blueprint/src/layout.rs` |
-| 界面组合、命中和应用交互 | `app/cell_blueprint/src/ui.rs` |
-| 节点、Pin 和贝塞尔连线表现 | `app/cell_blueprint/src/shape.rs` |
+| 节点图可视状态和编译 | `blueprint_editor/src/model.rs` |
+| 画布、节点操作和命中 | `app/cell_editor/src/blueprint_surface.rs` |
+| 节点、Pin 和贝塞尔连线表现 | `app/cell_editor/src/blueprint_paint.rs` |
 | 通用控件和设计令牌 | `eui/src/` |
 
 设计时应同时覆盖 macOS 触控板与鼠标交互，并检查桌面和 Web 布局。产品级行为规范见

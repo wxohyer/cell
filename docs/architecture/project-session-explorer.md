@@ -18,8 +18,8 @@
 
 ## 目标
 
-Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workbench，并由
-`app/cell_editor` 提供统一项目级工作台。目标系统必须满足：
+Cell 由 `app/cell_editor` 提供统一项目级工作台；Blueprint、UI 与 Scene 的编辑均在该应用组合。
+历史上的三个独立 Arena Workbench 包已移除。目标系统必须满足：
 
 - 一个打开的项目只有一个权威 `ProjectSession`；
 - 一个项目工作台只有一个 Project Browser；
@@ -27,7 +27,7 @@ Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workb
 - Project Browser、Blueprint、UI、Scene 和后续编辑器的所有数据修改都经过同一事务入口；
 - 撤销/重做属于项目，而不是属于某个 View、Panel 或编辑器实例；
 - 重命名、移动和撤销不改变持久资源的 `AssetId`；
-- 三个 Arena 应用保留独立 XML/CSS，不共享页面布局；
+- 各领域编辑区域由正式应用组合，不依赖独立 Arena 工作台；
 - 统一应用只组合已验证的系统和编辑器，不通过复制状态完成合并。
 
 对应组件方向见
@@ -41,12 +41,12 @@ Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workb
 
 1. 新增正式 `cell_project` crate，负责项目会话编排，不把 `ProjectSession` 放入 `db` 或应用；
 2. 一个 `ProjectId` 在一个宿主进程中最多对应一个可写 `ProjectSession`；
-3. 三个独立 Arena 应用使用同一会话契约，统一组合根只创建一个会话与一个 Project Browser；
+3. 正式 `cell_editor` 只创建一个会话与一个 Project Browser；
 4. 项目级写操作统一提交 `ProjectChangeSet`，并进入一个 `OperationHistory`；
 5. 领域编辑使用 `cell_semantics` 的类型化 Action，但由 `ProjectSession` 提供权限、Revision、
    事务和历史边界；
 6. Project Browser 是项目快照的展示投影，不直接扫描并修改磁盘；
-7. 项目内容采用单写者租约，过渡期不允许三个独立进程同时写同一 `.cell/` 工程；
+7. 项目内容采用单写者租约，不允许多个进程同时写同一 `.cell/` 工程；
 8. `rollback`、会话 Undo/Redo、恢复日志和永久 Checkpoint 保持不同生命周期。
 9. 编辑器业务逻辑只持有 `ProjectSessionPort` 高层 Handle；接口由 Query、Command、Adapter、
    External Change 四个子端口组成，Desktop、Web 与远程 Session 的存储、租约、日志和同步策略
@@ -82,7 +82,7 @@ Snapshot：2026-09-05。下表描述当前实现；历史实施步骤不作为�
 | TreeView | M3A/v1 已支持稳定 key、图标、辅助文字、Badge、Tooltip、Activated、右键目标和键盘导航；M4C 的内联重命名由 ProjectExplorer v1 组合 TextInput | ProjectBrowser 已组合自己的重命名输入和右键菜单；完整 Tooltip 与指针拖放仍未接入 |
 | ProjectExplorer v1 | 已实现纯 ViewModel、10k 模型、Preview/Pinned、写工具栏、二次删除确认、内联重命名、Undo/Redo、Pending/Error 状态和声明式 factory | 作为迁移基础保留；旧的全文件树和单击 Preview 不再是现行产品行为 |
 | ProjectBrowser v2 | Partial：两列导航、多选、最大化、重命名、删除、菜单、目录级查询、可见项绘制、按可见内容判断重建及 10k/100k 基准已实现 | 无搜索、用户可调/真实缩略图、真实指针 DnD/DragPreview 和外部文件接收；Library/Package 后端未接入 |
-| 应用 | 三个领域 Workbench 已迁入 `arena/` 并保留独立布局；`cell_editor` 已组合一个 Session、Bottom Panel 中的一个 ProjectBrowser、History 和 AssetKind EditorRegistry，Primary Side Bar 已用于领域结构；Web GUI 已完成本轮交互验收 | 指针 DnD、外部文件接收、桌面原生视觉验收、大目录性能，以及跨启动完整 Workbench/Panel 高度持久化仍需补齐 |
+| 应用 | `cell_editor` 已组合一个 Session、Bottom Panel 中的一个 ProjectBrowser、History 和 AssetKind EditorRegistry，Primary Side Bar 已用于领域结构；Web GUI 已完成本轮交互验收。旧的三个领域 Workbench 包已移除 | 指针 DnD、外部文件接收、桌面原生视觉验收、大目录性能，以及跨启动完整 Workbench/Panel 高度持久化仍需补齐 |
 | 恢复与发布 | M4B/M8 已实现 generation journal、幂等重放、Checkpoint、stale lease 接管、Desktop 外部变化 Conflict、Web generation channel 和跨 Tab 非抢占写租约 | `.cellarchive`/`.cellpack` 发布挂载与实时协作另立里程碑 |
 
 实现时必须先复现和核对这张表，不得把目标类型写成已存在 API。
@@ -112,7 +112,6 @@ Snapshot：2026-09-05。下表描述当前实现；历史实施步骤不作为�
 ```mermaid
 flowchart TD
     UnifiedApp["app/cell_editor 统一编辑器组合根"]
-    TransitionalApps["Arena 三个独立 Workbench 试炼应用"]
     Browser["eui_components::ProjectBrowser<br/>Source Tree + Asset View + BrowserAction"]
     Editors["Blueprint / UI / Scene Editors"]
     Project["cell_project::ProjectSession"]
@@ -124,8 +123,6 @@ flowchart TD
 
     UnifiedApp --> Browser
     UnifiedApp --> Editors
-    TransitionalApps --> Browser
-    TransitionalApps --> Editors
     Browser -->|ProjectBrowserAction| Project
     Editors -->|ProjectCommand / SemanticAction| Project
     Project --> Semantics
@@ -213,14 +210,15 @@ ProjectResourceAdapter / ProjectOperation 是更低层资源执行契约，不�
 `maximized` 只作为按钮状态镜像。`cell_editor` 尚未持久化完整 `WorkbenchLayoutState` 或跨启动 Panel
 高度。Browser 不得创建第二份 ProjectSession、Selection 或 History。
 
-### 三个 Arena 试炼应用与统一应用
+### 正式编辑器组合
 
-- 三个 Arena 应用保留独立 XML/CSS 和编辑器布局；
-- 三者复用 Project Browser 组件契约与 `ProjectSession` 系统契约；
-- 每个试炼进程独立创建一个会话，但同一工程只允许一个可写会话；
-- `cell_editor` 只创建一个 `ProjectSession` 和一个 Project Browser；
-- 编辑器由 `EditorRegistry` 根据 `AssetKind` 选择，不通过复制 Browser 或会话完成切换。
-- 成熟能力先提升到正式领域/系统/UI crate；`cell_editor` 不直接依赖 `arena/*`。
+- Blueprint、UI 和 Scene 均由 `cell_editor` 的 `EditorRegistry` 按 `AssetKind` 路由；
+- 正式应用只创建一个 `ProjectSession` 和一个 Project Browser；
+- 编辑器切换不复制 Browser 状态或项目会话；
+- 正式 crate 不依赖 `arena/*`。
+
+早期的三个 Arena Workbench 曾分别承担视觉试炼与项目接入回归，现已移除；相关能力由领域 crate
+测试和正式 `cell_editor` 集成验证。
 
 ## ProjectSession
 
@@ -530,13 +528,6 @@ AssetKind -> EditorDescriptor {
 }
 ```
 
-三个 Arena 试炼应用：
-
-- 共享 ProjectSession 与 Project Browser 契约；
-- 各自只注册自身成熟的 EditorDescriptor；
-- 打开不支持的资源时产生明确 `OpenInEditor` 请求或只读通用预览；
-- 不复制项目数据、Browser Model 或 History。
-
 统一 `cell_editor`：
 
 - 一个 Workbench；
@@ -554,9 +545,9 @@ Inspector subject；Snapshot/Diff 和 source 后台刷新不能抢走当前编�
 
 ## 单写者、外部变化与冲突
 
-### 三个 Arena 试炼进程
+### 多进程单写者租约
 
-第一阶段采用单写者租约：
+多进程打开同一项目时采用单写者租约：
 
 - 第一个可写会话取得工程租约；
 - 第二个进程默认只读打开或提示用户切换；
@@ -695,13 +686,13 @@ arena/cell_*_workbench/src/
 
 | 当前 | 目标 | 迁移方式 |
 | --- | --- | --- |
-| 三个应用各自持有业务状态 | 一个 ProjectSession，应用持 Handle | 先接只读，再逐领域迁移写操作 |
+| 旧的独立应用各自持有业务状态 | 一个 ProjectSession，统一应用持 Handle | 先接只读，再逐领域迁移写操作 |
 | Primary Side Bar 的 `ProjectExplorer` v1 | Bottom Panel 的单一 `ProjectBrowser` | 复用树能力，迁移选择和展开状态，不复制 Session/History |
 | 旧 `ProjectRepository` 快照历史 | ProjectChangeSet + OperationHistory | 保留只读导入，停止新增调用后删除旧写路径 |
 | 领域直接修改模型 | ProjectCommand + Adapter | 增加适配层，完成测试后关闭旧入口 |
 | UI 根据本地模型刷新 | 应用 ProjectDiff | 先双写断言一致，随后移除旧通知 |
-| 三个应用独立打开项目 | 会话契约一致、单写者 | 过渡期只允许一个可写进程 |
-| 三个应用 | 统一应用 + EditorRegistry | 最后只迁移组合，不迁移数据格式 |
+| 多个进程独立打开项目 | 会话契约一致、单写者 | 只允许一个可写进程 |
+| Blueprint/UI/Scene 多领域入口 | 统一应用 + EditorRegistry | 统一组合，不迁移数据格式 |
 
 “双写”仅指在测试期间比较新旧结果，不允许同时向两套持久化权威写入。
 
@@ -712,9 +703,9 @@ arena/cell_*_workbench/src/
 | cell_project | 状态机、Revision、权限、事务、Diff、History | 内存与 Desktop Storage Fixture | 不适用 |
 | db | Catalog、Blob、Revision、Checkpoint、故障注入 | 实际 `.cell/` 重开 | 不适用 |
 | ProjectBrowser | 当前：两列 ViewModel、Action、导航、键盘、直接子项、重命名与删除；后续：DnD 与大目录 | Desktop/Web EUI 构建；GUI 运行另验 | 当前：两列显隐、Tiles/List、全 Workbench 最大化、右键/重命名/删除；后续：DnD、Dark/Light、DPI 与大目录 |
-| Blueprint Adapter | 语义 Action、Diff、Undo、编译 | Blueprint Workbench | 节点与 Explorer 同步 |
-| UI Adapter | 层级/属性/绑定、Undo、序列化 | UI Workbench | 画布与 Explorer 同步 |
-| Scene Adapter | 实体/组件/Transform、Undo、序列化 | Scene Workbench | Viewport 与 Explorer 同步 |
+| Blueprint Adapter | 语义 Action、Diff、Undo、编译 | `cell_editor` | 节点与 Explorer 同步 |
+| UI Adapter | 层级/属性/绑定、Undo、序列化 | `cell_editor` | 画布与 Explorer 同步 |
+| Scene Adapter | 实体/组件/Transform、Undo、序列化 | `cell_editor` | Viewport 与 Explorer 同步 |
 | 统一应用 | 跨领域命令、布局恢复、关闭重开 | Desktop/Web | 单 Browser、Inspector 焦点、跨编辑器 Undo 顺序 |
 
 ## 风险与缓解

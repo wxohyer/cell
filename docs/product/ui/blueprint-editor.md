@@ -1,7 +1,8 @@
 # Blueprint 编辑器 UI 规范
 
-本文记录已经确认的 Blueprint 编辑器 UI 边界。功能能力与运行时限制仍以
-[`../../../app/cell_blueprint/README.md`](../../../app/cell_blueprint/README.md) 为准。
+本文记录已经确认的 Blueprint 编辑器 UI 边界。可视模型见
+[`blueprint_editor`](../../../blueprint_editor/README.md)，功能能力与运行时限制见
+[`Cell Editor`](../../../app/cell_editor/README.md)。
 
 ## 页面区域
 

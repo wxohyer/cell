@@ -49,6 +49,7 @@
 - [Editor 输入、Command 与作品权威（强制契约）](architecture/editor-interaction-command-contract.md)
 - [三编辑器单属性事务局部化设计（待评审）](architecture/editor-property-transaction-refactor.md)
 - [三编辑器内存优先编辑与延迟发布（已批准，施工中）](architecture/editor-memory-first-authoring-proposal-2026-09-23.md)
+- [Cell Editor 组合根审查与重构方案（待评审）](architecture/cell-editor-refactor-plan-2026-09-24.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
 - [UI 分层与组合控件边界](architecture/ui-layering.md)

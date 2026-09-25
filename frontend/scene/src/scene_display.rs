@@ -11,7 +11,7 @@ use math::Vec2;
 use render::three_d::{DirectionalShadowStatus, ResolvedRenderPlan};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum DisplayIntent {
+pub enum DisplayIntent {
     Preset(DisplayPreset),
     Shading(ShadingMode),
     Lighting(LightingSource),
@@ -58,8 +58,7 @@ impl DisplayIntent {
     }
 }
 #[derive(Clone, Copy)]
-pub(crate) struct DisplayControls {
-    #[cfg(test)]
+pub struct DisplayControls {
     panel: WidgetId,
     preset: WidgetId,
     shading: WidgetId,
@@ -189,12 +188,10 @@ impl DisplayControls {
         let mut item = eui::CollapseItem::new("display", "显示设置", sized);
         item.set_extra("仅此视图");
         panel.add_item(item).expect("single display group");
-        #[cfg(test)]
         let panel_id = panel.id();
         (
             Box::new(panel),
             Self {
-                #[cfg(test)]
                 panel: panel_id,
                 preset,
                 shading,
@@ -212,7 +209,7 @@ impl DisplayControls {
             },
         )
     }
-    #[cfg(test)]
+    /// Stable control IDs for cross-crate Workbench integration tests.
     pub fn test_ids(&self) -> [(&'static str, WidgetId); 12] {
         [
             ("panel", self.panel),

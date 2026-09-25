@@ -6,7 +6,7 @@ the M0 current running UI. Scene/Prefab author semantics and Adapter remain in
 `editor/scene`; ProjectSession, accepted commands, and GPU submission remain in the
 shell/host. The current app `scene_ui`, document routing and ProjectController code are
 host adapters pending Shell slimming in M5. Public modules are `scene_gizmo`,
-`scene_interaction`, `scene_tools`, `scene_preview`, `scene_effects`, `scene_execution`
+`scene_interaction`, `scene_tools`, `scene_display`, `scene_preview`, `scene_effects`, `scene_execution`
 and `scene_execution_view`. Validate with `cargo test --locked -p scene_editor_frontend`
 and the Cell Editor integration/visual tests.
 The Scene Inspector's declarative Transform and material layout lives in

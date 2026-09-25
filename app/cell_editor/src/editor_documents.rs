@@ -1,6 +1,4 @@
 //! Real document views in the shared Workbench grid. ProjectSession owns all edits.
-#[path = "scene_display.rs"]
-mod scene_display;
 use crate::{
     blueprint_surface::BlueprintViews,
     editor_registry::EditorKind,
@@ -20,6 +18,7 @@ use eui_components::{
     ImageViewport, ImageViewportAction, ViewportIntent, WorkbenchView, WorkbenchViewGrid,
 };
 use math::Vec2;
+use scene_editor_frontend::scene_display;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[cfg(test)]

@@ -81,3 +81,15 @@ Apple M4/Metal、debug smoke、200 节点、每场景 12 帧预热与 60 帧采�
 十对中两版的鼠标拖动场景均无 CPU 帧超过 10 ms。单对结果波动较大，
 十对中位数落在约 1% 内，未发现稳定退步；这是离屏设备完成时间，
 不能代替真实窗口的输入到显示延迟。
+
+### 2026-09-25 追加：Scene 显示设置归属
+
+将仅影响当前视口的显示设置控件、字段解释、参数范围校验与单视图状态回显从
+`cell_editor` 移到 `scene_editor_frontend::scene_display`。App 仍持有活动 Scene
+的 `ScenePreview` 与文档 Tab；前端返回 `DisplayIntent`，Host 继续通过既有
+`DisplayRequest`/`ResourceDemand` 更新可丢弃的预览资源，不进入 Project Command。
+迁移保留原 Widget 树、ID 和现有深色 Workbench 外观，以运行中的界面为基准。
+`scene_editor_frontend` 库测试 22 项通过、1 项显式忽略；应用只读显示设置
+回归 1 项、文档 Tab/分屏 13 项通过。`cell_editor` wasm 目标编译通过；
+完整 Scene Workbench 的 Metal 截图回归通过 GPU validation，当前显示设置
+仍在原视口右上位置，Inspector 和工具条保持当前运行界面的结构。

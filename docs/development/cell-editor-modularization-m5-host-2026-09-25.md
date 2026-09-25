@@ -111,3 +111,5 @@ Metal 全 Workbench 场景截图测试通过；将本次截图与前一提交的
 [Scene 当前运行截图](evidence/cell-editor-modularization-m5-host/scene-display-current.png)
 按同一 1600×1000 像素解码后比较，主工具条 87,600 像素及显示设置条
 9,735 像素逐像素一致。真实 macOS 窗口仍需解锁后验收。
+最新 `trunk build` 后在 Web 测试项目重新打开 Scene，工具条、时间轴、
+变换/导航锚定控件及显示设置条均正常出现；当前构建无新增浏览器 error/warn。

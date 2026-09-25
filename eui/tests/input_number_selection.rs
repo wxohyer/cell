@@ -290,6 +290,9 @@ fn disabling_or_making_readonly_discards_draft_and_pending_selection() {
 #[test]
 fn shift_navigation_selects_a_range_and_plain_arrows_collapse_it() {
     let mut number = InputNumber::new();
+    // This case tests two-digit selection; pin the display precision explicitly
+    // because the widget's ordinary default rounds fractions to one decimal.
+    number.set_format("0.00");
     number.set_value(-12.75);
     number.update_interaction(EventState {
         focus: true,
@@ -367,6 +370,7 @@ fn shift_navigation_selects_a_range_and_plain_arrows_collapse_it() {
         },
     );
     assert_eq!(number.value(), 12.5);
+    number.set_format("");
     edit(
         &mut number,
         TextEditState {

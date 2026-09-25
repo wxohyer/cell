@@ -100,6 +100,12 @@ fn two_gpu_renderers_receive_shared_font_and_image_updates() {
         renderer.update_font_atlas(&ctx, &font);
         renderer.update_image_atlas(&ctx, &images);
     }
+    ctx.device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(Duration::from_secs(10)),
+        })
+        .unwrap();
     let dimensions = font.borrow().texture_dimensions();
     let handle = images.borrow_mut().insert_rgba8(1, 1, &[255, 0, 0, 255]);
     let mesh = {
@@ -121,14 +127,19 @@ fn two_gpu_renderers_receive_shared_font_and_image_updates() {
         dimensions,
         "must exercise a pixel update without texture recreation"
     );
+    let mut rendered = Vec::new();
     for renderer in [&mut first, &mut second] {
         renderer.begin_frame();
         renderer.update_font_atlas(&ctx, &font);
         renderer.update_image_atlas(&ctx, &images);
         renderer.upload_mesh(&ctx, &mesh);
+        assert!(renderer.resource_error().is_none());
+        // Readback retires this renderer's tracked upload/presentation frames before
+        // the next consumer is prepared; a real host also advances the queue here.
+        rendered.push(pixels(&ctx, renderer));
     }
-    let first_pixels = pixels(&ctx, &first);
-    let second_pixels = pixels(&ctx, &second);
+    let first_pixels = &rendered[0];
+    let second_pixels = &rendered[1];
     assert!(
         first_pixels
             .chunks_exact(4)

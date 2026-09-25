@@ -69,6 +69,10 @@ Web 目标编译通过。全 workspace 最终复跑结果另行记录。
 随后 WGSL 校验用例暴露测试组装遗漏：生产 Scene shader 会附加阴影采样或
 无阴影 stub，旧测试只拼主片段。运行时与测试现在共用一个组装函数，Metal 后端
 对两种变体均通过；`render --lib` 125 项及 wasm 编译再次通过。
+共享 UI 图集测试原先连续准备两个 GPU consumer，再开始第一次 readback；默认 8 个
+在途帧槽会让第二个 consumer 的上传/呈现被正常回压，旧测试却把黑色输出当作
+图集回归。测试现先结束初始上传，随后每个 consumer 分别准备、呈现、回读和
+退休帧，再比较两份像素；不提高设备预算。`render --test shared_ui_atlas` 通过。
 
 ## Native 与未关闭门禁
 

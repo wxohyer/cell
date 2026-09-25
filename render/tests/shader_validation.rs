@@ -18,14 +18,12 @@ async fn validate_shaders() {
         .request_device(&Default::default())
         .await
         .expect("GPU device");
-    let scene = format!(
-        "{}\n{}",
-        include_str!("../src/three_d/view_types.wgsl"),
-        include_str!("../src/three_d/static_preview.wgsl")
-    );
+    let scene = render::three_d::static_preview_shader_source(false);
+    let shadow_scene = render::three_d::static_preview_shader_source(true);
     for (label, code) in [
         ("render.ui.shader", include_str!("../src/shaders/ui.wgsl")),
         ("render.scene.shader", scene.as_str()),
+        ("render.scene.shadow.shader", shadow_scene.as_str()),
     ] {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

@@ -66,6 +66,9 @@ Web 目标编译通过。全 workspace 最终复跑结果另行记录。
 改为同帧批量提交后，`render --test image_raster` 四项并行 Metal 测试、
 `render --lib` 125 项以及 `eui_winit --lib` 28 项通过，Web 构建与浏览器
 启动/项目缩略图复验通过。批量命中现有 raster 缓存时不额外提交空 GPU 帧。
+随后 WGSL 校验用例暴露测试组装遗漏：生产 Scene shader 会附加阴影采样或
+无阴影 stub，旧测试只拼主片段。运行时与测试现在共用一个组装函数，Metal 后端
+对两种变体均通过；`render --lib` 125 项及 wasm 编译再次通过。
 
 ## Native 与未关闭门禁
 

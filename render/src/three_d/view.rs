@@ -1670,13 +1670,7 @@ pub(super) fn pipeline_for(
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.static-preview.shader"),
         source: wgpu::ShaderSource::Wgsl(
-            format!(
-                "{}\n{}\n{}",
-                include_str!("view_types.wgsl"),
-                include_str!("static_preview.wgsl"),
-                if shadow_layout.is_some(){include_str!("shadow_sample.wgsl")}else{"fn direct_shadow(world:vec3<f32>,normal:vec3<f32>,light:vec3<f32>,index:u32,receive:f32)->f32{return 1.0;}"}
-            )
-            .into(),
+            static_preview_shader_source(shadow_layout.is_some()).into(),
         ),
     });
     let mut layouts = vec![Some(view), Some(material), Some(skin)];

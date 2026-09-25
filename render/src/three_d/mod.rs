@@ -14,6 +14,7 @@ mod orbit;
 mod outline;
 mod policy;
 mod scene;
+mod shader_source;
 mod shadow;
 mod shared_resources;
 mod studio_environment;
@@ -31,6 +32,7 @@ pub use scene::{
     PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats, StreamedPumpReport,
     StreamedResourceError, StreamedResourceStatus,
 };
+pub use shader_source::static_preview_shader_source;
 pub use shadow::{DirectionalShadowSettings, DirectionalShadowStatus};
 pub use shared_resources::StaticPreparationStats;
 pub use studio_environment::StudioEnvironment;

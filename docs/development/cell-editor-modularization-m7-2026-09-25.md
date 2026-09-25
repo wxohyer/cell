@@ -53,6 +53,13 @@ payload 第二次读取量为零、缓存累计命中 557 项，保留约 25.48 
 两项通过，证明试验性会话的接受编辑、恢复与发布边界在无窗口核心层可用；
 正式 `cell_editor` 尚未启用该 feature，不能将此结果当成三编辑器的默认保存路径验收。
 
+全 workspace 门禁揭示两个独立问题：InputNumber 默认小数精度已经改为一位，
+原选择测试仍假定两位；该测试现显式固定两位精度并在后续默认精度断言前恢复，
+10 项集成用例通过。`Affine3d::try_inverse` 把逆矩阵余子式行误作列存储，
+旋转加非均匀缩放时求逆错误；改为列主序转置后，math 83 项、
+`cell_3d` 53 项、`render` 125 项和 `scene_view` 35 项库测试通过，
+Web 目标编译通过。全 workspace 最终复跑结果另行记录。
+
 ## Native 与未关闭门禁
 
 `cargo build --locked -p cell_editor --bin cell_editor_desktop` 通过；以只读模式启动

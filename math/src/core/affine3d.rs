@@ -93,9 +93,14 @@ impl Affine3d {
                 u[0] * v[1] - u[1] * v[0],
             ]
         };
-        let ia = cross(b, c).map(|v| v * inv_det);
-        let ib = cross(c, a).map(|v| v * inv_det);
-        let ic = cross(a, b).map(|v| v * inv_det);
+        // These cofactors are the inverse's rows. Storage is column-major.
+        let rows = [
+            cross(b, c).map(|v| v * inv_det),
+            cross(c, a).map(|v| v * inv_det),
+            cross(a, b).map(|v| v * inv_det),
+        ];
+        let [ia, ib, ic] =
+            std::array::from_fn(|column| std::array::from_fn(|row| rows[row][column]));
         let inverse = Self::from_columns([ia, ib, ic, [0.; 3]]);
         let translation = inverse.transform_vector(t).map(|v| -v);
         let inverse = Self::from_columns([ia, ib, ic, translation]);
@@ -193,5 +198,9 @@ mod tests {
         assert!((identity.transform_point([1., 2., 3.])[0] - 1.).abs() < 1e-9);
         assert!((identity.transform_point([1., 2., 3.])[1] - 2.).abs() < 1e-9);
         assert!((identity.transform_point([1., 2., 3.])[2] - 3.).abs() < 1e-9);
+        let reverse = inverse * transform;
+        assert!((reverse.transform_point([1., 2., 3.])[0] - 1.).abs() < 1e-9);
+        assert!((reverse.transform_point([1., 2., 3.])[1] - 2.).abs() < 1e-9);
+        assert!((reverse.transform_point([1., 2., 3.])[2] - 3.).abs() < 1e-9);
     }
 }

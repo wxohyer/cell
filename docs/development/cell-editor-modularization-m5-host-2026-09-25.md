@@ -91,5 +91,8 @@ Apple M4/Metal、debug smoke、200 节点、每场景 12 帧预热与 60 帧采�
 迁移保留原 Widget 树、ID 和现有深色 Workbench 外观，以运行中的界面为基准。
 `scene_editor_frontend` 库测试 22 项通过、1 项显式忽略；应用只读显示设置
 回归 1 项、文档 Tab/分屏 13 项通过。`cell_editor` wasm 目标编译通过；
-完整 Scene Workbench 的 Metal 截图回归通过 GPU validation，当前显示设置
-仍在原视口右上位置，Inspector 和工具条保持当前运行界面的结构。
+完整 Scene Workbench 的 [Metal 当前截图](evidence/cell-editor-modularization-m5-host/scene-display-current.png)
+通过 GPU validation，显示设置仍在原视口右上位置，Inspector 和工具条
+保持当前运行界面的结构。
+`trunk build` 后在 Web 测试项目新建并打开 Scene，展开右上“显示设置”看到
+原预设、着色与直接光控件；当前构建的浏览器 error/warn 日志为空。

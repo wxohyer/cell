@@ -60,12 +60,7 @@ enum Surface {
         views: UiAuthorViews,
         revision: Option<u64>,
     },
-    Blueprint {
-        views: BlueprintViews,
-        commands: Vec<(WidgetId, &'static str)>,
-        status: WidgetId,
-        toolbar: WidgetId,
-    },
+    Blueprint(blueprint_editor_frontend::document::BlueprintDocument),
 }
 pub struct EditorDocuments {
     /// The real editor grid; retained name avoids changing unrelated application IDs.
@@ -377,44 +372,9 @@ impl EditorDocuments {
                         )
                     }
                     EditorKind::Blueprint => {
-                        let views = BlueprintViews::new();
-                        let mut toolbar = eui::WrapBox::new();
-                        toolbar.set_spacing(Vec2::new(4., 4.));
-                        toolbar.set_padding(Vec2::new(4., 4.));
-                        let mut commands = Vec::new();
-                        for (label, command, icon) in [
-                            ("保存", "blueprint-save", "cell/actions/save"),
-                            ("撤销", "blueprint-undo", "cell/actions/undo"),
-                            ("重做", "blueprint-redo", "cell/actions/redo"),
-                            ("执行", "blueprint-run", "cell/actions/play"),
-                            ("终止", "blueprint-stop", "cell/actions/stop"),
-                            ("适应视图", "blueprint-fit", "cell/editor/axis"),
-                        ] {
-                            let mut button = crate::editor_toolbar::button(label, icon);
-                            let style = button.style_mut();
-                            style.font_size = 11.;
-                            commands.push((button.id(), command));
-                            toolbar.push(button);
-                        }
-                        let status = eui::Label::new("未运行");
-                        let status_id = status.id();
-                        toolbar.push(status);
-                        let toolbar = eui_components::EditToolbar::new(Box::new(toolbar));
-                        let toolbar_id = toolbar.id();
-                        let tools = eui_components::ViewportTools::new(
-                            views.canvas_widget(),
-                            Box::new(toolbar),
-                        )
-                        .expect("Blueprint toolbar");
-                        (
-                            Box::new(tools),
-                            Surface::Blueprint {
-                                views,
-                                commands,
-                                status: status_id,
-                                toolbar: toolbar_id,
-                            },
-                        )
+                        let (content, document) =
+                            blueprint_editor_frontend::document::BlueprintDocument::new();
+                        (content, Surface::Blueprint(document))
                     }
                 };
                 let root = content.id();
@@ -681,7 +641,8 @@ impl EditorDocuments {
                     }
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
-                Surface::Blueprint { views, .. } => {
+                Surface::Blueprint(document) => {
+                    let views = &document.views;
                     views.set_applied_receipt(controller.blueprint_applied_receipt());
                     let writable = controller.scene_write_access();
                     let active = Some(key) == active_key.as_ref();
@@ -778,10 +739,7 @@ impl EditorDocuments {
         run: &crate::blueprint_runtime::BlueprintRunState,
     ) {
         for record in self.records.values() {
-            let Surface::Blueprint {
-                commands, status, ..
-            } = &record.surface
-            else {
+            let Surface::Blueprint(document) = &record.surface else {
                 continue;
             };
             let active = controller
@@ -790,46 +748,19 @@ impl EditorDocuments {
             let ready = active
                 && controller.blueprint_snapshot().is_some()
                 && !controller.has_pending_operation();
-            for &(id, command) in commands {
-                let enabled = match command {
-                    "blueprint-fit" => true,
-                    "blueprint-run" => ready && !run.is_running(),
-                    "blueprint-stop" => active && run.is_running(),
-                    "blueprint-save" => {
-                        ready
-                            && controller.can_modify_project()
-                            && controller.blueprint_snapshot().is_some_and(|s| s.dirty)
-                    }
-                    "blueprint-undo" => {
-                        ready && controller.can_modify_project() && controller.can_undo()
-                    }
-                    "blueprint-redo" => {
-                        ready && controller.can_modify_project() && controller.can_redo()
-                    }
-                    _ => false,
-                };
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(id, |w| {
-                        let button = w.as_any_mut().downcast_mut::<eui::Button>().unwrap();
-                        if button.is_enabled() != enabled {
-                            button.set_enabled(enabled);
-                        }
-                    });
-            }
-            let text = if active && !run.status().is_empty() {
-                run.status().to_owned()
-            } else {
-                "未运行".into()
-            };
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(*status, |w| {
-                    w.as_any_mut()
-                        .downcast_mut::<eui::Label>()
-                        .unwrap()
-                        .set_text(text);
-                });
+            document.sync_toolbar(
+                ui,
+                blueprint_editor_frontend::document::BlueprintToolbarState {
+                    active,
+                    ready,
+                    running: run.is_running(),
+                    writable: controller.can_modify_project(),
+                    dirty: controller.blueprint_snapshot().is_some_and(|s| s.dirty),
+                    can_undo: controller.can_undo(),
+                    can_redo: controller.can_redo(),
+                    run_status: run.status(),
+                },
+            );
         }
     }
 
@@ -841,7 +772,7 @@ impl EditorDocuments {
     }
     pub fn active_blueprint_views(&self) -> Option<BlueprintViews> {
         match &self.records.get(self.active.as_ref()?)?.surface {
-            Surface::Blueprint { views, .. } => Some(views.clone()),
+            Surface::Blueprint(document) => Some(document.views.clone()),
             _ => None,
         }
     }
@@ -957,10 +888,13 @@ impl EditorDocuments {
         self.records
             .values()
             .find_map(|record| match &record.surface {
-                Surface::Scene { commands, .. } | Surface::Blueprint { commands, .. } => commands
+                Surface::Scene { commands, .. } => commands
                     .iter()
                     .find(|(id, _)| *id == action.source)
                     .map(|(_, command)| (record.asset, *command)),
+                Surface::Blueprint(document) => document
+                    .command_for(action)
+                    .map(|command| (record.asset, command)),
                 Surface::Preview(document) => document
                     .external_command(action)
                     .map(|command| (record.asset, command)),
@@ -1293,7 +1227,7 @@ impl EditorDocuments {
         for record in self.records.values_mut() {
             match &mut record.surface {
                 Surface::Scene { preview, .. } => preview.interaction.reject_submission(),
-                Surface::Blueprint { views, .. } => views.reject_submitted_move(),
+                Surface::Blueprint(document) => document.views.reject_submitted_move(),
                 Surface::Ui { .. } | Surface::Preview(_) => {}
             }
         }
@@ -1806,7 +1740,8 @@ impl EditorDocuments {
                 continue;
             };
             let toolbar = match &record.surface {
-                Surface::Scene { toolbar, .. } | Surface::Blueprint { toolbar, .. } => *toolbar,
+                Surface::Scene { toolbar, .. } => *toolbar,
+                Surface::Blueprint(document) => document.toolbar,
                 Surface::Preview(document) => document.toolbar(),
                 _ => continue,
             };
@@ -1891,8 +1826,8 @@ impl EditorDocuments {
                 if let Surface::Preview(document) = &mut record.surface {
                     document.encode(ui, frame);
                 }
-                if let Surface::Blueprint { views, .. } = &record.surface {
-                    encoded |= views.encode_grid(ui.runtime().scene(), frame)?;
+                if let Surface::Blueprint(document) = &record.surface {
+                    encoded |= document.views.encode_grid(ui.runtime().scene(), frame)?;
                 }
                 if let Surface::Scene {
                     image,

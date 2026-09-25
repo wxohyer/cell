@@ -96,6 +96,7 @@ flowchart LR
     p6 -->|"normal"| p22
     p6 -->|"normal"| p24
     p6 -->|"normal"| p26
+    p6 -->|"normal"| p27
     p6 -->|"normal"| p30
     p6 -->|"dev"| p33
     p6 -->|"normal"| p35

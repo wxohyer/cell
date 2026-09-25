@@ -48,3 +48,21 @@ Host 收薄退出条件尚未全部满足。
 280 项通过/20 ignored；Web wasm 检查通过。静态 Web 构建中导入
 `fixtures/import-checker.png`，双击打开、原始尺寸 100%、放大至 125%、
 右旋至 90°，切换 Blueprint Tab 再切回仍保持 125%/90°。
+
+### 2026-09-25 追加：Blueprint 文档工具条归属
+
+`blueprint_editor_frontend::document::BlueprintDocument` 现构建原画布、
+`EditToolbar` 六个原按钮和运行状态 Label，且只接受 Shell 提供的
+`BlueprintToolbarState` 展示值。按钮 ID/命令归该前端的单文档实例；
+`EditorDocuments` 只装配该实例，作者图仍在 `blueprint_editor`/ProjectSession，
+确认和回执路径未复制。此切片保持现行按钮顺序、尺寸与字体，并不声称
+动态图属性字段已经声明式化；宿主 `ProjectController` 仍待进一步收薄。
+`blueprint_editor_frontend` 133 项通过/1 ignored，应用 Blueprint 16 项与文档
+Tab 13 项通过；实际 Metal/1600×1000 捕获的工具条 520×60 像素区域与
+[M6 当前运行截图](evidence/cell-editor-modularization-m6/blueprint-inspector-m6.png)
+裁剪后的 PNG 字节相同，GPU validation 通过。
+`cargo check --locked -p cell_editor --target wasm32-unknown-unknown` 通过；
+`cargo test --locked -p cell_editor --lib --quiet` 为 280 项通过、20 项显式忽略，
+格式、文档、依赖政策和 diff 检查通过。
+`trunk build` 后在 `http://127.0.0.1:8080/` 打开 Web 测试项目、创建并打开蓝图，
+工具条六项及状态 Label 均显示；当前构建的浏览器 error/warn 日志为空。

@@ -457,6 +457,7 @@ dependencies = [
  "db",
  "editor_ui_shared",
  "eui",
+ "eui_components",
  "eui_winit",
  "input",
  "log",

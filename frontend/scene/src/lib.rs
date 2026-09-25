@@ -6,6 +6,7 @@ pub mod inspector;
 pub mod inspector_material;
 pub mod inspector_transform;
 pub mod scene_display;
+pub mod scene_document_view;
 pub mod scene_execution;
 pub mod scene_execution_view;
 pub mod scene_tools;

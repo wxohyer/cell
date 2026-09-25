@@ -96,3 +96,18 @@ Apple M4/Metal、debug smoke、200 节点、每场景 12 帧预热与 60 帧采�
 保持当前运行界面的结构。
 `trunk build` 后在 Web 测试项目新建并打开 Scene，展开右上“显示设置”看到
 原预设、着色与直接光控件；当前构建的浏览器 error/warn 日志为空。
+
+### 2026-09-25 追加：Scene 文档工具层装配
+
+`scene_editor_frontend::scene_document_view::SceneViewParts` 现负责创建现行
+Scene 视口、工具条、时间轴、变换/导航锚定控件及显示设置层，并把稳定 Widget ID
+和命令映射交给 Host。`EditorDocuments` 不再逐个列出 Scene 按钮、图标、大小与锚点；
+仍持有唯一文档 Tab、`ScenePreview`、资源图像和 ProjectSession 回执。
+两个 Scene 文档的工具 ID 独立；主工具条及锚定条共 28 条命令。迁移不改
+原控件树和工具区域命中，以当前运行 Workbench 为视觉基准。
+`scene_editor_frontend` 23 项通过、1 项显式忽略；`cell_editor` Scene 49 项、
+文档 Tab/分屏 13 项通过，wasm 目标编译通过。
+Metal 全 Workbench 场景截图测试通过；将本次截图与前一提交的
+[Scene 当前运行截图](evidence/cell-editor-modularization-m5-host/scene-display-current.png)
+按同一 1600×1000 像素解码后比较，主工具条 87,600 像素及显示设置条
+9,735 像素逐像素一致。真实 macOS 窗口仍需解锁后验收。

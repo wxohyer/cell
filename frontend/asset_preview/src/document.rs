@@ -6,12 +6,13 @@ use eui::{DeclarativeUi, UiAction, WidgetId, WidgetRef};
 use eui_components::ImageViewportAction;
 
 use crate::{
-    effect_document::EffectDocument, material_document::MaterialDocument,
-    model_document::ModelDocument, prefab_document::PrefabDocument,
-    project_port::PreviewProjectPort,
+    asset_document::AssetDocument, effect_document::EffectDocument,
+    material_document::MaterialDocument, model_document::ModelDocument,
+    prefab_document::PrefabDocument, project_port::PreviewProjectPort,
 };
 
 pub enum PreviewDocument {
+    Asset(AssetDocument),
     Effect(EffectDocument),
     Material(MaterialDocument),
     Model(ModelDocument),
@@ -20,6 +21,10 @@ pub enum PreviewDocument {
 impl PreviewDocument {
     pub fn create(kind: EditorKind) -> Option<(WidgetRef, Self)> {
         Some(match kind {
+            EditorKind::Asset => {
+                let (root, view) = AssetDocument::new();
+                (root, Self::Asset(view))
+            }
             EditorKind::Effect => {
                 let (root, view) = EffectDocument::new();
                 (root, Self::Effect(view))
@@ -47,6 +52,7 @@ impl PreviewDocument {
         active: bool,
     ) {
         match self {
+            Self::Asset(view) => view.sync(ui, port, asset),
             Self::Effect(view) => view.sync(ui, port, asset, active),
             Self::Material(view) => view.sync(ui, port, asset, active),
             Self::Model(view) => view.sync(ui, port, asset, active),
@@ -60,7 +66,11 @@ impl PreviewDocument {
         asset: AssetId,
         action: &UiAction,
     ) -> bool {
+        if let Self::Asset(view) = self {
+            return view.action(ui, action);
+        }
         let (handled, viewport, resync) = match self {
+            Self::Asset(_) => unreachable!(),
             Self::Effect(view) => (view.action(ui, port, asset, action), view.viewport, false),
             Self::Model(view) => (view.action(ui, port, asset, action), view.viewport, true),
             Self::Material(view) => (view.action(ui, port, asset, action), view.viewport, true),
@@ -73,6 +83,7 @@ impl PreviewDocument {
     }
     pub fn tick(&mut self, ui: &mut DeclarativeUi, dt: f32) {
         match self {
+            Self::Asset(_) => {}
             Self::Effect(view) => view.tick(ui, dt),
             Self::Model(view) => view.tick(ui, dt),
             Self::Prefab(view) => view.tick(ui, dt),
@@ -81,6 +92,7 @@ impl PreviewDocument {
     }
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
         match self {
+            Self::Asset(_) => {}
             Self::Effect(view) => view.encode(ui, frame),
             Self::Material(view) => view.encode(ui, frame),
             Self::Model(view) => view.encode(ui, frame),
@@ -89,6 +101,7 @@ impl PreviewDocument {
     }
     pub fn suspend_gpu_preparation(&mut self) {
         match self {
+            Self::Asset(_) => {}
             Self::Effect(view) => view.suspend_gpu_preparation(),
             Self::Material(view) => view.suspend_gpu_preparation(),
             Self::Model(view) => view.suspend_gpu_preparation(),
@@ -97,6 +110,7 @@ impl PreviewDocument {
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         match self {
+            Self::Asset(_) => Default::default(),
             Self::Effect(view) => view.gpu_frame_demand(),
             Self::Material(view) => view.gpu_frame_demand(),
             Self::Model(view) => view.gpu_frame_demand(),
@@ -105,22 +119,25 @@ impl PreviewDocument {
     }
     pub fn toolbar(&self) -> WidgetId {
         match self {
+            Self::Asset(v) => v.toolbar,
             Self::Effect(v) => v.toolbar,
             Self::Material(v) => v.toolbar,
             Self::Model(v) => v.toolbar,
             Self::Prefab(v) => v.toolbar,
         }
     }
-    pub fn image(&self) -> ExternalImageId {
+    pub fn image(&self) -> Option<ExternalImageId> {
         match self {
-            Self::Effect(v) => v.image(),
-            Self::Material(v) => v.image(),
-            Self::Model(v) => v.image(),
-            Self::Prefab(v) => v.image(),
+            Self::Asset(_) => None,
+            Self::Effect(v) => Some(v.image()),
+            Self::Material(v) => Some(v.image()),
+            Self::Model(v) => Some(v.image()),
+            Self::Prefab(v) => Some(v.image()),
         }
     }
     pub fn feedback_pending(&self) -> bool {
         match self {
+            Self::Asset(_) => false,
             Self::Effect(v) => v.feedback_pending(),
             Self::Material(v) => v.feedback_pending(),
             Self::Model(v) => v.feedback_pending(),
@@ -129,6 +146,7 @@ impl PreviewDocument {
     }
     pub fn is_playing(&self) -> bool {
         match self {
+            Self::Asset(_) => false,
             Self::Effect(v) => v.is_playing(),
             Self::Model(v) => v.is_playing(),
             Self::Prefab(v) => v.is_playing(),
@@ -146,16 +164,24 @@ impl PreviewDocument {
     }
     pub fn external_command(&self, action: &UiAction) -> Option<&'static str> {
         match self {
+            Self::Asset(_) => None,
             Self::Material(v) => v.external_command(action),
             _ => None,
         }
     }
     pub fn flush_feedback(&mut self, ui: &mut DeclarativeUi) {
         match self {
+            Self::Asset(_) => {}
             Self::Effect(v) => v.flush_feedback(ui),
             Self::Model(v) => v.flush_feedback(ui),
             Self::Material(v) => v.flush_feedback(ui),
             Self::Prefab(v) => v.acknowledge_feedback(),
+        }
+    }
+    pub fn reflow(&self, ui: &mut DeclarativeUi) -> bool {
+        match self {
+            Self::Asset(view) => view.reflow(ui),
+            _ => false,
         }
     }
 }
@@ -167,6 +193,7 @@ mod tests {
     #[test]
     fn registered_previews_build_distinct_local_tool_layers() {
         for kind in [
+            EditorKind::Asset,
             EditorKind::Model,
             EditorKind::Material,
             EditorKind::Effect,

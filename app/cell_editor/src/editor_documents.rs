@@ -66,11 +66,6 @@ enum Surface {
         status: WidgetId,
         toolbar: WidgetId,
     },
-    Asset {
-        canvas: WidgetId,
-        commands: Vec<(WidgetId, &'static str)>,
-        toolbar: WidgetId,
-    },
 }
 pub struct EditorDocuments {
     /// The real editor grid; retained name avoids changing unrelated application IDs.
@@ -198,7 +193,7 @@ impl EditorDocuments {
         }
         if self.preview_image.as_ref().is_some_and(|key| {
             self.records.get(key).is_none_or(|record| {
-                !matches!(record.surface, Surface::Asset { .. } | Surface::Preview(_))
+                !matches!(record.surface, Surface::Preview(_))
                     || controller.image_document_is_pinned(record.asset)
             })
         }) {
@@ -216,7 +211,8 @@ impl EditorDocuments {
             let key = active_key.as_ref().unwrap();
             if !self.records.contains_key(key) {
                 let (content, surface): (WidgetRef, Surface) = match kind {
-                    EditorKind::Effect
+                    EditorKind::Asset
+                    | EditorKind::Effect
                     | EditorKind::Model
                     | EditorKind::Material
                     | EditorKind::Prefab => {
@@ -416,40 +412,6 @@ impl EditorDocuments {
                                 views,
                                 commands,
                                 status: status_id,
-                                toolbar: toolbar_id,
-                            },
-                        )
-                    }
-                    EditorKind::Asset => {
-                        let canvas = crate::image_preview::ImagePreviewCanvas::new();
-                        let canvas_id = canvas.id();
-                        let mut toolbar = eui::WrapBox::new();
-                        toolbar.set_spacing(Vec2::new(4., 4.));
-                        toolbar.set_padding(Vec2::new(4., 4.));
-                        let mut commands = Vec::new();
-                        for (label, command, icon) in [
-                            ("适应视图", "image-fit", "cell/navigation/fit-view"),
-                            ("原始尺寸", "image-zoom-reset", "cell/navigation/refresh"),
-                            ("缩小", "image-zoom-out", "cell/navigation/zoom-out"),
-                            ("放大", "image-zoom-in", "cell/navigation/zoom-in"),
-                            ("向左旋转", "image-rotate-left", "cell/actions/undo"),
-                            ("向右旋转", "image-rotate-right", "cell/actions/redo"),
-                            ("背景", "image-background", "cell/navigation/layout-grid"),
-                        ] {
-                            let button = crate::editor_toolbar::button(label, icon);
-                            commands.push((button.id(), command));
-                            toolbar.push(button);
-                        }
-                        let toolbar = eui_components::EditToolbar::new(Box::new(toolbar));
-                        let toolbar_id = toolbar.id();
-                        let tools =
-                            eui_components::ViewportTools::new(Box::new(canvas), Box::new(toolbar))
-                                .expect("image preview toolbar");
-                        (
-                            Box::new(tools),
-                            Surface::Asset {
-                                canvas: canvas_id,
-                                commands,
                                 toolbar: toolbar_id,
                             },
                         )
@@ -754,27 +716,6 @@ impl EditorDocuments {
                     }
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
-                Surface::Asset { canvas, .. } => {
-                    let preview = controller.image_preview(record.asset).cloned();
-                    let error = controller
-                        .image_preview_error(record.asset)
-                        .map(str::to_owned);
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(*canvas, |widget| {
-                            let canvas = widget
-                                .as_any_mut()
-                                .downcast_mut::<crate::image_preview::ImagePreviewCanvas>()
-                                .unwrap();
-                            if let Some(preview) = preview {
-                                canvas.set_preview(preview);
-                            } else if let Some(error) = error {
-                                canvas.set_error(error);
-                            } else {
-                                canvas.set_loading();
-                            }
-                        });
-                }
             }
         }
         self.sync_scene_playback_widgets(ui);
@@ -1016,9 +957,7 @@ impl EditorDocuments {
         self.records
             .values()
             .find_map(|record| match &record.surface {
-                Surface::Scene { commands, .. }
-                | Surface::Blueprint { commands, .. }
-                | Surface::Asset { commands, .. } => commands
+                Surface::Scene { commands, .. } | Surface::Blueprint { commands, .. } => commands
                     .iter()
                     .find(|(id, _)| *id == action.source)
                     .map(|(_, command)| (record.asset, *command)),
@@ -1080,7 +1019,7 @@ impl EditorDocuments {
     }
 
     /// Standard controls express preview-only intents; Project reads retain their own revision.
-    pub fn material_preview_action(
+    pub fn preview_action(
         &mut self,
         ui: &mut DeclarativeUi,
         controller: &mut ProjectController,
@@ -1104,56 +1043,6 @@ impl EditorDocuments {
         } else {
             false
         }
-    }
-
-    /// Buttons share the same semantic navigation intents as the image Input adapter.
-    pub fn image_preview_action(&mut self, ui: &mut DeclarativeUi, action: &UiAction) -> bool {
-        if action.kind != UiActionKind::Activated {
-            return false;
-        }
-        let command = self.records.values().find_map(|record| {
-            let Surface::Asset {
-                canvas, commands, ..
-            } = &record.surface
-            else {
-                return None;
-            };
-            commands
-                .iter()
-                .find(|(id, _)| *id == action.source)
-                .map(|(_, command)| (*canvas, *command))
-        });
-        let Some((canvas, command)) = command else {
-            return false;
-        };
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(canvas, |widget| {
-                let canvas = widget
-                    .as_any_mut()
-                    .downcast_mut::<crate::image_preview::ImagePreviewCanvas>()
-                    .unwrap();
-                use crate::image_view_state::ImageViewIntent;
-                let intent = match command {
-                    "image-fit" => ImageViewIntent::Fit,
-                    "image-zoom-in" => ImageViewIntent::ZoomAt {
-                        factor: 1.25,
-                        anchor: None,
-                    },
-                    "image-zoom-out" => ImageViewIntent::ZoomAt {
-                        factor: 0.8,
-                        anchor: None,
-                    },
-                    "image-zoom-reset" => ImageViewIntent::Original,
-                    "image-rotate-left" => ImageViewIntent::Rotate(-1),
-                    "image-rotate-right" => ImageViewIntent::Rotate(1),
-                    "image-background" => ImageViewIntent::CycleBackground,
-                    _ => return false,
-                };
-                canvas.apply_intent(intent);
-                true
-            })
-            .unwrap_or(false)
     }
 
     pub fn canvas_point_available(&self, ui: &DeclarativeUi, point: Vec2) -> bool {
@@ -1405,7 +1294,7 @@ impl EditorDocuments {
             match &mut record.surface {
                 Surface::Scene { preview, .. } => preview.interaction.reject_submission(),
                 Surface::Blueprint { views, .. } => views.reject_submitted_move(),
-                Surface::Ui { .. } | Surface::Asset { .. } | Surface::Preview(_) => {}
+                Surface::Ui { .. } | Surface::Preview(_) => {}
             }
         }
     }
@@ -1917,9 +1806,7 @@ impl EditorDocuments {
                 continue;
             };
             let toolbar = match &record.surface {
-                Surface::Scene { toolbar, .. }
-                | Surface::Blueprint { toolbar, .. }
-                | Surface::Asset { toolbar, .. } => *toolbar,
+                Surface::Scene { toolbar, .. } | Surface::Blueprint { toolbar, .. } => *toolbar,
                 Surface::Preview(document) => document.toolbar(),
                 _ => continue,
             };
@@ -1943,21 +1830,8 @@ impl EditorDocuments {
                         .unwrap()
                         .set_width(available.max(0.).min(720.));
                 });
-            if let Surface::Asset { canvas, .. } = &record.surface {
-                let toolbar_height = ui
-                    .runtime()
-                    .scene()
-                    .with_widget(toolbar, |widget| widget.preferred_size().y)
-                    .unwrap_or(36.0);
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(*canvas, |widget| {
-                        changed |= widget
-                            .as_any_mut()
-                            .downcast_mut::<crate::image_preview::ImagePreviewCanvas>()
-                            .unwrap()
-                            .set_toolbar_height(toolbar_height + 24.0);
-                    });
+            if let Surface::Preview(document) = &record.surface {
+                changed |= document.reflow(ui);
             }
             if let Surface::Scene { ids, .. } = &record.surface {
                 let toolbar_height = ui
@@ -1993,7 +1867,7 @@ impl EditorDocuments {
             .filter(|(key, _)| Some(*key) == self.active.as_ref())
             .filter_map(|(_, record)| {
                 if let Surface::Preview(document) = &record.surface {
-                    Some(document.image())
+                    document.image()
                 } else {
                     None
                 }

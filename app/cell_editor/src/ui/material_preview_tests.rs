@@ -158,7 +158,7 @@ fn material_preview_central_tab_shape_and_custom_model_are_view_only() {
             key: Some(UiSelectionKey::Text(format!("model:{model}"))),
         },
     );
-    assert!(app.editor_documents.material_preview_action(
+    assert!(app.editor_documents.preview_action(
         &mut app.declarative,
         &mut app.project_controller,
         &action
@@ -177,7 +177,7 @@ fn material_preview_central_tab_shape_and_custom_model_are_view_only() {
     );
     let action =
         UiAction::new(ground, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false));
-    assert!(app.editor_documents.material_preview_action(
+    assert!(app.editor_documents.preview_action(
         &mut app.declarative,
         &mut app.project_controller,
         &action

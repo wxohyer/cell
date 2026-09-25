@@ -23,7 +23,9 @@ mod hierarchy_views;
 pub mod image_browser_acceptance;
 use asset_preview::image_decode;
 mod image_file_picker;
+#[cfg(test)]
 use asset_preview::image_preview;
+#[cfg(test)]
 use asset_preview::image_view_state;
 #[cfg(test)]
 use asset_preview::model_preview;

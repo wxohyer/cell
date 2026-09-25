@@ -1,13 +1,19 @@
 //! Adapts the Shell's single ProjectController to read-only preview frontends.
 use crate::project_controller::ProjectController;
 use asset_preview::{
-    material_data::MaterialPreviewData, model_data::ModelPreviewData,
+    image_decode::ImagePreview, material_data::MaterialPreviewData, model_data::ModelPreviewData,
     project_port::PreviewProjectPort,
 };
 use db::AssetId;
 use std::sync::Arc;
 
 impl PreviewProjectPort for ProjectController {
+    fn image_preview(&self, asset: AssetId) -> Option<&ImagePreview> {
+        ProjectController::image_preview(self, asset)
+    }
+    fn image_preview_error(&self, asset: AssetId) -> Option<&str> {
+        ProjectController::image_preview_error(self, asset)
+    }
     fn request_model_preview(&mut self, asset: AssetId) -> bool {
         ProjectController::request_model_preview(self, asset)
     }

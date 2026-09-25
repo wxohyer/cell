@@ -34,3 +34,17 @@ ProjectSession 快照、设置既有 Widget，并把确认动作交给唯一 Pro
 前端展示模型不持第二份作品正文或历史。此切片缩小了 app 的领域展示规则，
 但 app 的 `SceneUi`、`EditorDocuments` 与 `ProjectController` 仍较大，
 Host 收薄退出条件尚未全部满足。
+
+### 2026-09-25 追加：通用 Asset 文档生命周期
+
+通用 Asset/图片文档现也由 `asset_preview::AssetDocument` 构建并接入同一个
+`PreviewDocument`。缩放、旋转、背景切换与工具条高度都归预览前端；Shell
+只把授权后的 `ImagePreview` 与错误通过 `PreviewProjectPort` 提供、管理 Tab 和
+布局。`PreviewDocument::image()` 对纯 UI Canvas 返回 `None`，Host 只登记实际
+外部 GPU 图像；非图片资源仍走 Asset 兜底，不改变路由或假装其具备图像。
+`EditorDocuments` 删除了 `Surface::Asset` 和单独的图片动作入口。动态文档
+生命周期和 Scene/Blueprint/UI Host 剩余状态仍未全部下沉。
+`asset_preview` 71 项通过/5 ignored，图片 Tab 13 项与 `cell_editor` 全量库
+280 项通过/20 ignored；Web wasm 检查通过。静态 Web 构建中导入
+`fixtures/import-checker.png`，双击打开、原始尺寸 100%、放大至 125%、
+右旋至 90°，切换 Blueprint Tab 再切回仍保持 125%/90°。

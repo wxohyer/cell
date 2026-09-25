@@ -3141,18 +3141,11 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
-            if self.editor_documents.material_preview_action(
+            if self.editor_documents.preview_action(
                 &mut self.declarative,
                 &mut self.project_controller,
                 action,
             ) {
-                changed = true;
-                continue;
-            }
-            if self
-                .editor_documents
-                .image_preview_action(&mut self.declarative, action)
-            {
                 changed = true;
                 continue;
             }

@@ -8,5 +8,7 @@ CPU content and static GPU representations reuse `editor_resources` and DeviceRe
 No cached thumbnail is author state or a permission token. Validate with
 `cargo test --locked -p asset_preview`, Cell Editor integration tests and the M4 browser
 acceptance paths in `docs/development/cell-editor-modularization-m4-2026-09-25.md`.
-`PreviewDocument` is the registered lifecycle facade for the four 3D preview kinds;
-`registration` contributes their asset routing descriptors to the Shell.
+`PreviewDocument` is the registered lifecycle facade for the generic Image/Asset view
+and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
+and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.
+`registration` contributes asset routing descriptors to the Shell.

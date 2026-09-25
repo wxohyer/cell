@@ -3,6 +3,7 @@
 //! ProjectSession authorization, editor documents, GPU device and frame submission
 //! remain with the host. All view state is disposable.
 
+pub mod asset_document;
 pub mod asset_thumbnail;
 pub mod document;
 pub mod effect_document;

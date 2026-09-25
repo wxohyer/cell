@@ -1425,8 +1425,12 @@ mod web {
                                     .set_continuous_redraw(state.animations_active);
                             }
                             Err(HostRenderError::Resources(error)) => {
-                                log::error!("GPU frame submission rejected: {error}");
-                                if !state.gpu_submission_deferred {
+                                if state.gpu_submission_deferred {
+                                    // A tracked in-flight frame owns the retry wake. This is
+                                    // normal bounded backpressure, not a terminal GPU failure.
+                                    log::debug!("GPU frame submission deferred: {error}");
+                                } else {
+                                    log::error!("GPU frame submission rejected: {error}");
                                     show_runtime_error(&format!(
                                         "GPU frame submission rejected: {error}"
                                     ));
@@ -2121,7 +2125,18 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 // Retain the previous coherent atlas/mesh frame. The next UI evaluation retries
                 // even if its author-independent paint mesh has not changed again.
                 self.has_uploaded_mesh = false;
-                log::warn!("UI GPU preparation deferred: {error}");
+                if cfg!(target_arch = "wasm32")
+                    && matches!(
+                        error,
+                        render::core::resource_budget::ResourceBudgetError::LimitExceeded(
+                            "submitted frame count exceeded"
+                        )
+                    )
+                {
+                    log::debug!("UI GPU preparation deferred: {error}");
+                } else {
+                    log::warn!("UI GPU preparation deferred: {error}");
+                }
             }
         }
         log::debug!(target: "cell_host_trace", "window={:?} uploaded mesh_bytes={} atlas_bytes={}", self.window.id(), self.renderer.current_frame_stats(false).mesh_upload_bytes, self.renderer.current_frame_stats(false).atlas_upload_bytes);

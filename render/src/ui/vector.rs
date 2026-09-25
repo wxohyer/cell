@@ -516,6 +516,40 @@ impl VectorRenderer {
         width: u32,
         height: u32,
     ) -> Result<Arc<PreparedVector>, VectorGpuError> {
+        self.upload_raster_with_frame(ctx, pixels, width, height, None)
+    }
+
+    /// Retain several queue writes under one submitted upload frame. The caller must
+    /// submit `pins` before sampling any returned texture.
+    pub(crate) fn upload_raster_batched(
+        &mut self,
+        ctx: &RenderContext<'_>,
+        pixels: Arc<[u8]>,
+        width: u32,
+        height: u32,
+        pins: &mut FramePins,
+    ) -> Result<Arc<PreparedVector>, VectorGpuError> {
+        self.upload_raster_with_frame(ctx, pixels, width, height, Some(pins))
+    }
+
+    /// Reuse a resident raster before the caller opens a GPU upload frame.
+    pub(crate) fn cached_raster(
+        &mut self,
+        pixels: &Arc<[u8]>,
+        width: u32,
+        height: u32,
+    ) -> Option<Arc<PreparedVector>> {
+        self.find(&Source::Raster(pixels.clone()), width, height)
+    }
+
+    fn upload_raster_with_frame(
+        &mut self,
+        ctx: &RenderContext<'_>,
+        pixels: Arc<[u8]>,
+        width: u32,
+        height: u32,
+        mut batch_pins: Option<&mut FramePins>,
+    ) -> Result<Arc<PreparedVector>, VectorGpuError> {
         if self
             .scope
             .as_ref()
@@ -536,17 +570,22 @@ impl VectorRenderer {
             return Ok(prepared);
         }
         let domain = self.scope.as_ref().map(|scope| scope.domain.clone());
-        let transaction = domain
-            .as_ref()
-            .map(|domain| domain.allocation_transaction());
-        let mut pins = transaction
+        let transaction = batch_pins
+            .is_none()
+            .then(|| {
+                domain
+                    .as_ref()
+                    .map(|domain| domain.allocation_transaction())
+            })
+            .flatten();
+        let mut own_pins = transaction
             .as_ref()
             .map(|transaction| transaction.new_upload_frame())
             .transpose()?;
         let allocation = self.allocate(ResourceClass::Texture, bytes)?;
         self.reserve_texture(true, bytes)?;
         let prepared = Arc::new(self.create_texture(ctx, width, height, allocation));
-        if let Some(pins) = &mut pins {
+        if let Some(pins) = batch_pins.as_deref_mut().or(own_pins.as_mut()) {
             prepared.pin_frame(pins)?;
         }
         ctx.queue().write_texture(
@@ -568,7 +607,7 @@ impl VectorRenderer {
                 depth_or_array_layers: 1,
             },
         );
-        if let (Some(transaction), Some(pins)) = (transaction.as_ref(), pins) {
+        if let (Some(transaction), Some(pins)) = (transaction.as_ref(), own_pins) {
             let encoder = ctx
                 .device()
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {

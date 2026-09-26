@@ -370,3 +370,12 @@ P2 的特效绑定对话框及其动态草稿/校验/展示整体归到 Scene �
 `EffectBindingHost` 提供已授权快照、特效预览读请求和一次 Project Command
 提交。五项应用特效绑定回归保持通过；固定外壳 XML 未变，动态锚点/Clip
 行仍是保留式控件，P3 的 keyed 声明模板仍待补齐。
+
+P3 的下一切片把特效绑定的组件/资源选择、启用、种子、相位、强度和 RGBA
+四通道普通字段声明到 Scene 前端 XML；无特效草稿时只挂选择表单，真实
+锚点/Clip 动态行仍由原保留式 Draft 构造。打开真实特效弹窗做 Metal
+GPU 捕获，与迁移前相同夹具比较，弹窗区域 `(490,175)-(1110,825)` 为
+**零差异像素**；[当前实跑画面](evidence/cell-editor-modularization-progress-2026-09-26/effect-binding-declarative.png)
+记录该控件状态，弹窗外少量项目资源名差异不视为界面改动。主题切换保留
+活动 TextInput 身份，草稿取消和一次命令提交回归通过。P3 动态行和
+IME/真实窗口输入仍需后续验收。

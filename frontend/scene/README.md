@@ -78,5 +78,9 @@ supplies a narrow `EffectBindingHost` with authorized Scene/Effect reads and the
 one Project Command submitter. `effect_binding_dialog` now owns the disposable
 anchor/Clip Draft, frozen-baseline comparison, dynamic form and confirmation
 presentation in this frontend. Its mounted template participates in Workbench
-theme changes. Dynamic anchor/Clip rows are retained widgets pending the P3
-keyed-template migration; they are not yet fully declarative.
+theme changes. Component/Effect selectors and the draft's enable, seed, phase,
+intensity and tint fields are declared in
+[`ui/effect_binding_form_empty.eui.xml`](ui/effect_binding_form_empty.eui.xml) and
+[`ui/effect_binding_form_edit.eui.xml`](ui/effect_binding_form_edit.eui.xml),
+with their current visual state preserved. Dynamic anchor/Clip rows are retained
+widgets pending the P3 keyed-template migration; they are not yet fully declarative.

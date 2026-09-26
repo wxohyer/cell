@@ -449,6 +449,20 @@ fn effect_modal_is_global_and_real_scene_creation_and_open_do_not_panic() {
             && bounds.max.x <= SIZE.x
             && bounds.max.y <= SIZE.y
     );
+    assert!(
+        !fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(modal, |widget| find(widget, &|child| child
+                .as_any()
+                .is::<eui::Checkbox>(
+            ))
+            .is_some())
+            .unwrap(),
+        "a project without an Effect draft has no edit-only form rows"
+    );
     let cancel = modal_button(&fixture.app, "取消");
     fixture.app.set_theme(eui::Theme::light()).unwrap();
     assert_eq!(modal_button(&fixture.app, "取消"), cancel);
@@ -463,6 +477,10 @@ fn effect_binding_numbers_and_checkbox_are_draft_and_cancel_is_zero_commands() {
     let before = author_state(&fixture.app);
     open_dialog(&mut fixture.app);
     wait_definition(&mut fixture.app, effect);
+    let seed = input(&fixture.app, "种子（空 = 使用文件种子）");
+    fixture.app.set_theme(eui::Theme::light()).unwrap();
+    assert_eq!(input(&fixture.app, "种子（空 = 使用文件种子）"), seed);
+    fixture.app.set_theme(eui::Theme::dark()).unwrap();
     edit_draft(&mut fixture.app);
     assert_eq!(
         author_state(&fixture.app),
@@ -474,6 +492,18 @@ fn effect_binding_numbers_and_checkbox_are_draft_and_cancel_is_zero_commands() {
     press(&mut fixture.app, cancel);
     assert!(!visible(&fixture.app));
     assert_eq!(author_state(&fixture.app), before);
+}
+
+#[test]
+#[ignore = "renders actual Effect binding dialog through Metal to /tmp"]
+fn capture_effect_binding_dialog_gpu() {
+    let (mut fixture, effect) = fixture_with_effect("effect-dialog-visual");
+    open_dialog(&mut fixture.app);
+    wait_definition(&mut fixture.app, effect);
+    super::super::visual_regression::capture_effect_dialog_gpu(
+        &mut fixture.app,
+        "/tmp/cell-effect-binding-dialog",
+    );
 }
 #[test]
 fn effect_binding_confirm_is_one_transaction_and_saved_binding_reopens_exactly() {

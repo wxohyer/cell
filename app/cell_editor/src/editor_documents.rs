@@ -71,12 +71,8 @@ impl EditorDocuments {
                 Surface::Preview(_) => {}
             }
         }
-        if let Some(output) = self
-            .effect_bindings
-            .as_mut()
-            .and_then(|dialog| dialog.template_output_mut())
-        {
-            mounted.push(output);
+        if let Some(dialog) = self.effect_bindings.as_mut() {
+            mounted.extend(dialog.template_outputs_mut());
         }
         mounted.extend(additional.iter_mut().map(|output| &mut **output));
         ui.set_theme_with_mounted_outputs(theme, &mut mounted)

@@ -1,0 +1,16 @@
+<VBox spacing="8" padding="12">
+  <Label class="effect-binding-form-label" text="切换组件会放弃本弹窗中该组件尚未确认的草稿。"/>
+  <Label class="effect-binding-form-label" text="组件"/>
+  <Select id="effect-binding-component" show-search="true"/>
+  <Label class="effect-binding-form-label" text="特效文件"/>
+  <Select id="effect-binding-resource" show-search="true"/>
+  <Checkbox id="effect-binding-enabled" text="启用特效"/>
+  <HBox spacing="12"><SizeBox width="290" padding="0"><Label class="effect-binding-form-label" text="种子（空 = 使用文件种子）"/></SizeBox><TextInput id="effect-binding-seed"/></HBox>
+  <HBox spacing="12"><SizeBox width="290" padding="0"><Label class="effect-binding-form-label" text="相位偏移 ticks（120 = 1 秒）"/></SizeBox><TextInput id="effect-binding-phase"/></HBox>
+  <HBox spacing="12"><SizeBox width="290" padding="0"><Label class="effect-binding-form-label" text="强度 0…16"/></SizeBox><TextInput id="effect-binding-intensity"/></HBox>
+  <HBox spacing="12"><SizeBox width="290" padding="0"><Label class="effect-binding-form-label" text="线性颜色 R  0…1"/></SizeBox><TextInput id="effect-binding-tint-r"/></HBox>
+  <HBox spacing="12"><SizeBox width="290" padding="0"><Label class="effect-binding-form-label" text="线性颜色 G  0…1"/></SizeBox><TextInput id="effect-binding-tint-g"/></HBox>
+  <HBox spacing="12"><SizeBox width="290" padding="0"><Label class="effect-binding-form-label" text="线性颜色 B  0…1"/></SizeBox><TextInput id="effect-binding-tint-b"/></HBox>
+  <HBox spacing="12"><SizeBox width="290" padding="0"><Label class="effect-binding-form-label" text="线性颜色 A  0…1"/></SizeBox><TextInput id="effect-binding-tint-a"/></HBox>
+  <VBox id="effect-binding-dynamic-rows" spacing="8" padding="0"/>
+</VBox>

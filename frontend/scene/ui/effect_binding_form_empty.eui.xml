@@ -1,0 +1,7 @@
+<VBox spacing="8" padding="12">
+  <Label class="effect-binding-form-label" text="切换组件会放弃本弹窗中该组件尚未确认的草稿。"/>
+  <Label class="effect-binding-form-label" text="组件"/>
+  <Select id="effect-binding-component" show-search="true"/>
+  <Label class="effect-binding-form-label" text="特效文件"/>
+  <Select id="effect-binding-resource" show-search="true"/>
+</VBox>

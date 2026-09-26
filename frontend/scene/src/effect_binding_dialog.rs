@@ -1,6 +1,6 @@
 //! A disposable binding draft. Widgets never become Scene author state; confirmation dispatches
 //! exactly one revision-checked Project Command through the same controller as headless callers.
-use crate::effect_binding_view::EffectBindingShell;
+use crate::effect_binding_view::{EffectBindingForm, EffectBindingShell};
 use cell_3d::{
     asset::{AssetRef, LocalId},
     document::{
@@ -114,6 +114,7 @@ pub struct EffectBindingDialog {
     clocks: Vec<ClockChoice>,
     controls: Vec<(WidgetId, Control)>,
     shell_template: Option<editor_ui_shared::TemplateInstance>,
+    form_template: Option<editor_ui_shared::TemplateInstance>,
 }
 impl EffectBindingDialog {
     pub fn new() -> (WidgetRef, Self) {
@@ -138,16 +139,22 @@ impl EffectBindingDialog {
                 clocks: vec![],
                 controls: vec![],
                 shell_template: None,
+                form_template: None,
             },
         )
     }
     pub fn is_open(&self) -> bool {
         self.open
     }
-    pub fn template_output_mut(&mut self) -> Option<&mut eui::BuildOutput> {
-        self.shell_template
-            .as_mut()
-            .map(|template| template.output_mut())
+    pub fn template_outputs_mut(&mut self) -> Vec<&mut eui::BuildOutput> {
+        let mut outputs = Vec::new();
+        if let Some(template) = self.shell_template.as_mut() {
+            outputs.push(template.output_mut());
+        }
+        if let Some(template) = self.form_template.as_mut() {
+            outputs.push(template.output_mut());
+        }
+        outputs
     }
     /// Keep the existing authorized preview reader alive while this dialog owns its request.
     pub fn wants_preview_read(&self) -> bool {
@@ -685,7 +692,6 @@ impl EffectBindingDialog {
         let mut controls = Vec::new();
         let mut body = eui::VBox::new();
         body.set_spacing(8.);
-        body.push(label("切换组件会放弃本弹窗中该组件尚未确认的草稿。"));
         let component_options = std::iter::once(("0".to_owned(), "新增特效组件".to_owned()))
             .chain(self.components.iter().enumerate().map(|(i, (_, binding))| {
                 let name = self
@@ -703,65 +709,11 @@ impl EffectBindingDialog {
             .and_then(|d| d.component)
             .and_then(|id| self.components.iter().position(|(c, _)| *c == id))
             .map_or(0, |i| i + 1);
-        select_row(
-            &mut body,
-            &mut controls,
-            "组件",
-            component_options,
-            Some(component_index),
-            Control::Component,
-        );
         let resource_index = self
             .draft
             .as_ref()
             .and_then(|d| self.resources.iter().position(|(v, _)| *v == d.version));
-        select_row(
-            &mut body,
-            &mut controls,
-            "特效文件",
-            self.resources
-                .iter()
-                .enumerate()
-                .map(|(i, (_, name))| (i.to_string(), name.clone()))
-                .collect(),
-            resource_index,
-            Control::Resource,
-        );
         if let Some(draft) = &self.draft {
-            let mut enabled = eui::Checkbox::new("启用特效");
-            enabled.set_checked(draft.binding.enabled);
-            controls.push((enabled.id(), Control::Enabled));
-            body.push(enabled);
-            numeric_row(
-                &mut body,
-                &mut controls,
-                "种子（空 = 使用文件种子）",
-                draft,
-                NumberField::Seed,
-            );
-            numeric_row(
-                &mut body,
-                &mut controls,
-                "相位偏移 ticks（120 = 1 秒）",
-                draft,
-                NumberField::Phase,
-            );
-            numeric_row(
-                &mut body,
-                &mut controls,
-                "强度 0…16",
-                draft,
-                NumberField::Intensity,
-            );
-            for (axis, name) in ["R", "G", "B", "A"].into_iter().enumerate() {
-                numeric_row(
-                    &mut body,
-                    &mut controls,
-                    &format!("线性颜色 {name}  0…1"),
-                    draft,
-                    NumberField::Tint(axis),
-                );
-            }
             if let Some(definition) = &draft.definition {
                 body.push(label(format!(
                     "{} · {} ticks · 锚点 {}",
@@ -870,18 +822,23 @@ impl EffectBindingDialog {
             .unwrap_or("");
         let shell = EffectBindingShell::build(&ui.theme())
             .expect("validated Scene effect binding template");
+        let form = EffectBindingForm::build(&ui.theme(), self.draft.is_some())
+            .expect("validated Scene effect binding form template");
         self.status = Some(shell.status);
         self.confirm = Some(shell.confirm);
+        controls.push((form.component, Control::Component));
+        controls.push((form.resource, Control::Resource));
         controls.push((shell.confirm, Control::Confirm));
         controls.push((shell.cancel, Control::Cancel));
-        self.controls = controls;
         self.shell_template = Some(shell.template);
         ui.runtime_mut()
             .scene_mut()
-            .with_widget_mut(self.modal, |w| {
-                if let Some(modal) = w.as_any_mut().downcast_mut::<eui::Modal>() {
-                    modal.set_content(shell.root);
-                }
+            .with_widget_mut(self.modal, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Modal>()
+                    .expect("effect binding modal")
+                    .set_content(shell.root);
             });
         ui.runtime_mut()
             .scene_mut()
@@ -889,9 +846,66 @@ impl EffectBindingDialog {
                 widget
                     .as_any_mut()
                     .downcast_mut::<eui::VBox>()
-                    .expect("effect binding field slot")
-                    .push(body);
+                    .expect("effect binding form slot")
+                    .add_child(form.root);
             });
+        configure_select(ui, form.component, component_options, Some(component_index));
+        configure_select(
+            ui,
+            form.resource,
+            self.resources
+                .iter()
+                .enumerate()
+                .map(|(i, (_, name))| (i.to_string(), name.clone()))
+                .collect(),
+            resource_index,
+        );
+        if let Some(draft) = &self.draft {
+            let enabled = form.enabled.expect("edit form has enabled checkbox");
+            let numbers = form.numbers.expect("edit form has numeric fields");
+            let dynamic = form.dynamic.expect("edit form has dynamic mount");
+            controls.push((enabled, Control::Enabled));
+            let fields = [
+                NumberField::Seed,
+                NumberField::Phase,
+                NumberField::Intensity,
+                NumberField::Tint(0),
+                NumberField::Tint(1),
+                NumberField::Tint(2),
+                NumberField::Tint(3),
+            ];
+            for (id, field) in numbers.into_iter().zip(fields) {
+                controls.push((id, Control::Number(field.clone())));
+                ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                    let input = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::TextInput>()
+                        .expect("declared effect number field");
+                    input.set_text(draft.numbers.get(&field).cloned().unwrap_or_default());
+                    input.style_mut().min_size = Vec2::new(210., 28.);
+                });
+            }
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut(enabled, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Checkbox>()
+                        .expect("declared effect enabled field")
+                        .set_checked(draft.binding.enabled);
+                });
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut(dynamic, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::VBox>()
+                        .expect("effect binding dynamic field slot")
+                        .push(body);
+                });
+        }
+        self.form_template = Some(form.template);
+        self.controls = controls;
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(shell.title, |widget| {
@@ -902,6 +916,29 @@ impl EffectBindingDialog {
                     .set_text(format!("特效绑定 · {name}"));
             });
     }
+}
+fn configure_select(
+    ui: &mut DeclarativeUi,
+    id: WidgetId,
+    options: Vec<(String, String)>,
+    index: Option<usize>,
+) {
+    ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+        let select = widget
+            .as_any_mut()
+            .downcast_mut::<eui::Select>()
+            .expect("declared effect choice field");
+        select.set_option_items(
+            options
+                .into_iter()
+                .map(|(key, text)| eui::SelectOption::new(key, text))
+                .collect(),
+        );
+        select.set_value(index.map(|i| i.to_string()).as_deref());
+        select.set_show_search(true);
+        select.style_mut().size = Vec2::new(555., 30.);
+        select.style_mut().popup_width = 570.;
+    });
 }
 fn label(text: impl Into<String>) -> eui::Label {
     let mut label = eui::Label::new(text);

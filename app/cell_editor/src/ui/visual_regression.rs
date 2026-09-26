@@ -15,6 +15,52 @@ const HEIGHT: u32 = 1000;
 const SIZE: Vec2 = Vec2::new(WIDTH as f32, HEIGHT as f32);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
+pub(super) fn capture_effect_dialog_gpu(app: &mut CellEditor, prefix: &str) {
+    pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .unwrap();
+        let info = adapter.get_info();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let ctx = render::RenderContext::new(
+            instance,
+            device,
+            queue,
+            None,
+            Some(wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: FORMAT,
+                width: WIDTH,
+                height: HEIGHT,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                view_formats: vec![],
+            }),
+        );
+        capture(
+            app,
+            &ctx,
+            &info,
+            prefix,
+            "Real Cell Editor Scene Effect binding dialog with authorized Effect draft.",
+            false,
+        )
+        .await;
+    });
+}
+
 fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
     if let Some(outcome) = initial {
         assert!(outcome.error_code.is_none(), "{outcome:?}");

@@ -4,8 +4,9 @@ Owns Scene view registration, Gizmo geometry and Draft, anchored tools, static v
 animation/Effect frame composition, execution session and runtime rendering. It retains
 the M0 current running UI. Scene/Prefab author semantics and Adapter remain in
 `editor/scene`; ProjectSession, accepted commands, and GPU submission remain in the
-shell/host. The current app `scene_ui`, document routing and ProjectController code are
-host adapters pending Shell slimming in M5. Public modules are `scene_gizmo`,
+shell/host. `scene_ui` now owns Inspector presentation, material-choice state and
+Transform Draft; the app file is a narrow authorized-frame/command adapter.
+Document routing and ProjectController still need Shell slimming. Public modules include `scene_gizmo`,
 `scene_interaction`, `scene_tools`, `scene_document_view`, `scene_display`, `scene_preview`, `scene_effects`, `scene_execution`
 and `scene_execution_view`. Validate with `cargo test --locked -p scene_editor_frontend`
 and the Cell Editor integration/visual tests.
@@ -38,6 +39,9 @@ target/version and submits the single Project Command.
 `inspector_widgets` owns the current Scene Inspector Widget IDs, nine-axis value
 projection, toolbar availability and viewport draft display; the app supplies a
 read-only `SceneInspectorWidgetState` from its authorized project snapshot.
+`scene_ui::SceneUi` composes those frontend pieces from one `SceneUiFrame`; the Host
+checks the final target/revision and performs the only Project Command. A submitted
+transform is retained until its write result is consumed, including across tab changes.
 `hierarchy_intent` plans Scene drops from an immutable document into a typed
 parent/index request; the Host still performs the authorized Project Command.
 `hierarchy::roots` projects the authorized Scene entity tree, preserving author

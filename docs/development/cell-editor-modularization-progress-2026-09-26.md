@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | P0 | `f77b4f5d` 更新当前目录导航，捕获 Blueprint/UI/Scene 当前 Metal 基线及环境/LFS 检查 | 真实 Native/Web 和完整输入、保存、长尾基线 |
 | P1 | `cf53be5b` 解析模板/实例主题与命令身份；`4228927e` Scene 主工具栏 XML；`4ca47b24` Scene 三层文档 XML | 注册工厂和 Inspector provider 的完整文档生命周期；其它固定模块逐域接入 |
-| P2 Scene | `a8a3cb89` 固定工具层 XML；`e21c1a22` 显示设置 XML；`cbfd5487` 至 `d79a5abb` 归位 Transform、材质、Mesh 与 Inspector；`816fafad`、`706bed5a` 归位层级；`8775c338` 特效绑定固定外壳；`a359963b` Scene 文档同步归位；本次补类型化单文档工厂、命令匹配及关闭 Draft 生命周期 | `SceneUi` 剩余授权适配、特效动态行、完整模块注册与 Inspector provider，更多文档交互逻辑仍在 Host |
+| P2 Scene | `a8a3cb89` 起固定工具层/显示设置 XML 与 Transform、材质、Mesh、层级、特效外壳归位；`062a9625` 类型化文档工厂；本次将 SceneUi 展示状态与 Draft 迁入 Scene 前端 | Host 仍有授权适配、特效动态行、完整模块注册与 Inspector provider，更多文档交互逻辑待归位 |
 | P3 | `5bf3f884` 保留式 keyed 行增删/重排；`3b80c606` 起接入 Scene 材质动态行；Blueprint 已有稳定字段 schema 与生产 keyed 行 | UI 动态字段、其它 Scene 字段、真实 IME 与多选租约 |
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影；`b11d1985` 语义请求规划；`6cfcaf83`、`f8b1fae8` 字段 schema；本次全部 Inspector 字段行进入保留式 XML 模板 | 节点库/层级容器、Host 剩余行为归位与真实多文档验收 |
 | P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除规划；`b76a0d86` 复制/层级命令规划；`cccdf257` 六按钮 XML；本次将父容器 Slot 字段投影归到 `ui_editor` | 组件库、层级容器与父 Slot Inspector 生产模板、布局小控件和其余命令纵切 |
@@ -203,6 +203,15 @@ wasm 和 Metal GPU validation 通过；P0 当前 Scene 截图的 Inspector 与�
 3 项通过，wasm 与 Metal GPU validation 通过；P0 Inspector/工具栏区域仍
 是零差异像素。完整模块注册与 Inspector provider 还没有关闭 P1/P2 门禁。
 
+P2 后续把原 `app/scene_ui.rs` 中的 Inspector 控件状态、Transform Draft、
+材质槽显示/选项缓存与手势生命周期移到 `frontend/scene::scene_ui`。
+App 只汇集已授权 `SceneUiFrame`，在提交前核对当前对象与作者版本，再调用
+唯一 Project Command；材质选项仍按前端缓存需要懒查询。Scene 前端 32 项
+通过/1 项忽略，应用 Scene 50 项、文档 Tab 14 项和 wasm 通过。
+Metal Scene Inspector 与工具栏对 P0 都是零像素差，GPU validation 通过。
+`cell_editor` 整包库 271 项通过/20 项忽略，依赖及文档检查通过。
+完整模块注册、特效动态行与 Host 其它跨域路由仍待后续阶段。
+
 后续 P4 子切片将 Blueprint Inspector 的字段类型、节点族字段投影和输入值到
 领域意图的解析从绘制控件迁入 `blueprint_editor::inspector_schema`。布尔值仍投影为
 复选框语义并产生一笔属性命令，Format Text 参数数量仍限制为 1–8 的整数。
@@ -237,7 +246,8 @@ Inspector 重命名回退，限定字段提交必须匹配已交付的作者快�
 筛选 37 项通过/7 项忽略，定向内联重命名与 Inspector 保存重开均通过。wasm
 编译和 Metal GPU validation 通过。
 
-当前 `app/cell_editor/src` 为 71 个 Rust 文件、约 47,774 行（含大量集成测试），
+当前 `app/cell_editor/src` 按 `rg --files -g '*.rs'` 为 72 个 Rust 文件、
+约 48,323 行（含大量集成测试），
 起点为 72 个文件、约 50,057 行。迁出共用层级测试也影响行数；真正的退出门禁
 是 app 只保留 Session/Workbench/平台 Host/路由，新增字段或工具无需在 app
 加入领域行为，功能、性能及资源复用有证据。当前 Blueprint Inspector 的

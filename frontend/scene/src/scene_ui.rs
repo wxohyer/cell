@@ -1,0 +1,348 @@
+//! Scene Inspector presentation and disposable interaction Drafts.
+//! The Host supplies an authorized read-only frame and executes typed decisions.
+use crate::{
+    inspector_material::{
+        MaterialActionGate, MaterialBindingRows, MaterialDecision, MaterialEditState,
+        MaterialOption, MaterialTextStatus, MaterialTextSummary, MaterialWidgetIds, sync_widgets,
+    },
+    inspector_transform::{
+        SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
+    },
+    inspector_widgets::{SceneInspectorWidgetState, SceneInspectorWidgets},
+    scene_document_view::SceneCanvasIds,
+};
+use cell_3d::document::SceneEntityId;
+use db::{AssetId, ProjectId};
+use eui::{
+    BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
+    UiSelectionKey, WidgetId,
+};
+use scene_editor::SceneResourceSnapshot;
+
+type Version = SceneInspectorVersion;
+
+pub struct SceneUiFrame<'a> {
+    pub active: bool,
+    pub snapshot: Option<&'a SceneResourceSnapshot>,
+    pub project: Option<ProjectId>,
+    pub scene_asset: Option<AssetId>,
+    pub selected: Option<SceneEntityId>,
+    pub has_scene_error: bool,
+    pub edit_ready: bool,
+    pub pending_author: bool,
+    pub write_access: bool,
+    pub residency_loading: bool,
+    pub selected_prefab: bool,
+    pub inspector_is_editor: bool,
+    pub preview_error: Option<&'a str>,
+    pub scene_status: String,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SceneFrameInput {
+    pub primary_pressed: bool,
+    pub primary_released: bool,
+    pub primary_down: bool,
+    pub cancel_requested: bool,
+    pub window_focused: Option<bool>,
+}
+
+pub struct SceneUi {
+    pub viewport: WidgetId,
+    pub hierarchy: WidgetId,
+    widgets: SceneInspectorWidgets,
+    material_ids: MaterialWidgetIds,
+    material_binding_rows: MaterialBindingRows,
+    material: MaterialEditState,
+    mesh_summary_cache: crate::inspector::MeshSummaryCache,
+    transform: TransformEditState,
+    pointer_down: bool,
+    cancelled: bool,
+    preview_blocked: bool,
+}
+
+impl SceneUi {
+    pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
+        let id = |name: &str| {
+            output.id(name).ok_or_else(|| DeclarativeError::Build {
+                tag: "SceneUi".into(),
+                message: format!("required id '{name}' is missing"),
+            })
+        };
+        Ok(Self {
+            viewport: WidgetId::new_v4(),
+            hierarchy: id("scene-hierarchy")?,
+            widgets: SceneInspectorWidgets::new(output)?,
+            material_ids: MaterialWidgetIds::new(output)?,
+            material_binding_rows: MaterialBindingRows::new(output)?,
+            material: MaterialEditState::default(),
+            mesh_summary_cache: Default::default(),
+            transform: TransformEditState::default(),
+            pointer_down: false,
+            cancelled: false,
+            preview_blocked: false,
+        })
+    }
+
+    pub fn set_canvas_ids(&mut self, ids: SceneCanvasIds) {
+        self.viewport = ids.viewport;
+        self.widgets.set_canvas_ids(ids);
+    }
+
+    pub fn material_binding_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
+        self.material_binding_rows.outputs_mut()
+    }
+
+    pub fn material_summary_label_ids(&self) -> Option<(WidgetId, WidgetId)> {
+        self.material_binding_rows.label_ids()
+    }
+    pub fn material_pin_status_id(&self) -> Option<WidgetId> {
+        self.material_binding_rows.pin_status_id()
+    }
+
+    pub fn material_control_id(&self, name: &str) -> Option<WidgetId> {
+        let (material, pin) = self.material_binding_rows.control_ids()?;
+        match name {
+            "scene-material-select" => Some(material),
+            "scene-material-pin" => Some(pin),
+            _ => None,
+        }
+    }
+
+    pub fn sync(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        frame: SceneUiFrame<'_>,
+        options: impl FnOnce() -> Result<Vec<MaterialOption>, String>,
+    ) {
+        self.preview_blocked = frame.preview_error.is_some();
+        if self.preview_blocked {
+            self.transform.block_preview(self.pointer_down);
+            self.material.block_preview(self.pointer_down);
+        }
+        let active = frame.active;
+        // A pending write does not make the last accepted values disappear. Display and
+        // edit authority are separate: the retained snapshot is not a write credential.
+        let snapshot = frame.snapshot.filter(|s| {
+            Some(s.project) == frame.project && Some(s.scene_asset) == frame.scene_asset
+        });
+        let current = snapshot.filter(|_| !frame.has_scene_error);
+        let version = snapshot.map(|s| {
+            (
+                s.project,
+                s.scene_asset,
+                s.project_revision,
+                s.author_revision,
+            )
+        });
+        let selected = frame.selected;
+        let accepted = snapshot.and_then(|s| {
+            let entity = selected?;
+            Some(TransformDraft::new(
+                version?,
+                entity,
+                *s.scene.transform(entity)?,
+            ))
+        });
+        let ready = current.is_some() && frame.edit_ready && !self.preview_blocked;
+        let projection = self.transform.sync(TransformSync {
+            accepted,
+            version,
+            current: current.is_some(),
+            author_pending: frame.pending_author,
+            inspector_is_editor: frame.inspector_is_editor,
+            pointer_down: self.pointer_down,
+            ready,
+        });
+        let name = snapshot
+            .and_then(|snapshot| selected.and_then(|id| snapshot.scene.entities.get(&id)))
+            .map(|entity| entity.name.clone())
+            .unwrap_or_else(|| "请选择场景对象".into());
+        let mesh_summary = self.mesh_summary_cache.present(current, version, selected);
+        self.widgets.sync(
+            ui,
+            SceneInspectorWidgetState {
+                active,
+                inspector_is_editor: frame.inspector_is_editor,
+                visible: projection.visible,
+                owner_changed: projection.owner_changed,
+                basis_changed: projection.basis_changed,
+                enabled: frame.inspector_is_editor
+                    && accepted.is_some()
+                    && frame.write_access
+                    && !self.preview_blocked,
+                ready,
+                submitted: self.transform.submitted.is_some(),
+                write_enabled: [
+                    ready,
+                    ready && frame.selected_prefab,
+                    ready && selected.is_some(),
+                    ready && current.is_some_and(|snapshot| snapshot.author_dirty),
+                ],
+                import_enabled: active
+                    && frame.write_access
+                    && !frame.pending_author
+                    && !frame.residency_loading,
+                selected_name: name,
+                mesh_summary,
+                status: frame
+                    .preview_error
+                    .map_or_else(|| frame.scene_status.clone(), preview_failure_status),
+            },
+        );
+        self.sync_materials(ui, snapshot, version, frame, ready, options);
+    }
+
+    /// Display a viewport-owned unpublished draft; input widgets are read-only for this gesture.
+    pub fn show_viewport_draft(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        transform: cell_3d::document::SceneTransform,
+    ) {
+        self.widgets
+            .show_viewport_draft(ui, self.transform.displayed, transform);
+    }
+
+    fn sync_materials(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        snapshot: Option<&SceneResourceSnapshot>,
+        version: Option<Version>,
+        frame: SceneUiFrame<'_>,
+        ready: bool,
+        options: impl FnOnce() -> Result<Vec<MaterialOption>, String>,
+    ) {
+        let entity = frame.selected;
+        let (context, failure) = self.material.context(
+            snapshot,
+            version,
+            entity,
+            frame.inspector_is_editor,
+            ready,
+            options,
+        );
+        let changed = self.material.accept_context(context, self.pointer_down);
+        let presented = self.material.presented();
+        let text = MaterialTextSummary::from_presentation(
+            presented,
+            MaterialTextStatus {
+                preview_blocked: self.preview_blocked,
+                author_pending: frame.pending_author,
+                has_snapshot: snapshot.is_some(),
+                writable: frame.write_access,
+                entity,
+                failure: failure.as_deref(),
+            },
+        );
+        self.material_binding_rows
+            .sync(ui, presented, changed, &text)
+            .expect("mounted Scene material summary rows");
+        sync_widgets(
+            ui,
+            self.material_ids,
+            presented,
+            changed,
+            !frame.residency_loading,
+            text,
+        );
+    }
+
+    /// A queued action must retain the exact owner, slot and Catalog choices the user saw.
+    /// UI selection keys are presentation-scoped; persistent writes use only typed targets.
+    pub fn material_decision(
+        &mut self,
+        action: &UiAction,
+        mut gate: MaterialActionGate,
+    ) -> Option<MaterialDecision> {
+        gate.preview_blocked = self.preview_blocked;
+        gate.cancelled = self.cancelled;
+        self.material.action(
+            action,
+            self.material_ids
+                .action_ids(self.material_binding_rows.control_ids()),
+            gate,
+        )
+    }
+
+    pub fn submitted_transform(&self) -> Option<TransformDraft> {
+        self.transform.submitted
+    }
+
+    pub fn reject_submitted_transform(&mut self) {
+        self.transform.submitted = None;
+    }
+
+    pub fn cancel_for_execution(&mut self) {
+        self.transform.cancel_for_execution();
+        self.material.cancel_for_execution();
+        self.cancelled = true;
+    }
+
+    pub fn begin_input(&mut self, input: SceneFrameInput) {
+        // Capture what the user actually saw before asynchronous completion or another action
+        // in this frame can change selection. A blur action must not acquire a new owner.
+        // Reject the whole release frame of an invalidated pointer gesture, including any
+        // queued action in it. Once that gesture has ended, fresh keyboard input is independent
+        // and must not require another pointer press to become editable.
+        let previously_down = self.pointer_down;
+        self.pointer_down = input.primary_down;
+        self.cancelled = input.cancel_requested || input.window_focused == Some(false);
+        self.material.begin_frame(
+            previously_down,
+            input.primary_down,
+            input.primary_released,
+            input.primary_pressed,
+            self.cancelled,
+        );
+        self.transform
+            .begin_frame(input.primary_pressed, self.pointer_down, self.cancelled);
+    }
+
+    pub fn transform_action(&mut self, action: &UiAction) -> bool {
+        let Some(axis) = self.widgets.axis_for(action.source) else {
+            return false;
+        };
+        if !matches!(
+            action.kind,
+            UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented
+        ) {
+            return false;
+        }
+        if let UiActionValue::Number(value) = action.value {
+            self.transform.update_axis(
+                axis,
+                value,
+                self.preview_blocked || self.cancelled || self.transform.gesture_blocked,
+            );
+        }
+        true
+    }
+
+    pub fn take_confirmed_transform(&mut self) -> Option<TransformDraft> {
+        self.transform
+            .take_confirmed(self.preview_blocked, self.pointer_down, self.cancelled)
+    }
+
+    pub fn mark_transform_submitted(&mut self, draft: TransformDraft) {
+        self.transform.submitted = Some(draft);
+    }
+
+    pub fn hierarchy_action(&self, action: &UiAction) -> Option<SceneEntityId> {
+        if action.source != self.hierarchy || action.kind != UiActionKind::SelectionChanged {
+            return None;
+        }
+        if let UiActionValue::Selection {
+            key: Some(UiSelectionKey::Text(key)),
+            ..
+        } = &action.value
+        {
+            key.parse().ok()
+        } else {
+            None
+        }
+    }
+}
+
+pub fn preview_failure_status(error: &str) -> String {
+    format!("场景预览未更新：{error} · 画面保留上次成功结果，场景暂不可编辑")
+}

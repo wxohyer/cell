@@ -125,4 +125,11 @@ Scene 前端的 `hierarchy_intent::plan_drop` 从授权的不可变 Scene 文档
 ProjectController 调用既有 `scene_move_entity`。同父向后与跨父放入的纯规划
 回归、应用层级 6 项和 wasm 编译通过。共享层级 TreeView、本地选择与
 UI/Blueprint 操作路由仍在 app，未将其误报为已完成的三域迁移。
-此切片没有修改 Inspector XML 或字段布局，真实窗口输入仍待验收。
+
+## P2k Scene 层级树投影归位
+
+Scene 前端的 [`hierarchy::roots`](../../frontend/scene/src/hierarchy.rs) 从已授权
+Scene 文档按作者顺序生成实体 TreeNode，保持完整实体 key、子节点顺序和
+原 `cell/resources/component` 图标身份。app 不再持有 Scene 专属树遍历函数，
+只把当前快照交给前端投影和现有共享 TreeView。纯投影测试、应用层级 6 项与
+wasm 编译通过。公共 TreeView 生命周期仍待后续 Host 收薄。

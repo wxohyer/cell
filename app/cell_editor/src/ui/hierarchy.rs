@@ -59,7 +59,7 @@ impl CellEditor {
                         roots = self
                             .project_controller
                             .scene_snapshot()
-                            .map(|s| crate::hierarchy_views::scene_roots(&s.scene));
+                            .map(|s| scene_editor_frontend::hierarchy::roots(&s.scene));
                         selected = self
                             .project_controller
                             .scene_selected_entity()

@@ -1181,37 +1181,6 @@ pub fn blueprint_roots(document: &blueprint_editor::BlueprintEditor) -> Vec<Tree
         })
         .collect()
 }
-pub fn scene_roots(document: &cell_3d::document::SceneDocument) -> Vec<TreeNode> {
-    let mut stack: Vec<_> = document.roots.iter().rev().map(|id| (*id, false)).collect();
-    let mut visited = std::collections::BTreeSet::new();
-    let mut built = BTreeMap::new();
-    while let Some((id, exit)) = stack.pop() {
-        let Some(entity) = document.entities.get(&id) else {
-            continue;
-        };
-        if exit {
-            let mut node = TreeNode::new(&entity.name)
-                .with_key(id.to_string())
-                .with_icon(eui::TreeNodeIcon::reference(
-                    cell_icons::builtin::resources::COMPONENT,
-                ));
-            node.children = entity
-                .children
-                .iter()
-                .filter_map(|id| built.remove(id))
-                .collect();
-            built.insert(id, node);
-        } else if visited.insert(id) {
-            stack.push((id, true));
-            stack.extend(entity.children.iter().rev().map(|id| (*id, false)));
-        }
-    }
-    document
-        .roots
-        .iter()
-        .filter_map(|id| built.remove(id))
-        .collect()
-}
 pub fn ui_roots(document: &ui_editor::layout_document::LayoutDocument) -> Vec<TreeNode> {
     fn icon(tag: &str) -> cell_icons::IconRef {
         use cell_icons::builtin::widgets;

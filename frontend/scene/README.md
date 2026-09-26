@@ -33,6 +33,8 @@ projection, toolbar availability and viewport draft display; the app supplies a
 read-only `SceneInspectorWidgetState` from its authorized project snapshot.
 `hierarchy_intent` plans Scene drops from an immutable document into a typed
 parent/index request; the Host still performs the authorized Project Command.
+`hierarchy::roots` projects the authorized Scene entity tree, preserving author
+order and stable keys for the shared TreeView.
 `inspector_material` owns transient displayed slot keys, inherited/overridden values
 and pin choice projection. Its `MaterialEditState` also owns the per-view option
 cache, target selection, presentation generation and same-frame gesture lease.

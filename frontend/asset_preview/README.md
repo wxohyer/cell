@@ -20,7 +20,9 @@ project reset clears display authority but leaves unconsumed job keys until the
 Host drains their receipts. Session queries, actual GPU work and disk writes
 remain in the Host.
 `thumbnail_coordinator` now composes interest, memory policy and job identities
-as the single read-only presentation state. Host authorization and task admission
+as the single read-only presentation state. It also tracks exact derived-cache
+misses for the visible source, so idle generation skips a second disk probe and
+scope changes retire old probe identities. Host authorization and task admission
 are unchanged; a cached image is still never a permission token.
 `thumbnail_write_queue` keeps at most 32 already-authorized GPU results for
 best-effort derived-cache writes, replacing duplicate exact identities and

@@ -22,6 +22,9 @@ pub struct ThumbnailCoordinator {
     interest: ThumbnailInterest,
     memory: ThumbnailMemoryPolicy,
     jobs: ThumbnailJobs,
+    /// Exact cache misses checked for the current visible source identity.
+    /// Generation may proceed without reading the same derived file twice.
+    disk_probed: Vec<ThumbnailRequestKey>,
 }
 
 impl ThumbnailCoordinator {
@@ -99,6 +102,7 @@ impl ThumbnailCoordinator {
         self.interest.clear_resources();
         self.jobs.reset_view();
         self.memory.clear();
+        self.disk_probed.clear();
     }
 
     pub fn rebase_same_project(&mut self) {
@@ -106,6 +110,7 @@ impl ThumbnailCoordinator {
         self.interest.clear_resources();
         self.jobs.reset_view();
         self.memory.clear_failures();
+        self.disk_probed.clear();
     }
 
     pub fn clear_failures(&mut self) {
@@ -145,6 +150,8 @@ impl ThumbnailCoordinator {
     ) {
         self.memory
             .retain_authorized(scope, self.interest.resources(), current_revision);
+        self.disk_probed
+            .retain(|key| self.interest.key_is_current(self.scope, key));
     }
 
     pub fn key_is_current(&self, key: &ThumbnailRequestKey) -> bool {
@@ -153,6 +160,30 @@ impl ThumbnailCoordinator {
 
     pub fn next_candidate(&self) -> Option<(ThumbnailRequestKey, AssetKind)> {
         self.next_candidate_where(|_| true)
+    }
+
+    pub fn next_cache_probe_candidate(&self) -> Option<(ThumbnailRequestKey, AssetKind)> {
+        self.next_candidate_where(|key| !self.disk_probed.contains(key))
+    }
+
+    pub fn disk_was_probed(&self, key: &ThumbnailRequestKey) -> bool {
+        self.disk_probed.contains(key)
+    }
+
+    pub fn mark_disk_miss(&mut self, key: ThumbnailRequestKey) -> bool {
+        if !self.key_is_current(&key) || self.disk_probed.contains(&key) {
+            return false;
+        }
+        self.disk_probed.push(key);
+        true
+    }
+
+    pub fn disk_probe_count(&self) -> usize {
+        self.disk_probed.len()
+    }
+
+    pub fn first_disk_probe(&self) -> Option<&ThumbnailRequestKey> {
+        self.disk_probed.first()
     }
 
     /// Cache probes can skip a cold visible item and still find a later warm
@@ -305,5 +336,45 @@ mod tests {
             result: Ok(raster),
         }));
         assert!(coordinator.jobs().gpu_pending().is_none());
+    }
+
+    #[test]
+    fn cache_miss_is_probed_once_per_exact_visible_revision() {
+        let project = ProjectId::from_bytes(1_u128.to_be_bytes()).unwrap();
+        let target = asset(10);
+        let revision = AssetRevisionId::from_bytes(11_u128.to_be_bytes()).unwrap();
+        let mut coordinator = ThumbnailCoordinator::default();
+        coordinator.set_scope(ThumbnailScope {
+            project,
+            revision: cell_project::ProjectRevision::new(7),
+            generation: 0,
+        });
+        coordinator.set_visible(vec![target]);
+        coordinator.set_projected_resources(BTreeMap::from([(
+            target,
+            ThumbnailResource {
+                revision,
+                kind: AssetKind::Model,
+            },
+        )]));
+        let first = coordinator.next_cache_probe_candidate().unwrap().0;
+        assert!(coordinator.mark_disk_miss(first.clone()));
+        assert!(!coordinator.mark_disk_miss(first.clone()));
+        assert!(coordinator.next_cache_probe_candidate().is_none());
+        assert_eq!(coordinator.next_candidate().unwrap().0, first);
+
+        coordinator.set_scope(ThumbnailScope {
+            project,
+            revision: cell_project::ProjectRevision::new(8),
+            generation: 0,
+        });
+        coordinator.reauthorize_cache(coordinator.scope().unwrap(), |_| Some(revision));
+        let second = coordinator.next_cache_probe_candidate().unwrap().0;
+        assert_ne!(second.project_revision, first.project_revision);
+        assert_eq!(coordinator.disk_probe_count(), 0);
+        assert!(!coordinator.mark_disk_miss(first));
+        assert!(coordinator.mark_disk_miss(second));
+        coordinator.reset();
+        assert_eq!(coordinator.disk_probe_count(), 0);
     }
 }

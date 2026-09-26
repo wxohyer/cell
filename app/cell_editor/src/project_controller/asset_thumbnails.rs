@@ -47,9 +47,6 @@ pub(super) struct AssetThumbnailState {
     cache_store: Option<Arc<cell_storage::DesktopFsStorage>>,
     read: ReadTaskControl,
     coordinator: ThumbnailCoordinator,
-    /// Exact identities already checked in the derived cache. A miss may be
-    /// rendered later, once optional CPU/GPU work is admitted by the idle gate.
-    disk_probed: Vec<ThumbnailRequestKey>,
 }
 
 impl Default for AssetThumbnailState {
@@ -62,7 +59,6 @@ impl Default for AssetThumbnailState {
             cache_store: native_thumbnail_cache_store(),
             read: ReadTaskControl::default(),
             coordinator: ThumbnailCoordinator::default(),
-            disk_probed: Vec::new(),
         }
     }
 }
@@ -89,20 +85,17 @@ impl AssetThumbnailState {
         // Keep in-flight receipts until consumed; a stale receipt cannot free a new gate.
         self.read.cancel();
         self.coordinator.reset();
-        self.disk_probed.clear();
         self.write_queue.clear_pending();
     }
 
     fn invalidate_scope(&mut self) {
         self.read.cancel();
         self.coordinator.invalidate_scope();
-        self.disk_probed.clear();
     }
 
     fn rebase_same_project(&mut self) {
         self.read.cancel();
         self.coordinator.rebase_same_project();
-        self.disk_probed.clear();
     }
 
     fn reauthorize_cache(
@@ -312,10 +305,6 @@ impl ProjectController {
                 .filter(|record| record.id == id)
                 .and_then(|record| record.current_revision)
         });
-        let coordinator = &self.asset_thumbnails.coordinator;
-        self.asset_thumbnails
-            .disk_probed
-            .retain(|key| coordinator.key_is_current(key));
         if self
             .asset_thumbnails
             .coordinator
@@ -383,7 +372,7 @@ impl ProjectController {
         } else {
             self.asset_thumbnails
                 .coordinator
-                .next_candidate_where(|key| !self.asset_thumbnails.disk_probed.contains(key))
+                .next_cache_probe_candidate()
         };
         let Some((key, kind)) = candidate else {
             return false;
@@ -408,7 +397,7 @@ impl ProjectController {
             .begin(cell_storage::OperationPriority::Low);
         let worker_key = key.clone();
         let cache = self.resource_cache.clone();
-        let skip_disk_probe = self.asset_thumbnails.disk_probed.contains(&key);
+        let skip_disk_probe = self.asset_thumbnails.coordinator.disk_was_probed(&key);
         let cache_only = !allow_generation;
         #[cfg(not(target_arch = "wasm32"))]
         let cache_store = self.asset_thumbnails.cache_store.clone();
@@ -726,7 +715,7 @@ impl ProjectController {
                         self.asset_thumbnails.complete_disk(event.key, hit);
                     }
                     Ok(ThumbnailReadResult::DiskMiss) => {
-                        self.asset_thumbnails.disk_probed.push(event.key);
+                        self.asset_thumbnails.coordinator.mark_disk_miss(event.key);
                     }
                     Ok(ThumbnailReadResult::Snapshot(snapshot)) => {
                         if snapshot.project == event.key.project
@@ -1251,12 +1240,20 @@ mod tests {
 
         assert!(controller.request_asset_thumbnail_cache_lookup());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while controller.asset_thumbnails.disk_probed.is_empty() {
+        while controller.asset_thumbnails.coordinator.disk_probe_count() == 0 {
             controller.poll_async();
             assert!(Instant::now() < deadline, "cold thumbnail lookup timed out");
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(controller.asset_thumbnails.disk_probed[0].asset, visible[0]);
+        assert_eq!(
+            controller
+                .asset_thumbnails
+                .coordinator
+                .first_disk_probe()
+                .unwrap()
+                .asset,
+            visible[0]
+        );
         assert!(controller.request_asset_thumbnail_cache_lookup());
         let deadline = Instant::now() + Duration::from_secs(10);
         while !controller
@@ -1464,7 +1461,7 @@ mod tests {
 
         assert!(controller.request_asset_thumbnail_cache_lookup());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while controller.asset_thumbnails.disk_probed.is_empty() {
+        while controller.asset_thumbnails.coordinator.disk_probe_count() == 0 {
             controller.poll_async();
             assert!(Instant::now() < deadline, "cache miss lookup timed out");
             std::thread::sleep(Duration::from_millis(1));

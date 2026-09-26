@@ -91,7 +91,7 @@ impl ProjectController {
     pub(super) fn ui_view_generation_for_test(&self) -> u64 {
         self.ui_author.generation.load(Ordering::Acquire)
     }
-    /// Return to a retained UI document after a proven unrelated Blueprint
+    /// Return to a retained UI document after a proven unrelated Blueprint/Scene
     /// author edit. The document revision and retained preview stay unchanged;
     /// only the ProjectSession-verified project baseline advances.
     pub(super) fn try_rebase_retained_ui(
@@ -140,7 +140,8 @@ impl ProjectController {
             })
             || changed_assets.iter().any(|changed| {
                 catalog.assets.get(changed).is_none_or(|record| {
-                    record.id != *changed || record.kind != AssetKind::Blueprint
+                    record.id != *changed
+                        || !matches!(record.kind, AssetKind::Blueprint | AssetKind::Scene)
                 })
             })
             || super::scoped_invalidation::dependent_closure(changed_assets, &catalog.dependencies)

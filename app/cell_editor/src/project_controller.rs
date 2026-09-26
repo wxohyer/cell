@@ -1489,11 +1489,15 @@ impl ProjectController {
     }
 
     fn invalidate_scene_snapshot(&mut self) {
+        self.invalidate_ui_snapshot();
+        self.invalidate_scene_snapshot_only();
+    }
+
+    fn invalidate_scene_snapshot_only(&mut self) {
         self.cancel_scene_load();
         if let Some((_, read)) = &self.scene.pending_read {
             read.cancel();
         }
-        self.invalidate_ui_snapshot();
         self.scene.generation.fetch_add(1, Ordering::AcqRel);
         self.scene.refresh_retry_at = None;
         self.scene.refresh_retries = 0;
@@ -2801,7 +2805,21 @@ impl ProjectController {
                     .snapshot
                     .as_ref()
                     .is_some_and(|snapshot| snapshot.project_revision != result.revision);
-                if (result.status == ProjectCommandStatus::Applied && !effects.preserve_ui_snapshot)
+                if result.status == ProjectCommandStatus::Applied
+                    && !effects.preserve_ui_snapshot
+                    && result.diff.isolated_author_edit().is_some()
+                {
+                    // Catalog proof is deferred until an inactive document returns.
+                    // An active editor still refreshes conservatively, but never
+                    // invalidates another domain's inactive retained view.
+                    if self.active_scene_asset().is_some() {
+                        self.invalidate_scene_snapshot_only();
+                    }
+                    if self.active_ui_asset().is_some() {
+                        self.invalidate_ui_snapshot();
+                    }
+                } else if (result.status == ProjectCommandStatus::Applied
+                    && !effects.preserve_ui_snapshot)
                     || result.status == ProjectCommandStatus::Conflict
                     || (result.status != ProjectCommandStatus::Applied && retained_scene_stale)
                 {
@@ -5293,6 +5311,16 @@ mod tests {
             },
         });
         drain_scene_tasks(&mut controller, edited);
+        let undo = controller.execute(
+            ProjectCommand::Undo,
+            "Undo unrelated Blueprint edit",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, undo)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
         let current_revision = cell_project::ProjectRevision::new(
             controller
                 .session
@@ -5407,6 +5435,28 @@ mod tests {
             },
         });
         drain_scene_tasks(&mut controller, edited);
+        let bridges = controller.verified_author_revisions.len();
+        let undone = controller.execute(
+            ProjectCommand::Undo,
+            "Undo unrelated Blueprint title",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, undone)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(controller.verified_author_revisions.len(), bridges + 1);
+        assert_eq!(
+            controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .title,
+            blueprint_editor::NodeTemplate::Text.title()
+        );
         let opened = controller.open_document(project, ui_asset);
         drain_scene_tasks(&mut controller, opened);
         let after = controller.ui_snapshot().unwrap();
@@ -5468,6 +5518,18 @@ mod tests {
         let edited = controller.scene_create_entity();
         drain_scene_tasks(&mut controller, edited);
         assert!(!controller.verified_author_revisions.is_empty());
+        let bridges = controller.verified_author_revisions.len();
+        let undone = controller.execute(
+            ProjectCommand::Undo,
+            "Undo unrelated Scene entity",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, undone)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(controller.verified_author_revisions.len(), bridges + 1);
         let opened = controller.open_document(project, blueprint);
         drain_scene_tasks(&mut controller, opened);
         let after = controller.blueprint_snapshot().unwrap();
@@ -5503,6 +5565,46 @@ mod tests {
                 .title,
             "Still editable"
         );
+    }
+
+    #[test]
+    fn scene_undo_keeps_inactive_ui_author_view_until_catalog_proof_on_return() {
+        let (_dir, mut controller, scene_asset, _) = scene_fixture("SceneUndoUiScopedDiff");
+        let ui_asset: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+                .parse()
+                .unwrap();
+        let project = controller.current_project_id().unwrap();
+        open_scene_for_test(&mut controller, scene_asset);
+        let created = controller.scene_create_entity();
+        assert!(
+            drain_scene_tasks(&mut controller, created)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let opened = controller.open_document(project, ui_asset);
+        drain_scene_tasks(&mut controller, opened);
+        let before = controller.ui_snapshot().unwrap().clone();
+        let generation = controller.ui_view_generation_for_test();
+        open_scene_for_test(&mut controller, scene_asset);
+        let undone = controller.execute(
+            ProjectCommand::Undo,
+            "Undo Scene without rebuilding UI",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, undone)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(controller.ui_view_generation_for_test(), generation);
+
+        let opened = controller.open_document(project, ui_asset);
+        drain_scene_tasks(&mut controller, opened);
+        let after = controller.ui_snapshot().unwrap();
+        assert_eq!(controller.ui_view_generation_for_test(), generation);
+        assert_eq!(after.document_revision, before.document_revision);
+        assert_eq!(after.document, before.document);
     }
 
     fn create_scene_entity_for_test(controller: &mut ProjectController) -> SceneEntityId {

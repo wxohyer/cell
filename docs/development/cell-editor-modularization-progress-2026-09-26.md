@@ -14,7 +14,7 @@
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影；`b11d1985` 语义请求规划；`6cfcaf83`、`f8b1fae8` 字段 schema；本次全部 Inspector 字段行进入保留式 XML 模板 | 节点库/层级容器、Host 剩余行为归位与真实多文档验收 |
 | P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除规划；`b76a0d86` 复制/层级命令规划；本次将工具栏六按钮声明在 XML 并删旧整块 Toolbar 叶 | 组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
 | 共用层级 | `69363714` 将共用 TreeView 输入/选择/重命名/拖放适配移至 `frontend/shared`，保留 app 装配别名 | app 中三域动作执行的余下分派逐域收口 |
-| P8a 精确失效 | `096b8305` 为单 Blueprint 属性 Diff 建立连续票据；`e97e8d42` 将通用命令失效推迟到实际 Applied/Conflict 回执；`5224e3fb` 让完整 SceneLoadPlan 衔接 Revision；`5719eb64` 保留无关 UI 作者视图；本次对称保留无关 Scene 修改后的 Blueprint 图视图 | 含依赖变化的命令、Undo/外改等精确失效仍待完成 |
+| P8a 精确失效 | `096b8305` 起建立连续票据并保留无关 Scene/UI/Blueprint 视图；本次将单步反向 Undo 纳入票据，未激活视图延迟到切回时验证 | 复合/含依赖变化的 Undo、外改等精确失效仍待完成 |
 | P6a 缩略图/预览策略 | `0de42d3a` 缩略图兴趣与版本投影；`736e4b64` 内存 LRU/重试；`09f1d47f` read→GPU 身份；本次将三者收成 Preview 前端唯一的 `ThumbnailCoordinator` 展示状态 | Session 授权、任务调度、磁盘写与其它预览读取策略仍待窄端口收口；实际 GPU 工作留 Host |
 | P6b | `82e05129` 同一共享缓存去重 Scene/模型预览的已验证高斯解码 | 中立资源图读取、原始来源读取去重与多场景压力 |
 | P7b | `83cfa01f` 热磁盘缩略图查找绕过生成空闲门槛，冷缺失仍延迟生成 | Web CPU Worker、派生缓存格式/LRU/退避及真实热命中耗时 |
@@ -152,6 +152,18 @@ ProjectSession/Catalog 读取和来源证明后才能复用，缓存命中不代
 仍在 Scene loader，原始来源读取尚未去重，Web Worker/GPU 压力及多场景
 文档复用仍待验收。本切片资源/Scene/预览相关 crate 全测试、应用整包库
 269 项通过/20 项忽略，新增跨模块定向测试与 wasm 编译通过。
+
+P8a 后续切片允许权威 Diff 中同一资产的作者版本单步回退，覆盖一次 Undo 的
+`Semantic + WorkingCopyChanged` 回执；仍拒绝跨资产、复合、版本跳跃或缺身份的
+变化。通用命令完成时仅保守刷新当前激活的 Scene/UI 域，未激活视图保留到
+切回，再对连续票据、Catalog、依赖闭包和原资源版本做原有核对。真实
+ProjectSession 回归覆盖 Blueprint 改名后 Undo 与 Scene 的完整 UNLIT→FULL
+计划复用、UI 作者视图复用，以及 Scene 实体创建后 Undo 与 Blueprint/UI
+回切；回切后仍能提交新编辑。复合 Undo、资源依赖更改和外部修改继续安全
+回退全量刷新，本切片不宣称它们已精确化。`cell_project` 库 125 项、
+`cell_editor` 整包库 272 项通过/20 项忽略；追加的撤销后作者回显断言
+定向复验通过，wasm 编译和文档检查通过。真实 Native/Web 操作、长尾帧
+以及多消费者压力仍待 P9。
 
 后续 P2 子切片把 Scene 文档的快照安装、片段按钮文案和可编辑工具租约投影
 从 `editor_documents` 迁入 Scene 前端的只读 `SceneViewFrame` 同步函数。

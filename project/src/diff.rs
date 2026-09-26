@@ -72,9 +72,9 @@ pub struct ProjectDiff {
 }
 
 impl ProjectDiff {
-    /// A complete one-asset author edit with no Catalog, dependency or other
-    /// project changes. Consumers still verify the asset's domain and their
-    /// own dependency closure before carrying a retained projection forward.
+    /// A complete one-asset, one-step author edit (including its inverse Undo)
+    /// with no Catalog, dependency or other project changes. Consumers still
+    /// verify domain and dependency closure before retaining a projection.
     pub fn isolated_author_edit(&self) -> Option<(AssetId, u64, u64, bool)> {
         if self.from_revision.value().checked_add(1) != Some(self.to_revision.value()) {
             return None;
@@ -94,8 +94,9 @@ impl ProjectDiff {
         else {
             return None;
         };
-        (*asset == *dirty_asset && before.checked_add(1) == Some(*after))
-            .then_some((*asset, *before, *after, *dirty))
+        let adjacent =
+            before.checked_add(1) == Some(*after) || after.checked_add(1) == Some(*before);
+        (*asset == *dirty_asset && adjacent).then_some((*asset, *before, *after, *dirty))
     }
 
     pub fn empty(revision: ProjectRevision, history: ProjectHistoryState) -> Self {
@@ -150,6 +151,34 @@ mod tests {
         } = &mut diff.changes[0]
         {
             *before_author_revision = None;
+        }
+        assert_eq!(diff.isolated_author_edit(), None);
+    }
+
+    #[test]
+    fn isolated_author_classifier_accepts_exact_inverse_undo_only() {
+        let asset = AssetId::from_bytes(1_u128.to_be_bytes()).unwrap();
+        let mut diff = ProjectDiff {
+            from_revision: ProjectRevision::new(5),
+            to_revision: ProjectRevision::new(6),
+            changes: vec![
+                ProjectChange::Semantic {
+                    asset,
+                    diff: SemanticDiff::default(),
+                    before_author_revision: Some(9),
+                    after_author_revision: Some(8),
+                },
+                ProjectChange::WorkingCopyChanged { asset, dirty: true },
+            ],
+            history: ProjectHistoryState::default(),
+        };
+        assert_eq!(diff.isolated_author_edit(), Some((asset, 9, 8, true)));
+        if let ProjectChange::Semantic {
+            after_author_revision,
+            ..
+        } = &mut diff.changes[0]
+        {
+            *after_author_revision = Some(7);
         }
         assert_eq!(diff.isolated_author_edit(), None);
     }

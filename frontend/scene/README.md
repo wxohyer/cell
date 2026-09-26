@@ -19,7 +19,10 @@ their current sizes, anchors and order declared in that one tool layer.
 `scene_document_view::sync_scene_document_view` now owns the retained Scene
 snapshot projection, Clip button label and transform-tool interaction lease.
 The Host supplies only the authorized frame and keeps ProjectSession/Tab routing;
-the next lifecycle slice will group the per-document fields into one frontend view.
+`SceneDocumentView::new_with_theme` groups those per-document fields behind one
+typed frontend factory. It owns toolbar command matching and cancels only the
+view interaction when the Host closes, prunes or switches projects; a submitted
+Project Command remains owned and drained by the Host.
 The Scene Inspector's declarative Transform and material layout lives in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml) with its
 [`CSS`](ui/inspector.eui.css); the app injects its field values and

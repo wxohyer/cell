@@ -72,7 +72,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
             Record {
                 asset: snapshot.scene_asset,
                 root: id,
-                surface: Surface::Scene {
+                surface: Surface::Scene(SceneDocumentView {
                     image: ExternalImageId::new(),
                     ids: SceneCanvasIds {
                         viewport: id,
@@ -93,7 +93,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                     toolbar: id,
                     preview,
                     snapshot: Some(snapshot.clone()),
-                },
+                }),
             },
         );
         documents.active = Some("clock".into());
@@ -101,7 +101,9 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
             documents.tick_scene_animation(delta).unwrap();
         }
         let time = |documents: &EditorDocuments| {
-            let Surface::Scene { preview, .. } = &documents.records["clock"].surface else {
+            let Surface::Scene(SceneDocumentView { preview, .. }) =
+                &documents.records["clock"].surface
+            else {
                 panic!()
             };
             preview.animation_time_for_test().unwrap()

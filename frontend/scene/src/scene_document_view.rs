@@ -64,6 +64,89 @@ pub struct SceneViewParts {
     pub display_controls: scene_display::DisplayControls,
 }
 
+/// One mounted Scene document's retained view state. The Host owns the Tab and
+/// ProjectSession; this frontend owns display projection and interaction Draft.
+pub struct SceneDocumentView {
+    pub image: ExternalImageId,
+    pub ids: SceneCanvasIds,
+    pub commands: Vec<(WidgetId, &'static str)>,
+    pub document_template: TemplateInstance,
+    pub toolbar_template: TemplateInstance,
+    pub toolbar: WidgetId,
+    pub preview: ScenePreview,
+    pub display_controls: scene_display::DisplayControls,
+    pub snapshot: Option<Arc<SceneResourceSnapshot>>,
+}
+
+impl SceneDocumentView {
+    pub fn new_with_theme(theme: &Theme) -> (WidgetRef, Self) {
+        let SceneViewParts {
+            root,
+            image,
+            document_template,
+            toolbar_template,
+            ids,
+            commands,
+            toolbar,
+            display_controls,
+        } = SceneViewParts::new_with_theme(theme);
+        (
+            root,
+            Self {
+                image,
+                ids,
+                commands,
+                document_template,
+                toolbar_template,
+                toolbar,
+                preview: ScenePreview::default(),
+                display_controls,
+                snapshot: None,
+            },
+        )
+    }
+
+    pub fn sync(&mut self, ui: &mut DeclarativeUi, frame: SceneViewFrame<'_>) {
+        sync_scene_document_view(
+            ui,
+            &mut self.preview,
+            &mut self.snapshot,
+            self.ids,
+            &self.commands,
+            frame,
+        );
+    }
+
+    pub fn template_outputs_mut(&mut self) -> [&mut eui::BuildOutput; 3] {
+        [
+            self.document_template.output_mut(),
+            self.toolbar_template.output_mut(),
+            self.display_controls.output_mut(),
+        ]
+    }
+
+    pub fn command_for(&self, action: &eui::UiAction) -> Option<&'static str> {
+        (action.kind == eui::UiActionKind::Activated)
+            .then(|| {
+                self.commands
+                    .iter()
+                    .find(|(id, command)| {
+                        *id == action.source
+                            && self
+                                .toolbar_template
+                                .command_for(*id)
+                                .is_none_or(|declared| declared == *command)
+                    })
+                    .map(|(_, command)| *command)
+            })
+            .flatten()
+    }
+
+    pub fn cancel_view_interaction(&mut self) {
+        self.preview.interaction.cancel();
+    }
+}
+
 /// A read-only, authorized frame supplied by the Host. This frontend owns the
 /// resulting view projection and interaction lease, never ProjectSession state.
 pub struct SceneViewFrame<'a> {
@@ -350,5 +433,16 @@ mod tests {
             assert!(first.commands.iter().any(|(button, _)| *button == id));
             assert!(!second.commands.iter().any(|(button, _)| *button == id));
         }
+    }
+
+    #[test]
+    fn mounted_scene_documents_route_only_their_own_commands() {
+        let (_, first) = SceneDocumentView::new_with_theme(&Theme::dark());
+        let (_, second) = SceneDocumentView::new_with_theme(&Theme::dark());
+        let action = eui::UiAction::new(first.ids.import_button, eui::UiActionKind::Activated);
+        assert_eq!(first.command_for(&action), Some("scene-import"));
+        assert_eq!(second.command_for(&action), None);
+        assert_ne!(first.ids.viewport, second.ids.viewport);
+        assert_ne!(first.toolbar, second.toolbar);
     }
 }

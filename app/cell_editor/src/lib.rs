@@ -47,6 +47,7 @@ use scene_editor_frontend::scene_execution_view;
 mod scene_file_picker;
 use scene_editor_frontend::scene_gizmo;
 use scene_editor_frontend::scene_interaction;
+#[cfg(test)]
 use scene_editor_frontend::scene_preview;
 use scene_editor_frontend::scene_tools;
 mod scene_ui;

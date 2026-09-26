@@ -19,8 +19,64 @@ use cell_storage::{DesktopFsStorage, OperationContext, StorageScheme};
 use db::{AssetId, AssetKind, AssetPath, ProjectManifest, ProjectWorkspace, ResourceRepository};
 use scene_editor::{
     PrefabProjectAdapter, SceneEditRequest, SceneEditTarget, SceneProjectAdapter,
-    created_scene_entity, entity_ref, prepare_scene_edit,
+    created_scene_entity, entity_ref, plan_scene_scalar_edit, prepare_scene_edit,
 };
+
+#[test]
+fn scalar_plan_preserves_other_transform_channels_and_author_baseline() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new().await;
+        let entity = fixture.create(None, "Cylinder").await;
+        let scene = fixture.document().await;
+        let before = author(&fixture.session, fixture.scene).await;
+        let planned = plan_scene_scalar_edit(
+            fixture.scene,
+            &scene,
+            before.document.revision,
+            &SceneEditRequest::SetTranslationAxis {
+                entity,
+                axis: 0,
+                value: 4.0,
+            },
+            &mut fixture.ids,
+        )
+        .unwrap()
+        .unwrap();
+        let ProjectCommand::ApplySemanticAction { asset, request } = planned else {
+            panic!("scalar planner must return a semantic command");
+        };
+        assert_eq!(asset, fixture.scene);
+        assert_eq!(request.expected_revision, Some(before.document.revision));
+        assert_eq!(request.operation.as_str(), "scene.transform_set");
+        assert_eq!(
+            request.arguments[&"scene.translation_x".parse().unwrap()],
+            SemanticValue::Number(4.0)
+        );
+        assert_eq!(
+            request.arguments[&"scene.rotation_w".parse().unwrap()],
+            SemanticValue::Number(1.0)
+        );
+        assert!(
+            plan_scene_scalar_edit(
+                fixture.scene,
+                &scene,
+                before.document.revision,
+                &SceneEditRequest::SetTranslationAxis {
+                    entity,
+                    axis: 0,
+                    value: 0.0
+                },
+                &mut fixture.ids,
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(
+            author(&fixture.session, fixture.scene).await.document.bytes,
+            before.document.bytes
+        );
+    });
+}
 
 #[path = "support/editing_fragments.rs"]
 mod fragment_tests;

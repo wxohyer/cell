@@ -34,7 +34,7 @@ pub use picking::SnapshotPickGeometry;
 mod editing;
 pub use editing::{
     SceneEditRequest, SceneEditTarget, created_scene_entities, created_scene_entity,
-    prepare_scene_edit,
+    plan_scene_scalar_edit, prepare_scene_edit,
 };
 mod fragment;
 pub use fragment::{

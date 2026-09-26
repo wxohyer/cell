@@ -4,6 +4,8 @@ mod resource_packages;
 mod scene_edit_queue;
 mod scene_loading;
 mod scoped_invalidation;
+#[cfg(feature = "memory-authoring-test")]
+use cell_id::IdGeneratorExt;
 use read_tasks::ReadTaskControl;
 mod blueprint_author;
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
@@ -110,6 +112,12 @@ pub struct ProjectController {
 /// Transient editor selection and immutable display input. The project port owns all author data.
 #[derive(Default)]
 struct SceneControllerState {
+    #[cfg(feature = "memory-authoring-test")]
+    session_edits: bool,
+    #[cfg(feature = "memory-authoring-test")]
+    session_cursor: Option<cell_project::ProjectEditCursor>,
+    #[cfg(feature = "memory-authoring-test")]
+    session_author_cursors: BTreeMap<AssetId, cell_project::ProjectEditCursor>,
     display_demand: Option<cell_3d::display::ResourceDemand>,
     asset: Option<AssetId>,
     browser_selection: Option<AssetId>,
@@ -143,6 +151,12 @@ struct SceneRequestKey {
     project: ProjectId,
     scene: AssetId,
     generation: u64,
+}
+
+#[cfg(feature = "memory-authoring-test")]
+enum SceneSessionPlan {
+    Scalar(SceneEditRequest),
+    History(ProjectCommand),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -281,6 +295,19 @@ enum ProjectTaskEvent {
         select_created: bool,
         migration: Option<cell_project::ProjectCommandResult>,
         result: Result<Option<cell_project::ProjectCommandResult>, ProjectSessionPortError>,
+    },
+    #[cfg(feature = "memory-authoring-test")]
+    SceneSessionEditCompleted {
+        key: SceneRequestKey,
+        label: String,
+        result: Result<Option<cell_project::ProjectSessionEditResult>, ProjectSessionPortError>,
+        delivery: Option<Result<Arc<SceneResourceSnapshot>, ProjectSessionPortError>>,
+    },
+    #[cfg(feature = "memory-authoring-test")]
+    SceneSessionSaved {
+        key: SceneRequestKey,
+        label: String,
+        result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     },
     Failed(ProjectTaskFailure),
 }
@@ -1548,12 +1575,42 @@ impl ProjectController {
     /// Every edit is a separately prepared project transaction and one independent Undo step.
     /// A single revision-bound intent may wait for a disposable payload read to drain.
     /// Other busy requests are explicitly rejected; published writes are never replayed.
+    #[cfg(all(feature = "memory-authoring-test", test))]
+    pub fn enable_scene_session_edits_for_test(&mut self) -> Result<(), ProjectSessionPortError> {
+        let session = self.session.as_ref().ok_or_else(|| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::InvalidTarget,
+                "Scene session mode",
+                "no open project",
+            )
+        })?;
+        self.scene.session_cursor = Some(session.edit_cursor()?);
+        self.scene.session_edits = true;
+        Ok(())
+    }
+
     fn execute_scene_edit(
         &mut self,
         request: SceneEditRequest,
         label: &str,
         select_created: bool,
     ) -> ProjectControllerOutcome {
+        #[cfg(feature = "memory-authoring-test")]
+        if self.scene.session_edits {
+            return match request {
+                SceneEditRequest::RenameEntity { .. }
+                | SceneEditRequest::SetTranslationAxis { .. }
+                | SceneEditRequest::SetTranslation { .. }
+                | SceneEditRequest::SetTransform { .. } => {
+                    self.execute_scene_session_author(SceneSessionPlan::Scalar(request), label)
+                }
+                SceneEditRequest::Save { .. } => self.save_scene_session_edits(label),
+                _ => scene_controller_error(
+                    ProjectSessionErrorCode::Unsupported,
+                    "会话模式暂不支持此场景命令",
+                ),
+            };
+        }
         if self.scene.pending_payload
             && self.tasks.is_pending()
             && !self.author_read_requested()
@@ -1678,6 +1735,312 @@ impl ProjectController {
             self.scene.error = Some(result.status.clone());
         }
         result
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn execute_scene_session_author(
+        &mut self,
+        plan: SceneSessionPlan,
+        label: &str,
+    ) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候再编辑场景",
+            );
+        }
+        if !self.can_modify_project() {
+            return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
+        }
+        let snapshot = match self.current_scene_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => return self.reject_stale_scene_input(error),
+        };
+        let revision = snapshot.project_revision;
+        let Some(cursor) = self.scene.session_cursor else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "Scene 会话快照缺少冻结编辑序列，请重读",
+            );
+        };
+        let old = self.scene.snapshot.as_ref().unwrap().clone();
+        let key = self.scene_request_key().expect("validated Scene identity");
+        let generation = self.scene.generation.clone();
+        let session = self.session.as_ref().unwrap().clone();
+        let label = label.to_owned();
+        self.scene.pending = Some(key);
+        self.scene.error = Some(format!("{label}…"));
+        let outcome = self.dispatch_task(
+            move || async move {
+                let result = async {
+                    if generation.load(Ordering::Acquire) != key.generation {
+                        return Err(ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::Cancelled,
+                            "Scene session edit",
+                            "Scene selection changed before the edit was sent",
+                        ));
+                    }
+                    let command = match plan {
+                        SceneSessionPlan::Scalar(request) => {
+                            let author = match session.session_author_image(
+                                key.project,
+                                key.scene,
+                                revision,
+                                cursor,
+                                scene_editor::SceneSnapshotLimits::default().max_author_bytes,
+                            ) {
+                                Ok(image) => image.document,
+                                Err(error)
+                                    if error.code() == ProjectSessionErrorCode::Unsupported =>
+                                {
+                                    let saved = session
+                                        .read_author_document(
+                                            cell_project::ProjectAuthorDocumentRequest {
+                                                project: key.project,
+                                                asset: key.scene,
+                                                expected_project_revision: revision,
+                                                max_bytes:
+                                                    scene_editor::SceneSnapshotLimits::default()
+                                                        .max_author_bytes,
+                                            },
+                                            OperationContext::default(),
+                                        )
+                                        .await?;
+                                    if saved.project != key.project
+                                        || saved.asset != key.scene
+                                        || saved.project_revision != revision
+                                        || session.edit_cursor()? != cursor
+                                    {
+                                        return Err(ProjectSessionPortError::new(
+                                            ProjectSessionErrorCode::RevisionConflict,
+                                            "Scene session edit",
+                                            "author baseline changed during read",
+                                        ));
+                                    }
+                                    saved.document
+                                }
+                                Err(error) => return Err(error),
+                            };
+                            if author.domain != "cell.scene" {
+                                return Err(ProjectSessionPortError::new(
+                                    ProjectSessionErrorCode::InvalidTarget,
+                                    "Scene session edit",
+                                    "author domain mismatch",
+                                ));
+                            }
+                            let scene = scene_editor::SceneProjectAdapter::new()
+                                .decode(&author.bytes)
+                                .map_err(|error| {
+                                    ProjectSessionPortError::new(
+                                        ProjectSessionErrorCode::InvalidRequest,
+                                        "Scene session edit",
+                                        error.to_string(),
+                                    )
+                                })?;
+                            scene_editor::plan_scene_scalar_edit(
+                                key.scene,
+                                &scene,
+                                author.revision,
+                                &request,
+                                &mut cell_id::SystemIdGenerator,
+                            )?
+                        }
+                        SceneSessionPlan::History(command) => Some(command),
+                    };
+                    let Some(command) = command else {
+                        return Ok(None);
+                    };
+                    if generation.load(Ordering::Acquire) != key.generation {
+                        return Err(ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::Cancelled,
+                            "Scene session edit",
+                            "Scene selection changed before the edit was sent",
+                        ));
+                    }
+                    session
+                        .accept_session_edit(
+                            cell_id::SystemIdGenerator.generate(),
+                            command,
+                            label.clone(),
+                            revision,
+                            cursor,
+                        )
+                        .await
+                        .map(Some)
+                }
+                .await;
+                let delivery = match &result {
+                    Ok(Some(accepted))
+                        if accepted.status
+                            == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
+                    {
+                        Some(
+                            session
+                                .session_author_image(
+                                    key.project,
+                                    key.scene,
+                                    revision,
+                                    accepted.to,
+                                    scene_editor::SceneSnapshotLimits::default().max_author_bytes,
+                                )
+                                .and_then(|image| {
+                                    if image.project != key.project
+                                        || image.asset != key.scene
+                                        || image.published_revision != revision
+                                        || image.cursor != accepted.to
+                                        || image.document.domain != "cell.scene"
+                                    {
+                                        return Err(ProjectSessionPortError::new(
+                                            ProjectSessionErrorCode::InvalidTarget,
+                                            "Scene session display",
+                                            "author image identity mismatch",
+                                        ));
+                                    }
+                                    old.with_scalar_author_body(
+                                        &image.document.bytes,
+                                        image.document.revision,
+                                        image.document.dirty,
+                                        cell_3d::projection::ProjectionLimits::default(),
+                                    )
+                                    .map(Arc::new)
+                                }),
+                        )
+                    }
+                    _ => None,
+                };
+                ProjectTaskEvent::SceneSessionEditCompleted {
+                    key,
+                    label,
+                    result,
+                    delivery,
+                }
+            },
+            "正在接受 Scene 编辑…".into(),
+        );
+        if outcome.error_code.is_some() {
+            self.scene.pending = None;
+            self.scene.error = Some(outcome.status.clone());
+        }
+        outcome
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn save_scene_session_edits(&mut self, label: &str) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候",
+            );
+        }
+        let Some(key) = self.scene_request_key() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "当前编辑器没有打开 Scene",
+            );
+        };
+        let session = self.session.as_ref().unwrap().clone();
+        let current = match session.current_explorer_snapshot() {
+            Ok(current) if current.project_id == key.project => current,
+            Ok(_) => {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "Scene 保存目标项目已切换",
+                );
+            }
+            Err(error) => return scene_port_outcome(error),
+        };
+        let revision = cell_project::ProjectRevision::new(current.generation);
+        let Some(cursor) = self.scene.session_cursor else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "Scene 会话快照缺少冻结编辑序列，请重读",
+            );
+        };
+        let label = label.to_owned();
+        self.scene.pending = Some(key);
+        self.scene.error = Some(format!("{label}…"));
+        let outcome = self.dispatch_task(
+            move || async move {
+                let result = session
+                    .save_all_session_edits(
+                        cell_id::SystemIdGenerator.generate(),
+                        label.clone(),
+                        revision,
+                        cursor,
+                    )
+                    .await;
+                ProjectTaskEvent::SceneSessionSaved { key, label, result }
+            },
+            "正在保存 Scene 会话…".into(),
+        );
+        if outcome.error_code.is_some() {
+            self.scene.pending = None;
+            self.scene.error = Some(outcome.status.clone());
+        }
+        outcome
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn resync_scene_session_scalar(
+        &mut self,
+        key: SceneRequestKey,
+    ) -> Result<(), ProjectSessionPortError> {
+        let session = self.session.as_ref().ok_or_else(|| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::InvalidTarget,
+                "Scene session resync",
+                "no open project",
+            )
+        })?;
+        let before = self.scene.snapshot.as_ref().ok_or_else(|| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::NotFound,
+                "Scene session resync",
+                "no retained scene",
+            )
+        })?;
+        if before.project != key.project || before.scene_asset != key.scene {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::InvalidTarget,
+                "Scene session resync",
+                "retained scene identity changed",
+            ));
+        }
+        let cursor = session.edit_cursor()?;
+        let image = session.session_author_image(
+            key.project,
+            key.scene,
+            before.project_revision,
+            cursor,
+            scene_editor::SceneSnapshotLimits::default().max_author_bytes,
+        )?;
+        if image.project != key.project
+            || image.asset != key.scene
+            || image.published_revision != before.project_revision
+            || image.cursor != cursor
+            || image.document.domain != "cell.scene"
+        {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::InvalidTarget,
+                "Scene session resync",
+                "author image identity mismatch",
+            ));
+        }
+        let updated = Arc::new(before.with_scalar_author_body(
+            &image.document.bytes,
+            image.document.revision,
+            image.document.dirty,
+            cell_3d::projection::ProjectionLimits::default(),
+        )?);
+        self.scene.session_cursor = Some(cursor);
+        self.scene.session_author_cursors.insert(key.scene, cursor);
+        self.scene.cached_load_plans.remove(&key.scene);
+        self.scene
+            .cached_snapshots
+            .insert(key.scene, updated.clone());
+        self.scene.snapshot = Some(updated);
+        self.scene.error = None;
+        Ok(())
     }
 
     /// At most one coalesced snapshot request waits behind the shared project task host.
@@ -1923,6 +2286,10 @@ impl ProjectController {
         #[cfg(feature = "memory-authoring-test")]
         if self.ui_author.session_edits && self.active_ui_asset().is_some() {
             return self.save_ui_session_edits("保存项目");
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if self.scene.session_edits && self.active_scene_asset().is_some() {
+            return self.save_scene_session_edits("保存项目");
         }
         self.execute(
             ProjectCommand::CreateCheckpoint {
@@ -2298,6 +2665,13 @@ impl ProjectController {
             && matches!(command, ProjectCommand::Undo | ProjectCommand::Redo)
         {
             return self.execute_ui_session_edit(command, label);
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if self.scene.session_edits
+            && self.active_scene_asset().is_some()
+            && matches!(command, ProjectCommand::Undo | ProjectCommand::Redo)
+        {
+            return self.execute_scene_session_author(SceneSessionPlan::History(command), label);
         }
         let Some(session) = self.session.clone() else {
             return outcome("未打开可写项目");
@@ -2981,6 +3355,19 @@ impl ProjectController {
                 }
                 match result {
                     Ok(snapshot) => {
+                        #[cfg(feature = "memory-authoring-test")]
+                        if self.scene.session_edits
+                            && self.scene.session_author_cursors.contains_key(&key.scene)
+                            && self
+                                .scene
+                                .cached_snapshots
+                                .get(&key.scene)
+                                .is_some_and(|retained| {
+                                    retained.project_revision == snapshot.project_revision
+                                })
+                        {
+                            return outcome("已忽略旧 Head 的 Scene 读取回执；会话作者视图仍保留");
+                        }
                         self.scene.refresh_retries = 0;
                         self.scene.refresh_retry_at = None;
                         if snapshot.project != key.project || snapshot.scene_asset != key.scene {
@@ -3018,6 +3405,10 @@ impl ProjectController {
                         self.scene
                             .cached_snapshots
                             .insert(snapshot.scene_asset, snapshot.clone());
+                        #[cfg(feature = "memory-authoring-test")]
+                        self.scene
+                            .session_author_cursors
+                            .remove(&snapshot.scene_asset);
                         self.scene.snapshot = Some(snapshot);
                         self.scene.error = None;
                         outcome(self.scene_status())
@@ -3041,6 +3432,132 @@ impl ProjectController {
                         scene_port_outcome(error)
                     }
                 }
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            ProjectTaskEvent::SceneSessionEditCompleted {
+                key,
+                label,
+                result,
+                delivery,
+            } => {
+                if self.scene.pending == Some(key) {
+                    self.scene.pending = None;
+                }
+                let current = self.scene_request_is_current(key);
+                let accepted = match result {
+                    Ok(Some(result))
+                        if result.status
+                            == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
+                    {
+                        result
+                    }
+                    Ok(Some(result)) => {
+                        if current {
+                            if result.status == cell_project::ProjectSessionEditStatus::Conflict
+                                && self.resync_scene_session_scalar(key).is_ok()
+                            {
+                                return scene_controller_error(
+                                    ProjectSessionErrorCode::RevisionConflict,
+                                    "Scene 会话基线已变化，已重新同步作者视图；旧操作未提交",
+                                );
+                            }
+                            self.scene.error =
+                                Some(format!("Scene 会话编辑被拒绝：{:?}", result.status,));
+                        }
+                        return scene_controller_error(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            format!("{label} 未被项目会话接受：{:?}", result.status),
+                        );
+                    }
+                    Ok(None) => {
+                        self.scene.error = None;
+                        return outcome(format!("{label}：没有需要提交的修改"));
+                    }
+                    Err(error) => {
+                        if current {
+                            if error.code() == ProjectSessionErrorCode::RevisionConflict
+                                && self.resync_scene_session_scalar(key).is_ok()
+                            {
+                                return scene_port_outcome(error);
+                            }
+                            self.scene.error = Some(error.to_string());
+                        }
+                        return scene_port_outcome(error);
+                    }
+                };
+                if self.current_project_id() != Some(key.project) {
+                    return outcome("原项目 Scene 编辑已被会话接受");
+                }
+                self.scene.session_cursor = Some(accepted.to);
+                self.scene
+                    .session_author_cursors
+                    .insert(key.scene, accepted.to);
+                self.model.can_undo = accepted.history.can_undo;
+                self.model.can_redo = accepted.history.can_redo;
+                if let Some(item) = self
+                    .model
+                    .items
+                    .iter_mut()
+                    .find(|item| item.key == key.scene.to_string())
+                {
+                    item.state = eui_components::ProjectExplorerItemState::Dirty;
+                }
+                if !current {
+                    if let Some(Ok(snapshot)) = delivery.as_ref()
+                        && snapshot.project == key.project
+                        && snapshot.scene_asset == key.scene
+                    {
+                        self.scene.cached_load_plans.remove(&key.scene);
+                        self.scene
+                            .cached_snapshots
+                            .insert(key.scene, snapshot.clone());
+                    }
+                    return outcome("Scene 编辑已接受；切回时重新投影");
+                }
+                return match delivery {
+                    Some(Ok(snapshot))
+                        if snapshot.project == key.project && snapshot.scene_asset == key.scene =>
+                    {
+                        self.scene.cached_load_plans.remove(&key.scene);
+                        self.scene
+                            .cached_snapshots
+                            .insert(key.scene, snapshot.clone());
+                        self.scene.snapshot = Some(snapshot);
+                        self.scene.error = None;
+                        ProjectControllerOutcome {
+                            status: format!("{label} · 会话编辑 {}", accepted.to.seq),
+                            model_changed: true,
+                            ..ProjectControllerOutcome::default()
+                        }
+                    }
+                    _ => {
+                        self.scene.error = Some("Scene 已接受，回显等待保存后重新读取".into());
+                        outcome("Scene 已接受，回显等待保存后重新读取")
+                    }
+                };
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            ProjectTaskEvent::SceneSessionSaved { key, label, result } => {
+                if self.scene.pending == Some(key) {
+                    self.scene.pending = None;
+                }
+                return match result {
+                    Ok(saved) if self.current_project_id() == Some(key.project) => {
+                        self.scene.error = None;
+                        self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                            result: saved.command,
+                            label,
+                            effects: CommandCompletionEffects::default(),
+                        })
+                    }
+                    Ok(_) => outcome("原项目 Scene 会话保存已完成"),
+                    Err(error) => {
+                        if self.scene_request_is_current(key) {
+                            self.scene.error = Some(error.to_string());
+                        }
+                        scene_port_outcome(error)
+                    }
+                };
             }
             ProjectTaskEvent::SceneEditCompleted {
                 key,
@@ -4650,7 +5167,7 @@ mod tests {
 
     #[cfg(feature = "memory-authoring-test")]
     #[test]
-    fn blueprint_and_ui_session_edits_share_one_save_all_without_cross_tab_loss() {
+    fn three_editors_share_one_session_save_all_without_cross_tab_loss() {
         use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
         use cell_semantics::SemanticValue;
 
@@ -4662,7 +5179,24 @@ mod tests {
         let ui: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
             .parse()
             .unwrap();
+        let scene: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Scene)
+                .parse()
+                .unwrap();
         let project = controller.current_project_id().unwrap();
+        let opened = controller.open_document(project, scene);
+        assert!(
+            drain_scene_tasks(&mut controller, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let created = controller.scene_create_entity();
+        assert!(
+            drain_scene_tasks(&mut controller, created)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let scene_entity = controller.scene_selected_entity().unwrap();
         controller.enable_blueprint_session_edits_for_test();
         controller.enable_ui_session_edits_for_test();
         let opened = controller.open_document(project, blueprint);
@@ -4725,6 +5259,23 @@ mod tests {
             controller.ui_snapshot().unwrap().project_revision,
             published
         );
+        let opened = controller.open_document(project, scene);
+        assert!(
+            drain_scene_tasks(&mut controller, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        controller.enable_scene_session_edits_for_test().unwrap();
+        let renamed = controller.scene_rename_entity(scene_entity, "Shared save Scene");
+        assert!(
+            drain_scene_tasks(&mut controller, renamed)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            controller.scene_snapshot().unwrap().project_revision,
+            published
+        );
         let saved = controller.save_project();
         assert!(
             drain_scene_tasks(&mut controller, saved)
@@ -4775,6 +5326,16 @@ mod tests {
                 .nodes[&root]
                 .name,
             "Shared save UI"
+        );
+        let opened = reopened.open_document(project, scene);
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            reopened.scene_snapshot().unwrap().scene.entities[&scene_entity].name,
+            "Shared save Scene"
         );
     }
 
@@ -4861,6 +5422,357 @@ mod tests {
         assert_eq!(
             reopened.scene_snapshot().unwrap().scene.entities[&entity].name,
             "Session Engine"
+        );
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn scene_controller_scalar_edits_reproject_and_save() {
+        let (temporary, mut controller, scene_asset, _) = scene_fixture("MemorySceneGui");
+        open_scene_for_test(&mut controller, scene_asset);
+        let created = controller.scene_create_entity();
+        assert!(
+            drain_scene_tasks(&mut controller, created)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let entity = controller.scene_selected_entity().unwrap();
+        let before = controller.scene_snapshot().unwrap().clone();
+        controller.enable_scene_session_edits_for_test().unwrap();
+        let renamed = controller.scene_rename_entity(entity, "Session Engine");
+        assert!(
+            drain_scene_tasks(&mut controller, renamed)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let after_rename = controller.scene_snapshot().unwrap();
+        assert_eq!(after_rename.scene.entities[&entity].name, "Session Engine");
+        assert_eq!(after_rename.project_revision, before.project_revision);
+        let mut transform = *after_rename.scene.transform(entity).unwrap();
+        transform.translation[0] = 2.5;
+        let moved = controller.scene_set_transform(transform);
+        assert!(
+            drain_scene_tasks(&mut controller, moved)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .transform(entity)
+                .unwrap()
+                .translation[0],
+            2.5
+        );
+        assert_eq!(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation,
+            before.project_revision.value()
+        );
+        let undone = controller.execute(
+            ProjectCommand::Undo,
+            "撤销 Scene 会话编辑",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, undone)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .transform(entity)
+                .unwrap()
+                .translation[0],
+            0.0
+        );
+        let redone = controller.execute(
+            ProjectCommand::Redo,
+            "重做 Scene 会话编辑",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, redone)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .transform(entity)
+                .unwrap()
+                .translation[0],
+            2.5
+        );
+        let saved = controller.save_project();
+        assert!(
+            drain_scene_tasks(&mut controller, saved)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let project = controller.current_project_id().unwrap();
+        drop(controller);
+
+        let mut reopened = ProjectController::new();
+        let path = temporary.path().join("MemorySceneGui.cell");
+        let opened = reopened.open_project(ProjectSelection::NativePath(
+            path.to_string_lossy().into_owned(),
+        ));
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let opened = reopened.open_document(project, scene_asset);
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            reopened.scene_snapshot().unwrap().scene.entities[&entity].name,
+            "Session Engine"
+        );
+        assert_eq!(
+            reopened
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .transform(entity)
+                .unwrap()
+                .translation[0],
+            2.5
+        );
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn scene_session_transform_retains_loaded_model_blocks() {
+        let (_temporary, mut controller, scene_asset, other_scene) =
+            scene_fixture("MemorySceneResourceReuse");
+        open_scene_for_test(&mut controller, scene_asset);
+        let imported = controller.scene_import_glb(scene_test_glb(), "triangle.glb".into());
+        assert!(
+            drain_scene_tasks(&mut controller, imported)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let prefab = controller
+            .current_catalog_for_test()
+            .unwrap()
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Prefab)
+            .unwrap()
+            .id;
+        let target = controller.scene_drop_target_id().unwrap();
+        let dropped = controller.scene_drop_resource(
+            &target,
+            eui_components::ProjectBrowserEntryRef {
+                source_id: "project".into(),
+                entry_key: prefab.to_string(),
+            },
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, dropped)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let before = controller.scene_snapshot().unwrap().clone();
+        assert!(!before.blocks.is_empty());
+        let entity = *before.scene.roots.first().unwrap();
+        controller.enable_scene_session_edits_for_test().unwrap();
+        let moved = controller.scene_rename_entity(entity, "Retained blocks");
+        assert!(
+            drain_scene_tasks(&mut controller, moved)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let after = controller.scene_snapshot().unwrap();
+        assert_eq!(after.scene.entities[&entity].name, "Retained blocks");
+        assert_eq!(after.blocks.len(), before.blocks.len());
+        for (id, bytes) in &before.blocks {
+            assert!(
+                Arc::ptr_eq(bytes, &after.blocks[id]),
+                "same model payload must remain resident"
+            );
+        }
+        assert_eq!(after.project_revision, before.project_revision);
+        let key = controller.scene_request_key().unwrap();
+        controller.apply_task_event(ProjectTaskEvent::SceneSnapshotLoaded {
+            key,
+            result: Ok(Arc::new(before.clone())),
+        });
+        assert_eq!(
+            controller.scene_snapshot().unwrap().scene.entities[&entity].name,
+            "Retained blocks",
+            "a published-Head read cannot replace accepted session state"
+        );
+        let project = controller.current_project_id().unwrap();
+        let switched = controller.open_document(project, other_scene);
+        assert!(
+            drain_scene_tasks(&mut controller, switched)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let returned = controller.open_document(project, scene_asset);
+        assert!(
+            drain_scene_tasks(&mut controller, returned)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let retained = controller.scene_snapshot().unwrap();
+        assert_eq!(retained.scene.entities[&entity].name, "Retained blocks");
+        for (id, bytes) in &before.blocks {
+            assert!(Arc::ptr_eq(bytes, &retained.blocks[id]));
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn accepted_scene_receipt_after_tab_switch_updates_its_retained_view_only() {
+        use cell_id::IdGeneratorExt;
+
+        let (_temporary, mut controller, scene_asset, other_scene) =
+            scene_fixture("MemorySceneLate");
+        open_scene_for_test(&mut controller, scene_asset);
+        let created = controller.scene_create_entity();
+        drain_scene_tasks(&mut controller, created);
+        let entity = controller.scene_selected_entity().unwrap();
+        controller.enable_scene_session_edits_for_test().unwrap();
+        let old = controller.scene_snapshot().unwrap().clone();
+        let key = controller.scene_request_key().unwrap();
+        let session = controller.session.as_ref().unwrap().clone();
+        let cursor = controller.scene.session_cursor.unwrap();
+        let command = scene_editor::plan_scene_scalar_edit(
+            scene_asset,
+            &old.scene,
+            old.author_revision,
+            &SceneEditRequest::RenameEntity {
+                entity,
+                name: "Late accepted".into(),
+            },
+            &mut cell_id::SystemIdGenerator,
+        )
+        .unwrap()
+        .unwrap();
+        let accepted = pollster::block_on(session.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            command,
+            "late Scene edit".into(),
+            old.project_revision,
+            cursor,
+        ))
+        .unwrap();
+        assert_eq!(
+            accepted.status,
+            cell_project::ProjectSessionEditStatus::AcceptedInSession
+        );
+        let image = session
+            .session_author_image(
+                key.project,
+                key.scene,
+                old.project_revision,
+                accepted.to,
+                scene_editor::SceneSnapshotLimits::default().max_author_bytes,
+            )
+            .unwrap();
+        let delivered = Arc::new(
+            old.with_scalar_author_body(
+                &image.document.bytes,
+                image.document.revision,
+                image.document.dirty,
+                cell_3d::projection::ProjectionLimits::default(),
+            )
+            .unwrap(),
+        );
+        let switched = controller.open_document(key.project, other_scene);
+        drain_scene_tasks(&mut controller, switched);
+        controller.apply_task_event(ProjectTaskEvent::SceneSessionEditCompleted {
+            key,
+            label: "late Scene edit".into(),
+            result: Ok(Some(accepted)),
+            delivery: Some(Ok(delivered)),
+        });
+        assert_eq!(controller.active_scene_asset(), Some(other_scene));
+        let returned = controller.open_document(key.project, scene_asset);
+        drain_scene_tasks(&mut controller, returned);
+        assert_eq!(
+            controller.scene_snapshot().unwrap().scene.entities[&entity].name,
+            "Late accepted"
+        );
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn scene_stale_cursor_rejects_old_edit_and_resyncs_session_authority() {
+        use cell_id::IdGeneratorExt;
+
+        let (_temporary, mut controller, scene_asset, _) = scene_fixture("MemorySceneStale");
+        open_scene_for_test(&mut controller, scene_asset);
+        let created = controller.scene_create_entity();
+        drain_scene_tasks(&mut controller, created);
+        let entity = controller.scene_selected_entity().unwrap();
+        controller.enable_scene_session_edits_for_test().unwrap();
+        let before = controller.scene_snapshot().unwrap().clone();
+        let session = controller.session.as_ref().unwrap().clone();
+        let cursor = controller.scene.session_cursor.unwrap();
+        let command = scene_editor::plan_scene_scalar_edit(
+            scene_asset,
+            &before.scene,
+            before.author_revision,
+            &SceneEditRequest::RenameEntity {
+                entity,
+                name: "Outside".into(),
+            },
+            &mut cell_id::SystemIdGenerator,
+        )
+        .unwrap()
+        .unwrap();
+        let external = pollster::block_on(session.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            command,
+            "outside Scene edit".into(),
+            before.project_revision,
+            cursor,
+        ))
+        .unwrap();
+        assert_eq!(
+            external.status,
+            cell_project::ProjectSessionEditStatus::AcceptedInSession
+        );
+        let attempted = controller.scene_rename_entity(entity, "Stale");
+        let outcomes = drain_scene_tasks(&mut controller, attempted);
+        assert!(outcomes.iter().any(|outcome| outcome.error_code
+            == Some(ProjectControllerErrorCode::Session(
+                ProjectSessionErrorCode::RevisionConflict
+            ))));
+        assert_eq!(
+            controller.scene_snapshot().unwrap().scene.entities[&entity].name,
+            "Outside"
+        );
+        assert!(controller.scene_error().is_none());
+        let next = controller.scene_rename_entity(entity, "After resync");
+        assert!(
+            drain_scene_tasks(&mut controller, next)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            controller.scene_snapshot().unwrap().scene.entities[&entity].name,
+            "After resync"
         );
     }
 

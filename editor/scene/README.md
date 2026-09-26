@@ -25,6 +25,12 @@
 
 `prepare_scene_edit` 经同一授权端口准备
 绑定 Project/Scene/Revision 的实体、完整局部 TRS、Prefab 实例化、稳定材质覆盖和保存操作；完整变换修改形成一次历史。
+`plan_scene_scalar_edit` 是它与实验性内存会话共用的纯规划入口，覆盖实体名称和
+局部 Transform/平移；只返回带作者基线的 Project Command，不自行提交。
+`SceneResourceSnapshot::with_scalar_author_body` 可在确认这类不改变资源引用的
+编辑后，用会话作者正文重算静态投影并复用原快照的模型、材质和块资源。
+其它 Scene 编辑仍由 `prepare_scene_edit` 的耐久路径处理，不能用局部重投影
+冒充新模型/材质资源图的加载。
 `import_self_contained_glb` 为无外部依赖 GLB 提供有预算、独立来源身份、暂存清理和原子发布流程。
 `import_gltf_source` 通过 Host 的有界 `SourceResolver` 接入 glTF/GLB 来源包，复用同一原子发布与取消路径。
 `import_gltf_source_into` 接受经项目会话验证的目标 `ProjectEntryRef`，在指定文件夹下建立独立的 `import-<id>` 来源目录，并把 Model、Material、Texture、Prefab 和来源记录放入其中；原入口继续使用项目根目录。

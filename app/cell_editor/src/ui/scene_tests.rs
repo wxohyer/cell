@@ -278,6 +278,30 @@ fn revision(app: &CellEditor) -> u64 {
         .value()
 }
 
+#[cfg(feature = "memory-authoring-test")]
+#[test]
+fn gui_scene_coordinate_uses_session_acceptance_before_save() {
+    let mut fixture = Fixture::new("SceneMemoryInput");
+    fixture
+        .app
+        .project_controller
+        .enable_scene_session_edits_for_test()
+        .unwrap();
+    let before = revision(&fixture.app);
+    let action = position(&fixture.app, 0, 3.5);
+    queue_frame(
+        &mut fixture.app,
+        &eui::UiInputFrame::default(),
+        vec![action],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(translation(&fixture.app, fixture.first), [3.5, 0., 0.]);
+    assert_eq!(revision(&fixture.app), before);
+    let saved = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(saved));
+    assert_eq!(translation(&fixture.app, fixture.first), [3.5, 0., 0.]);
+}
+
 fn undo(app: &mut CellEditor) {
     let outcome = app
         .project_controller

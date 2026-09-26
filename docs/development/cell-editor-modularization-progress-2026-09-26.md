@@ -324,3 +324,13 @@ Controller 回归覆盖先编辑 Blueprint、切到 UI 再编辑，最后一次 
 恢复与真实 Web 验收未完成，这项提交只降低 D3 风险。
 `memory-authoring-test` 整包库 285 项通过/20 项忽略，默认构建及 feature 的
 wasm 目标编译、文档/依赖检查通过；真实窗口、保存中继续编辑和长尾延迟未验证。
+
+P8b 的 Scene 标量纵切把实体名称、局部坐标和 TRS 的 Project Command 规划
+抽到 `editor/scene` 的共用纯入口；会话确认后重算静态投影并沿用已有 CPU
+模型块。真实模型场景回归验证 scalar 编辑及切到另一个 Scene 再返回时，
+作者名称和块 `Arc` 均保留。三个编辑器顺序接受修改、一次 Save All 并分别
+重开的回归也通过。默认路径未切；Scene 的结构/资源编辑、跨域 Undo 投影、
+保存并行编辑、恢复及 Web Worker 仍待 P8b，不能交最终验收。
+本切片 `scene_editor` 全包、应用默认 Scene 50 项、`memory-authoring-test`
+整包库 290 项通过/20 项忽略，feature wasm 编译与 Metal Scene GPU validation
+通过。真实 Native/Web 指针输入和长尾性能未由这些测试证明。

@@ -93,6 +93,35 @@ pub struct SceneResourceSnapshot {
     pub readiness: BTreeMap<ResourceVersion, SceneResourceReadiness>,
 }
 impl SceneResourceSnapshot {
+    /// Reproject a confirmed scalar Scene edit from the one session author body.
+    /// The immutable Model/Material/Texture representations remain shared; callers
+    /// may use this only for operations that cannot change resource references.
+    pub fn with_scalar_author_body(
+        &self,
+        bytes: &[u8],
+        author_revision: u64,
+        author_dirty: bool,
+        limits: ProjectionLimits,
+    ) -> Result<Self, Error> {
+        if bytes.len() as u64 > SceneSnapshotLimits::default().max_author_bytes {
+            return Err(error(
+                Code::BudgetExceeded,
+                "Scene author body exceeds display budget",
+            ));
+        }
+        let scene = crate::SceneProjectAdapter::new()
+            .decode(bytes)
+            .map_err(invalid)?;
+        let projection =
+            project_static_scene(&scene, &self.resources, limits, &|| false).map_err(invalid)?;
+        let mut updated = self.clone();
+        updated.scene = scene;
+        updated.projection = projection;
+        updated.author_revision = author_revision;
+        updated.author_dirty = author_dirty;
+        Ok(updated)
+    }
+
     /// Scene/Prefab v1 references float to the Catalog version frozen for this load. Explicit
     /// Material/Texture pins stay exact; multiple pinned versions can coexist. Headers are always
     /// authorized anew; only immutable verified block bytes may be reused from the prior snapshot.

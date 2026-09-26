@@ -147,6 +147,118 @@ pub enum SceneEditRequest {
     },
 }
 
+/// Pure planning for common local Scene fields. The GUI and a session-local
+/// author edit both call this function after obtaining the same authorized
+/// author document. It never reads a Widget or publishes a Project revision.
+pub fn plan_scene_scalar_edit<G: IdGenerator>(
+    asset: AssetId,
+    scene: &SceneDocument,
+    author_revision: u64,
+    request: &SceneEditRequest,
+    ids: &mut G,
+) -> Result<Option<ProjectCommand>, Error> {
+    let (reference, operation, arguments) = match request {
+        SceneEditRequest::RenameEntity { entity, name } => {
+            require_entity(scene, *entity)?;
+            let name = name.trim();
+            if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+                return Err(error(Code::InvalidRequest, "scene entity name is invalid"));
+            }
+            if scene.entities[entity].name == name {
+                return Ok(None);
+            }
+            (
+                entity_ref(asset, *entity),
+                "scene.entity_rename",
+                BTreeMap::from([(
+                    semantic_name("scene.name"),
+                    SemanticValue::Text(name.into()),
+                )]),
+            )
+        }
+        SceneEditRequest::SetTranslationAxis {
+            entity,
+            axis,
+            value,
+        } => {
+            if *axis >= 3 || !value.is_finite() {
+                return Err(error(
+                    Code::InvalidRequest,
+                    "translation axis or value is invalid",
+                ));
+            }
+            require_entity(scene, *entity)?;
+            let mut transform = scene
+                .transform(*entity)
+                .cloned()
+                .ok_or_else(|| error(Code::InvalidRequest, "Scene entity has no Transform"))?;
+            if transform.translation[*axis] == *value {
+                return Ok(None);
+            }
+            transform.translation[*axis] = *value;
+            (
+                entity_ref(asset, *entity),
+                "scene.transform_set",
+                transform_arguments(transform),
+            )
+        }
+        SceneEditRequest::SetTranslation {
+            entity,
+            translation,
+        } => {
+            require_entity(scene, *entity)?;
+            if translation.iter().any(|value| !value.is_finite()) {
+                return Err(error(
+                    Code::InvalidRequest,
+                    "translation values must be finite",
+                ));
+            }
+            let mut transform = scene
+                .transform(*entity)
+                .cloned()
+                .ok_or_else(|| error(Code::InvalidRequest, "Scene entity has no Transform"))?;
+            if transform.translation == *translation {
+                return Ok(None);
+            }
+            transform.translation = *translation;
+            (
+                entity_ref(asset, *entity),
+                "scene.transform_set",
+                transform_arguments(transform),
+            )
+        }
+        SceneEditRequest::SetTransform { entity, transform } => {
+            require_entity(scene, *entity)?;
+            transform
+                .validate()
+                .map_err(|failure| error(Code::InvalidRequest, failure.to_string()))?;
+            let current = scene
+                .transform(*entity)
+                .ok_or_else(|| error(Code::InvalidRequest, "Scene entity has no Transform"))?;
+            if current == transform {
+                return Ok(None);
+            }
+            (
+                entity_ref(asset, *entity),
+                "scene.transform_set",
+                transform_arguments(*transform),
+            )
+        }
+        _ => return Err(error(Code::Unsupported, "not a scalar Scene edit")),
+    };
+    Ok(Some(ProjectCommand::ApplySemanticAction {
+        asset,
+        request: SemanticActionRequest {
+            request_id: ids.generate::<SemanticRequestId>(),
+            target: reference,
+            operation: semantic_name(operation),
+            arguments,
+            expected_revision: Some(author_revision),
+            dry_run: false,
+        },
+    }))
+}
+
 /// Read authorized current author input and prepare the existing Scene/Project operation.
 ///
 /// `None` means the requested author state already matches, or the Scene is already clean.
@@ -196,6 +308,27 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
         .map_err(adapter_error)?;
     check_target(port, target)?;
     check_context(&context, read_bytes)?;
+
+    if matches!(
+        &request,
+        SceneEditRequest::RenameEntity { .. }
+            | SceneEditRequest::SetTranslationAxis { .. }
+            | SceneEditRequest::SetTranslation { .. }
+            | SceneEditRequest::SetTransform { .. }
+    ) {
+        return match plan_scene_scalar_edit(
+            target.scene,
+            &scene,
+            author.document.revision,
+            &request,
+            ids,
+        )? {
+            Some(command) => prepare_command(port, target, command, label, &context, read_bytes)
+                .await
+                .map(Some),
+            None => Ok(None),
+        };
+    }
 
     let convert_legacy = matches!(&request, SceneEditRequest::ConvertLegacyLight { .. });
     let clone_entities = matches!(&request, SceneEditRequest::CloneEntities { .. });
@@ -445,24 +578,7 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 )]),
             )
         }
-        SceneEditRequest::RenameEntity { entity, name } => {
-            require_entity(&scene, entity)?;
-            let name = name.trim();
-            if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
-                return Err(error(Code::InvalidRequest, "scene entity name is invalid"));
-            }
-            if scene.entities[&entity].name == name {
-                return Ok(None);
-            }
-            (
-                entity_ref(target.scene, entity),
-                "scene.entity_rename",
-                BTreeMap::from([(
-                    semantic_name("scene.name"),
-                    SemanticValue::Text(name.into()),
-                )]),
-            )
-        }
+        SceneEditRequest::RenameEntity { .. } => unreachable!("scalar edit planned above"),
         SceneEditRequest::CloneEntity { entity } => {
             require_entity(&scene, entity)?;
             (
@@ -522,68 +638,9 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 BTreeMap::from([(semantic_name("scene.index"), semantic_index)]),
             )
         }
-        SceneEditRequest::SetTranslationAxis {
-            entity,
-            axis,
-            value,
-        } => {
-            require_entity(&scene, entity)?;
-            let mut transform = scene
-                .transform(entity)
-                .cloned()
-                .ok_or_else(|| error(Code::InvalidRequest, "Scene entity has no Transform"))?;
-            if transform.translation[axis] == value {
-                return Ok(None);
-            }
-            transform.translation[axis] = value;
-            (
-                entity_ref(target.scene, entity),
-                "scene.transform_set",
-                transform_arguments(transform),
-            )
-        }
-        SceneEditRequest::SetTranslation {
-            entity,
-            translation,
-        } => {
-            require_entity(&scene, entity)?;
-            if translation.iter().any(|value| !value.is_finite()) {
-                return Err(error(
-                    Code::InvalidRequest,
-                    "translation values must be finite",
-                ));
-            }
-            let mut transform = scene
-                .transform(entity)
-                .cloned()
-                .ok_or_else(|| error(Code::InvalidRequest, "Scene entity has no Transform"))?;
-            if transform.translation == translation {
-                return Ok(None);
-            }
-            transform.translation = translation;
-            (
-                entity_ref(target.scene, entity),
-                "scene.transform_set",
-                transform_arguments(transform),
-            )
-        }
-        SceneEditRequest::SetTransform { entity, transform } => {
-            require_entity(&scene, entity)?;
-            transform
-                .validate()
-                .map_err(|failure| error(Code::InvalidRequest, failure.to_string()))?;
-            let current = scene
-                .transform(entity)
-                .ok_or_else(|| error(Code::InvalidRequest, "Scene entity has no Transform"))?;
-            if *current == transform {
-                return Ok(None);
-            }
-            (
-                entity_ref(target.scene, entity),
-                "scene.transform_set",
-                transform_arguments(transform),
-            )
-        }
+        SceneEditRequest::SetTranslationAxis { .. }
+        | SceneEditRequest::SetTranslation { .. }
+        | SceneEditRequest::SetTransform { .. } => unreachable!("scalar edit planned above"),
         SceneEditRequest::InstantiatePrefab {
             parent,
             prefab,

@@ -22,6 +22,10 @@ remain in the Host.
 `thumbnail_coordinator` now composes interest, memory policy and job identities
 as the single read-only presentation state. Host authorization and task admission
 are unchanged; a cached image is still never a permission token.
+`thumbnail_write_queue` keeps at most 32 already-authorized GPU results for
+best-effort derived-cache writes, replacing duplicate exact identities and
+preserving a later result while an earlier write is in flight. Cache I/O and
+its failure logs remain in the Host; writes do not block thumbnail reads.
 `model_request` owns the disposable Model/Gaussian/Prefab/Effect preview interest,
 exact generation key and bounded Busy retry policy. The Host retains the one
 ProjectSession, task runner, cancellation token and all authorized reads; an old

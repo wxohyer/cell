@@ -15,6 +15,7 @@ use asset_preview::thumbnail_interest::{
 use asset_preview::thumbnail_interest::{RAW_INTEREST_LIMIT, VISIBLE_LIMIT};
 #[cfg(test)]
 use asset_preview::thumbnail_policy::TRANSIENT_RETRIES;
+use asset_preview::thumbnail_write_queue::{ThumbnailWrite, ThumbnailWriteQueue};
 use cell_3d::projection::{ProjectionLimits, ResourceVersion};
 use cell_project::ProjectRevision;
 use scene_editor::AssetResourceSnapshot;
@@ -33,10 +34,15 @@ enum ThumbnailReadResult {
     DiskMiss,
     Snapshot(Arc<AssetResourceSnapshot>),
 }
+struct ThumbnailWriteEvent {
+    identity: ThumbnailIdentity,
+    result: Result<(), String>,
+}
 
 pub(super) struct AssetThumbnailState {
     tasks: ProjectTaskHost<ThumbnailReadEvent>,
-    cache_writes: ProjectTaskHost<()>,
+    cache_writes: ProjectTaskHost<ThumbnailWriteEvent>,
+    write_queue: ThumbnailWriteQueue,
     #[cfg(not(target_arch = "wasm32"))]
     cache_store: Option<Arc<cell_storage::DesktopFsStorage>>,
     read: ReadTaskControl,
@@ -51,6 +57,7 @@ impl Default for AssetThumbnailState {
         Self {
             tasks: ProjectTaskHost::new(),
             cache_writes: ProjectTaskHost::new(),
+            write_queue: ThumbnailWriteQueue::default(),
             #[cfg(not(target_arch = "wasm32"))]
             cache_store: native_thumbnail_cache_store(),
             read: ReadTaskControl::default(),
@@ -66,7 +73,7 @@ impl AssetThumbnailState {
     }
 
     pub(super) fn worker_pending(&self) -> bool {
-        self.tasks.is_pending() || self.cache_writes.is_pending()
+        self.tasks.is_pending()
     }
 
     pub(super) fn drain_cancelled_read(&mut self) -> bool {
@@ -83,6 +90,7 @@ impl AssetThumbnailState {
         self.read.cancel();
         self.coordinator.reset();
         self.disk_probed.clear();
+        self.write_queue.clear_pending();
     }
 
     fn invalidate_scope(&mut self) {
@@ -124,7 +132,7 @@ impl AssetThumbnailState {
 
     pub(super) fn needs_background_poll(&self) -> bool {
         self.read_in_flight()
-            || self.cache_writes.is_pending()
+            || self.write_queue.has_work()
             || (self.coordinator.jobs().gpu_pending().is_none()
                 && (self.coordinator.jobs().ready().is_some()
                     || self.coordinator.next_candidate().is_some()))
@@ -334,7 +342,6 @@ impl ProjectController {
     fn request_asset_thumbnail(&mut self, allow_generation: bool) -> bool {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
-            || self.asset_thumbnails.cache_writes.is_pending()
             || self
                 .asset_thumbnails
                 .coordinator
@@ -355,7 +362,6 @@ impl ProjectController {
         if !self.refresh_asset_thumbnail_read_context()
             || !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
-            || self.asset_thumbnails.cache_writes.is_pending()
             || self
                 .asset_thumbnails
                 .coordinator
@@ -579,57 +585,87 @@ impl ProjectController {
         }
         let key = result.key.clone();
         let accepted = self.asset_thumbnails.complete_gpu(result);
-        if accepted && !self.asset_thumbnails.cache_writes.is_pending() {
+        if accepted {
             let cached = self
                 .asset_thumbnails
                 .coordinator
                 .cached(key.asset)
                 .filter(|entry| entry.key == key);
             if let Some(cached) = cached {
-                let identity = ThumbnailIdentity::from(&key);
-                let raster = cached.raster.clone();
-                let dependencies = cached.dependencies.clone();
-                let context = OperationContext {
-                    priority: cell_storage::OperationPriority::Low,
-                    ..Default::default()
-                };
-                #[cfg(not(target_arch = "wasm32"))]
-                let store = self.asset_thumbnails.cache_store.clone();
-                let _ = self
-                    .asset_thumbnails
-                    .cache_writes
-                    .dispatch(move || async move {
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if let Some(store) = store {
-                            let _ = thumbnail_cache::save(
-                                store.as_ref(),
-                                identity,
-                                &dependencies,
-                                &raster,
-                                &context,
-                                CacheLimits::NATIVE,
-                            )
-                            .await;
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        if let Ok(store) =
-                            cell_storage::WebStorage::open("cell-editor-derived-thumbnails-v1")
-                                .await
-                        {
-                            let _ = thumbnail_cache::save(
-                                &store,
-                                identity,
-                                &dependencies,
-                                &raster,
-                                &context,
-                                CacheLimits::WEB,
-                            )
-                            .await;
-                        }
-                    });
+                self.asset_thumbnails.write_queue.enqueue(ThumbnailWrite {
+                    identity: ThumbnailIdentity::from(&key),
+                    raster: cached.raster.clone(),
+                    dependencies: cached.dependencies.clone(),
+                });
+                self.dispatch_next_thumbnail_cache_write();
             }
         }
         accepted
+    }
+
+    fn dispatch_next_thumbnail_cache_write(&mut self) {
+        if self.asset_thumbnails.cache_writes.is_pending() {
+            return;
+        }
+        let Some(write) = self.asset_thumbnails.write_queue.next().cloned() else {
+            return;
+        };
+        let identity = write.identity;
+        let context = OperationContext {
+            priority: cell_storage::OperationPriority::Low,
+            ..Default::default()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let store = self.asset_thumbnails.cache_store.clone();
+        let dispatch = self
+            .asset_thumbnails
+            .cache_writes
+            .dispatch(move || async move {
+                #[cfg(not(target_arch = "wasm32"))]
+                let result = if let Some(store) = store {
+                    thumbnail_cache::save(
+                        store.as_ref(),
+                        identity,
+                        &write.dependencies,
+                        &write.raster,
+                        &context,
+                        CacheLimits::NATIVE,
+                    )
+                    .await
+                    .map_err(|error| error.to_string())
+                } else {
+                    Err("缩略图派生缓存不可用".into())
+                };
+                #[cfg(target_arch = "wasm32")]
+                let result =
+                    match cell_storage::WebStorage::open("cell-editor-derived-thumbnails-v1").await
+                    {
+                        Ok(store) => thumbnail_cache::save(
+                            &store,
+                            identity,
+                            &write.dependencies,
+                            &write.raster,
+                            &context,
+                            CacheLimits::WEB,
+                        )
+                        .await
+                        .map_err(|error| error.to_string()),
+                        Err(error) => Err(error.to_string()),
+                    };
+                ThumbnailWriteEvent { identity, result }
+            });
+        match dispatch {
+            Ok(ProjectTaskDispatch::Pending) => {
+                self.asset_thumbnails.write_queue.mark_dispatched(identity);
+            }
+            Ok(ProjectTaskDispatch::Busy) => {}
+            Err(error) => {
+                log::warn!("thumbnail derived-cache task did not start: {error}");
+                self.asset_thumbnails
+                    .write_queue
+                    .fail_undispatched(error.to_string());
+            }
+        }
     }
 
     pub fn asset_thumbnail_previews(&self) -> Vec<(AssetId, ImageRaster)> {
@@ -639,7 +675,38 @@ impl ProjectController {
     }
 
     pub(super) fn poll_asset_thumbnails(&mut self) -> Option<ProjectControllerOutcome> {
-        let _ = self.asset_thumbnails.cache_writes.poll();
+        if let Some(receipt) = self.asset_thumbnails.cache_writes.poll() {
+            match receipt {
+                Ok(event) => {
+                    let error = event
+                        .result
+                        .err()
+                        .filter(|_| self.current_project_id() == Some(event.identity.project));
+                    if let Some(error) = &error {
+                        log::warn!("thumbnail derived-cache write failed: {error}");
+                    }
+                    self.asset_thumbnails
+                        .write_queue
+                        .finish(Some(event.identity), error);
+                }
+                Err(error) => {
+                    let error =
+                        (self
+                            .asset_thumbnails
+                            .write_queue
+                            .in_flight()
+                            .is_some_and(|identity| {
+                                self.current_project_id() == Some(identity.project)
+                            }))
+                        .then(|| error.to_string());
+                    if let Some(error) = &error {
+                        log::warn!("thumbnail derived-cache task failed: {error}");
+                    }
+                    self.asset_thumbnails.write_queue.finish(None, error);
+                }
+            }
+        }
+        self.dispatch_next_thumbnail_cache_write();
         let event = self.asset_thumbnails.tasks.poll()?;
         let pending = self.asset_thumbnails.coordinator.jobs_mut().finish_read();
         if self.asset_thumbnails.read.finish() {
@@ -1221,6 +1288,155 @@ mod tests {
         assert!(controller.request_idle_asset_thumbnail());
         assert!(controller.asset_thumbnails.read_in_flight());
         controller.asset_thumbnails.cancel_read();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn consecutive_gpu_results_are_both_saved_while_first_cache_write_is_pending() {
+        let (_project_dir, mut controller) = controller_fixture("ThumbnailWriteBehind");
+        for name in ["First.glb", "Second.glb"] {
+            let imported = controller.scene_import_glb(
+                include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+                name.into(),
+            );
+            assert!(
+                drain_scene_tasks(&mut controller, imported)
+                    .iter()
+                    .all(|outcome| outcome.error_code.is_none())
+            );
+        }
+        let models = controller.material_preview_models();
+        let visible = [models[0].0, models[1].0];
+        controller.set_visible_asset_thumbnails(&visible);
+        let keys: Vec<_> = visible
+            .iter()
+            .map(|asset| {
+                controller
+                    .asset_thumbnails
+                    .coordinator
+                    .next_candidate_where(|key| key.asset == *asset)
+                    .unwrap()
+                    .0
+            })
+            .collect();
+        let cache_dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            cell_storage::DesktopFsStorage::builder()
+                .mount(cell_storage::StorageScheme::Cache, cache_dir.path())
+                .build()
+                .unwrap(),
+        );
+        controller.asset_thumbnails.cache_store = Some(store.clone());
+        for (index, key) in keys.iter().enumerate() {
+            controller
+                .asset_thumbnails
+                .coordinator
+                .jobs_mut()
+                .begin_gpu(key.clone(), BTreeMap::new());
+            let accepted = controller.accept_asset_thumbnail_result(ThumbnailResult {
+                key: key.clone(),
+                result: Ok(raster()),
+            });
+            assert!(
+                accepted,
+                "key={key:?}, scope={:?}, document_revision={:?}, current={}",
+                controller.asset_thumbnails.coordinator.scope(),
+                controller.document_revision,
+                controller.asset_thumbnails.key_is_current(key)
+            );
+            if index == 0 {
+                assert!(controller.asset_thumbnails.cache_writes.is_pending());
+                assert!(
+                    controller
+                        .read_metadata_admitted(super::super::read_tasks::ReadLane::Thumbnail),
+                    "a derived-cache write must not block the next authorized read"
+                );
+            }
+        }
+        assert!(controller.asset_thumbnails.cache_writes.is_pending());
+        assert_eq!(controller.asset_thumbnails.write_queue.queued_len(), 1);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.asset_thumbnails.write_queue.has_work() {
+            controller.poll_asset_thumbnails();
+            assert!(Instant::now() < deadline, "derived cache writes timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            controller
+                .asset_thumbnails
+                .write_queue
+                .last_error()
+                .is_none()
+        );
+        let catalog = controller
+            .session
+            .as_ref()
+            .unwrap()
+            .current_catalog()
+            .unwrap();
+        for key in keys {
+            let hit = pollster::block_on(thumbnail_cache::load(
+                store.as_ref(),
+                ThumbnailIdentity::from(&key),
+                &catalog,
+                &OperationContext::default(),
+            ))
+            .unwrap();
+            assert!(hit.is_some(), "both GPU results must restart as disk hits");
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn cache_write_failure_keeps_visible_gpu_thumbnail_and_records_diagnostic() {
+        let (_project_dir, mut controller) = controller_fixture("ThumbnailWriteFailure");
+        let imported = controller.scene_import_glb(
+            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+            "Failure.glb".into(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, imported)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let asset = controller.material_preview_models()[0].0;
+        controller.set_visible_asset_thumbnails(&[asset]);
+        let key = controller
+            .asset_thumbnails
+            .coordinator
+            .next_candidate()
+            .unwrap()
+            .0;
+        assert!(controller.asset_thumbnails.cache_store.is_none());
+        controller
+            .asset_thumbnails
+            .coordinator
+            .jobs_mut()
+            .begin_gpu(key.clone(), BTreeMap::new());
+        assert!(controller.accept_asset_thumbnail_result(ThumbnailResult {
+            key: key.clone(),
+            result: Ok(raster()),
+        }));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.asset_thumbnails.write_queue.has_work() {
+            controller.poll_asset_thumbnails();
+            assert!(
+                Instant::now() < deadline,
+                "failed cache write did not drain"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            controller
+                .asset_thumbnails
+                .coordinator
+                .cache_contains(asset)
+        );
+        assert_eq!(controller.asset_thumbnail_previews().len(), 1);
+        assert_eq!(
+            controller.asset_thumbnails.write_queue.last_error(),
+            Some("缩略图派生缓存不可用")
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]

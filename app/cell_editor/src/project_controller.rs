@@ -1912,6 +1912,14 @@ impl ProjectController {
     }
 
     pub fn save_project(&mut self) -> ProjectControllerOutcome {
+        #[cfg(feature = "memory-authoring-test")]
+        if self.blueprint_author.session_edits
+            && self
+                .active_document()
+                .is_some_and(|(_, kind)| kind == EditorKind::Blueprint)
+        {
+            return self.save_blueprint_session_edits("保存项目");
+        }
         self.execute(
             ProjectCommand::CreateCheckpoint {
                 message: "Cell Editor manual save".into(),
@@ -2270,6 +2278,15 @@ impl ProjectController {
     ) -> ProjectControllerOutcome {
         if self.tasks.is_pending() {
             return outcome("项目操作正在进行，请稍候");
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if self.blueprint_author.session_edits
+            && self
+                .active_document()
+                .is_some_and(|(_, kind)| kind == EditorKind::Blueprint)
+            && matches!(command, ProjectCommand::Undo | ProjectCommand::Redo)
+        {
+            return self.execute_blueprint_session_edit(command, label);
         }
         let Some(session) = self.session.clone() else {
             return outcome("未打开可写项目");
@@ -3950,6 +3967,247 @@ mod tests {
                 .unwrap()
                 .title,
             "Accepted in session"
+        );
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn blueprint_controller_session_edit_reprojects_before_explicit_save() {
+        use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+        use cell_semantics::SemanticValue;
+
+        let (temporary, mut controller) = controller_fixture("MemoryBlueprintGui");
+        let asset: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
+                .parse()
+                .unwrap();
+        let project = controller.current_project_id().unwrap();
+        controller.enable_blueprint_session_edits_for_test();
+        let opened = controller.open_document(project, asset);
+        assert!(
+            drain_scene_tasks(&mut controller, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let baseline = controller.blueprint_snapshot().unwrap().project_revision;
+        assert!(
+            controller
+                .blueprint_snapshot()
+                .unwrap()
+                .edit_cursor
+                .is_some()
+        );
+
+        let created = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::Create {
+                template: blueprint_editor::NodeTemplate::Text,
+                position: math::Vec2::ZERO,
+            },
+        });
+        assert!(
+            drain_scene_tasks(&mut controller, created)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let node = controller.blueprint_snapshot().unwrap().document.nodes[0].id;
+        let edited = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::SetProperty {
+                node,
+                name: "blueprint.title".into(),
+                value: SemanticValue::Text("Immediate title".into()),
+            },
+        });
+        assert!(
+            drain_scene_tasks(&mut controller, edited)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let displayed = controller.blueprint_snapshot().unwrap();
+        assert_eq!(
+            displayed.document.node(node).unwrap().title,
+            "Immediate title"
+        );
+        assert_eq!(displayed.project_revision, baseline);
+        assert_eq!(displayed.edit_cursor.unwrap().seq, 2);
+        assert_eq!(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation,
+            baseline.value()
+        );
+
+        let undone = controller.execute(
+            ProjectCommand::Undo,
+            "撤销 Blueprint 会话编辑",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, undone)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_ne!(
+            controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .title,
+            "Immediate title"
+        );
+        let redone = controller.execute(
+            ProjectCommand::Redo,
+            "重做 Blueprint 会话编辑",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, redone)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .title,
+            "Immediate title"
+        );
+
+        let saved = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::Save,
+        });
+        assert!(
+            drain_scene_tasks(&mut controller, saved)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        drop(controller);
+        let mut reopened = ProjectController::new();
+        let root = temporary.path().join("MemoryBlueprintGui.cell");
+        let opened = reopened.open_project(ProjectSelection::NativePath(
+            root.to_string_lossy().into_owned(),
+        ));
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let opened = reopened.open_document(project, asset);
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            reopened
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .title,
+            "Immediate title"
+        );
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn blueprint_controller_rejects_stale_cursor_then_reads_accepted_authority() {
+        use blueprint_editor::author_commands::BlueprintAuthorPlan;
+        use cell_id::IdGeneratorExt;
+        use cell_semantics::{SemanticActionRequest, SemanticValue};
+
+        let (_temporary, mut controller) = controller_fixture("MemoryBlueprintStale");
+        let asset: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
+                .parse()
+                .unwrap();
+        let project = controller.current_project_id().unwrap();
+        controller.enable_blueprint_session_edits_for_test();
+        let opened = controller.open_document(project, asset);
+        drain_scene_tasks(&mut controller, opened);
+        let created =
+            controller.apply_blueprint_edit(crate::blueprint_actions::BlueprintEditAction {
+                context: controller.blueprint_edit_context().unwrap(),
+                kind: crate::blueprint_actions::BlueprintEditKind::Create {
+                    template: blueprint_editor::NodeTemplate::Text,
+                    position: math::Vec2::ZERO,
+                },
+            });
+        drain_scene_tasks(&mut controller, created);
+        let stale = controller.blueprint_snapshot().unwrap().clone();
+        let node = stale.document.nodes[0].id;
+        let plan = BlueprintAuthorPlan::from_kind(
+            asset,
+            &stale.document,
+            crate::blueprint_actions::BlueprintEditKind::SetProperty {
+                node,
+                name: "blueprint.title".into(),
+                value: SemanticValue::Text("Outside".into()),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let session = controller.session.as_ref().unwrap().clone();
+        let external = pollster::block_on(session.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: plan.target,
+                    operation: plan.operation.parse().unwrap(),
+                    arguments: plan.arguments,
+                    expected_revision: Some(stale.document_revision),
+                    dry_run: false,
+                },
+            },
+            "external accepted edit".into(),
+            stale.project_revision,
+            stale.edit_cursor.unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            external.status,
+            cell_project::ProjectSessionEditStatus::AcceptedInSession
+        );
+        let attempted =
+            controller.apply_blueprint_edit(crate::blueprint_actions::BlueprintEditAction {
+                context: controller.blueprint_edit_context().unwrap(),
+                kind: crate::blueprint_actions::BlueprintEditKind::SetProperty {
+                    node,
+                    name: "blueprint.title".into(),
+                    value: SemanticValue::Text("Stale".into()),
+                },
+            });
+        let outcomes = drain_scene_tasks(&mut controller, attempted);
+        assert!(outcomes.iter().any(|outcome| outcome.error_code
+            == Some(ProjectControllerErrorCode::Session(
+                ProjectSessionErrorCode::RevisionConflict
+            ))));
+        if let Some(refreshed) = controller.start_blueprint_refresh() {
+            drain_scene_tasks(&mut controller, refreshed);
+        }
+        assert_eq!(
+            controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .title,
+            "Outside"
         );
     }
 

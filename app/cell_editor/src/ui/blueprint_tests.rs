@@ -651,6 +651,77 @@ fn declared_inspector_title_uses_the_host_command_and_survives_save_reopen() {
     );
 }
 
+#[cfg(feature = "memory-authoring-test")]
+#[test]
+fn gui_blueprint_title_uses_session_acceptance_before_save() {
+    let (temporary, mut editor, asset) = fixture();
+    editor
+        .project_controller
+        .enable_blueprint_session_edits_for_test();
+    settle(&mut editor, None);
+    let node = create_node(&mut editor, NodeTemplate::Boolean);
+    let selected = editor.project_controller.blueprint_select_node(Some(node));
+    editor.apply_project_outcome(selected);
+    let frame = editor.update(&Default::default(), SIZE);
+    editor.process_frame(frame, SIZE);
+    let published = editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .project_revision;
+    assert!(
+        editor
+            .blueprint_views
+            .begin_rename(editor.declarative.runtime_mut().scene_mut())
+    );
+    let frame = editor.update(&Default::default(), SIZE);
+    editor.process_frame(frame, SIZE);
+    let title = editor
+        .declarative
+        .runtime()
+        .scene()
+        .focused_widget()
+        .unwrap();
+    let mut frame = eui::UiFrame::default();
+    frame.actions.push(
+        UiAction::new(title, eui::UiActionKind::Submitted)
+            .with_value(eui::UiActionValue::Text("Session title".into())),
+    );
+    editor.process_frame(frame, SIZE);
+    settle(&mut editor, None);
+    let snapshot = editor.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.document.node(node).unwrap().title, "Session title");
+    assert_eq!(snapshot.project_revision, published);
+    assert!(snapshot.dirty);
+    let saved = editor.project_controller.save_project();
+    settle(&mut editor, Some(saved));
+    drop(editor);
+
+    let mut reopened = app(&temporary);
+    let outcome = reopened
+        .project_controller
+        .open_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("blueprint.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut reopened, Some(outcome));
+    open(&mut reopened, asset);
+    assert_eq!(
+        reopened
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .title,
+        "Session title"
+    );
+}
+
 #[test]
 fn real_run_stop_and_author_or_document_change_cancel_delayed_output() {
     let (_temporary, mut editor, asset) = fixture();

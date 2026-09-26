@@ -308,3 +308,11 @@ ProjectSession 作者状态。新增隔离缓存目录回归验证连续两项�
 通过/5 项忽略，应用缩略图定向 14 项及整包库 275 项通过/20 项忽略，
 wasm 编译通过。磁盘 LRU、
 压缩格式、配额/故障下的真实浏览器调度与热命中时间尚待 P7b/P9 门禁。
+
+P8b 的第一个 GUI 纵切在 `memory-authoring-test` 下使 Blueprint 标量字段
+经过项目会话内存接受、授权作者映像回显、Undo/Redo、显式 Save All 与保存
+重开。GUI Inspector 标题测试及 Controller 冲突测试验证正式 Head 在编辑
+期间不前进、过期 EditCursor 不覆盖先前已接受的修改。默认产品仍保持现行
+耐久路径；UI/Scene GUI、跨域会话、保存冻结并行编辑、恢复调度和 Web Worker
+尚未接通，本切片不关闭 P8b。`memory-authoring-test` 整包库 281 项通过/
+20 项忽略，Web target 编译、文档与依赖检查通过；未做真实窗口或性能门禁。

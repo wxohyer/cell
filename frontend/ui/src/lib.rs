@@ -4,6 +4,7 @@ use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
 
 pub mod author_preview;
 pub mod document;
+pub mod hierarchy_intent;
 pub use author_preview::{LayoutPreview, PreviewGeneration, PreviewGeometry, PreviewNodeGeometry};
 pub mod author_view;
 pub use author_view::{UiAuthorAction, UiAuthorInputActions, UiAuthorViews};

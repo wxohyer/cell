@@ -283,32 +283,24 @@ impl CellEditor {
         let source: ui_editor::UiNodeId = source.parse().ok()?;
         let target: ui_editor::UiNodeId = target.parse().ok()?;
         let doc = self.project_controller.ui_snapshot()?.document.as_ref()?;
-        if source == doc.root {
-            return Some(crate::scene_ui::status("根控件不能移动"));
-        }
-        let old_parent = doc.parent_of(source)?;
-        let parent = if placement == HierarchyPlacement::Inside {
-            target
-        } else {
-            doc.parent_of(target)?
-        };
-        let children = &doc.node(parent)?.children;
-        let mut index = if placement == HierarchyPlacement::Inside {
-            children.len()
-        } else {
-            children.iter().position(|v| v.child == target)?
-                + usize::from(placement == HierarchyPlacement::After)
-        };
-        if old_parent == parent {
-            if children.iter().position(|v| v.child == source)? < index {
-                index -= 1;
+        match ui_editor_frontend::hierarchy_intent::plan_drop(doc, source, target, placement)? {
+            ui_editor_frontend::hierarchy_intent::UiDropDecision::RootCannotMove => {
+                Some(crate::scene_ui::status("根控件不能移动"))
             }
-            Some(self.project_controller.ui_reorder_node(source, index))
-        } else {
-            Some(
-                self.project_controller
-                    .ui_reparent_node(source, parent, index, true),
-            )
+            ui_editor_frontend::hierarchy_intent::UiDropDecision::Move(plan) if plan.reorder => {
+                Some(
+                    self.project_controller
+                        .ui_reorder_node(plan.source, plan.index),
+                )
+            }
+            ui_editor_frontend::hierarchy_intent::UiDropDecision::Move(plan) => {
+                Some(self.project_controller.ui_reparent_node(
+                    plan.source,
+                    plan.parent,
+                    plan.index,
+                    true,
+                ))
+            }
         }
     }
     fn scene_tree_drop(

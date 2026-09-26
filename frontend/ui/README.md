@@ -13,3 +13,5 @@ Shell slimming in M5; this crate must not grow a second author document or undo 
 The live [`ui/document.eui.xml`](ui/document.eui.xml) declares the three-layer
 document/AnchorPanel shell; the current UI canvas and toolbar are typed leaves
 with the same layout and input behavior.
+`hierarchy_intent` plans UI tree drops from the immutable LayoutDocument and
+returns a typed reorder/reparent request for the Host's one Project Command.

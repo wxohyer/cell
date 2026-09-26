@@ -98,6 +98,9 @@ pub struct ProjectController {
     document_revision: Option<cell_project::ProjectRevision>,
     clipboard: Option<ProjectClipboard>,
     clipboard_generation: u64,
+    /// Bounded, ProjectSession-confirmed author Diff chain shared by retained
+    /// Scene and UI views. It never supplies author bytes or a writable revision.
+    verified_blueprint_revisions: VecDeque<scoped_invalidation::VerifiedBlueprintRevision>,
     scene: SceneControllerState,
     scene_import_cancel: Option<cell_storage::CancellationToken>,
     ui_author: UiControllerState,
@@ -118,9 +121,6 @@ struct SceneControllerState {
     /// resource reference counts; tab activation never changes them and close removes one.
     cached_snapshots: BTreeMap<AssetId, Arc<SceneResourceSnapshot>>,
     cached_load_plans: BTreeMap<AssetId, scene_editor::SceneLoadPlan>,
-    /// Verified one-asset author revisions may reauthorize complete, unaffected
-    /// Scene views when a later tab activation checks the current Catalog.
-    verified_blueprint_revisions: VecDeque<scoped_invalidation::VerifiedBlueprintRevision>,
     error: Option<String>,
     generation: Arc<AtomicU64>,
     refresh_requested: bool,
@@ -325,6 +325,7 @@ impl ProjectController {
                 document_revision: None,
                 clipboard: None,
                 clipboard_generation: 0,
+                verified_blueprint_revisions: VecDeque::new(),
                 scene: SceneControllerState::default(),
                 scene_import_cancel: None,
                 ui_author: UiControllerState::default(),
@@ -365,6 +366,7 @@ impl ProjectController {
                 document_revision: None,
                 clipboard: None,
                 clipboard_generation: 0,
+                verified_blueprint_revisions: VecDeque::new(),
                 scene: SceneControllerState::default(),
                 scene_import_cancel: None,
                 ui_author: UiControllerState::default(),
@@ -1466,6 +1468,7 @@ impl ProjectController {
     }
 
     fn reset_scene_state(&mut self) {
+        self.verified_blueprint_revisions.clear();
         self.invalidate_blueprint_work();
         self.active_document = None;
         self.document_metadata.clear();
@@ -2161,8 +2164,16 @@ impl ProjectController {
                 self.reset_ui_state();
             }
             self.ui_author.asset = Some(id);
-            self.invalidate_ui_snapshot();
-            self.start_ui_refresh();
+            let reusable = self
+                .session
+                .as_ref()
+                .and_then(|session| session.current_explorer_snapshot().ok())
+                .as_ref()
+                .is_some_and(|current| self.try_rebase_retained_ui(id, current));
+            if !reusable {
+                self.invalidate_ui_snapshot();
+                self.start_ui_refresh();
+            }
         } else if descriptor.kind == EditorKind::Blueprint {
             self.start_blueprint_refresh();
         }
@@ -4020,6 +4031,7 @@ mod tests {
             document_revision: None,
             clipboard: None,
             clipboard_generation: 0,
+            verified_blueprint_revisions: VecDeque::new(),
             scene: SceneControllerState::default(),
             scene_import_cancel: None,
             ui_author: UiControllerState::default(),
@@ -4547,6 +4559,7 @@ mod tests {
             document_revision: None,
             clipboard: None,
             clipboard_generation: 0,
+            verified_blueprint_revisions: VecDeque::new(),
             scene: SceneControllerState::default(),
             scene_import_cancel: None,
             ui_author: UiControllerState::default(),
@@ -5269,7 +5282,7 @@ mod tests {
             },
         });
         drain_scene_tasks(&mut controller, edited);
-        assert_eq!(controller.scene.verified_blueprint_revisions.len(), 1);
+        assert_eq!(controller.verified_blueprint_revisions.len(), 1);
 
         open_scene_for_test(&mut controller, scene_asset);
         let after = controller.scene.snapshot.as_ref().unwrap();
@@ -5323,6 +5336,82 @@ mod tests {
                 .unwrap()
                 .translation,
             [2., 3., 4.]
+        );
+    }
+
+    #[test]
+    fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return() {
+        use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+        use cell_semantics::SemanticValue;
+        let (_dir, mut controller) = controller_fixture("BlueprintUiScopedDiff");
+        let blueprint: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
+                .parse()
+                .unwrap();
+        let ui_asset: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+                .parse()
+                .unwrap();
+        let project = controller.current_project_id().unwrap();
+        let opened = controller.open_document(project, blueprint);
+        drain_scene_tasks(&mut controller, opened);
+        let created = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::Create {
+                template: blueprint_editor::NodeTemplate::Text,
+                position: math::Vec2::new(30., 40.),
+            },
+        });
+        drain_scene_tasks(&mut controller, created);
+        let node = controller.blueprint_snapshot().unwrap().document.nodes[0].id;
+
+        let opened = controller.open_document(project, ui_asset);
+        drain_scene_tasks(&mut controller, opened);
+        let before = controller.ui_snapshot().unwrap().clone();
+        let view_generation = controller.ui_view_generation_for_test();
+        let root = before.document.as_ref().unwrap().root;
+
+        let opened = controller.open_document(project, blueprint);
+        drain_scene_tasks(&mut controller, opened);
+        let edited = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::SetProperty {
+                node,
+                name: "blueprint.title".into(),
+                value: SemanticValue::Text("Unrelated title".into()),
+            },
+        });
+        drain_scene_tasks(&mut controller, edited);
+        let opened = controller.open_document(project, ui_asset);
+        drain_scene_tasks(&mut controller, opened);
+        let after = controller.ui_snapshot().unwrap();
+        assert_eq!(controller.ui_view_generation_for_test(), view_generation);
+        assert_eq!(after.document_revision, before.document_revision);
+        assert_eq!(after.document, before.document);
+        assert_eq!(
+            after.project_revision.value(),
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation
+        );
+        assert!(!controller.has_pending_operation());
+        let created = controller.ui_create_widget("Button", Some(root));
+        assert!(created.error_code.is_none(), "{created:?}");
+        drain_scene_tasks(&mut controller, created);
+        assert!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes
+                .len()
+                > 1
         );
     }
 

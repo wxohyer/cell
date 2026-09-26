@@ -87,6 +87,83 @@ impl ProjectController {
             .as_deref()
             .filter(|s| Some(s.asset) == self.active_ui_asset())
     }
+    #[cfg(test)]
+    pub(super) fn ui_view_generation_for_test(&self) -> u64 {
+        self.ui_author.generation.load(Ordering::Acquire)
+    }
+    /// Return to a retained UI document after a proven unrelated Blueprint
+    /// author edit. The document revision and retained preview stay unchanged;
+    /// only the ProjectSession-verified project baseline advances.
+    pub(super) fn try_rebase_retained_ui(
+        &mut self,
+        asset: AssetId,
+        current: &ProjectExplorerSnapshot,
+    ) -> bool {
+        let Some(snapshot) = self.ui_author.snapshot.as_ref() else {
+            return false;
+        };
+        if self.ui_author.pending.is_some()
+            || self.ui_author.error.is_some()
+            || self.ui_author.refresh_requested
+        {
+            return false;
+        }
+        let target_revision = ProjectRevision::new(current.generation);
+        if snapshot.project_revision == target_revision {
+            return snapshot.project == current.project_id && snapshot.asset == asset;
+        }
+        if snapshot.project != current.project_id
+            || snapshot.asset != asset
+            || snapshot.project_revision.value() > target_revision.value()
+        {
+            return false;
+        }
+        let Some(changed_assets) = self.verified_changed_assets(
+            current.project_id,
+            snapshot.project_revision,
+            target_revision,
+        ) else {
+            return false;
+        };
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let Ok(catalog) = session.current_catalog() else {
+            return false;
+        };
+        if catalog.project_id != current.project_id
+            || !session.current_explorer_snapshot().is_ok_and(|latest| {
+                latest.project_id == current.project_id && latest.generation == current.generation
+            })
+            || catalog.assets.get(&asset).is_none_or(|record| {
+                record.id != asset || record.kind != AssetKind::Custom("ui".into())
+            })
+            || changed_assets.iter().any(|changed| {
+                catalog.assets.get(changed).is_none_or(|record| {
+                    record.id != *changed || record.kind != AssetKind::Blueprint
+                })
+            })
+            || super::scoped_invalidation::dependent_closure(changed_assets, &catalog.dependencies)
+                .contains(&asset)
+        {
+            return false;
+        }
+        let old_revision = snapshot.project_revision;
+        Arc::make_mut(self.ui_author.snapshot.as_mut().expect("checked snapshot"))
+            .project_revision = target_revision;
+        self.ui_author.font_receipt = self.ui_author.font_receipt.take().and_then(|mut receipt| {
+            if receipt.project == current.project_id
+                && receipt.asset == asset
+                && receipt.project_revision == old_revision
+            {
+                receipt.project_revision = target_revision;
+                Some(receipt)
+            } else {
+                None
+            }
+        });
+        true
+    }
     pub(crate) fn ui_font_receipt(&self) -> Option<&UiFontReceipt> {
         self.ui_author.font_receipt.as_ref()
     }

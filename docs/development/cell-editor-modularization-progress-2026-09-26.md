@@ -14,7 +14,7 @@
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影 | 节点库/层级容器、节点族 Inspector 字段模板、领域命令规划和回执纵切 |
 | P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除命令规划；本次再收拢复制集合、层级重排及重设父级的纯命令规划 | 工具按钮、组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
 | 共用层级 | `69363714` 将共用 TreeView 输入/选择/重命名/拖放适配移至 `frontend/shared`，保留 app 装配别名 | app 中三域动作执行的余下分派逐域收口 |
-| P8a 精确失效 | `096b8305` 为单 Blueprint 属性 Diff 建立连续票据；`e97e8d42` 将通用命令失效推迟到实际 Applied/Conflict 回执；本次让完整的 SceneLoadPlan 在同一严格票据与 Catalog 校验下衔接 Revision，保留常用 UNLIT/预览模式及后续显示需求扩展 | UI 投影、其它命令和 Undo/外改的精确失效仍待完成 |
+| P8a 精确失效 | `096b8305` 为单 Blueprint 属性 Diff 建立连续票据；`e97e8d42` 将通用命令失效推迟到实际 Applied/Conflict 回执；`5224e3fb` 让完整 SceneLoadPlan 衔接 Revision；本次使无关 UI 作者视图在同样的严格 Diff/依赖核对后保留文档与预览身份 | 其它命令和 Undo/外改的精确失效仍待完成 |
 | P6–P7、P8b–P9 | 本轮未启动其实现 | 缩略图/预览资源服务、Web Worker、内存优先保存门禁、真实 Native/Web 与资源压力总验收 |
 
 本轮新代码的定向回归覆盖三个前端、应用 Scene 49 项、Blueprint 16 项、UI
@@ -73,6 +73,14 @@ Scene 读取取消、UI 字体局部回执和项目健康状态回归通过。`c
 Diff/依赖/资源 Head 校验，还比较计划持有的 Catalog 依赖和每个资源描述版本，
 仅更新项目修订而不重读模型。跨域回归从常用 UNLIT Scene 切回，并在此后
 升至 FULL，验证仍沿原计划扩展需求、保留已载入 Blob 与 Scene 写入基线。
+
+随后 P8a 子切片为已打开 UI 文档复用同一 Blueprint Diff 票据：切回时只在
+Project/Catalog/依赖闭包均一致且无 UI 读取中的条件下衔接项目修订，保持
+作者文档 Revision 和现有视图 generation；不触发 `set_document` 重建。
+无窗口回归还验证衔接后的 UI 创建命令在新的项目基线下成功。
+本次 `cell_editor` 整包库测试 267 项通过、20 项忽略，wasm 检查通过；
+UI 分屏切换、字体局部回执与新跨域回归均通过。真实 Native/Web 操作及
+输入到可见帧长尾仍在 P9 门禁中。
 
 当前 `app/cell_editor/src` 为 71 个 Rust 文件、约 47,774 行（含大量集成测试），
 起点为 72 个文件、约 50,057 行。迁出共用层级测试也影响行数；真正的退出门禁

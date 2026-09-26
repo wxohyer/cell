@@ -20,8 +20,7 @@ impl ProjectController {
         changed_asset: AssetId,
         result: &cell_project::ProjectCommandResult,
     ) {
-        if self.scene.cached_snapshots.is_empty()
-            || result.status != ProjectCommandStatus::Applied
+        if result.status != ProjectCommandStatus::Applied
             || result.diff.to_revision != result.revision
             || result
                 .diff
@@ -33,17 +32,41 @@ impl ProjectController {
         let Some(project) = self.current_project_id() else {
             return;
         };
-        self.scene
-            .verified_blueprint_revisions
+        self.verified_blueprint_revisions
             .push_back(VerifiedBlueprintRevision {
                 project,
                 changed_asset,
                 from: result.diff.from_revision,
                 to: result.revision,
             });
-        while self.scene.verified_blueprint_revisions.len() > MAX_BRIDGES {
-            self.scene.verified_blueprint_revisions.pop_front();
+        while self.verified_blueprint_revisions.len() > MAX_BRIDGES {
+            self.verified_blueprint_revisions.pop_front();
         }
+    }
+
+    pub(super) fn verified_changed_assets(
+        &self,
+        project: ProjectId,
+        from: cell_project::ProjectRevision,
+        to: cell_project::ProjectRevision,
+    ) -> Option<BTreeSet<AssetId>> {
+        let mut revision = from;
+        let mut changed_assets = BTreeSet::new();
+        for _ in 0..MAX_BRIDGES {
+            if revision == to {
+                break;
+            }
+            let ticket = self
+                .verified_blueprint_revisions
+                .iter()
+                .find(|ticket| ticket.project == project && ticket.from == revision)?;
+            if ticket.to.value() > to.value() {
+                return None;
+            }
+            changed_assets.insert(ticket.changed_asset);
+            revision = ticket.to;
+        }
+        (revision == to && !changed_assets.is_empty()).then_some(changed_assets)
     }
 
     /// Reuse only a fully resident view whose author/resource closure is proven
@@ -84,29 +107,13 @@ impl ProjectController {
             return false;
         }
 
-        let mut revision = snapshot.project_revision;
-        let mut changed_assets = BTreeSet::new();
-        for _ in 0..MAX_BRIDGES {
-            if revision == target_revision {
-                break;
-            }
-            let Some(ticket) = self
-                .scene
-                .verified_blueprint_revisions
-                .iter()
-                .find(|ticket| ticket.project == current.project_id && ticket.from == revision)
-            else {
-                return false;
-            };
-            if ticket.to.value() > target_revision.value() {
-                return false;
-            }
-            changed_assets.insert(ticket.changed_asset);
-            revision = ticket.to;
-        }
-        if revision != target_revision || changed_assets.is_empty() {
+        let Some(changed_assets) = self.verified_changed_assets(
+            current.project_id,
+            snapshot.project_revision,
+            target_revision,
+        ) else {
             return false;
-        }
+        };
 
         let Some(session) = self.session.as_ref() else {
             return false;
@@ -185,7 +192,7 @@ impl ProjectController {
     }
 }
 
-fn dependent_closure(
+pub(super) fn dependent_closure(
     changed: BTreeSet<AssetId>,
     dependencies: &[db::DependencyEdge],
 ) -> BTreeSet<AssetId> {

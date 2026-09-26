@@ -24,8 +24,10 @@ The current Scene display settings form is declared in
 [`ui/display.eui.xml`](ui/display.eui.xml) and its
 [`CSS`](ui/display.eui.css); the frontend retains its field IDs and validates
 disposable view preferences independently of Project author state.
-The Inspector's local XYZ/quaternion Draft lives in `inspector_transform`; it is
-presentation-only and keeps the ProjectSession's author transform as its baseline.
+The Inspector's local XYZ/quaternion Draft and its per-view interaction lifecycle
+live in `inspector_transform`; they are presentation-only and keep the ProjectSession's
+author transform as their baseline. The app adapter still checks the authorized
+target/version and submits the single Project Command.
 `inspector_material` owns transient displayed slot keys, inherited/overridden values
 and pin choice projection. The Shell supplies authorized material choices and performs
 the Project Command; these view models never publish author data themselves.

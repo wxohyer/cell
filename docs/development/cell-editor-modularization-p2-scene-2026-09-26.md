@@ -33,3 +33,16 @@ Scene 的“显示设置”折叠组、滚动区域、各行标签、Select/Inpu
 真实窗口的滚动、输入和 IME 仍需 Native/Web 验收。
 `scene_editor_frontend` 23 项通过/1 项显式忽略，`cell_editor` Scene 49 项与
 文档 Tab/分屏 14 项通过，wasm 目标编译通过。
+
+## P2c Transform 交互状态归位
+
+Scene Inspector 的变换 Draft、同帧输入租约、已提交姿态覆盖、取消和失效手势门禁
+现由 [`scene_editor_frontend::inspector_transform::TransformEditState`](../../frontend/scene/src/inspector_transform.rs)
+持有。app 的 `SceneUi` 提供已授权的 Scene/选择/版本状态，按原流程确认目标、
+调用唯一 Project Command 并消费结果；前端状态不持作者正文或 Undo。
+
+前端回归验证：位置与缩放不重算未改四元数；提交中的姿态跨普通资源加载进度
+保留，直到同一作者操作完成并读到权威快照才退休；取消手势不产生候选提交。
+`cell_editor` Scene 49 项、Tab/分屏 14 项及 wasm 编译通过，覆盖九轴输入、
+同帧确认、取消、旧选择、Gizmo、Undo 和只读行为。本切片没有更改控件树，
+真实 Native/Web 的光标/IME 与保存关闭重开仍在总验收清单内。

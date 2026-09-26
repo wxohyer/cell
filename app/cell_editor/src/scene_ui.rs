@@ -15,7 +15,9 @@ use scene_editor_frontend::{
     inspector_material::{
         MaterialCache, MaterialContext, MaterialOption, MaterialPresentation, MaterialSlot,
     },
-    inspector_transform::{SceneInspectorVersion, TransformDraft},
+    inspector_transform::{
+        SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
+    },
 };
 
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
@@ -42,14 +44,9 @@ pub struct SceneUi {
     material_generation: u64,
     material_gesture_blocked: bool,
     mesh_summary_cache: Option<((Version, Option<SceneEntityId>, u64), String)>,
-    transform_draft: Option<TransformDraft>,
-    submitted_transform: Option<TransformDraft>,
-    displayed_transform: Option<TransformDraft>,
-    presented_transform: Option<TransformDraft>,
-    frame_transform: Option<TransformDraft>,
+    transform: TransformEditState,
     pointer_down: bool,
     cancelled: bool,
-    transform_gesture_blocked: bool,
     preview_blocked: bool,
 }
 
@@ -96,14 +93,9 @@ impl SceneUi {
             material_generation: 0,
             material_gesture_blocked: false,
             mesh_summary_cache: None,
-            transform_draft: None,
-            submitted_transform: None,
-            displayed_transform: None,
-            presented_transform: None,
-            frame_transform: None,
+            transform: TransformEditState::default(),
             pointer_down: false,
             cancelled: false,
-            transform_gesture_blocked: false,
             preview_blocked: false,
         })
     }
@@ -123,11 +115,7 @@ impl SceneUi {
     ) {
         self.preview_blocked = preview_error.is_some();
         if self.preview_blocked {
-            self.transform_draft = None;
-            self.submitted_transform = None;
-            self.presented_transform = None;
-            self.frame_transform = None;
-            self.transform_gesture_blocked |= self.pointer_down;
+            self.transform.block_preview(self.pointer_down);
             self.presented_material = None;
             self.frame_material = None;
             self.material_gesture_blocked |= self.pointer_down;
@@ -157,40 +145,19 @@ impl SceneUi {
                 *s.scene.transform(entity)?,
             ))
         });
-        let owner = accepted.map(TransformDraft::owner);
-        let owner_changed = self.displayed_transform.map(TransformDraft::owner) != owner;
-        let basis_changed = self.displayed_transform.map(|d| d.version) != version;
-        if self
-            .transform_draft
-            .is_some_and(|d| Some(d.version) != version || Some(d.owner()) != owner)
-        {
-            self.transform_draft = None;
-        }
-        if owner_changed || !inspector_is_editor {
-            self.transform_draft = None;
-            self.submitted_transform = None;
-        }
-        // Root author work is serial. Keep the submitted display through BOTH apply and
-        // the follow-up authoritative read; unrelated payload progress cannot acknowledge it.
-        if self.submitted_transform.is_some()
-            && current.is_some()
-            && !controller.has_pending_author_operation()
-        {
-            self.submitted_transform = None;
-        }
-        if (owner_changed || basis_changed) && self.pointer_down {
-            self.transform_gesture_blocked = true;
-        }
         let ready = current.is_some() && controller.scene_edit_ready() && !self.preview_blocked;
-        self.presented_transform =
-            (ready && inspector_is_editor && self.submitted_transform.is_none())
-                .then_some(accepted)
-                .flatten();
-        let visible = self
-            .transform_draft
-            .or(self.submitted_transform)
-            .or(accepted);
-        self.displayed_transform = visible;
+        let projection = self.transform.sync(TransformSync {
+            accepted,
+            version,
+            current: current.is_some(),
+            author_pending: controller.has_pending_author_operation(),
+            inspector_is_editor,
+            pointer_down: self.pointer_down,
+            ready,
+        });
+        let visible = projection.visible;
+        let owner_changed = projection.owner_changed;
+        let basis_changed = projection.basis_changed;
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut(self.properties_tabs, |widget| {
@@ -226,7 +193,7 @@ impl SceneUi {
                     input.set_value(value);
                     // Read-only preserves focus. Disabled is reserved for genuinely unavailable
                     // targets, permission loss or a failed preview, never a pending submission.
-                    input.set_read_only(!ready || self.submitted_transform.is_some());
+                    input.set_read_only(!ready || self.transform.submitted.is_some());
                 });
         }
         for (index, id) in self.write_buttons.into_iter().enumerate() {
@@ -308,7 +275,7 @@ impl SceneUi {
         ui: &mut DeclarativeUi,
         transform: cell_3d::document::SceneTransform,
     ) {
-        let Some(presented) = self.displayed_transform else {
+        let Some(presented) = self.transform.displayed else {
             return;
         };
         let draft = TransformDraft::new(presented.version, presented.entity, transform);
@@ -686,7 +653,7 @@ impl SceneUi {
     pub(crate) fn submitted_transform(
         &self,
     ) -> Option<(crate::scene_interaction::Lease, SceneTransform)> {
-        self.submitted_transform.map(|draft| {
+        self.transform.submitted.map(|draft| {
             (
                 crate::scene_interaction::Lease {
                     project: draft.version.0,
@@ -701,15 +668,12 @@ impl SceneUi {
     }
 
     pub(crate) fn reject_submitted_transform(&mut self) {
-        self.submitted_transform = None;
+        self.transform.submitted = None;
     }
 
     pub(crate) fn cancel_for_execution(&mut self) {
-        self.submitted_transform = None;
-        self.transform_draft = None;
-        self.frame_transform = None;
+        self.transform.cancel_for_execution();
         self.frame_material = None;
-        self.transform_gesture_blocked = true;
         self.material_gesture_blocked = true;
         self.cancelled = true;
     }
@@ -717,7 +681,6 @@ impl SceneUi {
     pub fn begin_input(&mut self, input: crate::editor_input::SceneFrameInput) {
         // Capture what the user actually saw before asynchronous completion or another action
         // in this frame can change selection. A blur action must not acquire a new owner.
-        self.frame_transform = self.presented_transform;
         self.frame_material = self.presented_material.clone();
         // Reject the whole release frame of an invalidated pointer gesture, including any
         // queued action in it. Once that gesture has ended, fresh keyboard input is independent
@@ -727,13 +690,12 @@ impl SceneUi {
         }
         self.pointer_down = input.primary_down;
         if input.primary_pressed {
-            self.transform_gesture_blocked = false;
             self.material_gesture_blocked = false;
         }
         self.cancelled = input.cancel_requested || input.window_focused == Some(false);
+        self.transform
+            .begin_frame(input.primary_pressed, self.pointer_down, self.cancelled);
         if self.cancelled {
-            self.transform_draft = None;
-            self.transform_gesture_blocked = self.pointer_down;
             self.frame_material = None;
             self.material_gesture_blocked = self.pointer_down;
         }
@@ -753,21 +715,12 @@ impl SceneUi {
         ) {
             return false;
         }
-        if self.preview_blocked || self.cancelled || self.transform_gesture_blocked {
-            return true;
-        }
-        if let UiActionValue::Number(value) = action.value
-            && value.is_finite()
-            && let Some(frame_transform) = self.frame_transform
-        {
-            let version = frame_transform.version;
-            let entity = frame_transform.entity;
-            let mut draft = self
-                .transform_draft
-                .filter(|draft| draft.version == version && draft.entity == entity)
-                .unwrap_or(frame_transform);
-            draft.set_value(axis, value);
-            self.transform_draft = Some(draft);
+        if let UiActionValue::Number(value) = action.value {
+            self.transform.update_axis(
+                axis,
+                value,
+                self.preview_blocked || self.cancelled || self.transform.gesture_blocked,
+            );
         }
         true
     }
@@ -776,22 +729,11 @@ impl SceneUi {
         &mut self,
         controller: &mut ProjectController,
     ) -> Option<ProjectControllerOutcome> {
-        if self.preview_blocked {
-            self.transform_draft = None;
-            self.frame_transform = None;
-            return None;
-        }
-        if self.transform_gesture_blocked {
-            self.transform_draft = None;
-            if !self.pointer_down {
-                self.transform_gesture_blocked = false;
-            }
-            return None;
-        }
-        if self.pointer_down || self.cancelled {
-            return None;
-        }
-        let draft = self.transform_draft.take()?;
+        let draft = self.transform.take_confirmed(
+            self.preview_blocked,
+            self.pointer_down,
+            self.cancelled,
+        )?;
         let current = controller.scene_snapshot().map(|s| {
             (
                 s.project,
@@ -811,10 +753,10 @@ impl SceneUi {
         if draft.transform == draft.original {
             return None;
         }
-        self.submitted_transform = Some(draft);
+        self.transform.submitted = Some(draft);
         let result = controller.scene_set_transform(draft.transform);
         if result.error_code.is_some() || !controller.has_pending_author_operation() {
-            self.submitted_transform = None;
+            self.transform.submitted = None;
         }
         Some(result)
     }

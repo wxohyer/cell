@@ -1528,6 +1528,7 @@ impl Builder<'_> {
         if bool_attribute(element, "readonly")?.unwrap_or(false) {
             input.set_read_only(true);
         }
+        input.set_submit_on_blur(bool_attribute(element, "submit-on-blur")?.unwrap_or(false));
         if let Some(error) = element.attribute("error") {
             input.set_error(error);
         }

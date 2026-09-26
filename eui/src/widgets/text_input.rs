@@ -42,6 +42,7 @@ pub struct TextInput {
     hovered: bool,
     enabled: bool,
     read_only: bool,
+    submit_on_blur: bool,
     error: Option<String>,
     multiline: bool,
     motion: InteractionMotion,
@@ -100,6 +101,7 @@ impl TextInput {
             hovered: false,
             enabled: true,
             read_only: false,
+            submit_on_blur: false,
             error: None,
             multiline: false,
             motion: InteractionMotion::default(),
@@ -150,6 +152,10 @@ impl TextInput {
 
     pub fn is_focused(&self) -> bool {
         self.focused
+    }
+
+    pub fn set_submit_on_blur(&mut self, enabled: bool) {
+        self.submit_on_blur = enabled;
     }
 
     pub fn is_focus_visible(&self) -> bool {
@@ -840,6 +846,8 @@ impl Widget for TextInput {
         delta_seconds: f32,
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
+        let was_focused = self.focused;
+        let had_preedit = !self.preedit.is_empty();
         let event = TextInput::update_interaction(self, interaction);
         self.advance_motion(delta_seconds, motion_theme);
         let mut output = WidgetUpdate {
@@ -854,7 +862,14 @@ impl Widget for TextInput {
                     .with_value(UiActionValue::Text(self.text.clone())),
             );
         }
-        if event.submitted {
+        if event.submitted
+            || (self.submit_on_blur
+                && was_focused
+                && !self.focused
+                && !had_preedit
+                && self.enabled
+                && !self.read_only)
+        {
             output.actions.push(
                 UiAction::new(self.id, UiActionKind::Submitted)
                     .with_value(UiActionValue::Text(self.text.clone())),
@@ -1343,6 +1358,58 @@ mod tests {
         font::FontAtlas,
         widgets::{EventState, PointerState, TextEditState},
     };
+
+    #[test]
+    fn optional_blur_submission_skips_uncommitted_ime_text() {
+        let mut input = TextInput::new();
+        input.set_text("cell");
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                ..Default::default()
+            },
+            0.,
+            MotionTheme::default(),
+        );
+        let output = input.apply_event_state(EventState::default(), 0., MotionTheme::default());
+        assert!(
+            !output
+                .actions
+                .iter()
+                .any(|a| a.kind == UiActionKind::Submitted)
+        );
+
+        input.set_submit_on_blur(true);
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                ..Default::default()
+            },
+            0.,
+            MotionTheme::default(),
+        );
+        input.preedit = "未确认".into();
+        let output = input.apply_event_state(EventState::default(), 0., MotionTheme::default());
+        assert!(
+            !output
+                .actions
+                .iter()
+                .any(|a| a.kind == UiActionKind::Submitted)
+        );
+
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                ..Default::default()
+            },
+            0.,
+            MotionTheme::default(),
+        );
+        let output = input.apply_event_state(EventState::default(), 0., MotionTheme::default());
+        assert!(output.actions.iter().any(|a| {
+            a.kind == UiActionKind::Submitted && a.value == UiActionValue::Text("cell".into())
+        }));
+    }
 
     #[test]
     fn slot_input_expands_its_field_and_repositions_text_without_changing_legacy_size() {

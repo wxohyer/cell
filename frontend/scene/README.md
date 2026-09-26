@@ -32,4 +32,6 @@ target/version and submits the single Project Command.
 and pin choice projection. Its `MaterialEditState` also owns the per-view option
 cache, target selection, presentation generation and same-frame gesture lease.
 The Shell supplies authorized material choices and performs the Project Command;
-these view models never publish author data themselves.
+these view models never publish author data themselves. Material UI actions now
+resolve to typed `MaterialDecision` values inside the frontend; the Shell passes
+the current authorization/version gate and submits any resulting author command.

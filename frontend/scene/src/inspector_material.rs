@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use cell_3d::{asset::AssetRef, document::SceneEntityId, projection::ResolvedMaterialBinding};
 use db::{AssetId, AssetRevisionId};
+use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey, WidgetId};
 use scene_editor::SceneResourceSnapshot;
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue};
 
@@ -49,7 +50,113 @@ pub struct MaterialEditState {
     gesture_blocked: bool,
 }
 
+#[derive(Clone, Copy)]
+pub struct MaterialControlIds {
+    pub slot: WidgetId,
+    pub material: WidgetId,
+    pub pin: WidgetId,
+    pub enable: WidgetId,
+}
+
+#[derive(Clone, Copy)]
+pub struct MaterialActionGate {
+    pub version: Option<SceneInspectorVersion>,
+    pub selected_entity: Option<SceneEntityId>,
+    pub active_asset: Option<AssetId>,
+    pub editor_active: bool,
+    pub has_scene_error: bool,
+    pub edit_ready: bool,
+    pub preview_blocked: bool,
+    pub cancelled: bool,
+}
+
+pub enum MaterialDecision {
+    Rejected,
+    SelectedSlot,
+    Unchanged,
+    EnableBindings,
+    SetBinding(SceneMaterialTarget, SceneMaterialValue),
+}
+
 impl MaterialEditState {
+    pub fn action(
+        &mut self,
+        action: &UiAction,
+        ids: MaterialControlIds,
+        gate: MaterialActionGate,
+    ) -> Option<MaterialDecision> {
+        let selection = [ids.slot, ids.material].contains(&action.source)
+            && action.kind == UiActionKind::SelectionChanged;
+        let pin = action.source == ids.pin && action.kind == UiActionKind::ValueChanged;
+        let enable = action.source == ids.enable && action.kind == UiActionKind::Activated;
+        if !selection && !pin && !enable {
+            return None;
+        }
+        let Some(frame) = self.frame() else {
+            return Some(MaterialDecision::Rejected);
+        };
+        if gate.preview_blocked
+            || gate.cancelled
+            || self.gesture_blocked
+            || !frame.context.enabled
+            || self
+                .presented()
+                .is_none_or(|p| p.generation != frame.generation)
+            || gate.version != Some(frame.context.version)
+            || gate.selected_entity != frame.context.entity
+            || gate.active_asset != Some(frame.context.version.1)
+            || !gate.editor_active
+            || gate.has_scene_error
+            || !gate.edit_ready
+        {
+            return Some(MaterialDecision::Rejected);
+        }
+        if enable {
+            return Some(if frame.context.legacy {
+                MaterialDecision::EnableBindings
+            } else {
+                MaterialDecision::Rejected
+            });
+        }
+        if frame.context.legacy {
+            return Some(MaterialDecision::Rejected);
+        }
+        if action.source == ids.slot {
+            if let Some(key) = selection_key(action)
+                && let Some(slot) = frame
+                    .context
+                    .slots
+                    .iter()
+                    .find(|slot| frame.slot_key(slot) == key)
+            {
+                let target = slot.target.clone();
+                self.select_target(target);
+                return Some(MaterialDecision::SelectedSlot);
+            }
+            return Some(MaterialDecision::Rejected);
+        }
+        let Some(slot) = frame.selected() else {
+            return Some(MaterialDecision::Rejected);
+        };
+        let value = if pin {
+            match action.value {
+                UiActionValue::Bool(checked) => frame.pin_value(checked),
+                _ => None,
+            }
+        } else {
+            selection_key(action).and_then(|key| frame.material_value(key))
+        };
+        let Some(value) = value else {
+            return Some(MaterialDecision::Rejected);
+        };
+        if value == slot.value {
+            return Some(MaterialDecision::Unchanged);
+        }
+        let target = slot.target.clone();
+        self.retire_frame();
+        Some(MaterialDecision::SetBinding(target, value))
+    }
+
     pub fn block_preview(&mut self, pointer_down: bool) {
         self.presented = None;
         self.frame = None;
@@ -199,6 +306,16 @@ impl MaterialEditState {
     pub fn cancel_for_execution(&mut self) {
         self.frame = None;
         self.gesture_blocked = true;
+    }
+}
+
+fn selection_key(action: &UiAction) -> Option<&str> {
+    match &action.value {
+        UiActionValue::Selection {
+            key: Some(UiSelectionKey::Text(key)),
+            ..
+        } => Some(key),
+        _ => None,
     }
 }
 
@@ -381,5 +498,87 @@ mod tests {
         state.cancel_for_execution();
         assert!(state.frame().is_none());
         assert!(state.gesture_blocked());
+    }
+
+    #[test]
+    fn action_freezes_exact_slot_and_rejects_stale_author_version() {
+        use cell_3d::{asset::LocalId, document::SceneComponentId};
+        let mut ids = cell_id::SystemIdGenerator;
+        let project = ids.generate();
+        let scene = ids.generate();
+        let entity = ids.generate();
+        let material = ids.generate();
+        let target = SceneMaterialTarget::Renderer {
+            entity,
+            component: ids.generate::<SceneComponentId>(),
+            model: ids.generate(),
+            slot: LocalId::new("surface").unwrap(),
+        };
+        let slot = MaterialSlot {
+            target: target.clone(),
+            label: "surface".into(),
+            binding: ResolvedMaterialBinding {
+                model_default: None,
+                renderer_override: None,
+                instance_override: None,
+                effective: None,
+                source: MaterialBindingSource::Renderer,
+            },
+            value: SceneMaterialValue::Inherit,
+        };
+        let context = MaterialContext {
+            version: (project, scene, ProjectRevision::new(3), 5),
+            entity: Some(entity),
+            slots: vec![slot].into(),
+            selected: Some(0),
+            options: vec![(material, "Mat".into(), ids.generate())].into(),
+            legacy: false,
+            enabled: true,
+        };
+        let ids = MaterialControlIds {
+            slot: WidgetId::new_v4(),
+            material: WidgetId::new_v4(),
+            pin: WidgetId::new_v4(),
+            enable: WidgetId::new_v4(),
+        };
+        let mut state = MaterialEditState::default();
+        assert!(state.accept_context(Some(context.clone()), false));
+        state.begin_frame(false, false, false, false, false);
+        let key = state.frame().unwrap().key(&material.to_string());
+        let action = UiAction::new(ids.material, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text(key)),
+            },
+        );
+        let gate = MaterialActionGate {
+            version: Some(context.version),
+            selected_entity: Some(entity),
+            active_asset: Some(scene),
+            editor_active: true,
+            has_scene_error: false,
+            edit_ready: true,
+            preview_blocked: false,
+            cancelled: false,
+        };
+        assert!(matches!(
+            state.action(
+                &action,
+                ids,
+                MaterialActionGate {
+                    version: Some((project, scene, ProjectRevision::new(4), 5)),
+                    ..gate
+                }
+            ),
+            Some(MaterialDecision::Rejected)
+        ));
+        match state.action(&action, ids, gate) {
+            Some(MaterialDecision::SetBinding(found, SceneMaterialValue::Material(reference))) => {
+                assert_eq!(found, target);
+                assert_eq!(reference.asset, material);
+            }
+            _ => panic!("expected exact material binding intent"),
+        }
+        assert!(state.frame().is_none());
     }
 }

@@ -60,3 +60,16 @@ Scene 前端的 [`MaterialEditState`](../../frontend/scene/src/inspector_materia
 本切片没有改变控件树和资源读取方式。
 `scene_editor_frontend` 25 项通过/1 项显式忽略；`cell_editor` Scene 49 项、
 文档 Tab/分屏 14 项及 wasm 编译通过。
+
+## P2e 材质槽动作解释归位
+
+材质槽切换、材质选择、固定版本与启用覆盖的 UI Action 现在由前端
+`MaterialEditState::action` 解释，返回 `MaterialDecision` 类型化结果；
+app `SceneUi` 只提供当前授权版本/选择/编辑能力，按结果更新提示或提交原有
+Project Command。前端的同帧 generation、准确槽位目标和版本门禁继续防止
+迟到的旧选择写向新对象；ProjectController 仍会在准备命令时验证目标和权限。
+
+新增前端回归验证旧作者版本拒绝写入，合法材质选择返回完整目标和资源身份，
+并在发出一次绑定意图后退休旧帧展示。此切片也不更改作者格式或控件树。
+`scene_editor_frontend` 26 项通过/1 项显式忽略、`cell_editor` Scene 49 项、
+文档 Tab/分屏 14 项及 wasm 编译通过。

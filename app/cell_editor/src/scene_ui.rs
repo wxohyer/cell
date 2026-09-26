@@ -10,7 +10,10 @@ use eui::{
 };
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue, SceneResourceSnapshot};
 use scene_editor_frontend::{
-    inspector_material::{MaterialEditState, MaterialOption, MaterialPresentation},
+    inspector_material::{
+        MaterialActionGate, MaterialControlIds, MaterialDecision, MaterialEditState,
+        MaterialOption, MaterialPresentation,
+    },
     inspector_transform::{
         SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
     },
@@ -464,88 +467,42 @@ impl SceneUi {
         action: &UiAction,
         controller: &mut ProjectController,
     ) -> Option<ProjectControllerOutcome> {
-        let selection = [self.material_slot, self.material_select].contains(&action.source)
-            && action.kind == UiActionKind::SelectionChanged;
-        let pin = action.source == self.material_pin && action.kind == UiActionKind::ValueChanged;
-        let enable =
-            action.source == self.material_enable && action.kind == UiActionKind::Activated;
-        if !selection && !pin && !enable {
-            return None;
-        }
-        let rejected = || status("材质面板已改变或暂不可编辑，请重新选择");
-        let Some(frame) = self.material.frame() else {
-            return Some(rejected());
-        };
-        let current = controller.scene_snapshot().map(|s| {
+        let version = controller.scene_snapshot().map(|snapshot| {
             (
-                s.project,
-                s.scene_asset,
-                s.project_revision,
-                s.author_revision,
+                snapshot.project,
+                snapshot.scene_asset,
+                snapshot.project_revision,
+                snapshot.author_revision,
             )
         });
-        if self.preview_blocked
-            || self.cancelled
-            || self.material.gesture_blocked()
-            || !frame.context.enabled
-            || self
-                .material
-                .presented()
-                .is_none_or(|p| p.generation != frame.generation)
-            || current != Some(frame.context.version)
-            || controller.scene_selected_entity() != frame.context.entity
-            || controller.active_scene_asset() != Some(frame.context.version.1)
-            || !controller.scene_editor_active()
-            || controller.scene_error().is_some()
-            || !controller.scene_edit_ready()
-        {
-            return Some(rejected());
-        }
-        if enable {
-            return Some(if frame.context.legacy {
-                controller.scene_enable_material_bindings()
-            } else {
-                rejected()
-            });
-        }
-        if frame.context.legacy {
-            return Some(rejected());
-        }
-        if action.source == self.material_slot {
-            if let Some(key) = selection_key(action)
-                && let Some(slot) = frame
-                    .context
-                    .slots
-                    .iter()
-                    .find(|slot| frame.slot_key(slot) == key)
-            {
-                let target = slot.target.clone();
-                // Subsequent actions in this same frame still belong to the previous slot.
-                self.material.select_target(target);
-                return Some(status("已选择材质槽"));
+        let decision = self.material.action(
+            action,
+            MaterialControlIds {
+                slot: self.material_slot,
+                material: self.material_select,
+                pin: self.material_pin,
+                enable: self.material_enable,
+            },
+            MaterialActionGate {
+                version,
+                selected_entity: controller.scene_selected_entity(),
+                active_asset: controller.active_scene_asset(),
+                editor_active: controller.scene_editor_active(),
+                has_scene_error: controller.scene_error().is_some(),
+                edit_ready: controller.scene_edit_ready(),
+                preview_blocked: self.preview_blocked,
+                cancelled: self.cancelled,
+            },
+        )?;
+        Some(match decision {
+            MaterialDecision::Rejected => status("材质面板已改变或暂不可编辑，请重新选择"),
+            MaterialDecision::SelectedSlot => status("已选择材质槽"),
+            MaterialDecision::Unchanged => status("材质绑定未改变"),
+            MaterialDecision::EnableBindings => controller.scene_enable_material_bindings(),
+            MaterialDecision::SetBinding(target, value) => {
+                controller.scene_set_material_binding(target, value)
             }
-            return Some(rejected());
-        }
-        let Some(slot) = frame.selected() else {
-            return Some(rejected());
-        };
-        let value = if pin {
-            match action.value {
-                UiActionValue::Bool(checked) => frame.pin_value(checked),
-                _ => None,
-            }
-        } else {
-            selection_key(action).and_then(|key| frame.material_value(key))
-        };
-        let Some(value) = value else {
-            return Some(rejected());
-        };
-        if value == slot.value {
-            return Some(status("材质绑定未改变"));
-        }
-        let target = slot.target.clone();
-        self.material.retire_frame();
-        Some(controller.scene_set_material_binding(target, value))
+        })
     }
 
     pub(crate) fn submitted_transform(
@@ -673,16 +630,6 @@ impl SceneUi {
 
 pub fn preview_failure_status(error: &str) -> String {
     format!("场景预览未更新：{error} · 画面保留上次成功结果，场景暂不可编辑")
-}
-
-fn selection_key(action: &UiAction) -> Option<&str> {
-    match &action.value {
-        UiActionValue::Selection {
-            key: Some(UiSelectionKey::Text(key)),
-            ..
-        } => Some(key),
-        _ => None,
-    }
 }
 
 fn short_id(id: impl cell_id::TypedCellId) -> String {

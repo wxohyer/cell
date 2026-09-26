@@ -85,3 +85,14 @@ Scene 作者与资源驻留版本失效；Host 只提供已授权快照。
 也没有增加新的材质作者规则。
 加入 Mesh/高斯摘要缓存迁移后，`scene_editor_frontend` 27 项通过/1 项显式忽略，
 `cell_editor` Scene 49 项及 wasm 目标编译通过。
+
+## P2g 材质控件展示适配归位
+
+材质槽/材质下拉项、版本 pin、旧格式启用按钮、Tab 状态及绑定文字的
+局部 Widget 更新现由 Scene 前端 `sync_widgets` 管理。app `SceneUi` 只传
+授权状态、当前展示模型和稳定 Widget ID；前端在选项身份变化时先关闭旧弹层，
+再安装选项并恢复可编辑性。仍由 Host 通过 ProjectController 提交最终命令。
+
+`scene_editor_frontend` 27 项通过/1 项显式忽略、`cell_editor` 材质专项 7 项
+及 wasm 编译通过。与 P0 同一 Metal 夹具比较，右侧 Inspector 区域
+283,200 像素和 Scene 视口 621,256 像素均逐像素一致。

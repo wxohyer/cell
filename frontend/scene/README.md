@@ -39,3 +39,5 @@ Material labels and inherited/effective/pin status text are projected by
 `MaterialTextSummary` in this frontend from authorized input supplied by the Shell.
 The read-only mesh/Gaussian summary cache likewise follows the authorized Scene
 and residency version in `inspector::MeshSummaryCache`.
+The material Widget synchronization now lives in `inspector_material::sync_widgets`;
+the app supplies authorized read/status values and retains the one command submitter.

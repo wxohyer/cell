@@ -4,11 +4,11 @@ use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, UiValue, WidgetId,
 };
-use scene_editor::{SceneMaterialValue, SceneResourceSnapshot};
+use scene_editor::SceneResourceSnapshot;
 use scene_editor_frontend::{
     inspector_material::{
         MaterialActionGate, MaterialControlIds, MaterialDecision, MaterialEditState,
-        MaterialPresentation, MaterialTextStatus, MaterialTextSummary,
+        MaterialTextStatus, MaterialTextSummary, MaterialWidgetIds, sync_widgets,
     },
     inspector_transform::{
         SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
@@ -272,102 +272,6 @@ impl SceneUi {
         );
         let changed = self.material.accept_context(context, self.pointer_down);
         let presented = self.material.presented();
-        let slot = presented.and_then(MaterialPresentation::selected);
-        let legacy = presented.is_some_and(|p| p.context.legacy);
-        let enabled = presented.is_some_and(|p| p.context.enabled);
-        let editing = enabled && !legacy && slot.is_some();
-        let mode = if legacy {
-            "legacy"
-        } else if slot.is_some() {
-            "binding"
-        } else {
-            "empty"
-        };
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.material_tabs, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::TabView>()
-                    .unwrap()
-                    .set_active_key(mode);
-            });
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.material_slot, |widget| {
-                let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
-                if changed {
-                    // Close retained popups before assigning new option identities.
-                    select.set_enabled(false);
-                    select.set_option_items(
-                        presented
-                            .map(|p| {
-                                p.context
-                                    .slots
-                                    .iter()
-                                    .map(|slot| {
-                                        eui::SelectOption::new(p.slot_key(slot), &slot.label)
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default(),
-                    );
-                }
-                select.set_value(
-                    presented
-                        .zip(slot)
-                        .map(|(p, slot)| p.slot_key(slot))
-                        .as_deref(),
-                );
-                select.set_enabled(editing);
-            });
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.material_select, |widget| {
-                let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
-                if changed {
-                    select.set_enabled(false);
-                    let options = presented
-                        .map(|p| {
-                            let mut options = vec![
-                                eui::SelectOption::new(p.key("inherit"), "继承"),
-                                eui::SelectOption::new(p.key("none"), "无材质"),
-                            ];
-                            options.extend(p.context.options.iter().map(|(asset, name, _)| {
-                                eui::SelectOption::new(p.key(&asset.to_string()), name)
-                            }));
-                            options
-                        })
-                        .unwrap_or_default();
-                    select.set_option_items(options);
-                }
-                let key = presented.zip(slot).map(|(p, slot)| {
-                    p.key(&match slot.value {
-                        SceneMaterialValue::Inherit => "inherit".into(),
-                        SceneMaterialValue::None => "none".into(),
-                        SceneMaterialValue::Material(reference) => reference.asset.to_string(),
-                    })
-                });
-                select.set_value(key.as_deref());
-                select.set_enabled(editing);
-            });
-        ui.runtime_mut().scene_mut().with_widget_mut(self.material_pin, |widget| {
-            let checkbox = widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
-            if changed { checkbox.set_enabled(false); }
-            checkbox.set_checked(slot.is_some_and(|slot| {
-                matches!(slot.value, SceneMaterialValue::Material(reference) if reference.revision.is_some())
-            }));
-            checkbox.set_enabled(editing && slot.is_some_and(|slot| matches!(slot.value, SceneMaterialValue::Material(_))));
-        });
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.material_enable, |widget| {
-                let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
-                if changed {
-                    button.set_enabled(false);
-                }
-                button.set_enabled(enabled && legacy && !controller.scene_residency_loading());
-            });
         let text = MaterialTextSummary::from_presentation(
             presented,
             MaterialTextStatus {
@@ -379,15 +283,20 @@ impl SceneUi {
                 failure: failure.as_deref(),
             },
         );
-        for (key, value) in [
-            ("scene.material-state", text.state),
-            ("scene.material-effective", text.effective),
-            ("scene.material-inherited", text.inherited),
-            ("scene.material-pin-status", text.pin),
-            ("scene.material-empty", text.empty),
-        ] {
-            ui.view_model_mut().insert(key.into(), UiValue::Text(value));
-        }
+        sync_widgets(
+            ui,
+            MaterialWidgetIds {
+                tabs: self.material_tabs,
+                slot: self.material_slot,
+                material: self.material_select,
+                pin: self.material_pin,
+                enable: self.material_enable,
+            },
+            presented,
+            changed,
+            !controller.scene_residency_loading(),
+            text,
+        );
     }
 
     /// A queued action must retain the exact owner, slot and Catalog choices the user saw.

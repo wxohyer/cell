@@ -7,7 +7,9 @@ use cell_3d::{
     projection::{MaterialBindingSource, ResolvedMaterialBinding},
 };
 use db::{AssetId, AssetRevisionId};
-use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey, WidgetId};
+use eui::{
+    DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, UiValue, WidgetId,
+};
 use scene_editor::SceneResourceSnapshot;
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue};
 
@@ -97,6 +99,142 @@ pub struct MaterialTextStatus<'a> {
     pub writable: bool,
     pub entity: Option<SceneEntityId>,
     pub failure: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+pub struct MaterialWidgetIds {
+    pub tabs: WidgetId,
+    pub slot: WidgetId,
+    pub material: WidgetId,
+    pub pin: WidgetId,
+    pub enable: WidgetId,
+}
+
+pub fn sync_widgets(
+    ui: &mut DeclarativeUi,
+    ids: MaterialWidgetIds,
+    presented: Option<&MaterialPresentation>,
+    changed: bool,
+    upgrade_available: bool,
+    text: MaterialTextSummary,
+) {
+    let slot = presented.and_then(MaterialPresentation::selected);
+    let legacy = presented.is_some_and(|presentation| presentation.context.legacy);
+    let enabled = presented.is_some_and(|presentation| presentation.context.enabled);
+    let editing = enabled && !legacy && slot.is_some();
+    let mode = if legacy {
+        "legacy"
+    } else if slot.is_some() {
+        "binding"
+    } else {
+        "empty"
+    };
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(ids.tabs, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::TabView>()
+                .unwrap()
+                .set_active_key(mode);
+        });
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(ids.slot, |widget| {
+            let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+            if changed {
+                // Retire the open popup before installing a different slot identity set.
+                select.set_enabled(false);
+                select.set_option_items(
+                    presented
+                        .map(|presentation| {
+                            presentation
+                                .context
+                                .slots
+                                .iter()
+                                .map(|slot| {
+                                    eui::SelectOption::new(presentation.slot_key(slot), &slot.label)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                );
+            }
+            select.set_value(
+                presented
+                    .zip(slot)
+                    .map(|(presentation, slot)| presentation.slot_key(slot))
+                    .as_deref(),
+            );
+            select.set_enabled(editing);
+        });
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(ids.material, |widget| {
+            let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+            if changed {
+                select.set_enabled(false);
+                let options = presented
+                    .map(|presentation| {
+                        let mut options = vec![
+                            eui::SelectOption::new(presentation.key("inherit"), "继承"),
+                            eui::SelectOption::new(presentation.key("none"), "无材质"),
+                        ];
+                        options.extend(presentation.context.options.iter().map(
+                            |(asset, name, _)| {
+                                eui::SelectOption::new(presentation.key(&asset.to_string()), name)
+                            },
+                        ));
+                        options
+                    })
+                    .unwrap_or_default();
+                select.set_option_items(options);
+            }
+            let key = presented.zip(slot).map(|(presentation, slot)| {
+                presentation.key(&match slot.value {
+                    SceneMaterialValue::Inherit => "inherit".into(),
+                    SceneMaterialValue::None => "none".into(),
+                    SceneMaterialValue::Material(reference) => reference.asset.to_string(),
+                })
+            });
+            select.set_value(key.as_deref());
+            select.set_enabled(editing);
+        });
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(ids.pin, |widget| {
+            let checkbox = widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
+            if changed {
+                checkbox.set_enabled(false);
+            }
+            checkbox.set_checked(slot.is_some_and(|slot| {
+                matches!(slot.value, SceneMaterialValue::Material(reference) if reference.revision.is_some())
+            }));
+            checkbox.set_enabled(
+                editing
+                    && slot.is_some_and(|slot| {
+                        matches!(slot.value, SceneMaterialValue::Material(_))
+                    }),
+            );
+        });
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(ids.enable, |widget| {
+            let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+            if changed {
+                button.set_enabled(false);
+            }
+            button.set_enabled(enabled && legacy && upgrade_available);
+        });
+    for (key, value) in [
+        ("scene.material-state", text.state),
+        ("scene.material-effective", text.effective),
+        ("scene.material-inherited", text.inherited),
+        ("scene.material-pin-status", text.pin),
+        ("scene.material-empty", text.empty),
+    ] {
+        ui.view_model_mut().insert(key.into(), UiValue::Text(value));
+    }
 }
 
 impl MaterialTextSummary {

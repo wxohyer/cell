@@ -148,6 +148,31 @@ pub fn register_declarative_factories(
             ..Default::default()
         },
     )?;
+    let mut button_descriptor = WidgetDescriptor::custom("EditToolbarButton");
+    button_descriptor.child_policy = WidgetChildPolicy::None;
+    button_descriptor.properties = vec!["text".into(), "icon-ref".into(), "on-click".into()];
+    button_descriptor.actions = vec![UiActionKind::Activated];
+    registry.register_composite_descriptor(button_descriptor, |_, element, _| {
+        let icon = element
+            .attribute("icon-ref")
+            .ok_or_else(|| build_error(element, "EditToolbarButton requires icon-ref"))?;
+        let icon = IconRef::parse(icon)
+            .map_err(|error| build_error(element, format!("invalid icon-ref: {error}")))?;
+        Ok(Box::new(
+            crate::edit_toolbar::edit_toolbar_button_with_icon_ref(
+                element.attribute("text").unwrap_or_default(),
+                icon,
+            ),
+        ))
+    })?;
+    registry.register_layout_descriptor(
+        "EditToolbarButton",
+        eui::WidgetLayoutDescriptor {
+            capability: eui::WidgetLayoutCapability::Slot,
+            participation: Some(eui::LayoutParticipation::Flow),
+            ..Default::default()
+        },
+    )?;
     let mut axes_descriptor = WidgetDescriptor::custom("AxisTripleField");
     axes_descriptor.child_policy = WidgetChildPolicy::Multiple;
     registry.register_composite_descriptor(axes_descriptor, |context, element, _style| {

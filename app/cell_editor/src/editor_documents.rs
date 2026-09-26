@@ -36,6 +36,7 @@ enum Surface {
         image: ExternalImageId,
         ids: SceneCanvasIds,
         commands: Vec<(WidgetId, &'static str)>,
+        toolbar_template: editor_ui_shared::TemplateInstance,
         toolbar: WidgetId,
         preview: ScenePreview,
         display_controls: scene_display::DisplayControls,
@@ -207,15 +208,19 @@ impl EditorDocuments {
                             image,
                             ids,
                             commands,
+                            toolbar_template,
                             toolbar,
                             display_controls,
-                        } = scene_editor_frontend::scene_document_view::SceneViewParts::new();
+                        } = scene_editor_frontend::scene_document_view::SceneViewParts::new_with_theme(
+                            &ui.theme(),
+                        );
                         (
                             root,
                             Surface::Scene {
                                 image,
                                 ids,
                                 commands,
+                                toolbar_template,
                                 toolbar,
                                 preview: ScenePreview::default(),
                                 display_controls,
@@ -760,9 +765,18 @@ impl EditorDocuments {
         self.records
             .values()
             .find_map(|record| match &record.surface {
-                Surface::Scene { commands, .. } => commands
+                Surface::Scene {
+                    commands,
+                    toolbar_template,
+                    ..
+                } => commands
                     .iter()
-                    .find(|(id, _)| *id == action.source)
+                    .find(|(id, command)| {
+                        *id == action.source
+                            && toolbar_template
+                                .command_for(*id)
+                                .is_none_or(|declared| declared == *command)
+                    })
                     .map(|(_, command)| (record.asset, *command)),
                 Surface::Blueprint(document) => document
                     .command_for(action)

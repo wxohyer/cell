@@ -9,6 +9,9 @@ host adapters pending Shell slimming in M5. Public modules are `scene_gizmo`,
 `scene_interaction`, `scene_tools`, `scene_document_view`, `scene_display`, `scene_preview`, `scene_effects`, `scene_execution`
 and `scene_execution_view`. Validate with `cargo test --locked -p scene_editor_frontend`
 and the Cell Editor integration/visual tests.
+The live Scene main toolbar is declared in [`ui/toolbar.eui.xml`](ui/toolbar.eui.xml)
+with its [`CSS`](ui/toolbar.eui.css). Its parsed template is reused per UI thread,
+while each open document keeps its own widget IDs and command metadata.
 The Scene Inspector's declarative Transform and material layout lives in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml) with its
 [`CSS`](ui/inspector.eui.css); the app injects its field values and

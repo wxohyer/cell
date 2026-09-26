@@ -1,10 +1,35 @@
 //! Retained Scene document toolbar and anchored view presentation, without author ownership.
 use cell_graphics::paint_image::ExternalImageId;
-use eui::{Widget, WidgetId, WidgetRef};
+use editor_ui_shared::{ParsedTemplate, TemplateInstance};
+use eui::{Theme, Widget, WidgetFactoryRegistry, WidgetId, WidgetRef};
 use eui_components::ImageViewport;
 use math::Vec2;
 
 use crate::scene_display;
+
+thread_local! {
+    static TOOLBAR_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
+        "scene", "toolbar", 1,
+        include_str!("../ui/toolbar.eui.xml"),
+        include_str!("../ui/toolbar.eui.css"),
+    ).expect("valid Scene toolbar template");
+    static TOOLBAR_FACTORIES: WidgetFactoryRegistry = {
+        let mut factories = WidgetFactoryRegistry::new();
+        eui_components::register_declarative_factories(&mut factories)
+            .expect("Scene toolbar factories");
+        factories
+    };
+}
+
+fn toolbar_template(theme: &Theme) -> TemplateInstance {
+    TOOLBAR_TEMPLATE.with(|template| {
+        TOOLBAR_FACTORIES.with(|factories| {
+            template
+                .instantiate(factories, theme)
+                .expect("Scene toolbar build")
+        })
+    })
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct SceneCanvasIds {
@@ -23,6 +48,7 @@ pub struct SceneCanvasIds {
 pub struct SceneViewParts {
     pub root: WidgetRef,
     pub image: ExternalImageId,
+    pub toolbar_template: TemplateInstance,
     pub ids: SceneCanvasIds,
     pub commands: Vec<(WidgetId, &'static str)>,
     pub toolbar: WidgetId,
@@ -31,73 +57,49 @@ pub struct SceneViewParts {
 
 impl SceneViewParts {
     pub fn new() -> Self {
+        Self::new_with_theme(&Theme::default())
+    }
+
+    pub fn new_with_theme(theme: &Theme) -> Self {
         let image = ExternalImageId::new();
         let mut viewport = ImageViewport::new(image);
         viewport.set_emit_gestures(true);
-        let mut toolbar = eui::WrapBox::new();
-        toolbar.set_spacing(Vec2::new(4., 4.));
-        toolbar.set_padding(Vec2::new(4., 4.));
+        let mut toolbar_template = toolbar_template(theme);
         let mut commands = Vec::new();
-        for (label, command, icon) in [
-            ("导入模型", "scene-import", "cell/resources/model"),
-            ("取消导入", "scene-import-cancel", "cell/actions/close"),
-            ("创建实体", "scene-create", "cell/actions/add"),
-            ("放置 Prefab", "scene-place", "cell/resources/prefab"),
-            ("适应场景", "scene-fit", "cell/editor/axis"),
-            (
-                "Edit Fast",
-                "scene-display-fast",
-                "cell/navigation/layout-grid",
-            ),
-            (
-                "Edit Preview",
-                "scene-display-preview",
-                "cell/resources/material",
-            ),
-            ("刷新", "scene-refresh", "cell/navigation/refresh"),
-            ("删除选中", "scene-delete", "cell/actions/trash"),
-            ("保存场景", "scene-save", "cell/actions/save"),
-            ("片段：无", "scene-next-clip", "cell/actions/step-over"),
-            ("播放动画", "scene-play", "cell/actions/play"),
-            ("暂停动画", "scene-pause", "cell/actions/pause"),
-            ("后一帧", "scene-step", "cell/actions/step-over"),
-            ("前一帧", "scene-step-back", "cell/actions/step-over"),
-            ("停止", "scene-stop", "cell/actions/stop"),
-            ("导入特效", "effect-import", "cell/actions/add"),
-            ("升级特效格式", "effect-enable", "cell/navigation/refresh"),
-            ("特效绑定", "effect-bindings", "cell/resources/model"),
+        for command in [
+            "scene-import",
+            "scene-import-cancel",
+            "scene-create",
+            "scene-place",
+            "scene-fit",
+            "scene-display-fast",
+            "scene-display-preview",
+            "scene-refresh",
+            "scene-delete",
+            "scene-save",
+            "scene-next-clip",
+            "scene-play",
+            "scene-pause",
+            "scene-step",
+            "scene-step-back",
+            "scene-stop",
+            "effect-import",
+            "effect-enable",
+            "effect-bindings",
+            "scene-tools-reset",
         ] {
-            let button = eui_components::edit_toolbar_button(label, icon);
-            commands.push((button.id(), command));
-            toolbar.push(button);
+            let id = toolbar_template
+                .id(command)
+                .expect("declared Scene command");
+            assert_eq!(toolbar_template.command_for(id), Some(command));
+            commands.push((id, command));
         }
-        let mut timeline = eui::Slider::new(0., 1.);
-        timeline.style_mut().preferred_size = Vec2::new(180., 28.);
-        let timeline_id = timeline.id();
-        toolbar.push(timeline);
-        let mut time_label = eui::Label::new("0.000 s · 60fps");
-        time_label.style_mut().font_size = 11.;
-        let time_label_id = time_label.id();
-        toolbar.push(time_label);
-        let mut speed = eui::Select::from_options(
-            [("0.25", "0.25×"), ("0.5", "0.5×"), ("1", "1×"), ("2", "2×")]
-                .into_iter()
-                .map(|(k, l)| eui::SelectOption::new(k, l))
-                .collect(),
-        );
-        speed.set_value(Some("1"));
-        speed.style_mut().size = Vec2::new(72., 28.);
-        let playback_speed = speed.id();
-        toolbar.push(speed);
-        let mut looping = eui::Checkbox::new("循环");
-        looping.set_checked(true);
-        let playback_loop = looping.id();
-        toolbar.push(looping);
+        let timeline_id = toolbar_template.id("scene-timeline").unwrap();
+        let time_label_id = toolbar_template.id("scene-time-label").unwrap();
+        let playback_speed = toolbar_template.id("scene-playback-speed").unwrap();
+        let playback_loop = toolbar_template.id("scene-playback-loop").unwrap();
         let viewport_id = viewport.id();
-        let reset = eui_components::edit_toolbar_button("重置位置", "cell/navigation/refresh");
-        commands.push((reset.id(), "scene-tools-reset"));
-        toolbar.push(reset);
-        let toolbar = eui_components::EditToolbar::new(Box::new(toolbar));
+        let toolbar = eui_components::EditToolbar::new(toolbar_template.take_root());
         let toolbar_id = toolbar.id();
         let mut tools = eui_components::ViewportTools::new(Box::new(viewport), Box::new(toolbar))
             .expect("valid scene tools");
@@ -122,7 +124,7 @@ impl SceneViewParts {
         let ids = SceneCanvasIds {
             viewport: viewport_id,
             tools: tools.id(),
-            import_button: commands[0].0,
+            import_button: toolbar_template.id("scene-import").unwrap(),
             write_buttons: ["scene-create", "scene-place", "scene-delete", "scene-save"].map(
                 |name| {
                     commands
@@ -142,6 +144,7 @@ impl SceneViewParts {
         Self {
             root: Box::new(tools),
             image,
+            toolbar_template,
             ids,
             commands,
             toolbar: toolbar_id,

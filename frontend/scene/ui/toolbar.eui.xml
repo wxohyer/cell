@@ -1,0 +1,31 @@
+<WrapBox id="scene-toolbar-row" padding="4 4" spacing="4 4">
+  <EditToolbarButton id="scene-import" text="导入模型" icon-ref="cell/resources/model" on-click="scene-import"/>
+  <EditToolbarButton id="scene-import-cancel" text="取消导入" icon-ref="cell/actions/close" on-click="scene-import-cancel"/>
+  <EditToolbarButton id="scene-create" text="创建实体" icon-ref="cell/actions/add" on-click="scene-create"/>
+  <EditToolbarButton id="scene-place" text="放置 Prefab" icon-ref="cell/resources/prefab" on-click="scene-place"/>
+  <EditToolbarButton id="scene-fit" text="适应场景" icon-ref="cell/editor/axis" on-click="scene-fit"/>
+  <EditToolbarButton id="scene-display-fast" text="Edit Fast" icon-ref="cell/navigation/layout-grid" on-click="scene-display-fast"/>
+  <EditToolbarButton id="scene-display-preview" text="Edit Preview" icon-ref="cell/resources/material" on-click="scene-display-preview"/>
+  <EditToolbarButton id="scene-refresh" text="刷新" icon-ref="cell/navigation/refresh" on-click="scene-refresh"/>
+  <EditToolbarButton id="scene-delete" text="删除选中" icon-ref="cell/actions/trash" on-click="scene-delete"/>
+  <EditToolbarButton id="scene-save" text="保存场景" icon-ref="cell/actions/save" on-click="scene-save"/>
+  <EditToolbarButton id="scene-next-clip" text="片段：无" icon-ref="cell/actions/step-over" on-click="scene-next-clip"/>
+  <EditToolbarButton id="scene-play" text="播放动画" icon-ref="cell/actions/play" on-click="scene-play"/>
+  <EditToolbarButton id="scene-pause" text="暂停动画" icon-ref="cell/actions/pause" on-click="scene-pause"/>
+  <EditToolbarButton id="scene-step" text="后一帧" icon-ref="cell/actions/step-over" on-click="scene-step"/>
+  <EditToolbarButton id="scene-step-back" text="前一帧" icon-ref="cell/actions/step-over" on-click="scene-step-back"/>
+  <EditToolbarButton id="scene-stop" text="停止" icon-ref="cell/actions/stop" on-click="scene-stop"/>
+  <EditToolbarButton id="effect-import" text="导入特效" icon-ref="cell/actions/add" on-click="effect-import"/>
+  <EditToolbarButton id="effect-enable" text="升级特效格式" icon-ref="cell/navigation/refresh" on-click="effect-enable"/>
+  <EditToolbarButton id="effect-bindings" text="特效绑定" icon-ref="cell/resources/model" on-click="effect-bindings"/>
+  <Slider id="scene-timeline" min="0" max="1" value="0" width="180" height="28"/>
+  <Label id="scene-time-label" text="0.000 s · 60fps"/>
+  <Select id="scene-playback-speed" value="1">
+    <Option value="0.25" label="0.25×"/>
+    <Option value="0.5" label="0.5×"/>
+    <Option value="1" label="1×"/>
+    <Option value="2" label="2×"/>
+  </Select>
+  <Checkbox id="scene-playback-loop" text="循环" checked="true"/>
+  <EditToolbarButton id="scene-tools-reset" text="重置位置" icon-ref="cell/navigation/refresh" on-click="scene-tools-reset"/>
+</WrapBox>

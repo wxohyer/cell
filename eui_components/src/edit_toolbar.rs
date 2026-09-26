@@ -77,7 +77,11 @@ impl Widget for EditToolbar {
 
 /// The compact icon button used by floating editor toolbars.
 pub fn edit_toolbar_button(label: &str, icon: &'static str) -> eui::Button {
-    let mut button = eui::Button::new(label).with_icon_ref(eui::IconRef::from_static(icon));
+    edit_toolbar_button_with_icon_ref(label, eui::IconRef::from_static(icon))
+}
+
+pub(crate) fn edit_toolbar_button_with_icon_ref(label: &str, icon: eui::IconRef) -> eui::Button {
+    let mut button = eui::Button::new(label).with_icon_ref(icon);
     let style = button.style_mut();
     style.font_size = 11.;
     style.padding = Vec2::new(8., 5.);

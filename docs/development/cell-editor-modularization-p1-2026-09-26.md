@@ -19,3 +19,26 @@ ID 对应不同 WidgetId，命令不串，挂载后深浅主题都更新；同�
 这些测试未覆盖跨文档选择的活动 IME、动态行增删和真实窗口，分别留 P3 与 P9。
 
 P1a 只提供基础能力，尚没有生产 Scene 文档调用 `ParsedTemplate`。
+
+## P1b Scene 主工具栏生产接入
+
+Scene 文档当前实际运行的主工具栏按钮、时间轴、片段时间、倍速与循环选择已写入
+[`frontend/scene/ui/toolbar.eui.xml`](../../frontend/scene/ui/toolbar.eui.xml) 和
+[`toolbar.eui.css`](../../frontend/scene/ui/toolbar.eui.css)。模块按线程缓存解析后的
+`ParsedTemplate`，每个文档在当前 UiScene 主题下实例化一次，保留命令/绑定元数据；
+原浮动 `EditToolbar`、变换/导航锚定区及显示设置区仍复用现有 `ViewportTools`。
+通用 `EditToolbarButton` 工厂继续调用与旧 Rust 建树相同的按钮样式，按钮顺序、
+图标与命令现在由 XML 明确列出。
+
+Scene 首个生产模板不改变作品状态、Author Command、Tab/分屏或 GPU 提交。
+`EditorDocuments` 只注入活动主题、保留每文档模板，并使用模板命令元数据核对主
+工具栏路由。下一切片继续把 `ViewportTools` 外层与其它锚定工具声明到文档模板；
+当前 P1 仍不具备完整的注册工厂/Inspector provider 生命周期。
+
+当前代码的 Metal/1600×1000 Scene 夹具通过 GPU validation。P0/P1b 同一画面解码后，
+主工具栏 x=324–1053/y=75–209 的 98,550 像素和显示设置条 x=985–1279/y=195–227
+的 9,735 像素均逐像素一致。首次对比发现时间标签由旧 `Label::new` 的白色变为
+声明式主题文字色；在 Scene CSS 显式保留原白色后复测为零差异。
+`scene_editor_frontend` 23 项通过、1 项显式忽略；`cell_editor` 场景回归 49 项与
+文档 Tab/分屏 13 项通过。wasm 目标编译通过。真实 Native/Web 输入及三域
+长尾响应仍按 P9 门禁验收；离屏图不代替真实窗口。

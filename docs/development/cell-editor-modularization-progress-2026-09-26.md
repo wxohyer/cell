@@ -167,8 +167,10 @@ ProjectSession 回归覆盖 Blueprint 改名后 Undo 与 Scene 的完整 UNLIT�
 
 P5 的 Slot schema 首切片将原 `author_view` 中的宽高、四边距、范围、Anchor
 点/拉伸、Overlay/Linear/Grid/Dock 对齐和 Dock 区域参数投影迁入
-`ui_editor::slot_inspector`。每项有稳定 key 和编辑器类型，前端多选比较也按 key
-而非中文标题；显示文本保持原格式，真正的提交、Draft 和当前 UI 不变。
+`ui_editor::slot_inspector`。随后单字段解析也归到同一核心入口，现有前端
+只把过渡期的中文点击行映射到稳定 key；每项有编辑器类型，多选比较按 key
+而非中文标题。展示/解析同值回环在各类 Slot 中验证；真正的提交、Draft 和
+当前 UI 不变。
 `ui_editor` 59 项、`ui_editor_frontend` 63 项通过/1 项忽略，应用 UI 作者
 定向 9 项和 wasm 编译通过。两张 UI Metal 截图与 P0 全图零差异；生产
 `UiAuthorInspector` 仍是自绘叶，声明式 Slot 行与 UMG 风格小控件尚未完成。

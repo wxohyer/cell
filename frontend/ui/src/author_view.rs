@@ -15,11 +15,12 @@ use eui::{
 use eui_components::{AlignmentAxis, AlignmentChoice, AlignmentStrip, AnchorPresetPicker};
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
+#[cfg(test)]
+use ui_editor::layout_document::{StoredAlign, StoredDockRegion, StoredDockSize};
 use ui_editor::{
     UiNodeId,
     layout_document::{
-        LayoutBudget, LayoutDocument, StoredAlign, StoredAnchorAxis, StoredDockRegion,
-        StoredDockSize, StoredItemLayout, StoredLength, StoredSlot,
+        LayoutBudget, LayoutDocument, StoredAnchorAxis, StoredItemLayout, StoredLength, StoredSlot,
     },
     slot_inspector::slot_field_specs,
 };
@@ -2032,18 +2033,6 @@ fn item_mut(slot: &mut StoredSlot) -> Option<&mut StoredItemLayout> {
         | StoredSlot::Dock { item, .. } => Some(item),
     }
 }
-fn parse_length(v: &str) -> Option<StoredLength> {
-    let v = v.trim();
-    if v.eq_ignore_ascii_case("auto") {
-        Some(StoredLength::Auto)
-    } else if let Some(v) = v.strip_suffix('%') {
-        Some(StoredLength::Percent(v.parse::<f32>().ok()? / 100.))
-    } else {
-        Some(StoredLength::Pixels(
-            v.strip_suffix("px").unwrap_or(v).parse().ok()?,
-        ))
-    }
-}
 fn alignment_axis(key: &str) -> Option<AlignmentAxis> {
     match key {
         "水平对齐" => Some(AlignmentAxis::Horizontal),
@@ -2094,165 +2083,11 @@ fn choose_alignment(s: &mut State, key: &str, choice: AlignmentChoice) -> bool {
     }
     true
 }
-fn edit_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<StoredSlot> {
-    let number = || value.trim().parse::<f32>().ok();
-    let align = || match value.trim().to_ascii_lowercase().as_str() {
-        "start" => Some(StoredAlign::Start),
-        "center" => Some(StoredAlign::Center),
-        "end" => Some(StoredAlign::End),
-        "stretch" => Some(StoredAlign::Stretch),
-        _ => None,
-    };
-    let i = item_mut(&mut slot)?;
-    match key {
-        "宽度" => i.width = parse_length(value)?,
-        "高度" => i.height = parse_length(value)?,
-        "左边距" => i.margin[0] = number()?,
-        "上边距" => i.margin[1] = number()?,
-        "右边距" => i.margin[2] = number()?,
-        "下边距" => i.margin[3] = number()?,
-        "最小宽度" => i.min[0] = number()?,
-        "最小高度" => i.min[1] = number()?,
-        "最大宽度" | "最大高度" => {
-            i.max[usize::from(key == "最大高度")] = if value.eq_ignore_ascii_case("auto") {
-                None
-            } else {
-                Some(number()?)
-            }
-        }
-        _ => match &mut slot {
-            StoredSlot::Anchor { x, y, pivot, .. } => match key {
-                "轴心X" => pivot[0] = number()?,
-                "轴心Y" => pivot[1] = number()?,
-                _ => {
-                    let axis = if key.starts_with('横') {
-                        x
-                    } else if key.starts_with('纵') {
-                        y
-                    } else {
-                        return None;
-                    };
-                    let suffix = &key[3..];
-                    match axis {
-                        StoredAnchorAxis::Point { at, offset } => match suffix {
-                            "锚点" => *at = number()?,
-                            "偏移" => *offset = number()?,
-                            _ => return None,
-                        },
-                        StoredAnchorAxis::Stretch {
-                            min,
-                            max,
-                            start_inset,
-                            end_inset,
-                        } => match suffix {
-                            "起锚点" => *min = number()?,
-                            "止锚点" => *max = number()?,
-                            "起缩进" => *start_inset = number()?,
-                            "止缩进" => *end_inset = number()?,
-                            _ => return None,
-                        },
-                    }
-                }
-            },
-            StoredSlot::Linear {
-                grow, cross_align, ..
-            } => match key {
-                "扩展权重" => *grow = number()?,
-                "交叉对齐" => *cross_align = align()?,
-                _ => return None,
-            },
-            StoredSlot::Grid {
-                row,
-                column,
-                horizontal,
-                vertical,
-                ..
-            } => match key {
-                "行" => *row = value.trim().parse().ok()?,
-                "列" => *column = value.trim().parse().ok()?,
-                "水平对齐" => *horizontal = align()?,
-                "垂直对齐" => *vertical = align()?,
-                _ => return None,
-            },
-            StoredSlot::Dock {
-                region,
-                size,
-                min_size,
-                max_size,
-                resizable,
-                horizontal,
-                vertical,
-                ..
-            } => match key {
-                "停靠区域" => {
-                    let old_region = *region;
-                    *region = match value.trim().to_ascii_lowercase().as_str() {
-                        "top" => StoredDockRegion::Top,
-                        "bottom" => StoredDockRegion::Bottom,
-                        "left" => StoredDockRegion::Left,
-                        "right" => StoredDockRegion::Right,
-                        "center" => StoredDockRegion::Center,
-                        _ => return None,
-                    };
-                    if *region == StoredDockRegion::Center || old_region == StoredDockRegion::Center
-                    {
-                        let StoredSlot::Dock {
-                            size: default_size,
-                            min_size: default_min,
-                            max_size: default_max,
-                            resizable: default_resizable,
-                            ..
-                        } = StoredSlot::dock(*region)
-                        else {
-                            return None;
-                        };
-                        *size = default_size;
-                        *min_size = default_min;
-                        *max_size = default_max;
-                        *resizable = default_resizable;
-                    }
-                }
-                "区域尺寸" => {
-                    let raw = value.trim();
-                    *size = if let Some(fr) = raw.strip_suffix("fr") {
-                        StoredDockSize::Fraction(fr.parse().ok()?)
-                    } else {
-                        StoredDockSize::Pixels(raw.strip_suffix("px").unwrap_or(raw).parse().ok()?)
-                    };
-                }
-                "区域最小尺寸" => *min_size = number()?,
-                "区域最大尺寸" => {
-                    *max_size = if value.trim().eq_ignore_ascii_case("auto") {
-                        None
-                    } else {
-                        Some(number()?)
-                    }
-                }
-                "区域可调整" => {
-                    *resizable = match value.trim() {
-                        "true" | "是" => true,
-                        "false" | "否" => false,
-                        _ => return None,
-                    }
-                }
-                "水平对齐" => *horizontal = align()?,
-                "垂直对齐" => *vertical = align()?,
-                _ => return None,
-            },
-            StoredSlot::Overlay {
-                horizontal,
-                vertical,
-                ..
-            } => match key {
-                "水平对齐" => *horizontal = align()?,
-                "垂直对齐" => *vertical = align()?,
-                _ => return None,
-            },
-            _ => return None,
-        },
-    }
-    slot.to_eui().ok()?;
-    Some(slot)
+fn edit_field(slot: StoredSlot, label: &str, value: &str) -> Option<StoredSlot> {
+    let field = slot_field_specs(slot)
+        .into_iter()
+        .find(|field| field.label == label)?;
+    ui_editor::slot_inspector::parse_slot_field(slot, &field.key, value)
 }
 impl Widget for AuthorView {
     fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {

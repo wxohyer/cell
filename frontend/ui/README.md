@@ -8,7 +8,7 @@ Public entries are `DESCRIPTOR`, `UiAuthorViews`, `UiAuthorAction`, `LayoutPrevi
 `UiFontReceipt`. The Workbench Inspector slot is declared in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml); the retained leaf handles the dynamic
 Slot controls and edit lease, while `ui_editor::slot_inspector` owns their stable
-field projection. Full declarative Slot rows remain a later P5 migration. Validate
+field projection and single-field parsing. Full declarative Slot rows remain a later P5 migration. Validate
 with `cargo test --locked -p ui_editor_frontend` and the
 Cell Editor integration tests. The app's UI ProjectController adapter is still pending
 Shell slimming in M5; this crate must not grow a second author document or undo history.

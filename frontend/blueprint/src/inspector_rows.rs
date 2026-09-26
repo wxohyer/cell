@@ -1,0 +1,762 @@
+//! Retained, declarative Blueprint Inspector rows. Author edits still enter
+//! the one BlueprintViews revision-bound action queue.
+use blueprint_editor::inspector_schema::{Field, FieldEditorKind};
+use db::{AssetId, ProjectId};
+use editor_ui_shared::{
+    ParsedTemplate,
+    field_rows::{FieldRowKey, KeyedFieldRows},
+};
+use eui::{
+    BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
+    UiSelectionKey, WidgetId,
+};
+use std::collections::BTreeMap;
+
+use crate::blueprint_actions::BlueprintEditContext;
+use crate::blueprint_surface::BlueprintViews;
+
+thread_local! {
+    static TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-text", 1,
+        include_str!("../ui/inspector_text_row.eui.xml"),
+        include_str!("../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint text field");
+    static BOOLEAN_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-boolean", 1,
+        include_str!("../ui/inspector_boolean_row.eui.xml"),
+        include_str!("../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint boolean field");
+    static CHOICE_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-choice", 1,
+        include_str!("../ui/inspector_choice_row.eui.xml"),
+        include_str!("../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint choice field");
+}
+
+type Target = (ProjectId, AssetId, blueprint_editor::NodeId);
+
+pub struct BlueprintInspectorRows {
+    container: WidgetId,
+    rows: KeyedFieldRows<Target>,
+    current: Vec<FieldRowKey<Target>>,
+    submitted: Option<FieldRowKey<Target>>,
+    draft_leases: BTreeMap<FieldRowKey<Target>, BlueprintEditContext>,
+}
+
+impl BlueprintInspectorRows {
+    pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
+        let container =
+            output
+                .id("blueprint-inspector-rows")
+                .ok_or_else(|| DeclarativeError::Build {
+                    tag: "BlueprintInspectorRows".into(),
+                    message: "missing declared row container".into(),
+                })?;
+        Ok(Self {
+            container,
+            rows: KeyedFieldRows::new_stretched(container),
+            current: Vec::new(),
+            submitted: None,
+            draft_leases: BTreeMap::new(),
+        })
+    }
+
+    pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
+        self.rows.outputs_mut()
+    }
+
+    pub fn sync(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        views: &BlueprintViews,
+    ) -> Result<(), DeclarativeError> {
+        let snapshot = views.inspector_snapshot();
+        let desired = snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
+            snapshot
+                .fields
+                .iter()
+                .map(|spec| {
+                    FieldRowKey::new(
+                        self.container,
+                        [(
+                            snapshot.context.project,
+                            snapshot.context.asset,
+                            snapshot.node,
+                        )],
+                        spec.key,
+                        variant(spec.editor),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        let theme = ui.theme();
+        self.rows
+            .reconcile(ui.runtime_mut().scene_mut(), &desired, |key| {
+                let factories = eui::WidgetFactoryRegistry::new();
+                match key.variant.as_str() {
+                    "boolean-v1" => BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme)),
+                    "choice-v1" => CHOICE_ROW.with(|row| row.instantiate(&factories, &theme)),
+                    _ => TEXT_ROW.with(|row| row.instantiate(&factories, &theme)),
+                }
+            })?;
+        self.current = desired;
+        self.draft_leases
+            .retain(|key, _| self.current.contains(key));
+        if self
+            .submitted
+            .as_ref()
+            .is_some_and(|submitted| !self.current.contains(submitted))
+        {
+            self.submitted = None;
+        }
+        views.set_inspector_title_widget(None);
+        if let Some(snapshot) = snapshot {
+            for (key, spec) in self.current.iter().zip(&snapshot.fields) {
+                let row = self.rows.row(key).expect("reconciled Blueprint field");
+                let label = row.id("blueprint-row-label").expect("field label");
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(label, |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<eui::Label>()
+                            .unwrap()
+                            .set_text(spec.label);
+                    });
+                let pending = snapshot
+                    .pending
+                    .as_ref()
+                    .filter(|(field, _)| *field == spec.field)
+                    .map(|(_, value)| value.as_str());
+                let value = pending.unwrap_or(&spec.value);
+                let submitted = self.submitted.as_ref() == Some(key);
+                match spec.editor {
+                    FieldEditorKind::Boolean => {
+                        let id = row.id("blueprint-row-boolean").expect("boolean field");
+                        ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                            let checkbox =
+                                widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
+                            checkbox.set_checked(value == "true");
+                            checkbox.set_enabled(snapshot.editable);
+                        });
+                    }
+                    FieldEditorKind::Choice => {
+                        let id = row.id("blueprint-row-choice").expect("choice field");
+                        ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                            let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+                            if select.options().is_empty() {
+                                select.set_option_items(
+                                    crate::blueprint_surface::field_choice_options(spec.field),
+                                );
+                            }
+                            select.set_value(Some(&value.to_ascii_lowercase()));
+                            select.set_enabled(snapshot.editable);
+                        });
+                    }
+                    _ => {
+                        let id = row.id("blueprint-row-text").expect("text field");
+                        let focused = ui.runtime().scene().focused_widget() == Some(id);
+                        ui.runtime_mut()
+                            .scene_mut()
+                            .with_widget_mut_preserving_structure(id, |widget| {
+                                let input = widget
+                                    .as_any_mut()
+                                    .downcast_mut::<eui::TextInput>()
+                                    .unwrap();
+                                // Replaying even identical text resets cursor and selection.
+                                // Submitted text stays visible until its own receipt settles.
+                                if ((!focused && pending.is_none())
+                                    || (submitted && pending.is_none()))
+                                    && input.text() != value
+                                {
+                                    input.set_text(value);
+                                }
+                                input.set_read_only(!snapshot.editable);
+                            });
+                        if spec.field == Field::Title {
+                            views.set_inspector_title_widget(Some(id));
+                        }
+                        if submitted && pending.is_none() {
+                            self.submitted = None;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn handle_action(
+        &mut self,
+        action: &UiAction,
+        views: &BlueprintViews,
+        ui: &mut DeclarativeUi,
+    ) -> bool {
+        let Some(key) = self.rows.owner_for_widget(action.source).cloned() else {
+            return false;
+        };
+        if !self.current.contains(&key) {
+            return false;
+        }
+        let Some(snapshot) = views.inspector_snapshot() else {
+            return true;
+        };
+        let Some(spec) = snapshot.fields.iter().find(|spec| spec.key == key.field) else {
+            return true;
+        };
+        let value = match (&action.kind, &action.value) {
+            (UiActionKind::Submitted, UiActionValue::Text(value))
+                if !matches!(
+                    spec.editor,
+                    FieldEditorKind::Boolean | FieldEditorKind::Choice
+                ) =>
+            {
+                value.clone()
+            }
+            (UiActionKind::ValueChanged, UiActionValue::Bool(value))
+                if spec.editor == FieldEditorKind::Boolean =>
+            {
+                value.to_string()
+            }
+            (
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(value)),
+                    ..
+                },
+            ) if spec.editor == FieldEditorKind::Choice => value.clone(),
+            (UiActionKind::ValueChanged, UiActionValue::Text(_)) => {
+                self.draft_leases
+                    .entry(key.clone())
+                    .or_insert(snapshot.context);
+                if let Some(row) = self.rows.row(&key)
+                    && let Some(id) = row.id("blueprint-row-text")
+                {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::TextInput>()
+                                .unwrap()
+                                .clear_error();
+                        });
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        let context = if action.kind == UiActionKind::Submitted {
+            self.draft_leases.remove(&key).unwrap_or(snapshot.context)
+        } else {
+            snapshot.context
+        };
+        match views.submit_inspector_field(context, snapshot.node, spec.field, value) {
+            Ok(true) => {
+                if action.kind == UiActionKind::Submitted {
+                    self.submitted = Some(key);
+                }
+            }
+            Ok(false) => {
+                if action.kind == UiActionKind::Submitted
+                    && let Some(row) = self.rows.row(&key)
+                    && let Some(id) = row.id("blueprint-row-text")
+                {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::TextInput>()
+                                .unwrap()
+                                .set_error("编辑基线已变化，请重新确认");
+                        });
+                    ui.runtime_mut().scene_mut().request_focus(id);
+                }
+            }
+            Err(error) => {
+                if action.kind == UiActionKind::Submitted {
+                    if let Some(row) = self.rows.row(&key)
+                        && let Some(id) = row.id("blueprint-row-text")
+                    {
+                        // Keep the current draft and focus; only show the validation result.
+                        ui.runtime_mut()
+                            .scene_mut()
+                            .with_widget_mut_preserving_structure(id, |widget| {
+                                widget
+                                    .as_any_mut()
+                                    .downcast_mut::<eui::TextInput>()
+                                    .unwrap()
+                                    .set_error(error);
+                            });
+                        ui.runtime_mut().scene_mut().request_focus(id);
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+fn variant(kind: FieldEditorKind) -> &'static str {
+    match kind {
+        FieldEditorKind::Boolean => "boolean-v1",
+        FieldEditorKind::Choice => "choice-v1",
+        _ => "text-v1",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blueprint_actions::BlueprintEditContext;
+    use blueprint_editor::{BlueprintEditor, NodeTemplate};
+    use cell_semantics::SemanticValue;
+    use eui::{FontAtlas, Theme, UiValue};
+    use math::Vec2;
+    use std::{collections::BTreeMap, sync::Arc};
+
+    fn fixture() -> (
+        BlueprintViews,
+        DeclarativeUi,
+        BlueprintInspectorRows,
+        Arc<BlueprintEditor>,
+        blueprint_editor::NodeId,
+        BlueprintEditContext,
+    ) {
+        fixture_for(NodeTemplate::Boolean)
+    }
+
+    fn fixture_for(
+        template: NodeTemplate,
+    ) -> (
+        BlueprintViews,
+        DeclarativeUi,
+        BlueprintInspectorRows,
+        Arc<BlueprintEditor>,
+        blueprint_editor::NodeId,
+        BlueprintEditContext,
+    ) {
+        let views = BlueprintViews::new();
+        let mut factories = eui::WidgetFactoryRegistry::new();
+        views.register_factories(&mut factories).unwrap();
+        let xml = format!(
+            "<TabView id=\"test-tabs\" selected-key=\"blueprint\">{}</TabView>",
+            crate::INSPECTOR_TEMPLATE
+        );
+        let mut ui = DeclarativeUi::new_with_theme(
+            &xml,
+            crate::INSPECTOR_STYLES,
+            &factories,
+            BTreeMap::<String, UiValue>::new(),
+            Theme::default(),
+            FontAtlas::default(),
+        )
+        .unwrap();
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(template, Vec2::new(10., 10.));
+        let graph = Arc::new(graph);
+        let context = BlueprintEditContext {
+            project: ProjectId::from_bytes([1; 16]).unwrap(),
+            asset: AssetId::from_bytes([2; 16]).unwrap(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            document_revision: 1,
+        };
+        views.set_edit_context(Some(context), false, false);
+        views.sync_author_snapshot(graph.clone(), context, Some(node), "ready".into());
+        views.set_selections(&[node], Some(node));
+        let mut rows = BlueprintInspectorRows::new(ui.output()).unwrap();
+        rows.sync(&mut ui, &views).unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(400., 600.), Default::default());
+        (views, ui, rows, graph, node, context)
+    }
+
+    fn control(rows: &mut BlueprintInspectorRows, field: &str, name: &str) -> WidgetId {
+        let key = rows
+            .current
+            .iter()
+            .find(|key| key.field == field)
+            .unwrap()
+            .clone();
+        rows.rows.row(&key).unwrap().id(name).unwrap()
+    }
+
+    #[test]
+    fn declared_title_and_boolean_use_one_author_intent_each() {
+        let (views, mut ui, mut rows, graph, node, _) = fixture();
+        let title = control(&mut rows, "title", "blueprint-row-text");
+        let enabled = control(&mut rows, "enabled", "blueprint-row-boolean");
+        assert!(views.begin_rename(ui.runtime_mut().scene_mut()));
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(400., 600.), Default::default());
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(title));
+        assert!(
+            rows.handle_action(
+                &UiAction::new(title, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Text("Renamed".into())),
+                &views,
+                &mut ui,
+            )
+        );
+        let edits = views.take_edit_actions();
+        assert!(matches!(edits.as_slice(), [edit]
+            if matches!(&edit.kind, blueprint_editor::BlueprintEditKind::SetProperty {
+                node: target, name, value: SemanticValue::Text(value)
+            } if *target == node && name == "blueprint.title" && value == "Renamed")));
+        assert_eq!(
+            graph.node(node).unwrap().title,
+            NodeTemplate::Boolean.title()
+        );
+        // A second edit cannot overtake an unacknowledged author command.
+        assert!(
+            rows.handle_action(
+                &UiAction::new(enabled, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(false)),
+                &views,
+                &mut ui,
+            )
+        );
+        assert!(views.take_edit_actions().is_empty());
+
+        let (views, mut ui, mut rows, graph, node, _) = fixture();
+        let enabled = control(&mut rows, "enabled", "blueprint-row-boolean");
+        assert!(
+            rows.handle_action(
+                &UiAction::new(enabled, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(false)),
+                &views,
+                &mut ui,
+            )
+        );
+        let edits = views.take_edit_actions();
+        assert!(matches!(edits.as_slice(), [edit]
+            if matches!(&edit.kind, blueprint_editor::BlueprintEditKind::SetProperty {
+                node: target, name, value: SemanticValue::Bool(false)
+            } if *target == node && name == "blueprint.enabled")));
+        assert!(graph.node(node).unwrap().enabled);
+    }
+
+    #[test]
+    fn ordinary_author_revision_keeps_title_widget_and_edit_buffer() {
+        let (views, mut ui, mut rows, graph, node, context) = fixture();
+        let title = control(&mut rows, "title", "blueprint-row-text");
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(title, |widget| {
+                let input = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap();
+                input.set_text("local draft");
+                input.set_cursor(3);
+            });
+        ui.runtime_mut().scene_mut().request_focus(title);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(400., 600.), Default::default());
+        let newer = BlueprintEditContext {
+            project_revision: cell_project::ProjectRevision::new(2),
+            document_revision: 2,
+            ..context
+        };
+        views.set_edit_context(Some(newer), false, false);
+        views.sync_author_snapshot(graph, newer, Some(node), "updated".into());
+        rows.sync(&mut ui, &views).unwrap();
+        assert_eq!(control(&mut rows, "title", "blueprint-row-text"), title);
+        let (text, cursor) = ui
+            .runtime()
+            .scene()
+            .with_widget(title, |widget| {
+                let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                (input.text().to_owned(), input.cursor())
+            })
+            .unwrap();
+        assert_eq!(text, "local draft");
+        assert_eq!(cursor, 3);
+    }
+
+    #[test]
+    fn real_checkbox_pointer_emits_one_field_command() {
+        let (views, mut ui, mut rows, graph, node, _) = fixture();
+        let checkbox = control(&mut rows, "enabled", "blueprint-row-boolean");
+        let rect = ui
+            .runtime()
+            .scene()
+            .with_widget(checkbox, |w| w.bounds())
+            .unwrap();
+        assert!(rect.width() > 0. && rect.height() > 0.);
+        let point = (rect.min + rect.max) * 0.5;
+        for kind in [eui::PointerEventKind::Down, eui::PointerEventKind::Up] {
+            let frame = ui.runtime_mut().scene_mut().update(
+                Vec2::new(400., 600.),
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position: point,
+                        pressed: kind == eui::PointerEventKind::Down,
+                        released: kind == eui::PointerEventKind::Up,
+                    }),
+                    pointer_pressed: kind == eui::PointerEventKind::Down,
+                    ..Default::default()
+                },
+            );
+            for action in &frame.actions {
+                rows.handle_action(action, &views, &mut ui);
+            }
+        }
+        let edits = views.take_edit_actions();
+        assert!(matches!(edits.as_slice(), [edit]
+            if matches!(&edit.kind, blueprint_editor::BlueprintEditKind::SetProperty {
+                node: target, name, value: SemanticValue::Bool(false)
+            } if *target == node && name == "blueprint.enabled")));
+        assert!(graph.node(node).unwrap().enabled);
+    }
+
+    #[test]
+    fn real_title_input_submits_once_after_local_text_edit() {
+        let (views, mut ui, mut rows, graph, node, _) = fixture();
+        assert!(views.begin_rename(ui.runtime_mut().scene_mut()));
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(400., 600.), Default::default());
+        let text_frame = ui.runtime_mut().scene_mut().update_with_event(
+            Vec2::new(400., 600.),
+            Default::default(),
+            eui::UiEventKind::Text(eui::UiTextEvent {
+                text: "Renamed".into(),
+            }),
+        );
+        for action in &text_frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        assert!(views.take_edit_actions().is_empty());
+        let submit_frame = ui.runtime_mut().scene_mut().update_with_event(
+            Vec2::new(400., 600.),
+            Default::default(),
+            eui::UiEventKind::Key(eui::UiKeyEvent {
+                key: eui::UiKey::Enter,
+                repeat_count: 1,
+                modifiers: Default::default(),
+            }),
+        );
+        for action in &submit_frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        let edits = views.take_edit_actions();
+        assert!(matches!(edits.as_slice(), [edit]
+            if matches!(&edit.kind, blueprint_editor::BlueprintEditKind::SetProperty {
+                node: target, name, value: SemanticValue::Text(value)
+            } if *target == node && name == "blueprint.title" && value == "Renamed")));
+        assert_eq!(
+            graph.node(node).unwrap().title,
+            NodeTemplate::Boolean.title()
+        );
+    }
+
+    #[test]
+    fn boolean_pin_value_is_a_checkbox_and_invalid_title_is_not_submitted() {
+        let (views, mut ui, mut rows, _, node, _) = fixture();
+        let value = control(&mut rows, "value", "blueprint-row-boolean");
+        assert!(
+            rows.handle_action(
+                &UiAction::new(value, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(false)),
+                &views,
+                &mut ui,
+            )
+        );
+        let edits = views.take_edit_actions();
+        assert!(matches!(edits.as_slice(), [edit]
+            if matches!(&edit.kind, blueprint_editor::BlueprintEditKind::SetProperty {
+                node: target, name, value: SemanticValue::Bool(false)
+            } if *target == node && name == "blueprint.value")));
+
+        let (views, mut ui, mut rows, _, _, _) = fixture();
+        let title = control(&mut rows, "title", "blueprint-row-text");
+        assert!(
+            rows.handle_action(
+                &UiAction::new(title, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Text("  ".into())),
+                &views,
+                &mut ui,
+            )
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(
+            ui.runtime()
+                .scene()
+                .with_widget(title, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::TextInput>()
+                        .unwrap()
+                        .error()
+                        .is_some()
+                })
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn print_color_choice_is_a_declared_control() {
+        let (views, mut ui, mut rows, _, node, _) = fixture_for(NodeTemplate::PrintString);
+        let color = control(&mut rows, "print.color", "blueprint-row-choice");
+        assert!(rows.handle_action(
+            &UiAction::new(color, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 2,
+                    key: Some(UiSelectionKey::Text("red".into())),
+                },
+            ),
+            &views,
+            &mut ui,
+        ));
+        let edits = views.take_edit_actions();
+        assert!(matches!(edits.as_slice(), [edit]
+            if matches!(&edit.kind, blueprint_editor::BlueprintEditKind::SetProperty {
+                node: target, name, value: SemanticValue::Text(value)
+            } if *target == node && name == "blueprint.text_color" && value == "red")));
+    }
+
+    #[test]
+    fn text_draft_keeps_its_original_revision_and_rejects_a_late_submit() {
+        let (views, mut ui, mut rows, graph, node, context) = fixture();
+        let title = control(&mut rows, "title", "blueprint-row-text");
+        assert!(
+            rows.handle_action(
+                &UiAction::new(title, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text("local".into())),
+                &views,
+                &mut ui,
+            )
+        );
+        ui.runtime_mut().scene_mut().request_focus(title);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(400., 600.), Default::default());
+        let newer = BlueprintEditContext {
+            project_revision: cell_project::ProjectRevision::new(2),
+            document_revision: 2,
+            ..context
+        };
+        let mut changed = (*graph).clone();
+        changed.node_mut(node).unwrap().title = "remote".into();
+        views.set_edit_context(Some(newer), false, false);
+        views.sync_author_snapshot(Arc::new(changed), newer, Some(node), "updated".into());
+        rows.sync(&mut ui, &views).unwrap();
+        assert!(
+            rows.handle_action(
+                &UiAction::new(title, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Text("local".into())),
+                &views,
+                &mut ui,
+            )
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(
+            ui.runtime()
+                .scene()
+                .with_widget(title, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::TextInput>()
+                        .unwrap()
+                        .error()
+                        .is_some()
+                })
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn command_context_ahead_of_author_snapshot_cannot_edit_old_fields() {
+        let (views, mut ui, mut rows, _, _, context) = fixture();
+        let enabled = control(&mut rows, "enabled", "blueprint-row-boolean");
+        let newer = BlueprintEditContext {
+            project_revision: cell_project::ProjectRevision::new(2),
+            document_revision: 2,
+            ..context
+        };
+        views.set_edit_context(Some(newer), false, false);
+        assert!(!views.inspector_snapshot().unwrap().editable);
+        assert!(
+            rows.handle_action(
+                &UiAction::new(enabled, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(false)),
+                &views,
+                &mut ui,
+            )
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn theme_change_retains_field_identity_and_the_focused_text_buffer() {
+        let (_, mut ui, mut rows, _, _, _) = fixture();
+        let title = control(&mut rows, "title", "blueprint-row-text");
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(title, |widget| {
+                let input = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap();
+                input.set_text("draft");
+                input.set_cursor(2);
+            });
+        ui.runtime_mut().scene_mut().request_focus(title);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(400., 600.), Default::default());
+        let mut outputs = rows.outputs_mut();
+        ui.set_theme_with_mounted_outputs(Theme::light(), &mut outputs)
+            .unwrap();
+        drop(outputs);
+        let scroll = ui.output().id("blueprint-inspector-scroll").unwrap();
+        assert_eq!(
+            ui.runtime().scene().with_widget(scroll, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::widgets::ScrollView>()
+                    .unwrap()
+                    .style()
+                    .background
+            }),
+            Some(Some(math::Color32::transparent())),
+        );
+        assert_eq!(control(&mut rows, "title", "blueprint-row-text"), title);
+        let (text, cursor) = ui
+            .runtime()
+            .scene()
+            .with_widget(title, |widget| {
+                let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                (input.text().to_owned(), input.cursor())
+            })
+            .unwrap();
+        assert_eq!(text, "draft");
+        assert_eq!(cursor, 2);
+    }
+
+    #[test]
+    fn removed_node_row_cannot_submit_into_a_new_selection() {
+        let (views, mut ui, mut rows, graph, _, context) = fixture();
+        let old_title = control(&mut rows, "title", "blueprint-row-text");
+        let mut updated = (*graph).clone();
+        let second = updated.add_node(NodeTemplate::Float, Vec2::new(20., 20.));
+        views.sync_author_snapshot(Arc::new(updated), context, Some(second), "second".into());
+        views.set_selections(&[second], Some(second));
+        rows.sync(&mut ui, &views).unwrap();
+        assert_ne!(control(&mut rows, "title", "blueprint-row-text"), old_title);
+        assert!(
+            !rows.handle_action(
+                &UiAction::new(old_title, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Text("stale".into())),
+                &views,
+                &mut ui,
+            )
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+}

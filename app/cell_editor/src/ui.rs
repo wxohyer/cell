@@ -99,6 +99,7 @@ pub struct CellEditor {
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
     blueprint_views: crate::blueprint_surface::BlueprintViews,
+    blueprint_inspector_rows: blueprint_editor_frontend::inspector_rows::BlueprintInspectorRows,
     hierarchy_views: crate::hierarchy_views::HierarchyViews,
     hierarchy_sources: [Option<(db::ProjectId, db::AssetId)>; 3],
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,
@@ -153,9 +154,10 @@ pub struct CellEditor {
 impl CellEditor {
     /// Change the Workbench theme together with every mounted frontend template.
     pub fn set_theme(&mut self, theme: eui::Theme) -> Result<(), eui::DeclarativeError> {
-        let mut material_rows = self.scene_ui.material_binding_outputs_mut();
+        let mut mounted_rows = self.scene_ui.material_binding_outputs_mut();
+        mounted_rows.extend(self.blueprint_inspector_rows.outputs_mut());
         self.editor_documents
-            .set_theme(&mut self.declarative, theme, &mut material_rows)
+            .set_theme(&mut self.declarative, theme, &mut mounted_rows)
     }
 
     pub fn new() -> Self {
@@ -227,7 +229,11 @@ impl CellEditor {
                 "<!-- scene-inspector-template -->",
                 scene_editor_frontend::INSPECTOR_TEMPLATE,
             );
-        let styles = format!("{LAYOUT_CSS}\n{}", scene_editor_frontend::INSPECTOR_STYLES);
+        let styles = format!(
+            "{LAYOUT_CSS}\n{}\n{}",
+            scene_editor_frontend::INSPECTOR_STYLES,
+            blueprint_editor_frontend::INSPECTOR_STYLES,
+        );
         let mut declarative = DeclarativeUi::new_with_theme(
             &layout,
             &styles,
@@ -302,6 +308,11 @@ impl CellEditor {
             });
         let scene_ui = crate::scene_ui::SceneUi::new(declarative.output())
             .expect("Cell Editor Scene layout must have stable ids");
+        let blueprint_inspector_rows =
+            blueprint_editor_frontend::inspector_rows::BlueprintInspectorRows::new(
+                declarative.output(),
+            )
+            .expect("Cell Editor Blueprint Inspector rows");
         let mut editor_documents = crate::editor_documents::EditorDocuments::new(
             declarative
                 .output()
@@ -313,6 +324,7 @@ impl CellEditor {
             declarative,
             author_views,
             blueprint_views,
+            blueprint_inspector_rows,
             hierarchy_views,
             hierarchy_sources: [None; 3],
             blueprint_palette,
@@ -1166,6 +1178,9 @@ impl CellEditor {
                 .sync(None, None, "从 Projects 打开 Blueprint 资源".into());
             self.blueprint_view_key = None;
         }
+        self.blueprint_inspector_rows
+            .sync(&mut self.declarative, &self.blueprint_views)
+            .expect("Blueprint Inspector rows must reconcile");
 
         let document = self
             .project_controller
@@ -3030,6 +3045,14 @@ impl EuiApplication for CellEditor {
             changed = true;
         }
         for action in &frame.actions {
+            if self.blueprint_inspector_rows.handle_action(
+                action,
+                &self.blueprint_views,
+                &mut self.declarative,
+            ) {
+                changed = true;
+                continue;
+            }
             if self.blueprint_views.handle_action(action) {
                 changed = true;
                 continue;

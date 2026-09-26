@@ -273,6 +273,16 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_panel_style(&element("Panel"), style, target),
             Panel::declarative_style_owned,
         )),
+        "ScrollView" => Some(WidgetStyleAdapter::typed_with_setter(
+            ScrollView::style,
+            ScrollView::set_declarative_style,
+            |_, theme| crate::widgets::PanelStyle {
+                shadow: None,
+                ..crate::widgets::PanelStyle::from_theme(theme)
+            },
+            |style, target| apply_panel_style(&element("ScrollView"), style, target),
+            ScrollView::declarative_style_owned,
+        )),
         "AutoComplete" => Some(WidgetStyleAdapter::typed_with_setter(
             AutoComplete::style,
             AutoComplete::set_declarative_style,

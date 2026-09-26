@@ -67,6 +67,16 @@ struct State {
     pending_wire: Option<PendingWire>,
     field_select: Option<(WidgetId, FieldLease)>,
     field_checkbox: Option<(WidgetId, FieldLease)>,
+    inspector_title_widget: Option<WidgetId>,
+}
+
+#[derive(Clone)]
+pub struct BlueprintInspectorSnapshot {
+    pub context: BlueprintEditContext,
+    pub node: NodeId,
+    pub fields: Vec<blueprint_editor::inspector_schema::FieldSpec>,
+    pub pending: Option<(Field, String)>,
+    pub editable: bool,
 }
 /// Frozen presentation only. The gesture/capture and author graph are independent.
 #[derive(Clone)]
@@ -386,6 +396,7 @@ impl BlueprintViews {
             s.pending_field = None;
             s.cancel_unsubmitted_move();
             s.field_select = None;
+            s.inspector_title_widget = None;
         }
         if !same {
             s.author_context = None;
@@ -430,11 +441,81 @@ impl BlueprintViews {
             s.selected = primary;
             s.cancel_unsubmitted_move();
             s.field_select = None;
+            s.inspector_title_widget = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
     }
     pub fn has_selected_wire(&self) -> bool {
         self.state.borrow().selected_wire.is_some()
+    }
+
+    pub fn inspector_snapshot(&self) -> Option<BlueprintInspectorSnapshot> {
+        let s = self.state.borrow();
+        let context = s.context?;
+        let node = s.selected?;
+        let author = s.document.as_ref()?.node(node)?;
+        Some(BlueprintInspectorSnapshot {
+            context,
+            node,
+            fields: fields(author),
+            pending: s
+                .pending_field
+                .as_ref()
+                .filter(|pending| pending.lease.node == node)
+                .map(|pending| (pending.lease.field, pending.value.clone())),
+            editable: s.author_context == Some(context)
+                && !s.read_only
+                && !s.busy
+                && s.pending_field.is_none()
+                && s.pending_wire.is_none()
+                && s.pending_move.is_none(),
+        })
+    }
+
+    pub fn set_inspector_title_widget(&self, id: Option<WidgetId>) {
+        self.state.borrow_mut().inspector_title_widget = id;
+    }
+
+    pub fn submit_inspector_field(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+        value: String,
+    ) -> Result<bool, String> {
+        let mut s = self.state.borrow_mut();
+        if s.context != Some(context)
+            || s.author_context != Some(context)
+            || s.selected != Some(node)
+            || s.read_only
+            || s.busy
+            || s.pending_field.is_some()
+            || s.pending_wire.is_some()
+            || s.pending_move.is_some()
+        {
+            return Ok(false);
+        }
+        let author = s
+            .document
+            .as_ref()
+            .and_then(|document| document.node(node))
+            .ok_or_else(|| "节点已失效".to_owned())?;
+        if !fields(author).iter().any(|spec| spec.field == field) {
+            return Ok(false);
+        }
+        let kind = parse_field(author, field, &value)?;
+        if !field_feedback::unchanged(author, field, &kind) {
+            s.queue_field(
+                FieldLease {
+                    context,
+                    node,
+                    field,
+                },
+                value,
+                kind,
+            );
+        }
+        Ok(true)
     }
 
     pub fn clear_wire_selection(&self) {
@@ -507,7 +588,7 @@ impl BlueprintViews {
     }
     /// Activate the same title field used by the Inspector, without a synthetic key event.
     pub fn begin_rename(&self, scene: &mut eui::UiScene) -> bool {
-        let (ids, lease, title) = {
+        let (ids, lease, title, declared_title) = {
             let s = self.state.borrow();
             if s.read_only
                 || s.busy
@@ -531,49 +612,56 @@ impl BlueprintViews {
                     field: Field::Title,
                 },
                 node.title.clone(),
+                s.inspector_title_widget,
             )
         };
-        for canvas in [false, true] {
-            for id in &ids {
-                let focus = scene
-                    .with_widget_mut_preserving_structure(*id, |widget| {
-                        let view = widget.as_any_mut().downcast_mut::<View>()?;
-                        if view.bounds.width() <= 0.
-                            || view.bounds.height() <= 0.
-                            || if canvas {
-                                !matches!(view.kind, Kind::Canvas)
-                            } else {
-                                !matches!(view.kind, Kind::Inspector)
-                            }
-                        {
-                            return None;
-                        }
-                        let inline = if canvas {
-                            let s = view.state.borrow();
-                            let document = s.document.as_ref()?;
-                            let node = document.node(lease.node)?;
-                            let (origin, scale) = view.transform(document);
-                            let rect = view.node_rect(node, origin, scale);
-                            let rect = Rect::from_min_max(
-                                rect.min + Vec2::new(30., 4.) * scale,
-                                Vec2::new(rect.max.x - 8. * scale, rect.min.y + 29. * scale),
-                            );
-                            contains(view.bounds, (rect.min + rect.max) * 0.5).then_some(rect)?
-                        } else {
-                            view.scroll = 0.;
-                            Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-                        };
-                        view.release_pointer_pending |=
-                            view.gesture.is_some() || view.drag.is_some();
-                        view.gesture = None;
-                        view.drag = None;
-                        Some(view.activate_field(lease, title.clone(), canvas.then_some(inline)))
-                    })
-                    .flatten();
-                if let Some(focus) = focus {
-                    scene.request_focus(focus);
-                    return true;
-                }
+        if let Some(id) = declared_title
+            && scene
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    let input = widget.as_any_mut().downcast_mut::<eui::TextInput>()?;
+                    if input.bounds().width() <= 0. || input.bounds().height() <= 0. {
+                        return None;
+                    }
+                    input.select_all();
+                    Some(())
+                })
+                .flatten()
+                .is_some()
+        {
+            scene.request_focus(id);
+            return true;
+        }
+        for id in &ids {
+            let focus = scene
+                .with_widget_mut_preserving_structure(*id, |widget| {
+                    let view = widget.as_any_mut().downcast_mut::<View>()?;
+                    if view.bounds.width() <= 0.
+                        || view.bounds.height() <= 0.
+                        || !matches!(view.kind, Kind::Canvas)
+                    {
+                        return None;
+                    }
+                    let inline = {
+                        let s = view.state.borrow();
+                        let document = s.document.as_ref()?;
+                        let node = document.node(lease.node)?;
+                        let (origin, scale) = view.transform(document);
+                        let rect = view.node_rect(node, origin, scale);
+                        let rect = Rect::from_min_max(
+                            rect.min + Vec2::new(30., 4.) * scale,
+                            Vec2::new(rect.max.x - 8. * scale, rect.min.y + 29. * scale),
+                        );
+                        contains(view.bounds, (rect.min + rect.max) * 0.5).then_some(rect)?
+                    };
+                    view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
+                    view.gesture = None;
+                    view.drag = None;
+                    Some(view.activate_field(lease, title.clone(), Some(inline)))
+                })
+                .flatten();
+            if let Some(focus) = focus {
+                scene.request_focus(focus);
+                return true;
             }
         }
         false
@@ -1255,7 +1343,7 @@ struct FieldLease {
     field: Field,
 }
 
-fn field_choice_options(field: Field) -> Vec<eui::SelectOption> {
+pub(crate) fn field_choice_options(field: Field) -> Vec<eui::SelectOption> {
     match field {
         Field::PrintColor => vec![
             eui::SelectOption::new("cyan", "青色"),
@@ -1728,34 +1816,6 @@ impl View {
             self.field_input.layout(self.bounds.min, Vec2::ZERO);
             self.field_select.layout(self.bounds.min, Vec2::ZERO);
             self.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
-        }
-    }
-    fn begin_field(&mut self, row: usize, ctx: &mut EventContext<'_>) {
-        let data = {
-            let s = self.state.borrow();
-            s.context
-                .filter(|_| {
-                    !s.read_only
-                        && !s.busy
-                        && s.pending_move.is_none()
-                        && s.pending_field.is_none()
-                        && s.pending_wire.is_none()
-                })
-                .and_then(|context| {
-                    let node = s.selected?;
-                    let spec = fields(s.document.as_ref()?.node(node)?).get(row)?.clone();
-                    Some((
-                        FieldLease {
-                            context,
-                            node,
-                            field: spec.field,
-                        },
-                        spec.value,
-                    ))
-                })
-        };
-        if let Some((lease, value)) = data {
-            self.begin_field_at(lease, value, None, ctx);
         }
     }
     fn begin_field_at(
@@ -2935,73 +2995,6 @@ impl Widget for View {
                 Kind::Inspector => {
                     if let Some(n) = s.selected.and_then(|id| d.node(id)) {
                         text(r, p + Vec2::new(38., 48.), &n.title, 13.);
-                        for (row, spec) in fields(n).iter().enumerate() {
-                            let (field, label, value) =
-                                (spec.field, spec.label, spec.value.as_str());
-                            let y = 76. + row as f32 * 32. - self.scroll;
-                            if y < 72. || p.y + y + 26. > self.bounds.max.y {
-                                continue;
-                            }
-                            text(r, p + Vec2::new(12., y + 6.), label, 12.);
-                            if self.field.is_some_and(|f| {
-                                f.node == n.id
-                                    && f.field == field
-                                    && (s.context == Some(f.context) || self.field_submitted)
-                            }) {
-                                if self.field_uses_select(self.field.unwrap()) {
-                                    r.render_widget(&self.field_select);
-                                } else if self.field_uses_checkbox(self.field.unwrap()) {
-                                    r.render_widget(&self.field_checkbox);
-                                } else {
-                                    r.render_widget(&self.field_input);
-                                }
-                            } else {
-                                let rect = Rect::from_min_max(
-                                    p + Vec2::new(92., y),
-                                    Vec2::new(self.bounds.max.x - 12., p.y + y + 26.),
-                                );
-                                r.draw_rounded_rect(
-                                    rect,
-                                    3.,
-                                    Some(Color32::from_rgb(35, 41, 51)),
-                                    Some(stroke(Color32::from_rgb(60, 70, 86), 1.)),
-                                );
-                                r.push_clip(rect);
-                                let value = s
-                                    .pending_field
-                                    .as_ref()
-                                    .filter(|p| p.lease.node == n.id && p.lease.field == field)
-                                    .map_or(value, |p| p.value.as_str());
-                                if spec.editor == FieldEditorKind::Boolean {
-                                    let box_rect = Rect::from_min_max(
-                                        rect.min + Vec2::new(7., 4.),
-                                        rect.min + Vec2::new(25., 22.),
-                                    );
-                                    r.draw_rounded_rect(
-                                        box_rect,
-                                        3.,
-                                        Some(Color32::from_rgb(37, 54, 68)),
-                                        Some(stroke(Color32::from_rgb(94, 127, 151), 1.)),
-                                    );
-                                    if value == "true" {
-                                        r.draw_rect(
-                                            Rect::from_min_max(
-                                                box_rect.min + Vec2::splat(4.),
-                                                box_rect.max - Vec2::splat(4.),
-                                            ),
-                                            Some(Color32::from_rgb(78, 169, 217)),
-                                            None,
-                                        );
-                                    }
-                                } else {
-                                    text(r, rect.min + Vec2::new(4., 6.), value, 12.);
-                                }
-                                r.pop_clip();
-                            }
-                        }
-                        if let Some(error) = &self.field_error {
-                            text(r, Vec2::new(p.x + 12., self.bounds.max.y - 22.), error, 11.);
-                        }
                     } else {
                         text(r, p + Vec2::new(16., 50.), "选择节点查看属性", 13.);
                     }
@@ -3203,14 +3196,14 @@ impl Widget for View {
         }
     }
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if matches!(self.kind, Kind::Inspector | Kind::Canvas) {
+        if matches!(self.kind, Kind::Canvas) {
             visitor(&self.field_input);
             visitor(&self.field_select);
             visitor(&self.field_checkbox);
         }
     }
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        if matches!(self.kind, Kind::Inspector | Kind::Canvas) {
+        if matches!(self.kind, Kind::Canvas) {
             visitor(&mut self.field_input);
             visitor(&mut self.field_select);
             visitor(&mut self.field_checkbox);
@@ -3398,7 +3391,9 @@ impl Widget for View {
             if matches!(self.kind, Kind::Inspector)
                 && key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm)
             {
-                self.begin_field(0, ctx);
+                if let Some(title) = self.state.borrow().inspector_title_widget {
+                    ctx.request_focus_for(title);
+                }
                 ctx.stop_propagation();
                 return;
             }
@@ -3443,39 +3438,6 @@ impl Widget for View {
             return;
         };
         if matches!(self.kind, Kind::Inspector) {
-            if pointer.phase == editor_input::PointerPhase::Begin
-                && pointer.button == eui::PointerButton::Primary
-            {
-                let y = pointer.position.y - self.bounds.min.y - 76. + self.scroll;
-                if y >= 0. && pointer.position.x >= self.bounds.min.x + 88. {
-                    let index = (y / 32.) as usize;
-                    let selected = self.state.borrow().selected;
-                    if let Some(node) = selected.and_then(|id| document.node(id))
-                        && let Some(spec) = fields(node).get(index)
-                        && spec.editor == FieldEditorKind::Boolean
-                    {
-                        let context = self.state.borrow().context;
-                        if let Some(context) = context.filter(|context| self.editable(*context)) {
-                            let value =
-                                (!matches!(spec.value.as_str(), "true" | "1" | "是")).to_string();
-                            let lease = FieldLease {
-                                context,
-                                node: node.id,
-                                field: spec.field,
-                            };
-                            if let Ok(kind) = parse_field(node, spec.field, &value) {
-                                self.cancel_field();
-                                self.state.borrow_mut().queue_field(lease, value, kind);
-                                ctx.request_paint();
-                            }
-                        }
-                        ctx.stop_propagation();
-                        return;
-                    }
-                    self.begin_field(index, ctx);
-                    ctx.stop_propagation();
-                }
-            }
             return;
         }
         if matches!(self.kind, Kind::Canvas) {
@@ -4166,8 +4128,8 @@ mod tests {
     }
 
     #[test]
-    fn rename_uses_real_field_and_selection_change_cancels_unconfirmed_title() {
-        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Inspector);
+    fn canvas_rename_uses_inline_field_and_selection_change_cancels_draft() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
         assert!(views.begin_rename(&mut scene));
         scene.update(Vec2::new(800., 600.), Default::default());
         assert!(views.has_active_interaction(&scene));
@@ -5719,84 +5681,6 @@ mod tests {
         assert!(
             matches!(actions[0].kind, BlueprintEditKind::Disconnect { node,pin } if node==first && pin==graph.node(first).unwrap().pin_id(0).unwrap())
         );
-    }
-    #[test]
-    fn inspector_uses_real_text_input_and_enter_emits_property_without_mutating_snapshot() {
-        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Inspector);
-        pointer_event(
-            &mut scene,
-            Vec2::new(120., 86.),
-            PointerEventKind::Down,
-            false,
-        );
-        pointer_event(
-            &mut scene,
-            Vec2::new(120., 86.),
-            PointerEventKind::Up,
-            false,
-        );
-        let input_id = scene
-            .root()
-            .as_any()
-            .downcast_ref::<View>()
-            .unwrap()
-            .field_input
-            .id();
-        assert_eq!(scene.focused_widget(), Some(input_id));
-        scene.update_with_event(
-            Vec2::new(800., 600.),
-            Default::default(),
-            UiEventKind::Text(eui::UiTextEvent {
-                text: "Renamed node".into(),
-            }),
-        );
-        assert!(views.take_edit_actions().is_empty());
-        key_event(&mut scene, eui::UiKey::Enter);
-        let actions = views.take_edit_actions();
-        assert_eq!(actions.len(), 1);
-        assert!(
-            matches!(&actions[0].kind, BlueprintEditKind::SetProperty { node,name,value:cell_semantics::SemanticValue::Text(value) } if *node==first && name=="blueprint.title" && value=="Renamed node")
-        );
-        assert_eq!(
-            graph.node(first).unwrap().title,
-            blueprint_editor::NodeTemplate::Float.title()
-        );
-        pointer_event(
-            &mut scene,
-            Vec2::new(120., 86.),
-            PointerEventKind::Down,
-            false,
-        );
-        key_event(&mut scene, eui::UiKey::Escape);
-        assert!(views.take_edit_actions().is_empty());
-    }
-    #[test]
-    fn inspector_boolean_click_submits_once_without_opening_a_text_field() {
-        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Inspector);
-        let point = Vec2::new(120., 119.);
-        pointer_event(&mut scene, point, PointerEventKind::Down, false);
-        pointer_event(&mut scene, point, PointerEventKind::Up, false);
-        let edits = views.take_edit_actions();
-        assert!(
-            matches!(
-                edits.as_slice(),
-                [BlueprintEditAction {
-                    kind: BlueprintEditKind::SetProperty { node, name, value: cell_semantics::SemanticValue::Bool(false) },
-                    ..
-                }] if *node == first && name == "blueprint.enabled"
-            ),
-            "{edits:?}"
-        );
-        assert!(
-            scene
-                .root()
-                .as_any()
-                .downcast_ref::<View>()
-                .unwrap()
-                .field
-                .is_none()
-        );
-        assert!(graph.node(first).unwrap().enabled);
     }
     #[test]
     fn canvas_value_double_click_edits_a_float_through_the_shared_field_contract() {

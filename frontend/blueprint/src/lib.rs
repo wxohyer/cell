@@ -13,9 +13,11 @@ pub mod blueprint_surface;
 pub mod document;
 pub mod hierarchy;
 pub mod input_intent;
+pub mod inspector_rows;
 
 /// Declarative Blueprint Inspector slot; node-family fields stay domain owned.
 pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
+pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
 
 pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Blueprint,

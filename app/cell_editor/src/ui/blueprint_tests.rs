@@ -576,6 +576,82 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
 }
 
 #[test]
+fn declared_inspector_title_uses_the_host_command_and_survives_save_reopen() {
+    let (temporary, mut editor, asset) = fixture();
+    let node = create_node(&mut editor, NodeTemplate::Boolean);
+    let selected = editor.project_controller.blueprint_select_node(Some(node));
+    editor.apply_project_outcome(selected);
+    let frame = editor.update(&Default::default(), SIZE);
+    editor.process_frame(frame, SIZE);
+    assert!(
+        editor
+            .blueprint_views
+            .begin_rename(editor.declarative.runtime_mut().scene_mut())
+    );
+    let frame = editor.update(&Default::default(), SIZE);
+    editor.process_frame(frame, SIZE);
+    let title = editor
+        .declarative
+        .runtime()
+        .scene()
+        .focused_widget()
+        .unwrap();
+    assert!(
+        editor
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(title, |widget| { widget.as_any().is::<eui::TextInput>() })
+            .unwrap()
+    );
+    let mut frame = eui::UiFrame::default();
+    frame.actions.push(
+        UiAction::new(title, eui::UiActionKind::Submitted)
+            .with_value(eui::UiActionValue::Text("Cylinder Cycle".into())),
+    );
+    editor.process_frame(frame, SIZE);
+    settle(&mut editor, None);
+    assert_eq!(
+        editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .title,
+        "Cylinder Cycle"
+    );
+    editor.handle_blueprint_command("blueprint-save");
+    settle(&mut editor, None);
+    drop(editor);
+
+    let mut reopened = app(&temporary);
+    let outcome = reopened
+        .project_controller
+        .open_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("blueprint.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut reopened, Some(outcome));
+    open(&mut reopened, asset);
+    assert_eq!(
+        reopened
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .title,
+        "Cylinder Cycle"
+    );
+}
+
+#[test]
 fn real_run_stop_and_author_or_document_change_cancel_delayed_output() {
     let (_temporary, mut editor, asset) = fixture();
     let other = create_asset(&mut editor, ProjectAssetTemplate::Blueprint);

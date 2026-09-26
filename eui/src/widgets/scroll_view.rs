@@ -34,6 +34,7 @@ pub struct ScrollView {
     layout_dirty: bool,
     in_layout: bool,
     theme_managed: bool,
+    declarative_managed: bool,
 }
 
 impl Default for ScrollView {
@@ -75,6 +76,7 @@ impl ScrollView {
             layout_dirty: true,
             in_layout: false,
             theme_managed: false,
+            declarative_managed: false,
         }
     }
 
@@ -166,6 +168,20 @@ impl ScrollView {
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
+    }
+
+    pub(crate) fn set_declarative_style(&mut self, style: PanelStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        if self.style != style {
+            self.layout_dirty |= !self.style.same_layout(&style);
+            self.style = style;
+            self.dirty = true;
+        }
+    }
+
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 
     /// 查询是否允许水平滚动。

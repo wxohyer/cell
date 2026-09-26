@@ -1,0 +1,4 @@
+<SizeBox height="32" padding="0"><AnchorPanel>
+  <Label id="blueprint-row-label" class="bp-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 6px)"/>
+  <SizeBox slot-x="stretch(0, 1, 92px, 12px)" slot-y="point(0, 0px)" slot-height="26px" padding="0"><Select id="blueprint-row-choice" class="bp-inspector-choice"/></SizeBox>
+</AnchorPanel></SizeBox>

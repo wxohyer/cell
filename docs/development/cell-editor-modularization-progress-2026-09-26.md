@@ -10,13 +10,15 @@
 | P0 | `f77b4f5d` 更新当前目录导航，捕获 Blueprint/UI/Scene 当前 Metal 基线及环境/LFS 检查 | 真实 Native/Web 和完整输入、保存、长尾基线 |
 | P1 | `cf53be5b` 解析模板/实例主题与命令身份；`4228927e` Scene 主工具栏 XML；`4ca47b24` Scene 三层文档 XML | 注册工厂和 Inspector provider 的完整文档生命周期；其它固定模块逐域接入 |
 | P2 Scene | `a8a3cb89` 固定工具层 XML；`e21c1a22` 显示设置 XML；`cbfd5487` 至 `d79a5abb` 归位 Transform、材质、Mesh 与 Inspector；`816fafad`、`706bed5a` 归位层级；`8775c338` 特效绑定固定外壳；`a359963b` Scene 文档同步归位；本次补类型化单文档工厂、命令匹配及关闭 Draft 生命周期 | `SceneUi` 剩余授权适配、特效动态行、完整模块注册与 Inspector provider，更多文档交互逻辑仍在 Host |
-| P3 | `5bf3f884` 保留式 keyed 行增删/重排；`3b80c606` 接入 Scene 生产 Inspector 的当前材质槽只读摘要行；本次再将可编辑材质 Select、pin 和状态行放进同一 keyed 模板 | Blueprint/UI 动态字段、其它 Scene 字段、类型化字段 schema、IME 和多选租约 |
-| P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影；本次把节点/Pin/属性及批量编辑的完整语义请求规划归到 `editor/blueprint` | 节点库/层级容器、节点族 Inspector 字段模板、回执纵切及 Host 剩余行为归位 |
+| P3 | `5bf3f884` 保留式 keyed 行增删/重排；`3b80c606` 起接入 Scene 材质动态行；Blueprint 已有稳定字段 schema 与生产 keyed 行 | UI 动态字段、其它 Scene 字段、真实 IME 与多选租约 |
+| P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影；`b11d1985` 语义请求规划；`6cfcaf83`、`f8b1fae8` 字段 schema；本次全部 Inspector 字段行进入保留式 XML 模板 | 节点库/层级容器、Host 剩余行为归位与真实多文档验收 |
 | P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除规划；`b76a0d86` 复制/层级命令规划；本次将工具栏六按钮声明在 XML 并删旧整块 Toolbar 叶 | 组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
 | 共用层级 | `69363714` 将共用 TreeView 输入/选择/重命名/拖放适配移至 `frontend/shared`，保留 app 装配别名 | app 中三域动作执行的余下分派逐域收口 |
 | P8a 精确失效 | `096b8305` 为单 Blueprint 属性 Diff 建立连续票据；`e97e8d42` 将通用命令失效推迟到实际 Applied/Conflict 回执；`5224e3fb` 让完整 SceneLoadPlan 衔接 Revision；`5719eb64` 保留无关 UI 作者视图；本次对称保留无关 Scene 修改后的 Blueprint 图视图 | 含依赖变化的命令、Undo/外改等精确失效仍待完成 |
 | P6a 缩略图/预览策略 | `0de42d3a` 缩略图兴趣与版本投影；`736e4b64` 内存 LRU/重试；`09f1d47f` read→GPU 身份；本次将三者收成 Preview 前端唯一的 `ThumbnailCoordinator` 展示状态 | Session 授权、任务调度、磁盘写与其它预览读取策略仍待窄端口收口；实际 GPU 工作留 Host |
-| P6b–P7、P8b–P9 | 本轮未启动其实现 | 中立资源读取、Web Worker、派生缓存、内存优先保存门禁、真实 Native/Web 与资源压力总验收 |
+| P6b | `82e05129` 同一共享缓存去重 Scene/模型预览的已验证高斯解码 | 中立资源图读取、原始来源读取去重与多场景压力 |
+| P7b | `83cfa01f` 热磁盘缩略图查找绕过生成空闲门槛，冷缺失仍延迟生成 | Web CPU Worker、派生缓存格式/LRU/退避及真实热命中耗时 |
+| P8b–P9 | 本轮未启动其完整实现 | 内存优先保存门禁、真实 Native/Web 与资源压力总验收 |
 
 本轮新代码的定向回归覆盖三个前端、应用 Scene 49 项、Blueprint 16 项、UI
 层级 6 项、文档 Tab/分屏 14 项，及各切片的 wasm 检查；Scene、Blueprint、UI
@@ -180,12 +182,30 @@ wasm 和 Metal GPU validation 通过；P0 当前 Scene 截图的 Inspector 与�
 31 项、前端 134 项通过/1 项忽略、应用 Blueprint 筛选 36 项通过/7 项忽略，
 wasm 编译通过。
 
+后续 P4/P3 纵切将 Blueprint Inspector 的全部实际字段行声明为 TextInput、
+Checkbox、Select 模板，由 `KeyedFieldRows` 按项目/资源/节点/稳定字段/编辑器类型
+保留实例。旧 Inspector 手绘字段及点击分派已经删除；画布节点内联编辑继续用
+原控件，并与 Inspector 共用同一作者意图队列。文本 Draft 首次变化冻结
+`BlueprintEditContext`，普通作者 Revision 不回灌活动输入，迟到提交不能借新
+Revision 覆盖他人修改；失焦确认是 EUI `TextInput` 的可选行为，未确认 IME
+预编辑不提交。前端回归覆盖真实复选框指针、文本输入/Enter、颜色选择、
+布尔 Pin 值、验证错误、Revision 变化和主题切换。Metal 截图见
+[当前 Blueprint Inspector](evidence/cell-editor-modularization-progress-2026-09-26/blueprint-inspector-declarative.png)：
+较 P0 全图只有字段控件区域 7164 像素差异，图视口仍只有先前同夹具的
+1 像素差异；两张 UI 编辑器 P0 截图全图零差异。这是控件替代手绘后的
+实际外观差异，不应报告成像素完全一致。真实 macOS/Web 指针、IME 与
+性能长尾仍待 P9。EUI 库 536 项通过/1 项忽略、Blueprint 前端 142 项
+通过/1 项忽略、`cell_editor` 整包库 271 项通过/20 项忽略；随后去除旧
+Inspector 重命名回退，限定字段提交必须匹配已交付的作者快照；应用 Blueprint
+筛选 37 项通过/7 项忽略，定向内联重命名与 Inspector 保存重开均通过。wasm
+编译和 Metal GPU validation 通过。
+
 当前 `app/cell_editor/src` 为 71 个 Rust 文件、约 47,774 行（含大量集成测试），
 起点为 72 个文件、约 50,057 行。迁出共用层级测试也影响行数；真正的退出门禁
 是 app 只保留 Session/Workbench/平台 Host/路由，新增字段或工具无需在 app
-加入领域行为，功能、性能及资源复用有证据。当前 Blueprint/UI Inspector XML
-仍主要是保留式专用叶，UI 工具栏内容也仍在叶中，故不得宣称“三个完整声明式
-编辑界面已完成”。
+加入领域行为，功能、性能及资源复用有证据。当前 Blueprint Inspector 的
+字段行已在生产 XML 中声明，UI Inspector 仍主要是保留式专用叶；三个编辑
+界面的层级/组件库及模块生命周期也未全部归位，故不得宣称整体完成。
 
 本轮未重新验证真实 macOS 窗口、Web 页面、IME/触控板、保存期间编辑、崩溃恢复、
 多文档资源压力或输入到可见帧的 P95/P99。P9 完成并提供这些证据后，再交用户

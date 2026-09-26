@@ -1,0 +1,17 @@
+.bp-inspector-label { font-size: 12; color: #ccd3e0; padding: 0; }
+.bp-inspector-text {
+  min-height: 26; padding: 4 4; font-size: 12;
+  background: #232933; border-color: #3c4656; border-width: 1;
+  corner-radius: 3; color: #ccd3e0;
+}
+.bp-inspector-boolean-field {
+  background: #232933; border-color: #3c4656; border-width: 1;
+  corner-radius: 3;
+}
+.bp-inspector-boolean { width: 18; height: 18; padding: 0; }
+.bp-inspector-choice {
+  min-height: 26; font-size: 12; background: #232933;
+  border-color: #3c4656; border-width: 1; corner-radius: 3;
+  color: #ccd3e0; popup-background: #232933;
+  popup-border-color: #3c4656;
+}

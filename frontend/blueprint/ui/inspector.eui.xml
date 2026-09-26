@@ -1,1 +1,6 @@
-              <Tab key="blueprint" title="Blueprint 属性"><BlueprintInspector id="blueprint-inspector"/></Tab>
+<Tab key="blueprint" title="Blueprint 属性"><AnchorPanel>
+  <BlueprintInspector id="blueprint-inspector" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 0, 0)"/>
+  <ScrollView id="blueprint-inspector-scroll" class="bp-inspector-scroll" padding="0" horizontal-scroll="false" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 76px, 0)">
+    <VBox id="blueprint-inspector-rows" padding="0" spacing="0"/>
+  </ScrollView>
+</AnchorPanel></Tab>

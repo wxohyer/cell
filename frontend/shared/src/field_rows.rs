@@ -1,6 +1,7 @@
 //! Stable dynamic Inspector rows mounted in the Workbench's one UiScene.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use eui::layout::{Align, LinearSlot};
 use eui::{
     BuildOutput, DeclarativeError, UiAction, UiActionKind, UiScene, VBox, WidgetId, WidgetRef,
 };
@@ -46,6 +47,7 @@ struct MountedRow {
 /// Widgets directly; unchanged fields keep focus, cursor and IME state.
 pub struct KeyedFieldRows<T: Ord + Clone> {
     container: WidgetId,
+    stretch_rows: bool,
     rows: BTreeMap<FieldRowKey<T>, MountedRow>,
     order: Vec<FieldRowKey<T>>,
     widget_owner: HashMap<WidgetId, FieldRowKey<T>>,
@@ -55,9 +57,19 @@ impl<T: Ord + Clone> KeyedFieldRows<T> {
     pub fn new(container: WidgetId) -> Self {
         Self {
             container,
+            stretch_rows: false,
             rows: BTreeMap::new(),
             order: Vec::new(),
             widget_owner: HashMap::new(),
+        }
+    }
+
+    /// Rows fill the dedicated VBox width; useful for Inspector fields whose
+    /// trailing editor follows the Workbench panel's resize.
+    pub fn new_stretched(container: WidgetId) -> Self {
+        Self {
+            stretch_rows: true,
+            ..Self::new(container)
         }
     }
 
@@ -158,6 +170,7 @@ impl<T: Ord + Clone> KeyedFieldRows<T> {
             .map(|key| self.rows[key].root)
             .collect::<Vec<_>>();
         let membership_changed = !stale.is_empty() || !prepared.is_empty();
+        let stretch_rows = self.stretch_rows;
         scene
             .with_widget_mut(self.container, |widget| {
                 let box_layout = widget.as_any_mut().downcast_mut::<VBox>().unwrap();
@@ -166,7 +179,20 @@ impl<T: Ord + Clone> KeyedFieldRows<T> {
                 }
                 for key in desired {
                     if let Some((_, root, _)) = prepared.get_mut(key) {
-                        box_layout.add_child(root.take().expect("prepared new row"));
+                        let root = root.take().expect("prepared new row");
+                        if stretch_rows {
+                            box_layout
+                                .add_child_with_slot(
+                                    root,
+                                    LinearSlot {
+                                        cross_align: Align::Stretch,
+                                        ..Default::default()
+                                    },
+                                )
+                                .expect("valid stretched field row slot");
+                        } else {
+                            box_layout.add_child(root);
+                        }
                     }
                 }
                 box_layout

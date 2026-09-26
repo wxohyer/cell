@@ -346,3 +346,7 @@ P1/P4/P5 的侧栏结构切片把 Scene/UI/Blueprint 层级入口及 UI、Bluepr
 UI Inspector Metal 截图与切片前 PPM 逐字节一致，空 Scene 截图也逐字节
 一致；GPU validation 通过。此切片不代表层级、搜索与卡片内容已全部
 声明式化，后续 P4/P5 仍要处理内部结构。
+
+P8b 的并行保存审查已将[冻结与重基合同](../architecture/editor-session-save-concurrency.md)
+落文档：现行 Save 持锁，直接解除会抹掉 S+1 编辑及其 Undo/恢复；阶段实施
+先限定可精确重基的工作副本命令，再扩到其它操作。文档不代表该能力已经编码。

@@ -105,6 +105,9 @@ Prefab/高斯/特效、材质与动画相关命令仍走现行耐久路径，不
 `session_autosave.rs` 只根据宿主提供的单调时间、已确认序号和交互状态返回“应冻结至哪个序号”；
 它不拥有作者正文、不自行写磁盘，也不会在当前单槽 ProjectTaskHost 中阻塞输入。下一阶段
 需用独立保存/恢复执行器消费这些请求，并将成功/失败回执送回调度器。
+保存期间继续编辑的冻结、影子重基、历史插入与恢复换基约束详见
+[并行保存合同](../architecture/editor-session-save-concurrency.md)；该合同仍待实施，
+不能用当前持锁 Save 的通过测试宣称完成。
 
 2026-09-23 macOS aarch64、`cargo run` dev profile、1 MiB 合成字节领域、连续 50 次改前 8 字节：
 

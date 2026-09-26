@@ -9,7 +9,7 @@
 | D0 决策/契约 | 已提交 | 明确内存接受与耐久 Applied 不同；现行路径仍生效。 |
 | D1 ProjectSession 内存事务首切片 | 已实现核心试验入口，未接 GUI | 仅 `ApplySemanticAction`、Undo/Redo；会话 EditSeq 与独立回执，零正式写入、同会话读取、旧耐久入口拒绝混用。合成领域基准已测，真实编辑器回显尚未测。 |
 | D2 保存/恢复 | Save All、恢复帧、分段 flush、候选发现/隔离恢复、纯调度器及 Native/Web 会话端口已实现（feature 门控），自动调度与 UI 选择未开始 | 多次内存编辑经一次完整校验与 Head 发布。恢复分段按连续序号发现，验证基线 Head、权限与领域正文，在隔离候选上重放；损坏帧和外改均不安装。Native/Web 高层端口共享命令身份与结果语义，Remote 默认 Unsupported。确认时只保留共享作者正文；恢复批次可冻结后锁外编码、写入，再确认前缀。Save 仍独占 Session，Web CPU 编码尚无 Worker，不能启用产品默认路径。 |
-| D3 三领域接入 | Blueprint 实际 Adapter 的无窗口 Host 联验已开始；生产 GUI 未接 | `cell_editor` 的 `memory-authoring-test` feature 使用已注册的 Blueprint Adapter 做 `AcceptedInSession`、同会话作者读取、Save All 和关闭重开；UI/Scene 及实际编辑回显仍走现行耐久路径。 |
+| D3 三领域接入 | 三领域实际 Adapter 的无窗口 Host 联验已开始；生产 GUI 未接 | `cell_editor` 的 `memory-authoring-test` feature 用已注册 Blueprint/UI/Scene Adapter 分别验证 `AcceptedInSession`、同会话作者读取、Save All 和关闭重开；实际编辑回显仍走现行耐久路径。 |
 | D4 Native/Web/Remote 验收 | 未开始 | Web Worker、真实浏览器、异常退出与大工程基准待实施。 |
 
 D1 新入口 `ProjectResourceSession::accept_in_session` 暂由 `cell_project` 的
@@ -65,10 +65,11 @@ Native Host 回归使用真实 `.cell` 临时工程验证编辑期间 published 
 后只推进一次并可关闭重开；再次编辑后 flush、关闭重开、发现并恢复未保存修改。Web 端目前
 只有 wasm 编译门禁。
 Port 编译通过不等于 D3 的 GUI 已接入。
-Cell Editor 的首个 D3 无窗口回归还验证内存接受后正式 Head 不前进，
+Cell Editor 的 D3 无窗口回归验证三领域在内存接受后正式 Head 不前进，
 保存才推进已发布版本；测试结束后释放旧 Session 写租约，再用新 Controller
-重开 `.cell` 并读回 Blueprint 标题。运行入口：
-`cargo test --locked -p cell_editor --features memory-authoring-test --lib actual_blueprint_adapter_accepts_in_memory_then_saves_and_reopens`。
+重开 `.cell` 并读回 Blueprint 标题、UI 根名称与父 Slot，以及 Scene 实体名称。
+UI 测试将两次确认编辑合到同一次 Save All。运行入口：
+`cargo test --locked -p cell_editor --features memory-authoring-test --lib actual_`。
 该 feature 只用于跨 crate 协议与 Adapter 联验，产品仍采用耐久编辑路径。
 
 `session_autosave.rs` 只根据宿主提供的单调时间、已确认序号和交互状态返回“应冻结至哪个序号”；

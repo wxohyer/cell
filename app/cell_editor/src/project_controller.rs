@@ -3953,6 +3953,281 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn actual_ui_slot_adapter_accepts_in_memory_then_saves_and_reopens() {
+        use cell_id::IdGeneratorExt;
+        use cell_project::ProjectSessionEditStatus;
+        use cell_semantics::{SemanticActionRequest, SemanticPath, SemanticRef, SemanticValue};
+        use ui_editor::{author_commands::UiAuthorCommandPlan, layout_document::StoredSlot};
+
+        let (temporary, mut controller) = controller_fixture("MemoryUiHost");
+        let asset: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        let project = controller.current_project_id().unwrap();
+        let opened = controller.open_document(project, asset);
+        drain_scene_tasks(&mut controller, opened);
+        let root = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .root;
+        let created = controller.ui_create_widget("Button", Some(root));
+        assert!(
+            drain_scene_tasks(&mut controller, created)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let baseline = controller.ui_snapshot().unwrap().clone();
+        let child = baseline
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes
+            .keys()
+            .copied()
+            .find(|id| *id != root)
+            .unwrap();
+        let session = controller.session.as_ref().unwrap().clone();
+        let cursor = session.edit_cursor().unwrap();
+        let accepted = pollster::block_on(session.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: SemanticRef::document_path(
+                        "ui.widget".parse().unwrap(),
+                        asset.into_raw(),
+                        SemanticPath::new(format!("ui/widget/{root}")).unwrap(),
+                    ),
+                    operation: "ui.property_set".parse().unwrap(),
+                    arguments: std::collections::BTreeMap::from([
+                        (
+                            "ui.property_name".parse().unwrap(),
+                            SemanticValue::Text("name".into()),
+                        ),
+                        (
+                            "ui.property_value".parse().unwrap(),
+                            SemanticValue::Text("Session UI".into()),
+                        ),
+                    ]),
+                    expected_revision: Some(baseline.document_revision),
+                    dry_run: false,
+                },
+            },
+            "Edit UI in session".into(),
+            baseline.project_revision,
+            cursor,
+        ))
+        .unwrap();
+        assert_eq!(accepted.status, ProjectSessionEditStatus::AcceptedInSession);
+        assert_eq!(
+            session.current_explorer_snapshot().unwrap().generation,
+            baseline.project_revision.value()
+        );
+        let image = session
+            .session_author_image(
+                project,
+                asset,
+                baseline.project_revision,
+                accepted.to,
+                8 * 1024 * 1024,
+            )
+            .unwrap();
+        let layout = ui_editor::UiProjectAdapter::layout_authoring()
+            .decode_layout(&image.document.bytes)
+            .unwrap();
+        assert_eq!(layout.nodes[&root].name, "Session UI");
+        let slot = ui_editor::slot_inspector::parse_slot_field(
+            *layout.layout(child).unwrap(),
+            "item.margin.left",
+            "42",
+        )
+        .unwrap();
+        assert!(matches!(slot, StoredSlot::Overlay { .. }));
+        let plan = UiAuthorCommandPlan::layout_set(Some(asset), vec![(child, slot)]).unwrap();
+        let accepted_slot = pollster::block_on(session.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: SemanticRef::document_path(
+                        "ui.widget".parse().unwrap(),
+                        asset.into_raw(),
+                        SemanticPath::new(format!("ui/widget/{child}")).unwrap(),
+                    ),
+                    operation: plan.operation.parse().unwrap(),
+                    arguments: plan.arguments,
+                    expected_revision: Some(image.document.revision),
+                    dry_run: false,
+                },
+            },
+            "Edit UI Slot in session".into(),
+            baseline.project_revision,
+            accepted.to,
+        ))
+        .unwrap();
+        assert_eq!(
+            accepted_slot.status,
+            ProjectSessionEditStatus::AcceptedInSession
+        );
+        assert_eq!(accepted_slot.to.seq, accepted.to.seq + 1);
+        let image = session
+            .session_author_image(
+                project,
+                asset,
+                baseline.project_revision,
+                accepted_slot.to,
+                8 * 1024 * 1024,
+            )
+            .unwrap();
+        let layout = ui_editor::UiProjectAdapter::layout_authoring()
+            .decode_layout(&image.document.bytes)
+            .unwrap();
+        assert_eq!(layout.nodes[&root].name, "Session UI");
+        assert_eq!(layout.layout(child), Some(&slot));
+        let saved = pollster::block_on(session.save_all_session_edits(
+            cell_id::SystemIdGenerator.generate(),
+            "Save UI session".into(),
+            baseline.project_revision,
+            accepted_slot.to,
+        ))
+        .unwrap();
+        assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+        assert_eq!(saved.saved_through, accepted_slot.to);
+        drop(session);
+        drop(controller);
+
+        let mut reopened = ProjectController::new();
+        let root_path = temporary.path().join("MemoryUiHost.cell");
+        let opened = reopened.open_project(ProjectSelection::NativePath(
+            root_path.to_string_lossy().into_owned(),
+        ));
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let opened = reopened.open_document(project, asset);
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            reopened
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&root]
+                .name,
+            "Session UI"
+        );
+        assert_eq!(
+            reopened
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .layout(child),
+            Some(&slot)
+        );
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn actual_scene_adapter_accepts_in_memory_then_saves_and_reopens() {
+        use cell_id::IdGeneratorExt;
+        use cell_project::ProjectSessionEditStatus;
+        use cell_semantics::{SemanticActionRequest, SemanticValue};
+
+        let (temporary, mut controller, scene_asset, _) = scene_fixture("MemorySceneHost");
+        open_scene_for_test(&mut controller, scene_asset);
+        let created = controller.scene_create_entity();
+        assert!(
+            drain_scene_tasks(&mut controller, created)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let entity = controller.scene_selected_entity().unwrap();
+        let baseline = controller.scene_snapshot().unwrap().clone();
+        let session = controller.session.as_ref().unwrap().clone();
+        let cursor = session.edit_cursor().unwrap();
+        let accepted = pollster::block_on(session.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            ProjectCommand::ApplySemanticAction {
+                asset: scene_asset,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: scene_editor::entity_ref(scene_asset, entity),
+                    operation: "scene.entity_rename".parse().unwrap(),
+                    arguments: std::collections::BTreeMap::from([(
+                        "scene.name".parse().unwrap(),
+                        SemanticValue::Text("Session Engine".into()),
+                    )]),
+                    expected_revision: Some(baseline.author_revision),
+                    dry_run: false,
+                },
+            },
+            "Edit Scene in session".into(),
+            baseline.project_revision,
+            cursor,
+        ))
+        .unwrap();
+        assert_eq!(accepted.status, ProjectSessionEditStatus::AcceptedInSession);
+        assert_eq!(
+            session.current_explorer_snapshot().unwrap().generation,
+            baseline.project_revision.value()
+        );
+        let image = session
+            .session_author_image(
+                baseline.project,
+                scene_asset,
+                baseline.project_revision,
+                accepted.to,
+                8 * 1024 * 1024,
+            )
+            .unwrap();
+        let scene = scene_editor::SceneProjectAdapter::new()
+            .decode(&image.document.bytes)
+            .unwrap();
+        assert_eq!(scene.entities[&entity].name, "Session Engine");
+        let saved = pollster::block_on(session.save_all_session_edits(
+            cell_id::SystemIdGenerator.generate(),
+            "Save Scene session".into(),
+            baseline.project_revision,
+            accepted.to,
+        ))
+        .unwrap();
+        assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+        drop(session);
+        drop(controller);
+
+        let mut reopened = ProjectController::new();
+        let root_path = temporary.path().join("MemorySceneHost.cell");
+        let opened = reopened.open_project(ProjectSelection::NativePath(
+            root_path.to_string_lossy().into_owned(),
+        ));
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        open_scene_for_test(&mut reopened, scene_asset);
+        assert_eq!(
+            reopened.scene_snapshot().unwrap().scene.entities[&entity].name,
+            "Session Engine"
+        );
+    }
+
     #[cfg(feature = "scene-demo")]
     #[test]
     fn demo_startup_adopts_saved_scene_without_replacing_an_open_project() {

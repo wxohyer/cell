@@ -351,7 +351,7 @@ cargo check -p cell_editor --target wasm32-unknown-unknown
 cd app/cell_editor && trunk serve
 ```
 
-`memory-authoring-test` 仅启用真实 Blueprint Adapter 的无窗口内存接受、
+`memory-authoring-test` 仅启用真实 Blueprint/UI/Scene Adapter 的无窗口内存接受、
 Save All 与重开联验；编辑器生产 GUI 仍使用逐命令耐久发布。
 验证命令见[内存优先施工记录](../../docs/development/editor-memory-first-implementation.md)。
 

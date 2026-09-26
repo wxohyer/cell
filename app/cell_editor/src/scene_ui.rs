@@ -1,6 +1,4 @@
 //! Scene-specific presentation in the unified shell. Session state stays in ProjectController.
-use std::sync::Arc;
-
 use cell_3d::{
     asset::AssetRef,
     document::{SceneEntityId, SceneTransform},
@@ -12,9 +10,7 @@ use eui::{
 };
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue, SceneResourceSnapshot};
 use scene_editor_frontend::{
-    inspector_material::{
-        MaterialCache, MaterialContext, MaterialOption, MaterialPresentation, MaterialSlot,
-    },
+    inspector_material::{MaterialEditState, MaterialOption, MaterialPresentation},
     inspector_transform::{
         SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
     },
@@ -23,7 +19,6 @@ use scene_editor_frontend::{
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
 
 type Version = SceneInspectorVersion;
-const MAX_MATERIAL_SLOTS: usize = 1024;
 pub struct SceneUi {
     pub viewport: WidgetId,
     pub hierarchy: WidgetId,
@@ -36,13 +31,7 @@ pub struct SceneUi {
     material_select: WidgetId,
     material_pin: WidgetId,
     material_enable: WidgetId,
-    material_owner: Option<(db::ProjectId, db::AssetId, Option<SceneEntityId>)>,
-    selected_material_target: Option<SceneMaterialTarget>,
-    material_cache: Option<MaterialCache>,
-    presented_material: Option<Arc<MaterialPresentation>>,
-    frame_material: Option<Arc<MaterialPresentation>>,
-    material_generation: u64,
-    material_gesture_blocked: bool,
+    material: MaterialEditState,
     mesh_summary_cache: Option<((Version, Option<SceneEntityId>, u64), String)>,
     transform: TransformEditState,
     pointer_down: bool,
@@ -85,13 +74,7 @@ impl SceneUi {
             material_select: id("scene-material-select")?,
             material_pin: id("scene-material-pin")?,
             material_enable: id("scene-material-enable")?,
-            material_owner: None,
-            selected_material_target: None,
-            material_cache: None,
-            presented_material: None,
-            frame_material: None,
-            material_generation: 0,
-            material_gesture_blocked: false,
+            material: MaterialEditState::default(),
             mesh_summary_cache: None,
             transform: TransformEditState::default(),
             pointer_down: false,
@@ -116,9 +99,7 @@ impl SceneUi {
         self.preview_blocked = preview_error.is_some();
         if self.preview_blocked {
             self.transform.block_preview(self.pointer_down);
-            self.presented_material = None;
-            self.frame_material = None;
-            self.material_gesture_blocked |= self.pointer_down;
+            self.material.block_preview(self.pointer_down);
         }
         let active = controller.active_scene_asset().is_some();
         // A pending write does not make the last accepted values disappear. Display and
@@ -298,99 +279,16 @@ impl SceneUi {
         ready: bool,
     ) {
         let entity = controller.scene_selected_entity();
-        let mut failure = None;
-        let context = snapshot
-            .zip(version)
-            .filter(|_| inspector_is_editor)
-            .and_then(|(snapshot, version)| {
-                if self
-                    .material_cache
-                    .as_ref()
-                    .is_none_or(|cache| cache.version != version || cache.entity != entity)
-                {
-                    let slots = match entity
-                        .map(|entity| snapshot.material_slots(entity, MAX_MATERIAL_SLOTS))
-                        .transpose()
-                    {
-                        Ok(slots) => slots
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|row| MaterialSlot {
-                                target: row.target,
-                                label: row.label,
-                                binding: row.binding,
-                                value: row.value,
-                            })
-                            .collect::<Vec<_>>(),
-                        Err(error) => {
-                            failure = Some(error.to_string());
-                            return None;
-                        }
-                    };
-                    let options = match controller.scene_material_options() {
-                        Ok(options) => options,
-                        Err(error) => {
-                            failure = Some(error);
-                            return None;
-                        }
-                    };
-                    self.material_cache = Some(MaterialCache {
-                        version,
-                        entity,
-                        slots: slots.into(),
-                        options: options.into(),
-                    });
-                }
-                let cache = self
-                    .material_cache
-                    .as_ref()
-                    .expect("validated material presentation cache");
-                let slots = cache.slots.clone();
-                let options = cache.options.clone();
-                let owner = (version.0, version.1, entity);
-                if self.material_owner != Some(owner) {
-                    self.selected_material_target = None;
-                    self.material_owner = Some(owner);
-                }
-                let selected = self
-                    .selected_material_target
-                    .as_ref()
-                    .and_then(|target| slots.iter().position(|slot| &slot.target == target))
-                    .or_else(|| (!slots.is_empty()).then_some(0));
-                self.selected_material_target = selected.map(|index| slots[index].target.clone());
-                Some(MaterialContext {
-                    version,
-                    entity,
-                    slots,
-                    selected,
-                    options,
-                    legacy: snapshot.scene.schema_version == 1,
-                    enabled: ready,
-                })
-            });
-        let mut previous = self.presented_material.as_ref().map(|p| p.context.clone());
-        let availability_changed =
-            previous.as_ref().map(|p| p.enabled) != context.as_ref().map(|p| p.enabled);
-        if let Some(previous) = &mut previous {
-            previous.enabled = context.as_ref().is_some_and(|p| p.enabled);
-        }
-        let changed = previous.as_ref() != context.as_ref();
-        if changed || availability_changed {
-            if changed {
-                self.material_gesture_blocked |= self.pointer_down;
-                self.material_generation = self
-                    .material_generation
-                    .checked_add(1)
-                    .expect("material presentation generation exhausted");
-            }
-            self.presented_material = context.map(|context| {
-                Arc::new(MaterialPresentation {
-                    generation: self.material_generation,
-                    context,
-                })
-            });
-        }
-        let presented = self.presented_material.as_deref();
+        let (context, failure) = self.material.context(
+            snapshot,
+            version,
+            entity,
+            inspector_is_editor,
+            ready,
+            || controller.scene_material_options(),
+        );
+        let changed = self.material.accept_context(context, self.pointer_down);
+        let presented = self.material.presented();
         let slot = presented.and_then(MaterialPresentation::selected);
         let legacy = presented.is_some_and(|p| p.context.legacy);
         let enabled = presented.is_some_and(|p| p.context.enabled);
@@ -575,7 +473,7 @@ impl SceneUi {
             return None;
         }
         let rejected = || status("材质面板已改变或暂不可编辑，请重新选择");
-        let Some(frame) = self.frame_material.as_ref() else {
+        let Some(frame) = self.material.frame() else {
             return Some(rejected());
         };
         let current = controller.scene_snapshot().map(|s| {
@@ -588,11 +486,11 @@ impl SceneUi {
         });
         if self.preview_blocked
             || self.cancelled
-            || self.material_gesture_blocked
+            || self.material.gesture_blocked()
             || !frame.context.enabled
             || self
-                .presented_material
-                .as_ref()
+                .material
+                .presented()
                 .is_none_or(|p| p.generation != frame.generation)
             || current != Some(frame.context.version)
             || controller.scene_selected_entity() != frame.context.entity
@@ -621,9 +519,9 @@ impl SceneUi {
                     .iter()
                     .find(|slot| frame.slot_key(slot) == key)
             {
-                self.selected_material_target = Some(slot.target.clone());
+                let target = slot.target.clone();
                 // Subsequent actions in this same frame still belong to the previous slot.
-                self.frame_material = None;
+                self.material.select_target(target);
                 return Some(status("已选择材质槽"));
             }
             return Some(rejected());
@@ -646,7 +544,7 @@ impl SceneUi {
             return Some(status("材质绑定未改变"));
         }
         let target = slot.target.clone();
-        self.frame_material = None;
+        self.material.retire_frame();
         Some(controller.scene_set_material_binding(target, value))
     }
 
@@ -673,32 +571,28 @@ impl SceneUi {
 
     pub(crate) fn cancel_for_execution(&mut self) {
         self.transform.cancel_for_execution();
-        self.frame_material = None;
-        self.material_gesture_blocked = true;
+        self.material.cancel_for_execution();
         self.cancelled = true;
     }
 
     pub fn begin_input(&mut self, input: crate::editor_input::SceneFrameInput) {
         // Capture what the user actually saw before asynchronous completion or another action
         // in this frame can change selection. A blur action must not acquire a new owner.
-        self.frame_material = self.presented_material.clone();
         // Reject the whole release frame of an invalidated pointer gesture, including any
         // queued action in it. Once that gesture has ended, fresh keyboard input is independent
         // and must not require another pointer press to become editable.
-        if !self.pointer_down && !input.primary_down && !input.primary_released {
-            self.material_gesture_blocked = false;
-        }
+        let previously_down = self.pointer_down;
         self.pointer_down = input.primary_down;
-        if input.primary_pressed {
-            self.material_gesture_blocked = false;
-        }
         self.cancelled = input.cancel_requested || input.window_focused == Some(false);
+        self.material.begin_frame(
+            previously_down,
+            input.primary_down,
+            input.primary_released,
+            input.primary_pressed,
+            self.cancelled,
+        );
         self.transform
             .begin_frame(input.primary_pressed, self.pointer_down, self.cancelled);
-        if self.cancelled {
-            self.frame_material = None;
-            self.material_gesture_blocked = self.pointer_down;
-        }
     }
 
     pub fn transform_action(&mut self, action: &UiAction, _controller: &ProjectController) -> bool {

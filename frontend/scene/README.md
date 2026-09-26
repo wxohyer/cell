@@ -29,5 +29,7 @@ live in `inspector_transform`; they are presentation-only and keep the ProjectSe
 author transform as their baseline. The app adapter still checks the authorized
 target/version and submits the single Project Command.
 `inspector_material` owns transient displayed slot keys, inherited/overridden values
-and pin choice projection. The Shell supplies authorized material choices and performs
-the Project Command; these view models never publish author data themselves.
+and pin choice projection. Its `MaterialEditState` also owns the per-view option
+cache, target selection, presentation generation and same-frame gesture lease.
+The Shell supplies authorized material choices and performs the Project Command;
+these view models never publish author data themselves.

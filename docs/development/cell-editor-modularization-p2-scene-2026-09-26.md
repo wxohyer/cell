@@ -46,3 +46,17 @@ Scene Inspector 的变换 Draft、同帧输入租约、已提交姿态覆盖、�
 `cell_editor` Scene 49 项、Tab/分屏 14 项及 wasm 编译通过，覆盖九轴输入、
 同帧确认、取消、旧选择、Gizmo、Undo 和只读行为。本切片没有更改控件树，
 真实 Native/Web 的光标/IME 与保存关闭重开仍在总验收清单内。
+
+## P2d 材质槽展示与选择状态归位
+
+Scene 前端的 [`MaterialEditState`](../../frontend/scene/src/inspector_material.rs)
+现在持有按授权快照版本缓存的槽位/材质选项、稳定目标选择、展示 generation
+和同帧输入租约。Host 仍按需提供授权项目材质列表，并在确认时复核完整 Scene、
+实体、槽位、权限与原作者基线，调用唯一 Project Command；前端不保存材质资产。
+
+前端回归验证可用状态变化只改变可用性，不误增展示 generation；槽位内容变化
+令旧帧选择 key 失效，取消执行清理旧输入。当前 `SceneUi` 仍负责将该展示模型
+安装到声明式 Inspector 的控件并提交命令，后续纵切继续迁这部分展示适配。
+本切片没有改变控件树和资源读取方式。
+`scene_editor_frontend` 25 项通过/1 项显式忽略；`cell_editor` Scene 49 项、
+文档 Tab/分屏 14 项及 wasm 编译通过。

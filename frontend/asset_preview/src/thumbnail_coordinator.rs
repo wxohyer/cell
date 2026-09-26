@@ -152,6 +152,15 @@ impl ThumbnailCoordinator {
     }
 
     pub fn next_candidate(&self) -> Option<(ThumbnailRequestKey, AssetKind)> {
+        self.next_candidate_where(|_| true)
+    }
+
+    /// Cache probes can skip a cold visible item and still find a later warm
+    /// item. Generation keeps the ordinary visible ordering.
+    pub fn next_candidate_where(
+        &self,
+        mut eligible: impl FnMut(&ThumbnailRequestKey) -> bool,
+    ) -> Option<(ThumbnailRequestKey, AssetKind)> {
         let scope = self.scope?;
         self.interest.visible().iter().find_map(|asset| {
             let resource = self.interest.resource(*asset)?;
@@ -168,6 +177,7 @@ impl ThumbnailCoordinator {
                 .get(*asset)
                 .is_some_and(|cached| cached.key == key)
                 || self.memory.failed_at(*asset, key.revision)
+                || !eligible(&key)
             {
                 return None;
             }

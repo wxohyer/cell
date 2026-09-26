@@ -30,6 +30,7 @@ struct ThumbnailReadEvent {
 }
 enum ThumbnailReadResult {
     Disk(ThumbnailCacheHit),
+    DiskMiss,
     Snapshot(Arc<AssetResourceSnapshot>),
 }
 
@@ -40,6 +41,9 @@ pub(super) struct AssetThumbnailState {
     cache_store: Option<Arc<cell_storage::DesktopFsStorage>>,
     read: ReadTaskControl,
     coordinator: ThumbnailCoordinator,
+    /// Exact identities already checked in the derived cache. A miss may be
+    /// rendered later, once optional CPU/GPU work is admitted by the idle gate.
+    disk_probed: Vec<ThumbnailRequestKey>,
 }
 
 impl Default for AssetThumbnailState {
@@ -51,6 +55,7 @@ impl Default for AssetThumbnailState {
             cache_store: native_thumbnail_cache_store(),
             read: ReadTaskControl::default(),
             coordinator: ThumbnailCoordinator::default(),
+            disk_probed: Vec::new(),
         }
     }
 }
@@ -77,16 +82,19 @@ impl AssetThumbnailState {
         // Keep in-flight receipts until consumed; a stale receipt cannot free a new gate.
         self.read.cancel();
         self.coordinator.reset();
+        self.disk_probed.clear();
     }
 
     fn invalidate_scope(&mut self) {
         self.read.cancel();
         self.coordinator.invalidate_scope();
+        self.disk_probed.clear();
     }
 
     fn rebase_same_project(&mut self) {
         self.read.cancel();
         self.coordinator.rebase_same_project();
+        self.disk_probed.clear();
     }
 
     fn reauthorize_cache(
@@ -296,6 +304,10 @@ impl ProjectController {
                 .filter(|record| record.id == id)
                 .and_then(|record| record.current_revision)
         });
+        let coordinator = &self.asset_thumbnails.coordinator;
+        self.asset_thumbnails
+            .disk_probed
+            .retain(|key| coordinator.key_is_current(key));
         if self
             .asset_thumbnails
             .coordinator
@@ -308,8 +320,18 @@ impl ProjectController {
         self.asset_thumbnails.trim();
     }
 
+    /// Probe only the derived cache while the user is active. A miss does not
+    /// start model decoding or GPU work; those still wait for the idle gate.
+    pub fn request_asset_thumbnail_cache_lookup(&mut self) -> bool {
+        self.request_asset_thumbnail(false)
+    }
+
     /// Called only by the App's idle scheduler. Author operations and image reads take priority.
     pub fn request_idle_asset_thumbnail(&mut self) -> bool {
+        self.request_asset_thumbnail(true)
+    }
+
+    fn request_asset_thumbnail(&mut self, allow_generation: bool) -> bool {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.cache_writes.is_pending()
@@ -350,9 +372,20 @@ impl ProjectController {
         {
             return false;
         }
-        let Some((key, kind)) = self.asset_thumbnails.next_candidate() else {
+        let candidate = if allow_generation {
+            self.asset_thumbnails.next_candidate()
+        } else {
+            self.asset_thumbnails
+                .coordinator
+                .next_candidate_where(|key| !self.asset_thumbnails.disk_probed.contains(key))
+        };
+        let Some((key, kind)) = candidate else {
             return false;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if !allow_generation && self.asset_thumbnails.cache_store.is_none() {
+            return false;
+        }
         if self.document_revision != Some(key.project_revision) {
             return false;
         }
@@ -369,10 +402,19 @@ impl ProjectController {
             .begin(cell_storage::OperationPriority::Low);
         let worker_key = key.clone();
         let cache = self.resource_cache.clone();
+        let skip_disk_probe = self.asset_thumbnails.disk_probed.contains(&key);
+        let cache_only = !allow_generation;
         #[cfg(not(target_arch = "wasm32"))]
         let cache_store = self.asset_thumbnails.cache_store.clone();
         let dispatch = self.asset_thumbnails.tasks.dispatch(move || async move {
-            if let Ok(catalog) = session.current_catalog() {
+            let catalog_result = session.current_catalog();
+            if cache_only && let Err(error) = &catalog_result {
+                return ThumbnailReadEvent {
+                    key: worker_key,
+                    result: Err(error.clone()),
+                };
+            }
+            if let Ok(catalog) = catalog_result {
                 let root = catalog.assets.get(&worker_key.asset);
                 let authorized = catalog.project_id == worker_key.project
                     && root.is_some_and(|record| {
@@ -387,7 +429,17 @@ impl ProjectController {
                             revision.id == worker_key.revision
                                 && revision.asset_id == worker_key.asset
                         });
-                if authorized {
+                if cache_only && !authorized {
+                    return ThumbnailReadEvent {
+                        key: worker_key,
+                        result: Err(ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "asset thumbnail cache",
+                            "thumbnail source changed before cache lookup",
+                        )),
+                    };
+                }
+                if authorized && !skip_disk_probe {
                     let identity = ThumbnailIdentity::from(&worker_key);
                     #[cfg(not(target_arch = "wasm32"))]
                     let hit = if let Some(store) = cache_store.as_ref() {
@@ -416,6 +468,12 @@ impl ProjectController {
                         };
                     }
                 }
+            }
+            if cache_only {
+                return ThumbnailReadEvent {
+                    key: worker_key,
+                    result: Ok(ThumbnailReadResult::DiskMiss),
+                };
             }
             let result = AssetResourceSnapshot::load_with_cache(
                 session.as_ref(),
@@ -600,6 +658,9 @@ impl ProjectController {
                     Ok(ThumbnailReadResult::Disk(hit)) => {
                         self.asset_thumbnails.complete_disk(event.key, hit);
                     }
+                    Ok(ThumbnailReadResult::DiskMiss) => {
+                        self.asset_thumbnails.disk_probed.push(event.key);
+                    }
                     Ok(ThumbnailReadResult::Snapshot(snapshot)) => {
                         if snapshot.project == event.key.project
                             && snapshot.project_revision == event.key.project_revision
@@ -711,6 +772,8 @@ fn native_thumbnail_cache_store() -> Option<Arc<cell_storage::DesktopFsStorage>>
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_arch = "wasm32"))]
+    use super::super::tests::{controller_fixture, drain_scene_tasks};
     use super::*;
 
     fn asset(value: u128) -> AssetId {
@@ -1067,5 +1130,141 @@ mod tests {
         assert!(current.coordinator.failure(key.asset).is_none());
         assert_eq!(current.coordinator.retry_count(key.asset), 0);
         assert_eq!(current.next_candidate().unwrap().0, key);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn visible_disk_hit_is_installed_without_waiting_for_generation_idle() {
+        let (_project_dir, mut controller) = controller_fixture("ThumbnailHotCache");
+        let imported = controller.scene_import_glb(
+            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+            "HotCache.glb".into(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, imported)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let imported = controller.scene_import_glb(
+            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+            "HotCacheSecond.glb".into(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, imported)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let models = controller.material_preview_models();
+        let visible = [models[0].0, models[1].0];
+        controller.set_visible_asset_thumbnails(&visible);
+        let asset = visible[1];
+        let key = controller
+            .asset_thumbnails
+            .coordinator
+            .next_candidate_where(|key| key.asset == asset)
+            .unwrap()
+            .0;
+        let cache_dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            cell_storage::DesktopFsStorage::builder()
+                .mount(cell_storage::StorageScheme::Cache, cache_dir.path())
+                .build()
+                .unwrap(),
+        );
+        pollster::block_on(thumbnail_cache::save(
+            store.as_ref(),
+            ThumbnailIdentity::from(&key),
+            &BTreeMap::new(),
+            &raster(),
+            &OperationContext::default(),
+            CacheLimits::NATIVE,
+        ))
+        .unwrap();
+        controller.asset_thumbnails.cache_store = Some(store);
+
+        assert!(controller.request_asset_thumbnail_cache_lookup());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.asset_thumbnails.disk_probed.is_empty() {
+            controller.poll_async();
+            assert!(Instant::now() < deadline, "cold thumbnail lookup timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(controller.asset_thumbnails.disk_probed[0].asset, visible[0]);
+        assert!(controller.request_asset_thumbnail_cache_lookup());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !controller
+            .asset_thumbnails
+            .coordinator
+            .cache_contains(asset)
+        {
+            controller.poll_async();
+            assert!(Instant::now() < deadline, "hot thumbnail lookup timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!controller.asset_thumbnails.read_in_flight());
+        assert!(
+            controller
+                .asset_thumbnails
+                .coordinator
+                .jobs()
+                .ready()
+                .is_none()
+        );
+        assert!(
+            controller
+                .asset_thumbnails
+                .coordinator
+                .jobs()
+                .gpu_pending()
+                .is_none()
+        );
+        assert!(controller.request_idle_asset_thumbnail());
+        assert!(controller.asset_thumbnails.read_in_flight());
+        controller.asset_thumbnails.cancel_read();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn active_cache_miss_defers_model_read_until_idle_request() {
+        let (_project_dir, mut controller) = controller_fixture("ThumbnailCacheMiss");
+        let imported = controller.scene_import_glb(
+            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+            "Miss.glb".into(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, imported)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let asset = controller.material_preview_models()[0].0;
+        controller.set_visible_asset_thumbnails(&[asset]);
+        let cache_dir = tempfile::tempdir().unwrap();
+        controller.asset_thumbnails.cache_store = Some(Arc::new(
+            cell_storage::DesktopFsStorage::builder()
+                .mount(cell_storage::StorageScheme::Cache, cache_dir.path())
+                .build()
+                .unwrap(),
+        ));
+
+        assert!(controller.request_asset_thumbnail_cache_lookup());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.asset_thumbnails.disk_probed.is_empty() {
+            controller.poll_async();
+            assert!(Instant::now() < deadline, "cache miss lookup timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!controller.asset_thumbnails.read_in_flight());
+        assert!(
+            controller
+                .asset_thumbnails
+                .coordinator
+                .jobs()
+                .ready()
+                .is_none()
+        );
+        assert!(!controller.request_asset_thumbnail_cache_lookup());
+        assert!(controller.request_idle_asset_thumbnail());
+        assert!(controller.asset_thumbnails.read_in_flight());
+        controller.asset_thumbnails.cancel_read();
     }
 }

@@ -2734,6 +2734,13 @@ impl EuiApplication for CellEditor {
                 self.declarative.apply_bindings();
             }
         }
+        if !self.project_controller.has_pending_operation()
+            && self.asset_thumbnail_host.allows_background_work()
+            && !self.editor_documents.scene_camera_inertia_active()
+        {
+            self.project_controller
+                .request_asset_thumbnail_cache_lookup();
+        }
         if self.thumbnail_activity.allows_background_work()
             && !self.project_controller.has_pending_operation()
             && self.asset_thumbnail_host.allows_background_work()

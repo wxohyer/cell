@@ -1,14 +1,23 @@
 //! Retained Blueprint document view and toolbar presentation, without author ownership.
-use eui::{DeclarativeUi, UiAction, UiActionKind, Widget, WidgetId, WidgetRef};
-use math::Vec2;
+use editor_ui_shared::{ParsedTemplate, TemplateInstance};
+use eui::{DeclarativeUi, Theme, UiAction, UiActionKind, WidgetId, WidgetRef};
 
 use crate::blueprint_surface::BlueprintViews;
+
+thread_local! {
+    static DOCUMENT_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "document", 1,
+        include_str!("../ui/document.eui.xml"),
+        include_str!("../ui/document.eui.css"),
+    ).expect("valid Blueprint document template");
+}
 
 pub struct BlueprintDocument {
     pub views: BlueprintViews,
     pub toolbar: WidgetId,
     status: WidgetId,
     commands: Vec<(WidgetId, &'static str)>,
+    template: TemplateInstance,
 }
 
 pub struct BlueprintToolbarState<'a> {
@@ -24,40 +33,53 @@ pub struct BlueprintToolbarState<'a> {
 
 impl BlueprintDocument {
     pub fn new() -> (WidgetRef, Self) {
+        Self::new_with_theme(&Theme::default())
+    }
+
+    pub fn new_with_theme(theme: &Theme) -> (WidgetRef, Self) {
         let views = BlueprintViews::new();
-        let mut row = eui::WrapBox::new();
-        row.set_spacing(Vec2::new(4., 4.));
-        row.set_padding(Vec2::new(4., 4.));
+        let mut factories = eui::WidgetFactoryRegistry::new();
+        eui_components::register_declarative_factories(&mut factories)
+            .expect("Blueprint document factories");
+        views
+            .register_factories(&mut factories)
+            .expect("Blueprint canvas factory");
+        let mut template = DOCUMENT_TEMPLATE.with(|parsed| {
+            parsed
+                .instantiate(&factories, theme)
+                .expect("Blueprint document build")
+        });
         let mut commands = Vec::new();
-        for (label, command, icon) in [
-            ("保存", "blueprint-save", "cell/actions/save"),
-            ("撤销", "blueprint-undo", "cell/actions/undo"),
-            ("重做", "blueprint-redo", "cell/actions/redo"),
-            ("执行", "blueprint-run", "cell/actions/play"),
-            ("终止", "blueprint-stop", "cell/actions/stop"),
-            ("适应视图", "blueprint-fit", "cell/editor/axis"),
+        for command in [
+            "blueprint-save",
+            "blueprint-undo",
+            "blueprint-redo",
+            "blueprint-run",
+            "blueprint-stop",
+            "blueprint-fit",
         ] {
-            let mut button = eui_components::edit_toolbar_button(label, icon);
-            button.style_mut().font_size = 11.;
-            commands.push((button.id(), command));
-            row.push(button);
+            let id = template.id(command).expect("declared Blueprint command");
+            assert_eq!(template.command_for(id), Some(command));
+            commands.push((id, command));
         }
-        let status = eui::Label::new("未运行");
-        let status_id = status.id();
-        row.push(status);
-        let toolbar = eui_components::EditToolbar::new(Box::new(row));
-        let toolbar_id = toolbar.id();
-        let root = eui_components::ViewportTools::new(views.canvas_widget(), Box::new(toolbar))
-            .expect("Blueprint toolbar");
+        let toolbar_id = template.id("blueprint-toolbar").unwrap();
+        let status_id = template.id("blueprint-run-status").unwrap();
+        let root = template.take_root();
+        assert!(root.as_any().is::<eui_components::ViewportTools>());
         (
-            Box::new(root),
+            root,
             Self {
                 views,
                 toolbar: toolbar_id,
                 status: status_id,
                 commands,
+                template,
             },
         )
+    }
+
+    pub fn template_output_mut(&mut self) -> &mut eui::BuildOutput {
+        self.template.output_mut()
     }
 
     pub fn command_for(&self, action: &UiAction) -> Option<&'static str> {
@@ -65,7 +87,9 @@ impl BlueprintDocument {
             .then(|| {
                 self.commands
                     .iter()
-                    .find(|(id, _)| *id == action.source)
+                    .find(|(id, command)| {
+                        *id == action.source && self.template.command_for(*id) == Some(*command)
+                    })
                     .map(|(_, command)| *command)
             })
             .flatten()

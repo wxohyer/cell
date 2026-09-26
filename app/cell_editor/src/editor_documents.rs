@@ -70,16 +70,19 @@ impl EditorDocuments {
     ) -> Result<(), eui::DeclarativeError> {
         let mut mounted = Vec::new();
         for record in self.records.values_mut() {
-            if let Surface::Scene {
-                document_template,
-                toolbar_template,
-                display_controls,
-                ..
-            } = &mut record.surface
-            {
-                mounted.push(document_template.output_mut());
-                mounted.push(toolbar_template.output_mut());
-                mounted.push(display_controls.output_mut());
+            match &mut record.surface {
+                Surface::Scene {
+                    document_template,
+                    toolbar_template,
+                    display_controls,
+                    ..
+                } => {
+                    mounted.push(document_template.output_mut());
+                    mounted.push(toolbar_template.output_mut());
+                    mounted.push(display_controls.output_mut());
+                }
+                Surface::Blueprint(document) => mounted.push(document.template_output_mut()),
+                Surface::Ui { .. } | Surface::Preview(_) => {}
             }
         }
         ui.set_theme_with_mounted_outputs(theme, &mut mounted)
@@ -276,7 +279,9 @@ impl EditorDocuments {
                     }
                     EditorKind::Blueprint => {
                         let (content, document) =
-                            blueprint_editor_frontend::document::BlueprintDocument::new();
+                            blueprint_editor_frontend::document::BlueprintDocument::new_with_theme(
+                                &ui.theme(),
+                            );
                         (content, Surface::Blueprint(document))
                     }
                 };

@@ -5,6 +5,7 @@ use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
 pub mod inspector;
 pub mod inspector_material;
 pub mod inspector_transform;
+pub mod inspector_widgets;
 pub mod scene_display;
 pub mod scene_document_view;
 pub mod scene_execution;

@@ -2,7 +2,7 @@
 use cell_3d::document::{SceneEntityId, SceneTransform};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
-    UiSelectionKey, UiValue, WidgetId,
+    UiSelectionKey, WidgetId,
 };
 use scene_editor::SceneResourceSnapshot;
 use scene_editor_frontend::{
@@ -13,6 +13,7 @@ use scene_editor_frontend::{
     inspector_transform::{
         SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
     },
+    inspector_widgets::{SceneInspectorWidgetState, SceneInspectorWidgets},
 };
 
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
@@ -21,10 +22,7 @@ type Version = SceneInspectorVersion;
 pub struct SceneUi {
     pub viewport: WidgetId,
     pub hierarchy: WidgetId,
-    transform_inputs: [WidgetId; 9],
-    properties_tabs: WidgetId,
-    write_buttons: [WidgetId; 4],
-    import_button: WidgetId,
+    widgets: SceneInspectorWidgets,
     material_tabs: WidgetId,
     material_slot: WidgetId,
     material_select: WidgetId,
@@ -49,25 +47,7 @@ impl SceneUi {
         Ok(Self {
             viewport: WidgetId::new_v4(),
             hierarchy: id("scene-hierarchy")?,
-            transform_inputs: [
-                id("scene-position-x")?,
-                id("scene-position-y")?,
-                id("scene-position-z")?,
-                id("scene-rotation-x")?,
-                id("scene-rotation-y")?,
-                id("scene-rotation-z")?,
-                id("scene-scale-x")?,
-                id("scene-scale-y")?,
-                id("scene-scale-z")?,
-            ],
-            properties_tabs: id("scene-properties-tabs")?,
-            write_buttons: [
-                WidgetId::new_v4(),
-                WidgetId::new_v4(),
-                WidgetId::new_v4(),
-                WidgetId::new_v4(),
-            ],
-            import_button: WidgetId::new_v4(),
+            widgets: SceneInspectorWidgets::new(output)?,
             material_tabs: id("scene-material-tabs")?,
             material_slot: id("scene-material-slot")?,
             material_select: id("scene-material-select")?,
@@ -84,8 +64,7 @@ impl SceneUi {
 
     pub fn set_canvas_ids(&mut self, ids: crate::editor_documents::SceneCanvasIds) {
         self.viewport = ids.viewport;
-        self.import_button = ids.import_button;
-        self.write_buttons = ids.write_buttons;
+        self.widgets.set_canvas_ids(ids);
     }
 
     pub fn sync(
@@ -135,93 +114,40 @@ impl SceneUi {
             pointer_down: self.pointer_down,
             ready,
         });
-        let visible = projection.visible;
-        let owner_changed = projection.owner_changed;
-        let basis_changed = projection.basis_changed;
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.properties_tabs, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::TabView>()
-                    .unwrap()
-                    .set_active_key(if active && inspector_is_editor {
-                        "scene"
-                    } else {
-                        "other"
-                    });
-            });
-        let enabled = inspector_is_editor
-            && accepted.is_some()
-            && controller.scene_write_access()
-            && !self.preview_blocked;
-        for (axis, id) in self.transform_inputs.into_iter().enumerate() {
-            let value = visible
-                .map(|d| d.value(axis))
-                .unwrap_or(if axis >= 6 { 1. } else { 0. });
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    let input = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::InputNumber>()
-                        .unwrap();
-                    if owner_changed || basis_changed {
-                        input.cancel_edit();
-                    }
-                    input.set_enabled(enabled);
-                    input.set_value(value);
-                    // Read-only preserves focus. Disabled is reserved for genuinely unavailable
-                    // targets, permission loss or a failed preview, never a pending submission.
-                    input.set_read_only(!ready || self.transform.submitted.is_some());
-                });
-        }
-        for (index, id) in self.write_buttons.into_iter().enumerate() {
-            let enabled = ready
-                && match index {
-                    1 => controller.scene_selected_prefab().is_some(),
-                    2 => selected.is_some(),
-                    3 => current.is_some_and(|s| s.author_dirty),
-                    _ => true,
-                };
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Button>()
-                        .unwrap()
-                        .set_enabled(enabled);
-                });
-        }
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.import_button, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Button>()
-                    .unwrap()
-                    .set_enabled(
-                        active
-                            && controller.scene_write_access()
-                            && !controller.has_pending_author_operation()
-                            && !controller.scene_residency_loading(),
-                    );
-            });
         let name = snapshot
-            .and_then(|s| selected.and_then(|id| s.scene.entities.get(&id)))
+            .and_then(|snapshot| selected.and_then(|id| snapshot.scene.entities.get(&id)))
             .map(|entity| entity.name.clone())
             .unwrap_or_else(|| "请选择场景对象".into());
-        ui.view_model_mut()
-            .insert("scene.selected-name".into(), UiValue::Text(name));
         let mesh_summary = self.mesh_summary_cache.present(current, version, selected);
-        ui.view_model_mut()
-            .insert("scene.mesh-summary".into(), UiValue::Text(mesh_summary));
-        ui.view_model_mut().insert(
-            "scene.status".into(),
-            UiValue::Text(
-                preview_error.map_or_else(|| controller.scene_status(), preview_failure_status),
-            ),
+        self.widgets.sync(
+            ui,
+            SceneInspectorWidgetState {
+                active,
+                inspector_is_editor,
+                visible: projection.visible,
+                owner_changed: projection.owner_changed,
+                basis_changed: projection.basis_changed,
+                enabled: inspector_is_editor
+                    && accepted.is_some()
+                    && controller.scene_write_access()
+                    && !self.preview_blocked,
+                ready,
+                submitted: self.transform.submitted.is_some(),
+                write_enabled: [
+                    ready,
+                    ready && controller.scene_selected_prefab().is_some(),
+                    ready && selected.is_some(),
+                    ready && current.is_some_and(|snapshot| snapshot.author_dirty),
+                ],
+                import_enabled: active
+                    && controller.scene_write_access()
+                    && !controller.has_pending_author_operation()
+                    && !controller.scene_residency_loading(),
+                selected_name: name,
+                mesh_summary,
+                status: preview_error
+                    .map_or_else(|| controller.scene_status(), preview_failure_status),
+            },
         );
         self.sync_materials(
             ui,
@@ -239,17 +165,8 @@ impl SceneUi {
         ui: &mut DeclarativeUi,
         transform: cell_3d::document::SceneTransform,
     ) {
-        let Some(presented) = self.transform.displayed else {
-            return;
-        };
-        let draft = TransformDraft::new(presented.version, presented.entity, transform);
-        for (axis, id) in self.transform_inputs.into_iter().enumerate() {
-            ui.runtime_mut().scene_mut().with_widget_mut(id, |w| {
-                let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
-                input.set_value(draft.value(axis));
-                input.set_read_only(true);
-            });
-        }
+        self.widgets
+            .show_viewport_draft(ui, self.transform.displayed, transform);
     }
 
     fn sync_materials(
@@ -392,11 +309,7 @@ impl SceneUi {
     }
 
     pub fn transform_action(&mut self, action: &UiAction, _controller: &ProjectController) -> bool {
-        let Some(axis) = self
-            .transform_inputs
-            .iter()
-            .position(|id| *id == action.source)
-        else {
+        let Some(axis) = self.widgets.axis_for(action.source) else {
             return false;
         };
         if !matches!(

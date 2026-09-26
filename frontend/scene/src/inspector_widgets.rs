@@ -1,0 +1,150 @@
+//! Scene Inspector widget IDs and presentation-only updates.
+use cell_3d::document::SceneTransform;
+use eui::{BuildOutput, DeclarativeError, DeclarativeUi, UiValue, WidgetId};
+
+use crate::{inspector_transform::TransformDraft, scene_document_view::SceneCanvasIds};
+
+pub struct SceneInspectorWidgets {
+    transform_inputs: [WidgetId; 9],
+    properties_tabs: WidgetId,
+    write_buttons: [WidgetId; 4],
+    import_button: WidgetId,
+}
+
+pub struct SceneInspectorWidgetState {
+    pub active: bool,
+    pub inspector_is_editor: bool,
+    pub visible: Option<TransformDraft>,
+    pub owner_changed: bool,
+    pub basis_changed: bool,
+    pub enabled: bool,
+    pub ready: bool,
+    pub submitted: bool,
+    pub write_enabled: [bool; 4],
+    pub import_enabled: bool,
+    pub selected_name: String,
+    pub mesh_summary: String,
+    pub status: String,
+}
+
+impl SceneInspectorWidgets {
+    pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
+        let id = |name: &str| {
+            output.id(name).ok_or_else(|| DeclarativeError::Build {
+                tag: "SceneInspectorWidgets".into(),
+                message: format!("required id '{name}' is missing"),
+            })
+        };
+        Ok(Self {
+            transform_inputs: [
+                id("scene-position-x")?,
+                id("scene-position-y")?,
+                id("scene-position-z")?,
+                id("scene-rotation-x")?,
+                id("scene-rotation-y")?,
+                id("scene-rotation-z")?,
+                id("scene-scale-x")?,
+                id("scene-scale-y")?,
+                id("scene-scale-z")?,
+            ],
+            properties_tabs: id("scene-properties-tabs")?,
+            write_buttons: [WidgetId::new_v4(); 4],
+            import_button: WidgetId::new_v4(),
+        })
+    }
+
+    pub fn set_canvas_ids(&mut self, ids: SceneCanvasIds) {
+        self.import_button = ids.import_button;
+        self.write_buttons = ids.write_buttons;
+    }
+
+    pub fn axis_for(&self, source: WidgetId) -> Option<usize> {
+        self.transform_inputs.iter().position(|id| *id == source)
+    }
+
+    pub fn sync(&self, ui: &mut DeclarativeUi, state: SceneInspectorWidgetState) {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.properties_tabs, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TabView>()
+                    .unwrap()
+                    .set_active_key(if state.active && state.inspector_is_editor {
+                        "scene"
+                    } else {
+                        "other"
+                    });
+            });
+        for (axis, id) in self.transform_inputs.into_iter().enumerate() {
+            let value = state
+                .visible
+                .map(|draft| draft.value(axis))
+                .unwrap_or(if axis >= 6 { 1. } else { 0. });
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    let input = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::InputNumber>()
+                        .unwrap();
+                    if state.owner_changed || state.basis_changed {
+                        input.cancel_edit();
+                    }
+                    input.set_enabled(state.enabled);
+                    input.set_value(value);
+                    // Pending author acceptance is read-only, not an unavailable target.
+                    input.set_read_only(!state.ready || state.submitted);
+                });
+        }
+        for (id, enabled) in self.write_buttons.into_iter().zip(state.write_enabled) {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Button>()
+                        .unwrap()
+                        .set_enabled(enabled);
+                });
+        }
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.import_button, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Button>()
+                    .unwrap()
+                    .set_enabled(state.import_enabled);
+            });
+        for (key, value) in [
+            ("scene.selected-name", state.selected_name),
+            ("scene.mesh-summary", state.mesh_summary),
+            ("scene.status", state.status),
+        ] {
+            ui.view_model_mut().insert(key.into(), UiValue::Text(value));
+        }
+    }
+
+    pub fn show_viewport_draft(
+        &self,
+        ui: &mut DeclarativeUi,
+        displayed: Option<TransformDraft>,
+        transform: SceneTransform,
+    ) {
+        let Some(presented) = displayed else {
+            return;
+        };
+        let draft = TransformDraft::new(presented.version, presented.entity, transform);
+        for (axis, id) in self.transform_inputs.into_iter().enumerate() {
+            ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                let input = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::InputNumber>()
+                    .unwrap();
+                input.set_value(draft.value(axis));
+                input.set_read_only(true);
+            });
+        }
+    }
+}

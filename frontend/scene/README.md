@@ -28,6 +28,9 @@ The Inspector's local XYZ/quaternion Draft and its per-view interaction lifecycl
 live in `inspector_transform`; they are presentation-only and keep the ProjectSession's
 author transform as their baseline. The app adapter still checks the authorized
 target/version and submits the single Project Command.
+`inspector_widgets` owns the current Scene Inspector Widget IDs, nine-axis value
+projection, toolbar availability and viewport draft display; the app supplies a
+read-only `SceneInspectorWidgetState` from its authorized project snapshot.
 `inspector_material` owns transient displayed slot keys, inherited/overridden values
 and pin choice projection. Its `MaterialEditState` also owns the per-view option
 cache, target selection, presentation generation and same-frame gesture lease.

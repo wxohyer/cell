@@ -96,3 +96,16 @@ Scene 作者与资源驻留版本失效；Host 只提供已授权快照。
 `scene_editor_frontend` 27 项通过/1 项显式忽略、`cell_editor` 材质专项 7 项
 及 wasm 编译通过。与 P0 同一 Metal 夹具比较，右侧 Inspector 区域
 283,200 像素和 Scene 视口 621,256 像素均逐像素一致。
+
+## P2h Scene Inspector 控件映射归位
+
+九轴 Transform 输入、Scene 属性 Tab、场景工具可写按钮的控件 ID 和局部回显现由
+[`inspector_widgets`](../../frontend/scene/src/inspector_widgets.rs) 管理。app `SceneUi`
+只把当前授权快照、选择、提交中状态和版本变化投影成 `SceneInspectorWidgetState`；
+前端据此保留输入框身份、取消过期编辑并展示视口临时草稿。
+
+`SceneUi` 从本轮最初约 898 行收敛至本切片约 392 行；行数只是迁移趋势，
+最终仍以职责和功能门禁为准。`scene_editor_frontend` 27 项通过/1 项显式忽略，
+`cell_editor` Scene 49 项及 wasm 编译通过，覆盖九轴编辑、Gizmo、取消、只读与 Undo。
+文档 Tab/分屏 14 项也通过。
+此切片没有修改 Inspector XML 或字段布局，真实窗口输入仍待验收。

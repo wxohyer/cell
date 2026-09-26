@@ -22,6 +22,10 @@ remain in the Host.
 `thumbnail_coordinator` now composes interest, memory policy and job identities
 as the single read-only presentation state. Host authorization and task admission
 are unchanged; a cached image is still never a permission token.
+`model_request` owns the disposable Model/Gaussian/Prefab/Effect preview interest,
+exact generation key and bounded Busy retry policy. The Host retains the one
+ProjectSession, task runner, cancellation token and all authorized reads; an old
+project or switched-model completion cannot replace current preview data.
 `PreviewDocument` is the registered lifecycle facade for the generic Image/Asset view
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.

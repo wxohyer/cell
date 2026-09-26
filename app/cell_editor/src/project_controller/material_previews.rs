@@ -1,7 +1,7 @@
 //! One active, disposable material preview. Reads never create author documents or history.
 
-use super::model_previews::PreviewReadError;
 use super::*;
+use asset_preview::preview_read::PreviewReadError;
 use cell_3d::projection::{ProjectionLimits, ResourceVersion};
 use cell_project::ProjectRevision;
 use scene_editor::AssetResourceSnapshot;

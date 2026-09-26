@@ -1,5 +1,7 @@
 //! Authorized, disposable mesh/animation and Gaussian reads for one active document.
 use super::*;
+use asset_preview::model_request::{ModelPreviewInterest, ModelPreviewKey as PreviewKey};
+use asset_preview::preview_read::PreviewReadError;
 use cell_3d::{
     asset::{AssetData, AssetDocument, VerifiedBlob},
     import_record::{IMPORT_RECORD_KIND, ImportRecord},
@@ -13,71 +15,21 @@ use std::collections::BTreeSet;
 const DESCRIPTOR_BYTES: u64 = 8 * 1024 * 1024;
 const SOURCE_BYTES: u64 = 128 * 1024 * 1024;
 const MESH_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_BUSY_RETRIES: u8 = 32;
 const MAX_ANIMATIONS: usize = 128;
 const MAX_IMPORT_RECORDS: usize = 32;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreviewKey {
-    project: ProjectId,
-    project_revision: ProjectRevision,
-    generation: u64,
-    model: ResourceVersion,
-}
 struct PreviewEvent {
     key: PreviewKey,
     result: Result<Arc<ModelPreviewData>, PreviewReadError>,
 }
-#[derive(Debug)]
-pub(super) enum PreviewReadError {
-    Cancelled,
-    Busy(String),
-    Failed(String),
-}
-impl From<ProjectSessionPortError> for PreviewReadError {
-    fn from(error: ProjectSessionPortError) -> Self {
-        let message = error.provider_message().to_owned();
-        if error.code() == ProjectSessionErrorCode::Cancelled {
-            Self::Cancelled
-        } else if error.code() == ProjectSessionErrorCode::Busy {
-            Self::Busy(message)
-        } else {
-            Self::Failed(message)
-        }
-    }
-}
-impl std::fmt::Display for PreviewReadError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Cancelled => f.write_str("preview read cancelled"),
-            Self::Busy(message) | Self::Failed(message) => f.write_str(message),
-        }
-    }
-}
 fn checkpoint(context: &OperationContext) -> Result<(), PreviewReadError> {
     context.check(0).map_err(|_| PreviewReadError::Cancelled)
-}
-impl From<String> for PreviewReadError {
-    fn from(message: String) -> Self {
-        Self::Failed(message)
-    }
-}
-impl From<&str> for PreviewReadError {
-    fn from(message: &str) -> Self {
-        Self::Failed(message.into())
-    }
 }
 pub(super) struct ModelPreviewState {
     tasks: ProjectTaskHost<PreviewEvent>,
     pending: Option<PreviewKey>,
     read: ReadTaskControl,
-    wanted: Option<AssetId>,
-    key: Option<PreviewKey>,
-    data: Option<Arc<ModelPreviewData>>,
-    error: Option<String>,
-    generation: u64,
-    busy_retries: u8,
-    retry_at: Option<Instant>,
+    interest: ModelPreviewInterest,
 }
 impl Default for ModelPreviewState {
     fn default() -> Self {
@@ -85,13 +37,7 @@ impl Default for ModelPreviewState {
             tasks: ProjectTaskHost::new(),
             pending: None,
             read: ReadTaskControl::default(),
-            wanted: None,
-            key: None,
-            data: None,
-            error: None,
-            generation: 0,
-            busy_retries: 0,
-            retry_at: None,
+            interest: ModelPreviewInterest::default(),
         }
     }
 }
@@ -114,96 +60,61 @@ impl ModelPreviewState {
     pub(super) fn reset(&mut self) {
         self.read.cancel();
         // Keep in-flight receipts alive until consumed, including across project changes.
-        self.generation = self
-            .generation
-            .checked_add(1)
-            .expect("model preview generation exhausted");
-        self.wanted = None;
-        self.key = None;
-        self.data = None;
-        self.error = None;
-        self.busy_retries = 0;
-        self.retry_at = None;
+        self.interest.reset();
     }
     pub(super) fn is_pending(&self) -> bool {
-        self.tasks.is_pending()
-            || self.pending.is_some()
-            || (self.wanted.is_some() && self.data.is_none() && self.error.is_none())
+        self.interest
+            .is_pending(self.tasks.is_pending(), self.pending.is_some())
     }
     pub(super) fn read_in_flight(&self) -> bool {
         self.tasks.is_pending() || self.pending.is_some()
     }
-    fn accepts(&self, key: PreviewKey) -> bool {
-        self.key == Some(key)
-            && self.wanted == Some(key.model.asset)
-            && self.generation == key.generation
-    }
     fn read_failed(&mut self, error: PreviewReadError) {
-        match error {
-            PreviewReadError::Cancelled => {
-                self.retry_at = None;
-            }
-            PreviewReadError::Busy(_) if self.busy_retries < MAX_BUSY_RETRIES => {
-                self.busy_retries += 1;
-                self.retry_at = Some(Instant::now() + Duration::from_millis(100));
-            }
-            PreviewReadError::Busy(message) | PreviewReadError::Failed(message) => {
-                self.retry_at = None;
-                self.error = Some(message.chars().take(512).collect());
-            }
-        }
+        self.interest.fail(error, Instant::now());
     }
 }
 impl ProjectController {
     pub fn clear_model_preview(&mut self) {
-        if self.model_previews.wanted.is_some() {
+        if self.model_previews.interest.wanted().is_some() {
             self.model_previews.reset();
         }
     }
     pub(super) fn forget_model_preview(&mut self, asset: AssetId) {
-        if self.model_previews.wanted == Some(asset) {
+        if self.model_previews.interest.wanted() == Some(asset) {
             self.model_previews.reset();
         }
     }
     pub fn request_model_preview(&mut self, asset: AssetId) -> bool {
-        let unchanged = self.model_previews.wanted == Some(asset)
-            && (self.model_previews.key.is_some_and(|key| {
-                self.current_project_id() == Some(key.project)
-                    && self.document_revision == Some(key.project_revision)
-            }) || (self.model_previews.key.is_none() && self.model_previews.error.is_some()));
-        if unchanged {
+        if !self.model_previews.interest.request(
+            asset,
+            self.current_project_id(),
+            self.document_revision,
+        ) {
             return false;
         }
         self.model_previews.read.cancel();
-        if self.model_previews.wanted != Some(asset) {
-            self.model_previews.reset();
-            self.model_previews.wanted = Some(asset);
-        }
         self.start_model_preview();
         true
     }
     pub fn retry_model_preview(&mut self, asset: AssetId) -> bool {
-        if self.model_previews.wanted != Some(asset) {
+        if self.model_previews.interest.wanted() != Some(asset) {
             return self.request_model_preview(asset);
         }
-        self.model_previews.error = None;
-        self.model_previews.data = None;
-        self.model_previews.busy_retries = 0;
-        self.model_previews.retry_at = None;
+        self.model_previews.interest.retry(asset);
         self.refresh_model_preview();
         self.start_model_preview()
     }
     pub fn model_preview_data(&self, asset: AssetId) -> Option<Arc<ModelPreviewData>> {
-        let key = self.model_previews.key?;
+        let key = self.model_previews.interest.key()?;
         (key.model.asset == asset
             && self.current_project_id() == Some(key.project)
             && self.document_revision == Some(key.project_revision))
-        .then(|| self.model_previews.data.clone())
+        .then(|| self.model_previews.interest.data().cloned())
         .flatten()
     }
     pub fn model_preview_error(&self, asset: AssetId) -> Option<&str> {
-        (self.model_previews.wanted == Some(asset))
-            .then(|| self.model_previews.error.as_deref())
+        (self.model_previews.interest.wanted() == Some(asset))
+            .then(|| self.model_previews.interest.error())
             .flatten()
     }
     /// Raw source import shares the exact Project Command used by headless clients. Format
@@ -282,7 +193,7 @@ impl ProjectController {
         Ok(PreviewKey {
             project,
             project_revision: ProjectRevision::new(snapshot.generation),
-            generation: self.model_previews.generation,
+            generation: self.model_previews.interest.generation(),
             model: ResourceVersion {
                 asset: id,
                 revision,
@@ -295,10 +206,7 @@ impl ProjectController {
         self.read_metadata_admitted(super::read_tasks::ReadLane::Model)
             && self.model_previews.pending.is_none()
             && !self.model_previews.tasks.is_pending()
-            && self
-                .model_previews
-                .retry_at
-                .is_none_or(|at| Instant::now() >= at)
+            && self.model_previews.interest.retry_due(Instant::now())
     }
 
     pub(super) fn refresh_model_preview(&mut self) -> bool {
@@ -308,7 +216,7 @@ impl ProjectController {
         }) {
             self.model_previews.read.cancel();
         }
-        let Some(asset) = self.model_previews.wanted else {
+        let Some(asset) = self.model_previews.interest.wanted() else {
             return false;
         };
         if !self.model_preview_read_admitted() {
@@ -316,18 +224,11 @@ impl ProjectController {
         }
         match self.model_preview_key(asset) {
             Ok(key) => {
-                if self.model_previews.key != Some(key) {
-                    self.model_previews.key = Some(key);
-                    self.model_previews.data = None;
-                    self.model_previews.error = None;
-                    self.model_previews.busy_retries = 0;
-                    self.model_previews.retry_at = None;
-                }
+                self.model_previews.interest.set_key(key);
                 true
             }
             Err(error) => {
-                self.model_previews.key = None;
-                self.model_previews.data = None;
+                self.model_previews.interest.clear_key();
                 self.model_previews.read_failed(error);
                 false
             }
@@ -335,8 +236,8 @@ impl ProjectController {
     }
     fn start_model_preview(&mut self) -> bool {
         if !self.model_preview_read_admitted()
-            || self.model_previews.data.is_some()
-            || self.model_previews.error.is_some()
+            || self.model_previews.interest.data().is_some()
+            || self.model_previews.interest.error().is_some()
         {
             return false;
         }
@@ -345,7 +246,7 @@ impl ProjectController {
         if !self.refresh_model_preview() {
             return false;
         }
-        let Some(key) = self.model_previews.key else {
+        let Some(key) = self.model_previews.interest.key() else {
             return false;
         };
         let Some(session) = self.session.clone() else {
@@ -356,7 +257,7 @@ impl ProjectController {
             .model_previews
             .read
             .begin(cell_storage::OperationPriority::Normal);
-        self.model_previews.retry_at = None;
+        self.model_previews.interest.dispatch_started();
         let cache = self.resource_cache.clone();
         match self.model_previews.tasks.dispatch(move || async move {
             PreviewEvent {
@@ -375,7 +276,7 @@ impl ProjectController {
             result => {
                 self.model_previews.pending = None;
                 self.model_previews.read.finish();
-                self.model_previews.error = Some(match result {
+                self.model_previews.interest.dispatch_failed(match result {
                     Err(error) => format!("模型预览任务未启动：{error}"),
                     _ => "模型预览读取忙碌，请重试".into(),
                 });
@@ -395,21 +296,22 @@ impl ProjectController {
                 Ok(event)
                     if verified
                         && pending == Some(event.key)
-                        && self.model_previews.accepts(event.key) =>
+                        && self.model_previews.interest.accepts(event.key) =>
                 {
                     match event.result {
                         Ok(data) => {
-                            self.model_previews.data = Some(data);
-                            self.model_previews.busy_retries = 0;
-                            self.model_previews.retry_at = None;
+                            self.model_previews.interest.install(event.key, data);
                         }
                         Err(error) => self.model_previews.read_failed(error),
                     }
                 }
                 Err(error)
-                    if verified && pending.is_some_and(|key| self.model_previews.accepts(key)) =>
+                    if verified
+                        && pending.is_some_and(|key| self.model_previews.interest.accepts(key)) =>
                 {
-                    self.model_previews.error = Some(format!("模型预览读取失败：{error}"))
+                    self.model_previews
+                        .interest
+                        .dispatch_failed(format!("模型预览读取失败：{error}"))
                 }
                 _ => {}
             }
@@ -789,7 +691,7 @@ mod tests {
         assert!(controller.asset_thumbnails.read_in_flight());
         controller.request_model_preview(asset);
         assert!(
-            controller.model_previews.key.is_none(),
+            controller.model_previews.interest.key().is_none(),
             "metadata queries must wait for the same resource-session admission as blob reads"
         );
         assert!(
@@ -822,7 +724,7 @@ mod tests {
             "unchanged demand must not cancel its own read"
         );
         assert!(!controller.refresh_model_preview());
-        assert_eq!(controller.model_previews.key, Some(key));
+        assert_eq!(controller.model_previews.interest.key(), Some(key));
         assert!(controller.model_preview_error(asset).is_none());
         wait_preview(&mut controller, asset);
         assert!(controller.model_preview_data(asset).is_some());
@@ -832,7 +734,11 @@ mod tests {
     fn model_preview_busy_before_key_is_available_remains_pollable() {
         let (_directory, mut controller) = controller_fixture("ModelPreviewMetadataBusy");
         let asset = import_splat(&mut controller, "Metadata.splat", true);
-        controller.model_previews.wanted = Some(asset);
+        controller.model_previews.interest.request(
+            asset,
+            controller.current_project_id(),
+            controller.document_revision,
+        );
         controller.model_previews.read_failed(
             ProjectSessionPortError::new(
                 ProjectSessionErrorCode::Busy,
@@ -841,13 +747,16 @@ mod tests {
             )
             .into(),
         );
-        assert!(controller.model_previews.key.is_none());
+        assert!(controller.model_previews.interest.key().is_none());
         assert!(controller.model_previews.is_pending());
         assert!(controller.model_preview_error(asset).is_none());
         assert!(!controller.start_model_preview());
-        controller.model_previews.retry_at = Some(Instant::now() - Duration::from_millis(1));
+        controller.model_previews.interest.fail(
+            PreviewReadError::Busy("metadata session occupied".into()),
+            Instant::now() - Duration::from_millis(101),
+        );
         controller.poll_model_preview();
-        assert!(controller.model_previews.key.is_some());
+        assert!(controller.model_previews.interest.key().is_some());
         wait_preview(&mut controller, asset);
     }
 
@@ -855,7 +764,11 @@ mod tests {
     fn model_preview_busy_read_retries_but_budget_failure_is_terminal() {
         let (_directory, mut controller) = controller_fixture("ModelPreviewBusy");
         let asset = import_splat(&mut controller, "Busy.splat", true);
-        controller.model_previews.wanted = Some(asset);
+        controller.model_previews.interest.request(
+            asset,
+            controller.current_project_id(),
+            controller.document_revision,
+        );
         controller.refresh_model_preview();
         let before = controller.image_authority_for_test();
         controller.model_previews.read_failed(
@@ -872,13 +785,16 @@ mod tests {
             !controller.start_model_preview(),
             "backoff must prevent a tight retry loop"
         );
-        controller.model_previews.retry_at = Some(Instant::now() - Duration::from_millis(1));
+        controller.model_previews.interest.fail(
+            PreviewReadError::Busy("resource session occupied".into()),
+            Instant::now() - Duration::from_millis(101),
+        );
         assert!(controller.start_model_preview());
         wait_preview(&mut controller, asset);
-        assert_eq!(controller.model_previews.busy_retries, 0);
+        assert_eq!(controller.model_previews.interest.retry_count(), 0);
         assert_eq!(controller.image_authority_for_test(), before);
 
-        controller.model_previews.data = None;
+        controller.model_previews.interest.retry(asset);
         controller.model_previews.read_failed(
             ProjectSessionPortError::new(
                 ProjectSessionErrorCode::BudgetExceeded,
@@ -893,24 +809,7 @@ mod tests {
         );
         assert!(!controller.model_previews.is_pending());
         assert!(!controller.start_model_preview());
-        assert!(controller.model_previews.retry_at.is_none());
-    }
-
-    #[test]
-    fn model_preview_continuous_busy_is_bounded_and_retry_resets_admission() {
-        let mut state = ModelPreviewState::default();
-        for _ in 0..MAX_BUSY_RETRIES {
-            state.read_failed(PreviewReadError::Busy("busy".into()));
-            assert!(state.error.is_none());
-        }
-        state.read_failed(PreviewReadError::Busy("still busy".into()));
-        assert_eq!(state.error.as_deref(), Some("still busy"));
-        assert!(state.retry_at.is_none());
-        state.reset();
-        assert_eq!(state.busy_retries, 0);
-        assert!(state.error.is_none());
-        assert_eq!(SOURCE_BYTES, 128 * 1024 * 1024);
-        assert_eq!(MESH_SOURCE_BYTES, 512 * 1024 * 1024);
+        assert!(controller.model_previews.interest.retry_due(Instant::now()));
     }
 
     #[test]
@@ -1493,7 +1392,7 @@ mod tests {
             controller.model_previews.read_in_flight(),
             "cancel must not release the unread receipt slot"
         );
-        assert!(!controller.model_previews.accepts(key));
+        assert!(!controller.model_previews.interest.accepts(key));
         controller.request_model_preview(second);
         wait_preview(&mut controller, second);
         assert!(controller.model_preview_data(first).is_none());

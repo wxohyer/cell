@@ -1,6 +1,7 @@
 //! One active, disposable material preview. Reads never create author documents or history.
 
 use super::*;
+use asset_preview::material_request::{MaterialPreviewInterest, MaterialPreviewKey as PreviewKey};
 use asset_preview::preview_read::PreviewReadError;
 use cell_3d::projection::{ProjectionLimits, ResourceVersion};
 use cell_project::ProjectRevision;
@@ -9,15 +10,6 @@ use scene_editor::AssetResourceSnapshot;
 const DESCRIPTOR_BYTES: u64 = 8 * 1024 * 1024;
 const SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 const MODEL_OPTIONS: usize = 2048;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreviewKey {
-    project: ProjectId,
-    project_revision: ProjectRevision,
-    generation: u64,
-    material: ResourceVersion,
-    model: Option<ResourceVersion>,
-}
 
 struct PreviewEvent {
     key: PreviewKey,
@@ -28,11 +20,7 @@ pub(super) struct MaterialPreviewState {
     tasks: ProjectTaskHost<PreviewEvent>,
     pending: Option<PreviewKey>,
     read: ReadTaskControl,
-    wanted: Option<(AssetId, Option<AssetId>)>,
-    key: Option<PreviewKey>,
-    data: Option<Arc<MaterialPreviewData>>,
-    error: Option<String>,
-    generation: u64,
+    interest: MaterialPreviewInterest,
 }
 
 impl Default for MaterialPreviewState {
@@ -41,11 +29,7 @@ impl Default for MaterialPreviewState {
             tasks: ProjectTaskHost::new(),
             pending: None,
             read: ReadTaskControl::default(),
-            wanted: None,
-            key: None,
-            data: None,
-            error: None,
-            generation: 0,
+            interest: MaterialPreviewInterest::default(),
         }
     }
 }
@@ -70,37 +54,23 @@ impl MaterialPreviewState {
         self.read.cancel();
         // Consume old in-flight receipts before starting another reader, including across
         // project switches. At most one bundle plus one bounded read can be alive here.
-        self.generation = self
-            .generation
-            .checked_add(1)
-            .expect("preview generation exhausted");
-        self.wanted = None;
-        self.key = None;
-        self.data = None;
-        self.error = None;
+        self.interest.reset();
     }
 
     pub(super) fn is_pending(&self) -> bool {
-        self.tasks.is_pending()
-            || self.pending.is_some()
-            || (self.wanted.is_some() && self.data.is_none() && self.error.is_none())
+        self.interest
+            .is_pending(self.tasks.is_pending(), self.pending.is_some())
     }
 
     pub(super) fn read_in_flight(&self) -> bool {
         self.tasks.is_pending() || self.pending.is_some()
-    }
-
-    fn accepts(&self, key: PreviewKey) -> bool {
-        self.key == Some(key)
-            && self.wanted == Some((key.material.asset, key.model.map(|model| model.asset)))
-            && self.generation == key.generation
     }
 }
 
 impl ProjectController {
     /// Release heavy immutable inputs when the central host leaves the material viewer.
     pub fn clear_material_preview(&mut self) {
-        if self.material_previews.wanted.is_some() {
+        if self.material_previews.interest.wanted().is_some() {
             self.material_previews.reset();
         }
     }
@@ -108,46 +78,39 @@ impl ProjectController {
     /// Select the active preview's immutable inputs. Primitive choices use `model: None`.
     /// Inactive tabs retain only their lightweight view preferences in the document host.
     pub fn request_material_preview(&mut self, material: AssetId, model: Option<AssetId>) -> bool {
-        let wanted = Some((material, model));
-        let unchanged = self.material_previews.wanted == wanted
-            && (self.material_previews.key.is_some_and(|key| {
-                self.current_project_id() == Some(key.project)
-                    && self.document_revision == Some(key.project_revision)
-            }) || (self.material_previews.key.is_none()
-                && self.material_previews.error.is_some()));
-        if unchanged {
+        if !self.material_previews.interest.request(
+            material,
+            model,
+            self.current_project_id(),
+            self.document_revision,
+        ) {
             return false;
         }
         self.material_previews.read.cancel();
-        if self.material_previews.wanted != wanted {
-            self.material_previews.reset();
-            self.material_previews.wanted = wanted;
-        }
         self.start_material_preview();
         true
     }
 
     pub fn retry_material_preview(&mut self, material: AssetId, model: Option<AssetId>) -> bool {
-        if self.material_previews.wanted != Some((material, model)) {
+        if self.material_previews.interest.wanted() != Some((material, model)) {
             return self.request_material_preview(material, model);
         }
-        self.material_previews.error = None;
-        self.material_previews.data = None;
+        self.material_previews.interest.retry(material, model);
         self.start_material_preview()
     }
 
     pub fn material_preview_data(&self, asset: AssetId) -> Option<Arc<MaterialPreviewData>> {
-        let key = self.material_previews.key?;
+        let key = self.material_previews.interest.key()?;
         (key.material.asset == asset
             && self.current_project_id() == Some(key.project)
             && self.document_revision == Some(key.project_revision))
-        .then(|| self.material_previews.data.clone())
+        .then(|| self.material_previews.interest.data().cloned())
         .flatten()
     }
 
     pub fn material_preview_error(&self, asset: AssetId) -> Option<&str> {
-        (self.material_previews.wanted.map(|(id, _)| id) == Some(asset))
-            .then(|| self.material_previews.error.as_deref())
+        (self.material_previews.interest.wanted().map(|(id, _)| id) == Some(asset))
+            .then(|| self.material_previews.interest.error())
             .flatten()
     }
 
@@ -187,7 +150,7 @@ impl ProjectController {
     }
 
     pub(super) fn forget_material_preview(&mut self, asset: AssetId) {
-        if self.material_previews.wanted.map(|(id, _)| id) == Some(asset) {
+        if self.material_previews.interest.wanted().map(|(id, _)| id) == Some(asset) {
             self.material_previews.reset();
         }
     }
@@ -236,7 +199,7 @@ impl ProjectController {
         Ok(PreviewKey {
             project,
             project_revision: ProjectRevision::new(snapshot.generation),
-            generation: self.material_previews.generation,
+            generation: self.material_previews.interest.generation(),
             material: version(material, AssetKind::Material)?,
             model: model
                 .map(|model| version(model, AssetKind::Model))
@@ -251,7 +214,7 @@ impl ProjectController {
         }) {
             self.material_previews.read.cancel();
         }
-        let Some((material, model)) = self.material_previews.wanted else {
+        let Some((material, model)) = self.material_previews.interest.wanted() else {
             return;
         };
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Material)
@@ -261,16 +224,10 @@ impl ProjectController {
         }
         match self.material_preview_key(material, model) {
             Ok(key) => {
-                if self.material_previews.key != Some(key) {
-                    self.material_previews.key = Some(key);
-                    self.material_previews.data = None;
-                    self.material_previews.error = None;
-                }
+                self.material_previews.interest.set_key(key);
             }
             Err(error) => {
-                self.material_previews.key = None;
-                self.material_previews.data = None;
-                self.material_previews.error = Some(error.chars().take(512).collect());
+                self.material_previews.interest.fail_key(error);
             }
         }
     }
@@ -279,13 +236,13 @@ impl ProjectController {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Material)
             || self.material_previews.pending.is_some()
             || self.material_previews.tasks.is_pending()
-            || self.material_previews.data.is_some()
-            || self.material_previews.error.is_some()
+            || self.material_previews.interest.data().is_some()
+            || self.material_previews.interest.error().is_some()
         {
             return false;
         }
         self.refresh_material_preview();
-        let Some(key) = self.material_previews.key else {
+        let Some(key) = self.material_previews.interest.key() else {
             return false;
         };
         let Some(session) = self.session.clone() else {
@@ -306,10 +263,12 @@ impl ProjectController {
             result => {
                 self.material_previews.pending = None;
                 self.material_previews.read.finish();
-                self.material_previews.error = Some(match result {
-                    Err(error) => format!("材质预览任务未启动：{error}"),
-                    _ => "材质预览读取忙碌，请重试".into(),
-                });
+                self.material_previews
+                    .interest
+                    .dispatch_failed(match result {
+                        Err(error) => format!("材质预览任务未启动：{error}"),
+                        _ => "材质预览读取忙碌，请重试".into(),
+                    });
                 false
             }
         }
@@ -327,19 +286,23 @@ impl ProjectController {
             self.refresh_material_preview();
             match event {
                 Ok(event)
-                    if pending == Some(event.key) && self.material_previews.accepts(event.key) =>
+                    if pending == Some(event.key)
+                        && self.material_previews.interest.accepts(event.key) =>
                 {
                     match event.result {
-                        Ok(data) => self.material_previews.data = Some(data),
-                        Err(PreviewReadError::Cancelled) => {}
-                        Err(error) => {
-                            self.material_previews.error =
-                                Some(error.to_string().chars().take(512).collect())
+                        Ok(data) => {
+                            self.material_previews.interest.install(event.key, data);
                         }
+                        Err(PreviewReadError::Cancelled) => {}
+                        Err(error) => self.material_previews.interest.fail(error),
                     }
                 }
-                Err(error) if pending.is_some_and(|key| self.material_previews.accepts(key)) => {
-                    self.material_previews.error = Some(format!("材质预览读取失败：{error}"));
+                Err(error)
+                    if pending.is_some_and(|key| self.material_previews.interest.accepts(key)) =>
+                {
+                    self.material_previews
+                        .interest
+                        .dispatch_failed(format!("材质预览读取失败：{error}"));
                 }
                 _ => {}
             }
@@ -627,7 +590,7 @@ mod tests {
         controller.close_document(material);
         assert!(cancellation.is_cancelled());
         assert!(controller.material_previews.read_in_flight());
-        assert!(!controller.material_previews.accepts(old_key));
+        assert!(!controller.material_previews.interest.accepts(old_key));
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while controller.material_previews.is_pending() {
             controller.poll_async();
@@ -645,7 +608,7 @@ mod tests {
         controller.request_material_preview(material, None);
         let old_key = controller.material_previews.pending.unwrap();
         controller.request_material_preview(material, Some(model));
-        assert!(!controller.material_previews.accepts(old_key));
+        assert!(!controller.material_previews.interest.accepts(old_key));
         // A real project command advances the authority while the first read is outstanding.
         let rename = controller.handle(
             "project",

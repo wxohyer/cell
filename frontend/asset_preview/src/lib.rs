@@ -15,6 +15,7 @@ pub mod image_view_state;
 pub mod material_data;
 pub mod material_document;
 pub mod material_preview;
+pub mod material_request;
 pub mod model_data;
 pub mod model_document;
 pub mod model_preview;

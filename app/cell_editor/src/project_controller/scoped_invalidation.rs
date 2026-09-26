@@ -1,0 +1,214 @@
+//! Conservative bridge for a retained Scene after an unrelated Blueprint author edit.
+//! It records only a cheap Diff ticket on the Blueprint completion path; Catalog
+//! dependency proof and the snapshot clone occur only if the user returns to Scene.
+use super::*;
+use std::collections::BTreeSet;
+
+const MAX_BRIDGES: usize = 256;
+
+#[derive(Clone, Copy)]
+pub(super) struct VerifiedBlueprintRevision {
+    project: ProjectId,
+    changed_asset: AssetId,
+    from: cell_project::ProjectRevision,
+    to: cell_project::ProjectRevision,
+}
+
+impl ProjectController {
+    pub(super) fn record_verified_blueprint_edit(
+        &mut self,
+        changed_asset: AssetId,
+        result: &cell_project::ProjectCommandResult,
+    ) {
+        if self.scene.cached_snapshots.is_empty()
+            || result.status != ProjectCommandStatus::Applied
+            || result.diff.to_revision != result.revision
+            || result
+                .diff
+                .isolated_author_edit()
+                .is_none_or(|(asset, _, _, _)| asset != changed_asset)
+        {
+            return;
+        }
+        let Some(project) = self.current_project_id() else {
+            return;
+        };
+        self.scene
+            .verified_blueprint_revisions
+            .push_back(VerifiedBlueprintRevision {
+                project,
+                changed_asset,
+                from: result.diff.from_revision,
+                to: result.revision,
+            });
+        while self.scene.verified_blueprint_revisions.len() > MAX_BRIDGES {
+            self.scene.verified_blueprint_revisions.pop_front();
+        }
+    }
+
+    /// Reuse only a fully resident view whose author/resource closure is proven
+    /// unaffected across every intervening project revision. Any unknown edge,
+    /// changed resource Head or in-flight load falls back to the normal reader.
+    pub(super) fn try_rebase_retained_scene(
+        &mut self,
+        scene_asset: AssetId,
+        current: &ProjectExplorerSnapshot,
+    ) -> bool {
+        let Some(snapshot) = self.scene.cached_snapshots.get(&scene_asset).cloned() else {
+            return false;
+        };
+        let target_revision = cell_project::ProjectRevision::new(current.generation);
+        if snapshot.project_revision == target_revision {
+            return true;
+        }
+        if snapshot.project != current.project_id
+            || snapshot.scene_asset != scene_asset
+            || snapshot.project_revision.value() > target_revision.value()
+            || snapshot.demand != cell_3d::display::ResourceDemand::FULL
+            || self.scene.pending.is_some()
+            || self.scene.pending_read.is_some()
+            || self.scene.load_plan.is_some()
+            || self.scene.pending_payload
+            || self
+                .scene
+                .cached_load_plans
+                .get(&scene_asset)
+                .is_some_and(|plan| !plan.is_complete())
+        {
+            return false;
+        }
+
+        let mut revision = snapshot.project_revision;
+        let mut changed_assets = BTreeSet::new();
+        for _ in 0..MAX_BRIDGES {
+            if revision == target_revision {
+                break;
+            }
+            let Some(ticket) = self
+                .scene
+                .verified_blueprint_revisions
+                .iter()
+                .find(|ticket| ticket.project == current.project_id && ticket.from == revision)
+            else {
+                return false;
+            };
+            if ticket.to.value() > target_revision.value() {
+                return false;
+            }
+            changed_assets.insert(ticket.changed_asset);
+            revision = ticket.to;
+        }
+        if revision != target_revision || changed_assets.is_empty() {
+            return false;
+        }
+
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let Ok(catalog) = session.current_catalog() else {
+            return false;
+        };
+        if catalog.project_id != current.project_id
+            || !session.current_explorer_snapshot().is_ok_and(|latest| {
+                latest.project_id == current.project_id && latest.generation == current.generation
+            })
+            || changed_assets.iter().any(|asset| {
+                catalog
+                    .assets
+                    .get(asset)
+                    .is_none_or(|record| record.id != *asset || record.kind != AssetKind::Blueprint)
+            })
+            || snapshot.current_versions.iter().any(|(asset, version)| {
+                catalog
+                    .assets
+                    .get(asset)
+                    .is_none_or(|record| record.current_revision != Some(version.revision))
+            })
+        {
+            return false;
+        }
+        // Catalog edges point source -> target. Walk reverse dependants of the
+        // changed Blueprint to reject indirect Scene/model/material consumers.
+        let affected = dependent_closure(changed_assets, &catalog.dependencies);
+        if affected.contains(&scene_asset)
+            || snapshot
+                .current_versions
+                .keys()
+                .any(|asset| affected.contains(asset))
+        {
+            return false;
+        }
+
+        let mut rebased = (*snapshot).clone();
+        rebased.project_revision = target_revision;
+        let rebased = Arc::new(rebased);
+        self.scene
+            .cached_snapshots
+            .insert(scene_asset, rebased.clone());
+        if self
+            .scene
+            .snapshot
+            .as_ref()
+            .is_some_and(|active| active.scene_asset == scene_asset)
+        {
+            self.scene.snapshot = Some(rebased);
+        }
+        // The old plan carries an author/Catalog read at the old revision.
+        // FULL demand has no additional payload roles to request from it.
+        self.scene.cached_load_plans.remove(&scene_asset);
+        true
+    }
+}
+
+fn dependent_closure(
+    changed: BTreeSet<AssetId>,
+    dependencies: &[db::DependencyEdge],
+) -> BTreeSet<AssetId> {
+    let mut reverse = BTreeMap::<AssetId, Vec<AssetId>>::new();
+    for edge in dependencies {
+        reverse.entry(edge.target).or_default().push(edge.source);
+    }
+    let mut affected = changed.clone();
+    let mut frontier = VecDeque::from_iter(changed);
+    while let Some(target) = frontier.pop_front() {
+        if let Some(sources) = reverse.get(&target) {
+            for source in sources {
+                if affected.insert(*source) {
+                    frontier.push_back(*source);
+                }
+            }
+        }
+    }
+    affected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dependency_closure_rejects_indirect_scene_consumers() {
+        let asset = |id: u128| AssetId::from_bytes(id.to_be_bytes()).unwrap();
+        let blueprint = asset(1);
+        let material = asset(2);
+        let scene = asset(3);
+        let unrelated = asset(4);
+        let edge = |source, target| db::DependencyEdge {
+            source,
+            target,
+            pinned_revision: None,
+            role: "test".into(),
+        };
+        let affected = dependent_closure(
+            BTreeSet::from([blueprint]),
+            &[
+                edge(material, blueprint),
+                edge(scene, material),
+                edge(unrelated, asset(5)),
+            ],
+        );
+        assert!(affected.contains(&scene));
+        assert!(affected.contains(&material));
+        assert!(!affected.contains(&unrelated));
+    }
+}

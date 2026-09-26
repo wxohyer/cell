@@ -14,7 +14,8 @@
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影 | 节点库/层级容器、节点族 Inspector 字段模板、领域命令规划和回执纵切 |
 | P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除命令规划；本次再收拢复制集合、层级重排及重设父级的纯命令规划 | 工具按钮、组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
 | 共用层级 | `69363714` 将共用 TreeView 输入/选择/重命名/拖放适配移至 `frontend/shared`，保留 app 装配别名 | app 中三域动作执行的余下分派逐域收口 |
-| P6–P9 | 本轮未启动其实现 | 缩略图/预览资源服务、Web Worker、精确 Diff 失效、内存优先保存门禁、真实 Native/Web 与资源压力总验收 |
+| P8a 精确失效 | 本次为单 Blueprint 属性 Diff 建立连续票据；切回已完整驻留且资源需求为 FULL 的无关 Scene 时，复核 Catalog 依赖与资源 Head 后复用快照 | 普通 Scene/UI 资源需求、其它命令和 Undo/外改的精确失效仍待完成 |
+| P6–P7、P8b–P9 | 本轮未启动其实现 | 缩略图/预览资源服务、Web Worker、内存优先保存门禁、真实 Native/Web 与资源压力总验收 |
 
 本轮新代码的定向回归覆盖三个前端、应用 Scene 49 项、Blueprint 16 项、UI
 层级 6 项、文档 Tab/分屏 14 项，及各切片的 wasm 检查；Scene、Blueprint、UI
@@ -54,6 +55,13 @@ pin 及原 MaterialDecision/Project Command 路径不变。此切片只覆盖只
 整包库测试 263 项通过/20 项忽略，wasm 检查和 Scene Metal GPU validation
 通过。新截图的 Inspector 区域与 P0 `scene-current.png` 仍为零差异像素；
 真实窗口与浏览器交互尚未完成 P9 验收。
+
+P8a 的首个严格纵切不在 Blueprint 回显热路径查询 Catalog：局部属性回执只追加
+一个有界 Diff 票据。返回已缓存的 Scene 时才核对每一段 Revision 连续、当前
+Catalog 的反向依赖闭包及资源版本；只对 FULL 且无读取中的 Scene 衔接项目
+Revision，任何未知变化都走原读取路径。无窗口跨域回归验证切回无 Scene
+重读、原 Blob Arc 继续复用，且随后的 Scene 编辑能按新项目基线提交。
+此切片不代表通用 `execute()` 的派发前跨域失效已移除，也不覆盖 UI 投影。
 
 当前 `app/cell_editor/src` 为 71 个 Rust 文件、约 47,774 行（含大量集成测试），
 起点为 72 个文件、约 50,057 行。迁出共用层级测试也影响行数；真正的退出门禁

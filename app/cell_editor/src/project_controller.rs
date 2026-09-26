@@ -3,6 +3,7 @@ mod read_tasks;
 mod resource_packages;
 mod scene_edit_queue;
 mod scene_loading;
+mod scoped_invalidation;
 use read_tasks::ReadTaskControl;
 mod blueprint_author;
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
@@ -117,6 +118,9 @@ struct SceneControllerState {
     /// resource reference counts; tab activation never changes them and close removes one.
     cached_snapshots: BTreeMap<AssetId, Arc<SceneResourceSnapshot>>,
     cached_load_plans: BTreeMap<AssetId, scene_editor::SceneLoadPlan>,
+    /// Verified one-asset author revisions may reauthorize complete, unaffected
+    /// Scene views when a later tab activation checks the current Catalog.
+    verified_blueprint_revisions: VecDeque<scoped_invalidation::VerifiedBlueprintRevision>,
     error: Option<String>,
     generation: Arc<AtomicU64>,
     refresh_requested: bool,
@@ -2181,6 +2185,9 @@ impl ProjectController {
                 .session
                 .as_ref()
                 .and_then(|session| session.current_explorer_snapshot().ok());
+            if let Some(current) = current.as_ref() {
+                self.try_rebase_retained_scene(id, current);
+            }
             let reusable = self.scene.snapshot.as_ref().is_some_and(|snapshot| {
                 current.as_ref().is_some_and(|current| {
                     snapshot.project == current.project_id
@@ -5142,6 +5149,90 @@ mod tests {
             ));
         }
         assert_eq!(controller.image_authority_for_test(), baseline);
+    }
+
+    #[test]
+    fn isolated_blueprint_property_preserves_unrelated_full_scene_on_tab_return() {
+        use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+        use cell_3d::display::ResourceDemand;
+        use cell_semantics::SemanticValue;
+        let (_dir, mut controller, scene_asset, _) = scene_fixture("BlueprintSceneScopedDiff");
+        let blueprint: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
+                .parse()
+                .unwrap();
+        let project = controller.current_project_id().unwrap();
+        let opened = controller.open_document(project, blueprint);
+        drain_scene_tasks(&mut controller, opened);
+        let created = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::Create {
+                template: blueprint_editor::NodeTemplate::Text,
+                position: math::Vec2::new(30., 40.),
+            },
+        });
+        drain_scene_tasks(&mut controller, created);
+        let node = controller.blueprint_snapshot().unwrap().document.nodes[0].id;
+
+        open_scene_for_test(&mut controller, scene_asset);
+        let imported = controller.scene_import_glb(scene_test_glb(), "scoped.glb".into());
+        drain_scene_tasks(&mut controller, imported);
+        let placed = controller.scene_instantiate_selected_prefab();
+        drain_scene_tasks(&mut controller, placed);
+        controller.set_scene_resource_demand(ResourceDemand::FULL);
+        drain_scene_tasks(&mut controller, ProjectControllerOutcome::default());
+        let before = controller.scene.snapshot.as_ref().unwrap().clone();
+        assert_eq!(before.demand, ResourceDemand::FULL);
+        assert!(!before.blocks.is_empty());
+        assert!(controller.scene.load_plan.is_none());
+        let scene_generation = controller.scene.generation.load(Ordering::Acquire);
+
+        let opened = controller.open_document(project, blueprint);
+        drain_scene_tasks(&mut controller, opened);
+        let edited = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::SetProperty {
+                node,
+                name: "blueprint.title".into(),
+                value: SemanticValue::Text("Unrelated graph title".into()),
+            },
+        });
+        drain_scene_tasks(&mut controller, edited);
+        assert_eq!(controller.scene.verified_blueprint_revisions.len(), 1);
+
+        open_scene_for_test(&mut controller, scene_asset);
+        let after = controller.scene.snapshot.as_ref().unwrap();
+        assert_eq!(
+            after.project_revision.value(),
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation
+        );
+        assert_eq!(
+            controller.scene.generation.load(Ordering::Acquire),
+            scene_generation
+        );
+        assert!(controller.scene.load_plan.is_none());
+        for (id, bytes) in &before.blocks {
+            assert!(Arc::ptr_eq(bytes, &after.blocks[id]));
+        }
+        let moved = controller.scene_set_translation([2., 3., 4.]);
+        assert!(moved.error_code.is_none(), "{moved:?}");
+        drain_scene_tasks(&mut controller, moved);
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .transform(controller.scene_selected_entity().unwrap())
+                .unwrap()
+                .translation,
+            [2., 3., 4.]
+        );
     }
 
     fn create_scene_entity_for_test(controller: &mut ProjectController) -> SceneEntityId {

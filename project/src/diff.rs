@@ -72,6 +72,32 @@ pub struct ProjectDiff {
 }
 
 impl ProjectDiff {
+    /// A complete one-asset author edit with no Catalog, dependency or other
+    /// project changes. Consumers still verify the asset's domain and their
+    /// own dependency closure before carrying a retained projection forward.
+    pub fn isolated_author_edit(&self) -> Option<(AssetId, u64, u64, bool)> {
+        if self.from_revision.value().checked_add(1) != Some(self.to_revision.value()) {
+            return None;
+        }
+        let [
+            ProjectChange::Semantic {
+                asset,
+                before_author_revision: Some(before),
+                after_author_revision: Some(after),
+                ..
+            },
+            ProjectChange::WorkingCopyChanged {
+                asset: dirty_asset,
+                dirty,
+            },
+        ] = self.changes.as_slice()
+        else {
+            return None;
+        };
+        (*asset == *dirty_asset && before.checked_add(1) == Some(*after))
+            .then_some((*asset, *before, *after, *dirty))
+    }
+
     pub fn empty(revision: ProjectRevision, history: ProjectHistoryState) -> Self {
         Self {
             from_revision: revision,
@@ -79,5 +105,52 @@ impl ProjectDiff {
             changes: Vec::new(),
             history,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn isolated_author_classifier_rejects_incomplete_or_cross_asset_changes() {
+        let asset = AssetId::from_bytes(1_u128.to_be_bytes()).unwrap();
+        let other = AssetId::from_bytes(2_u128.to_be_bytes()).unwrap();
+        let mut diff = ProjectDiff {
+            from_revision: ProjectRevision::new(4),
+            to_revision: ProjectRevision::new(5),
+            changes: vec![
+                ProjectChange::Semantic {
+                    asset,
+                    diff: SemanticDiff::default(),
+                    before_author_revision: Some(7),
+                    after_author_revision: Some(8),
+                },
+                ProjectChange::WorkingCopyChanged { asset, dirty: true },
+            ],
+            history: ProjectHistoryState::default(),
+        };
+        assert_eq!(diff.isolated_author_edit(), Some((asset, 7, 8, true)));
+        diff.changes.push(ProjectChange::AssetDependenciesChanged {
+            asset,
+            before: Vec::new(),
+            after: Vec::new(),
+        });
+        assert_eq!(diff.isolated_author_edit(), None);
+        diff.changes.pop();
+        diff.changes[1] = ProjectChange::WorkingCopyChanged {
+            asset: other,
+            dirty: true,
+        };
+        assert_eq!(diff.isolated_author_edit(), None);
+        diff.changes[1] = ProjectChange::WorkingCopyChanged { asset, dirty: true };
+        if let ProjectChange::Semantic {
+            before_author_revision,
+            ..
+        } = &mut diff.changes[0]
+        {
+            *before_author_revision = None;
+        }
+        assert_eq!(diff.isolated_author_edit(), None);
     }
 }

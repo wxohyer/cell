@@ -234,8 +234,11 @@ impl ProjectController {
                             self.invalidate_scene_snapshot();
                             (snapshot, true)
                         }
-                        BlueprintEditDelivery::Local { snapshot } => {
+                        BlueprintEditDelivery::Local { snapshot, property } => {
                             let applied = result.as_ref().expect("checked Applied");
+                            if property {
+                                self.record_verified_blueprint_edit(key.1, applied);
+                            }
                             self.model.generation = applied.revision.value();
                             self.model.can_undo = applied.history.can_undo;
                             self.model.can_redo = applied.history.can_redo;
@@ -368,6 +371,7 @@ pub(super) enum BlueprintEditDelivery {
     },
     Local {
         snapshot: Arc<BlueprintAuthorSnapshot>,
+        property: bool,
     },
 }
 async fn read_blueprint_snapshot(
@@ -1035,14 +1039,19 @@ impl ProjectController {
                 .await;
                 let delivery = match &result {
                     Ok(result) if result.status == ProjectCommandStatus::Applied => {
-                        if let Some(snapshot) = baseline.as_deref().and_then(|snapshot| {
-                            project_moved_blueprint(snapshot, result).or_else(|| {
-                                property_request.as_ref().and_then(|request| {
-                                    project_property_blueprint(snapshot, request, result)
-                                })
+                        if let Some((snapshot, property)) =
+                            baseline.as_deref().and_then(|baseline| {
+                                project_moved_blueprint(baseline, result)
+                                    .map(|snapshot| (snapshot, false))
+                                    .or_else(|| {
+                                        property_request.as_ref().and_then(|request| {
+                                            project_property_blueprint(baseline, request, result)
+                                                .map(|snapshot| (snapshot, true))
+                                        })
+                                    })
                             })
-                        }) {
-                            Some(Ok(BlueprintEditDelivery::Local { snapshot }))
+                        {
+                            Some(Ok(BlueprintEditDelivery::Local { snapshot, property }))
                         } else {
                             Some(
                                 read_blueprint_delivery(

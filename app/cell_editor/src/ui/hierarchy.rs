@@ -76,7 +76,7 @@ impl CellEditor {
                             .project_controller
                             .ui_snapshot()
                             .and_then(|s| s.document.as_ref())
-                            .map(crate::hierarchy_views::ui_roots);
+                            .map(ui_editor_frontend::hierarchy::roots);
                         selected = self
                             .project_controller
                             .ui_selected_node()

@@ -15,3 +15,5 @@ document/AnchorPanel shell; the current UI canvas and toolbar are typed leaves
 with the same layout and input behavior.
 `hierarchy_intent` plans UI tree drops from the immutable LayoutDocument and
 returns a typed reorder/reparent request for the Host's one Project Command.
+`hierarchy::roots` projects the author widget graph into stable keyed TreeNodes
+with the current component icons and ordered children.

@@ -1163,43 +1163,6 @@ impl Widget for Hierarchy {
     }
 }
 
-pub fn ui_roots(document: &ui_editor::layout_document::LayoutDocument) -> Vec<TreeNode> {
-    fn icon(tag: &str) -> cell_icons::IconRef {
-        use cell_icons::builtin::widgets;
-        match tag {
-            "Label" | "Typography" => widgets::LABEL,
-            "Button" => widgets::BUTTON,
-            "TextInput" => widgets::TEXT_INPUT,
-            "Slider" => widgets::SLIDER,
-            "Canvas" => widgets::CANVAS,
-            "Panel" | "AnchorPanel" | "OverlayPanel" | "VBox" | "HBox" | "GridPanel"
-            | "UniformGridPanel" | "DockPanel" | "WrapBox" => widgets::PANEL,
-            _ => cell_icons::builtin::resources::COMPONENT,
-        }
-    }
-    fn build(
-        d: &ui_editor::layout_document::LayoutDocument,
-        id: ui_editor::UiNodeId,
-        depth: usize,
-    ) -> Option<TreeNode> {
-        if depth > 128 {
-            return None;
-        }
-        let n = d.nodes.get(&id)?;
-        let mut node = TreeNode::new(if n.name.is_empty() { &n.tag } else { &n.name })
-            .with_key(id.to_string())
-            .with_secondary(&n.tag)
-            .with_icon(eui::TreeNodeIcon::reference(icon(&n.tag)));
-        node.children = n
-            .children
-            .iter()
-            .filter_map(|link| build(d, link.child, depth + 1))
-            .collect();
-        Some(node)
-    }
-    build(document, document.root, 0).into_iter().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1677,24 +1640,6 @@ mod tests {
         )));
     }
 
-    #[test]
-    fn ui_hierarchy_uses_widget_specific_icons_with_component_fallback() {
-        let icon = |tag: &str| {
-            let document = ui_editor::layout_document::LayoutDocument::new(
-                "icons",
-                ui_editor::layout_document::UiLayoutNode::new(tag),
-            );
-            let mut roots = ui_roots(&document);
-            let node = roots.remove(0);
-            let Some(eui::TreeNodeIcon::Ref(icon)) = node.icon else {
-                panic!("UI hierarchy requires an icon ref");
-            };
-            icon.as_str().to_owned()
-        };
-        assert_eq!(icon("Label"), "cell/widgets/label");
-        assert_eq!(icon("Button"), "cell/widgets/button");
-        assert_eq!(icon("UnknownWidget"), "cell/resources/component");
-    }
     #[test]
     fn real_tree_selection_and_expansion_survive_same_snapshot_sync() {
         let (views, mut scene, context) = fixture(HierarchyKind::Ui);

@@ -23,6 +23,14 @@ app 只解析树条目身份、显示该结果或调用既有 ProjectController 
 另一容器、根控件拒绝和自投放；应用层级 6 项及 wasm 编译通过。
 共享 TreeView、UI Hierarchy 外壳和其他领域的动作路由尚未全部迁出 app。
 
+## P5c UI 组件树投影归位
+
+UI 前端的 [`hierarchy::roots`](../../frontend/ui/src/hierarchy.rs) 从作者
+LayoutDocument 构造 TreeNode，保留根及子节点顺序、完整 UiNodeId、标签和
+现行组件图标。原来的 app 内专属投影与对应图标回归一并迁出；app 只将授权
+UI 快照交给前端树投影和共享 TreeView。前端树/图标 2 项、应用层级 6 项与
+wasm 编译通过。公共 TreeView 的持有和命令路由仍在 Host 收薄清单内。
+
 本切片只声明外层结构：UI 工具按钮仍在 `UiAuthorToolbar` 专用叶内，
 Hierarchy/组件库与父 Slot Inspector 的动态字段也待转成可阅读模板；
 P5 未完成。真实 Native/Web 输入、IME 与响应长尾仍按各平台门禁验收。

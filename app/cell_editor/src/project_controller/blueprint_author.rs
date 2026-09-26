@@ -83,6 +83,7 @@ pub(super) enum BlueprintTaskEvent {
     #[cfg(feature = "memory-authoring-test")]
     SessionEdited {
         key: (ProjectId, AssetId, u64),
+        session: ProjectSessionHandle,
         generation: u64,
         label: String,
         result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
@@ -91,6 +92,7 @@ pub(super) enum BlueprintTaskEvent {
     #[cfg(feature = "memory-authoring-test")]
     SessionSaved {
         key: (ProjectId, AssetId, u64),
+        session: ProjectSessionHandle,
         label: String,
         result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     },
@@ -315,6 +317,7 @@ impl ProjectController {
             #[cfg(feature = "memory-authoring-test")]
             BlueprintTaskEvent::SessionEdited {
                 key,
+                session,
                 generation,
                 label,
                 result,
@@ -339,6 +342,7 @@ impl ProjectController {
                     }
                     Err(error) => return scene_port_outcome(error),
                 };
+                self.record_session_accepted(key.0, session, &accepted);
                 if self.current_project_id() != Some(key.0) {
                     return outcome("原项目 Blueprint 编辑已被会话接受");
                 }
@@ -388,18 +392,29 @@ impl ProjectController {
                 };
             }
             #[cfg(feature = "memory-authoring-test")]
-            BlueprintTaskEvent::SessionSaved { key, label, result } => {
+            BlueprintTaskEvent::SessionSaved {
+                key,
+                session,
+                label,
+                result,
+            } => {
                 self.blueprint_author.pending_edit = false;
                 self.blueprint_author.attempted = None;
                 return match result {
-                    Ok(saved) if self.current_project_id() == Some(key.0) => {
-                        self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                            result: saved.command,
-                            label,
-                            effects: CommandCompletionEffects::default(),
-                        })
+                    Ok(saved) => {
+                        if saved.command.status == cell_project::ProjectCommandStatus::Applied {
+                            self.record_session_published(key.0, session, saved.saved_through);
+                        }
+                        if self.current_project_id() == Some(key.0) {
+                            self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                                result: saved.command,
+                                label,
+                                effects: CommandCompletionEffects::default(),
+                            })
+                        } else {
+                            outcome("原项目 Blueprint 会话保存已完成")
+                        }
                     }
-                    Ok(_) => outcome("原项目 Blueprint 会话保存已完成"),
                     Err(error) => scene_port_outcome(error),
                 };
             }
@@ -1212,6 +1227,7 @@ impl ProjectController {
                 };
                 ProjectTaskEvent::Blueprint(BlueprintTaskEvent::SessionEdited {
                     key,
+                    session: session.clone(),
                     generation,
                     label,
                     result,
@@ -1256,7 +1272,12 @@ impl ProjectController {
                         cursor,
                     )
                     .await;
-                ProjectTaskEvent::Blueprint(BlueprintTaskEvent::SessionSaved { key, label, result })
+                ProjectTaskEvent::Blueprint(BlueprintTaskEvent::SessionSaved {
+                    key,
+                    session: session.clone(),
+                    label,
+                    result,
+                })
             },
             "正在保存 Blueprint 会话…".into(),
         );

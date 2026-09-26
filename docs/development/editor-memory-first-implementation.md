@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | D0 决策/契约 | 已提交 | 明确内存接受与耐久 Applied 不同；现行路径仍生效。 |
 | D1 ProjectSession 内存事务首切片 | 已实现核心试验入口，未接 GUI | 仅 `ApplySemanticAction`、Undo/Redo；会话 EditSeq 与独立回执，零正式写入、同会话读取、旧耐久入口拒绝混用。合成领域基准已测，真实编辑器回显尚未测。 |
-| D2 保存/恢复 | Save All、恢复帧、分段 flush、候选发现/隔离恢复、纯调度器及 Native/Web 会话端口已实现（feature 门控），自动调度与 UI 选择未开始 | 多次内存编辑经一次完整校验与 Head 发布。恢复分段按连续序号发现，验证基线 Head、权限与领域正文，在隔离候选上重放；损坏帧和外改均不安装。Native/Web 高层端口共享命令身份与结果语义，Remote 默认 Unsupported。确认时只保留共享作者正文；恢复批次可冻结后锁外编码、写入，再确认前缀。Save 仍独占 Session，Web CPU 编码尚无 Worker，不能启用产品默认路径。 |
+| D2 保存/恢复 | Save All、恢复帧、分段 flush、候选发现/隔离恢复、纯调度器及 Native/Web 会话端口已实现（feature 门控）；`cell_editor` 测试模式接独立后台恢复刷盘，UI 恢复选择未开始 | 多次内存编辑经一次完整校验与 Head 发布。恢复分段按连续序号发现，验证基线 Head、权限与领域正文，在隔离候选上重放；损坏帧和外改均不安装。Native/Web 高层端口共享命令身份与结果语义，Remote 默认 Unsupported。确认时只保留共享作者正文；恢复批次可冻结后锁外编码、写入，再确认前缀。Save 仍独占 Session，Web CPU 编码尚无 Worker，不能启用产品默认路径。 |
 | D3 三领域接入 | 三领域 Adapter 无窗口联验及三域测试模式 GUI 纵切已实现；生产默认路径未切 | `memory-authoring-test` 下 Blueprint/UI 与 Scene 局部字段经 `AcceptedInSession`、EditCursor、会话作者映像、Undo/Redo、Save All 和重开；Scene 结构/资源命令、跨领域 Undo 传播与生产接入仍待完成。 |
 | D4 Native/Web/Remote 验收 | 未开始 | Web Worker、真实浏览器、异常退出与大工程基准待实施。 |
 
@@ -108,6 +108,11 @@ Prefab/高斯/特效、材质与动画相关命令仍走现行耐久路径，不
 保存期间继续编辑的冻结、影子重基、历史插入与恢复换基约束详见
 [并行保存合同](../architecture/editor-session-save-concurrency.md)；该合同仍待实施，
 不能用当前持锁 Save 的通过测试宣称完成。
+测试模式的 Host 已将 `SessionAutosaveScheduler` 的恢复批次接到独立任务通道：
+接受回执记录序号，250 ms 或 32 条时经原 ProjectSession Port 冻结并刷盘，
+回执只确认冻结前缀，不占作者命令 pending 门禁。项目切换后旧任务继续排空，
+完成后释放旧会话引用。真实项目回归验证侧车候选和切项目后的旧会话刷盘；
+默认产品尚未启用此调度，恢复选择、强杀重开和 Web Worker 仍未完成。
 
 2026-09-23 macOS aarch64、`cargo run` dev profile、1 MiB 合成字节领域、连续 50 次改前 8 字节：
 

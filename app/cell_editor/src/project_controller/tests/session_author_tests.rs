@@ -270,6 +270,133 @@ fn blueprint_controller_session_edit_reprojects_before_explicit_save() {
     );
 }
 
+#[test]
+fn accepted_blueprint_edit_flushes_recovery_on_independent_task_lane() {
+    use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+
+    let (_temporary, mut controller) = controller_fixture("MemoryRecoveryHost");
+    let asset: AssetId =
+        create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
+            .parse()
+            .unwrap();
+    let project = controller.current_project_id().unwrap();
+    controller.enable_blueprint_session_edits_for_test();
+    let opened = controller.open_document(project, asset);
+    drain_scene_tasks(&mut controller, opened);
+    let created = controller.apply_blueprint_edit(BlueprintEditAction {
+        context: controller.blueprint_edit_context().unwrap(),
+        kind: BlueprintEditKind::Create {
+            template: blueprint_editor::NodeTemplate::Text,
+            position: math::Vec2::ZERO,
+        },
+    });
+    assert!(
+        drain_scene_tasks(&mut controller, created)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    let session = controller.session.as_ref().unwrap().clone();
+    let cursor = session.edit_cursor().unwrap();
+    assert!(controller.session_recovery.has_work());
+    controller.session_recovery.tick_after_for_test(300);
+    assert!(
+        !controller.has_pending_operation(),
+        "recovery must not occupy the author task gate"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while controller.session_recovery.has_work() {
+        controller.poll_async();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "recovery flush timed out"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        controller
+            .session_recovery
+            .synced_seq(project, cursor.session),
+        Some(cursor.seq)
+    );
+    let candidates = pollster::block_on(session.recovery_candidates()).unwrap();
+    assert!(
+        candidates
+            .iter()
+            .any(|candidate| candidate.session == cursor.session
+                && candidate.last_seq == cursor.seq
+                && candidate.base_matches_current_head)
+    );
+}
+
+#[test]
+fn project_switch_drains_the_old_session_recovery_without_touching_new_project() {
+    use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+
+    let (temporary, mut controller) = controller_fixture("MemoryRecoverySwitch");
+    let old_project = controller.current_project_id().unwrap();
+    let asset: AssetId =
+        create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
+            .parse()
+            .unwrap();
+    controller.enable_blueprint_session_edits_for_test();
+    let opened = controller.open_document(old_project, asset);
+    drain_scene_tasks(&mut controller, opened);
+    let created = controller.apply_blueprint_edit(BlueprintEditAction {
+        context: controller.blueprint_edit_context().unwrap(),
+        kind: BlueprintEditKind::Create {
+            template: blueprint_editor::NodeTemplate::Text,
+            position: math::Vec2::ZERO,
+        },
+    });
+    drain_scene_tasks(&mut controller, created);
+    let old_cursor = controller.session.as_ref().unwrap().edit_cursor().unwrap();
+    assert!(controller.session_recovery.has_work());
+
+    let other_path = temporary.path().join("Other.cell");
+    let opened = controller.create_project(ProjectSelection::NativePath(
+        other_path.to_string_lossy().into_owned(),
+    ));
+    assert!(
+        drain_scene_tasks(&mut controller, opened)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    let other_project = controller.current_project_id().unwrap();
+    assert_ne!(other_project, old_project);
+    controller.session_recovery.tick_after_for_test(300);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while controller.session_recovery.has_work() {
+        controller.poll_async();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "old recovery did not drain"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    controller.poll_async(); // release the retired project handle after its receipt
+    assert_eq!(controller.current_project_id(), Some(other_project));
+    drop(controller);
+
+    let mut reopened = ProjectController::new();
+    let old_path = temporary.path().join("MemoryRecoverySwitch.cell");
+    let opened = reopened.open_project(ProjectSelection::NativePath(
+        old_path.to_string_lossy().into_owned(),
+    ));
+    assert!(
+        drain_scene_tasks(&mut reopened, opened)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    let candidates =
+        pollster::block_on(reopened.session.as_ref().unwrap().recovery_candidates()).unwrap();
+    assert!(
+        candidates
+            .iter()
+            .any(|candidate| candidate.session == old_cursor.session
+                && candidate.last_seq == old_cursor.seq)
+    );
+}
+
 #[cfg(feature = "memory-authoring-test")]
 #[test]
 fn blueprint_controller_rejects_stale_cursor_then_reads_accepted_authority() {
@@ -1317,6 +1444,7 @@ fn accepted_scene_receipt_after_tab_switch_updates_its_retained_view_only() {
     drain_scene_tasks(&mut controller, switched);
     controller.apply_task_event(ProjectTaskEvent::SceneSessionEditCompleted {
         key,
+        session,
         label: "late Scene edit".into(),
         result: Ok(Some(accepted)),
         delivery: Some(Ok(delivered)),

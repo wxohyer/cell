@@ -39,11 +39,18 @@ pub struct SessionAutosaveScheduler {
 
 impl SessionAutosaveScheduler {
     pub fn new(policy: AutosavePolicy) -> Self {
+        Self::from_clean_cursor(policy, 0)
+    }
+
+    /// Attach to a session whose current cursor is already fully published and
+    /// recovery-synced. A restored dirty session needs its actual saved/synced
+    /// prefixes instead; it must not call this constructor to hide pending work.
+    pub fn from_clean_cursor(policy: AutosavePolicy, seq: u64) -> Self {
         Self {
             policy,
-            latest_edit_seq: 0,
-            saved_through_seq: 0,
-            recovery_synced_seq: 0,
+            latest_edit_seq: seq,
+            saved_through_seq: seq,
+            recovery_synced_seq: seq,
             first_dirty_at_ms: None,
             last_edit_at_ms: None,
             first_recovery_pending_at_ms: None,
@@ -114,6 +121,34 @@ impl SessionAutosaveScheduler {
         true
     }
 
+    /// A manual Save All can publish without a scheduler-issued save ticket.
+    /// Only the frozen prefix becomes durable; newer edits still need recovery.
+    pub fn published(&mut self, through_seq: u64, now_ms: u64) -> bool {
+        if through_seq > self.latest_edit_seq || through_seq < self.saved_through_seq {
+            return false;
+        }
+        self.saved_through_seq = through_seq;
+        if self.save_in_flight.is_some_and(|seq| seq <= through_seq) {
+            self.save_in_flight = None;
+        }
+        self.recovery_synced_seq = self.recovery_synced_seq.max(through_seq);
+        if self
+            .recovery_in_flight
+            .is_some_and(|seq| seq <= through_seq)
+        {
+            self.recovery_in_flight = None;
+        }
+        self.recovery_pending_count = usize::try_from(
+            self.latest_edit_seq
+                .saturating_sub(self.recovery_synced_seq),
+        )
+        .unwrap_or(usize::MAX);
+        self.first_recovery_pending_at_ms = (self.recovery_pending_count > 0).then_some(now_ms);
+        self.first_dirty_at_ms = (self.latest_edit_seq > through_seq).then_some(now_ms);
+        self.retry_after_ms = None;
+        true
+    }
+
     pub fn take_recovery_due(&mut self, now_ms: u64) -> Option<u64> {
         if self.recovery_in_flight.is_some() || self.latest_edit_seq <= self.recovery_synced_seq {
             return None;
@@ -169,6 +204,43 @@ impl SessionAutosaveScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_cursor_baseline_starts_after_existing_published_sequence() {
+        let mut clock = SessionAutosaveScheduler::from_clean_cursor(AutosavePolicy::default(), 12);
+        assert_eq!(clock.saved_through_seq(), 12);
+        assert_eq!(clock.recovery_synced_seq(), 12);
+        assert!(clock.accepted(13, 1_000));
+        assert_eq!(clock.latest_edit_seq(), 13);
+        assert_eq!(clock.take_recovery_due(1_249), None);
+        assert_eq!(clock.take_recovery_due(1_250), Some(13));
+    }
+
+    #[test]
+    fn manual_publication_confirms_only_frozen_prefix() {
+        let mut clock = SessionAutosaveScheduler::new(AutosavePolicy::default());
+        assert!(clock.accepted(1, 100));
+        assert!(clock.accepted(2, 200));
+        assert!(clock.published(1, 300));
+        assert_eq!(clock.saved_through_seq(), 1);
+        assert_eq!(clock.latest_edit_seq(), 2);
+        assert_eq!(clock.recovery_synced_seq(), 1);
+        assert_eq!(clock.take_recovery_due(550), Some(2));
+    }
+
+    #[test]
+    fn publication_retires_an_older_recovery_flush_without_reopening_dirty_state() {
+        let mut clock = SessionAutosaveScheduler::new(AutosavePolicy::default());
+        assert!(clock.accepted(1, 0));
+        assert_eq!(clock.take_recovery_due(250), Some(1));
+        assert!(clock.published(1, 300));
+        assert!(
+            !clock.recovery_synced(1, 301),
+            "late old-Head receipt has no new authority"
+        );
+        assert_eq!(clock.recovery_synced_seq(), 1);
+        assert_eq!(clock.take_recovery_due(1_000), None);
+    }
 
     #[test]
     fn idle_and_maximum_saves_freeze_only_confirmed_seq() {

@@ -350,3 +350,12 @@ UI Inspector Metal 截图与切片前 PPM 逐字节一致，空 Scene 截图也�
 P8b 的并行保存审查已将[冻结与重基合同](../architecture/editor-session-save-concurrency.md)
 落文档：现行 Save 持锁，直接解除会抹掉 S+1 编辑及其 Undo/恢复；阶段实施
 先限定可精确重基的工作副本命令，再扩到其它操作。文档不代表该能力已经编码。
+
+P8b 测试模式的恢复刷盘现由独立 `ProjectTaskHost` 执行：已接受编辑仍由
+唯一 Session 记录，恢复任务只冻结并同步连续序号前缀。真实 Blueprint 工程
+验证 250 ms 后产生匹配 EditSession/EditSeq 的恢复候选；项目切换时旧会话
+任务排空且不改新项目，作者命令门禁不被恢复任务占用。此切片未接自动
+Save All、恢复选择界面、保存中 S+1 重基与 Web CPU Worker。
+`cell_project` 调度器 5 项、`memory-authoring-test` 应用整包库 293 项通过/
+20 项忽略，feature wasm 编译、文档/依赖检查通过。真实强杀与 Web 浏览器
+恢复仍待验收。

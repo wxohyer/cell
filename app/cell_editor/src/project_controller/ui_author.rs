@@ -66,6 +66,7 @@ pub(super) enum UiTaskEvent {
     #[cfg(feature = "memory-authoring-test")]
     SessionEdited {
         key: UiRequestKey,
+        session: ProjectSessionHandle,
         label: String,
         result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
         delivery: Option<Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>>,
@@ -73,6 +74,7 @@ pub(super) enum UiTaskEvent {
     #[cfg(feature = "memory-authoring-test")]
     SessionSaved {
         key: UiRequestKey,
+        session: ProjectSessionHandle,
         label: String,
         result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     },
@@ -866,6 +868,7 @@ impl ProjectController {
                 };
                 ProjectTaskEvent::Ui(UiTaskEvent::SessionEdited {
                     key,
+                    session: session.clone(),
                     label,
                     result,
                     delivery,
@@ -914,7 +917,12 @@ impl ProjectController {
                         cursor,
                     )
                     .await;
-                ProjectTaskEvent::Ui(UiTaskEvent::SessionSaved { key, label, result })
+                ProjectTaskEvent::Ui(UiTaskEvent::SessionSaved {
+                    key,
+                    session: session.clone(),
+                    label,
+                    result,
+                })
             },
             "正在保存 UI 会话…".into(),
         );
@@ -1168,6 +1176,7 @@ impl ProjectController {
             #[cfg(feature = "memory-authoring-test")]
             UiTaskEvent::SessionEdited {
                 key,
+                session,
                 label,
                 result,
                 delivery,
@@ -1197,6 +1206,7 @@ impl ProjectController {
                         return scene_port_outcome(error);
                     }
                 };
+                self.record_session_accepted(key.project, session, &accepted);
                 if self.current_project_id() != Some(key.project) {
                     return outcome("原项目 UI 编辑已被会话接受");
                 }
@@ -1250,18 +1260,34 @@ impl ProjectController {
                 };
             }
             #[cfg(feature = "memory-authoring-test")]
-            UiTaskEvent::SessionSaved { key, label, result } => {
+            UiTaskEvent::SessionSaved {
+                key,
+                session,
+                label,
+                result,
+            } => {
                 if self.ui_author.pending == Some(key) {
                     self.ui_author.pending = None;
                 }
                 return match result {
-                    Ok(saved) if self.current_project_id() == Some(key.project) => self
-                        .apply_task_event(ProjectTaskEvent::CommandCompleted {
-                            result: saved.command,
-                            label,
-                            effects: CommandCompletionEffects::default(),
-                        }),
-                    Ok(_) => outcome("原项目 UI 会话保存已完成"),
+                    Ok(saved) => {
+                        if saved.command.status == cell_project::ProjectCommandStatus::Applied {
+                            self.record_session_published(
+                                key.project,
+                                session,
+                                saved.saved_through,
+                            );
+                        }
+                        if self.current_project_id() == Some(key.project) {
+                            self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                                result: saved.command,
+                                label,
+                                effects: CommandCompletionEffects::default(),
+                            })
+                        } else {
+                            outcome("原项目 UI 会话保存已完成")
+                        }
+                    }
                     Err(error) => scene_port_outcome(error),
                 };
             }

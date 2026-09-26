@@ -5,8 +5,12 @@ mod scene_edit_queue;
 mod scene_loading;
 mod scoped_invalidation;
 #[cfg(feature = "memory-authoring-test")]
+mod session_recovery_host;
+#[cfg(feature = "memory-authoring-test")]
 use cell_id::IdGeneratorExt;
 use read_tasks::ReadTaskControl;
+#[cfg(feature = "memory-authoring-test")]
+use session_recovery_host::SessionRecoveryHost;
 mod blueprint_author;
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
 mod ui_author;
@@ -81,6 +85,8 @@ pub struct ProjectController {
     session: Option<ProjectSessionHandle>,
     provider: Option<ProjectStoreProviderHandle>,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
+    #[cfg(feature = "memory-authoring-test")]
+    session_recovery: SessionRecoveryHost,
     images: ImageControllerState,
     asset_thumbnails: AssetThumbnailState,
     material_previews: MaterialPreviewState,
@@ -299,6 +305,7 @@ enum ProjectTaskEvent {
     #[cfg(feature = "memory-authoring-test")]
     SceneSessionEditCompleted {
         key: SceneRequestKey,
+        session: ProjectSessionHandle,
         label: String,
         result: Result<Option<cell_project::ProjectSessionEditResult>, ProjectSessionPortError>,
         delivery: Option<Result<Arc<SceneResourceSnapshot>, ProjectSessionPortError>>,
@@ -306,6 +313,7 @@ enum ProjectTaskEvent {
     #[cfg(feature = "memory-authoring-test")]
     SceneSessionSaved {
         key: SceneRequestKey,
+        session: ProjectSessionHandle,
         label: String,
         result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     },
@@ -335,6 +343,8 @@ impl ProjectController {
                 session: None,
                 provider: Some(provider),
                 tasks: ProjectTaskHost::new(),
+                #[cfg(feature = "memory-authoring-test")]
+                session_recovery: SessionRecoveryHost::default(),
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
@@ -375,6 +385,8 @@ impl ProjectController {
                 session: None,
                 provider: None,
                 tasks: ProjectTaskHost::new(),
+                #[cfg(feature = "memory-authoring-test")]
+                session_recovery: SessionRecoveryHost::default(),
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
@@ -493,7 +505,12 @@ impl ProjectController {
     }
 
     pub fn needs_background_poll(&self) -> bool {
+        #[cfg(feature = "memory-authoring-test")]
+        let recovery_pending = self.session_recovery.has_work();
+        #[cfg(not(feature = "memory-authoring-test"))]
+        let recovery_pending = false;
         self.tasks.is_pending()
+            || recovery_pending
             || self.scene.queued_edit.is_some()
             || self.images.is_pending()
             || self.asset_thumbnails.needs_background_poll()
@@ -1910,6 +1927,7 @@ impl ProjectController {
                 };
                 ProjectTaskEvent::SceneSessionEditCompleted {
                     key,
+                    session: session.clone(),
                     label,
                     result,
                     delivery,
@@ -1969,7 +1987,12 @@ impl ProjectController {
                         cursor,
                     )
                     .await;
-                ProjectTaskEvent::SceneSessionSaved { key, label, result }
+                ProjectTaskEvent::SceneSessionSaved {
+                    key,
+                    session: session.clone(),
+                    label,
+                    result,
+                }
             },
             "正在保存 Scene 会话…".into(),
         );
@@ -3436,6 +3459,7 @@ impl ProjectController {
             #[cfg(feature = "memory-authoring-test")]
             ProjectTaskEvent::SceneSessionEditCompleted {
                 key,
+                session,
                 label,
                 result,
                 delivery,
@@ -3485,6 +3509,7 @@ impl ProjectController {
                         return scene_port_outcome(error);
                     }
                 };
+                self.record_session_accepted(key.project, session, &accepted);
                 if self.current_project_id() != Some(key.project) {
                     return outcome("原项目 Scene 编辑已被会话接受");
                 }
@@ -3537,20 +3562,35 @@ impl ProjectController {
                 };
             }
             #[cfg(feature = "memory-authoring-test")]
-            ProjectTaskEvent::SceneSessionSaved { key, label, result } => {
+            ProjectTaskEvent::SceneSessionSaved {
+                key,
+                session,
+                label,
+                result,
+            } => {
                 if self.scene.pending == Some(key) {
                     self.scene.pending = None;
                 }
                 return match result {
-                    Ok(saved) if self.current_project_id() == Some(key.project) => {
-                        self.scene.error = None;
-                        self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                            result: saved.command,
-                            label,
-                            effects: CommandCompletionEffects::default(),
-                        })
+                    Ok(saved) => {
+                        if saved.command.status == ProjectCommandStatus::Applied {
+                            self.record_session_published(
+                                key.project,
+                                session,
+                                saved.saved_through,
+                            );
+                        }
+                        if self.current_project_id() == Some(key.project) {
+                            self.scene.error = None;
+                            self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                                result: saved.command,
+                                label,
+                                effects: CommandCompletionEffects::default(),
+                            })
+                        } else {
+                            outcome("原项目 Scene 会话保存已完成")
+                        }
                     }
-                    Ok(_) => outcome("原项目 Scene 会话保存已完成"),
                     Err(error) => {
                         if self.scene_request_is_current(key) {
                             self.scene.error = Some(error.to_string());
@@ -3691,7 +3731,36 @@ impl ProjectController {
         }
     }
 
+    #[cfg(feature = "memory-authoring-test")]
+    fn record_session_accepted(
+        &mut self,
+        project: ProjectId,
+        session: ProjectSessionHandle,
+        result: &cell_project::ProjectSessionEditResult,
+    ) {
+        self.session_recovery.accepted(project, session, result);
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn record_session_published(
+        &mut self,
+        project: ProjectId,
+        _session: ProjectSessionHandle,
+        through: cell_project::ProjectEditCursor,
+    ) {
+        self.session_recovery.published(project, through);
+    }
+
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
+        #[cfg(feature = "memory-authoring-test")]
+        let recovery_project = self.current_project_id();
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some(error) = self.session_recovery.tick(recovery_project) {
+            self.browser_state_warnings.push_back(controller_error(
+                ProjectControllerErrorCode::Internal,
+                format!("恢复日志同步失败：{error}"),
+            ));
+        }
         self.resource_cache.wake_cancelled_waiters();
         let cancelled_reads_drained = self.schedule_read_priority();
         self.collect_browser_state_completions();
@@ -4591,6 +4660,8 @@ mod tests {
             session: Some(session),
             provider: Some(provider.clone()),
             tasks: ProjectTaskHost::new(),
+            #[cfg(feature = "memory-authoring-test")]
+            session_recovery: SessionRecoveryHost::default(),
             images: ImageControllerState::default(),
             asset_thumbnails: AssetThumbnailState::default(),
             material_previews: MaterialPreviewState::default(),
@@ -5119,6 +5190,8 @@ mod tests {
             session: Some(session),
             provider: Some(provider),
             tasks: ProjectTaskHost::new(),
+            #[cfg(feature = "memory-authoring-test")]
+            session_recovery: SessionRecoveryHost::default(),
             images: ImageControllerState::default(),
             asset_thumbnails: AssetThumbnailState::default(),
             material_previews: MaterialPreviewState::default(),

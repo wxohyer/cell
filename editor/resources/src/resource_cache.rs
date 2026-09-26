@@ -18,7 +18,10 @@ use std::{
     task::{Poll, Waker},
 };
 
-use cell_3d::asset::{VerifiedBlob, VerifiedPrimitive, VerifiedTextureMips};
+use cell_3d::{
+    asset::{VerifiedBlob, VerifiedPrimitive, VerifiedTextureMips},
+    gaussian::{GaussianCloud, MAX_GAUSSIANS},
+};
 use cell_project::{ProjectSessionErrorCode as Code, ProjectSessionPortError as Error};
 use cell_storage::{CancellationToken, OperationContext};
 use db::BlobId;
@@ -28,6 +31,31 @@ pub enum ResourceCacheClass {
     Raw,
     Geometry,
     Mips,
+    GaussianSplat,
+    GaussianPly,
+    GaussianKsplat,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GaussianSourceFormat {
+    Splat,
+    Ply,
+    Ksplat,
+}
+
+fn gaussian_class(format: GaussianSourceFormat) -> ResourceCacheClass {
+    match format {
+        GaussianSourceFormat::Splat => ResourceCacheClass::GaussianSplat,
+        GaussianSourceFormat::Ply => ResourceCacheClass::GaussianPly,
+        GaussianSourceFormat::Ksplat => ResourceCacheClass::GaussianKsplat,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct VerifiedGaussian {
+    source: BlobId,
+    format: GaussianSourceFormat,
+    cloud: Arc<GaussianCloud>,
 }
 
 /// Geometry/Mips digests are the verified wrapper's full descriptor/subresource fingerprint,
@@ -43,6 +71,7 @@ pub enum ResourceCacheValue {
     Raw(Arc<[u8]>),
     Geometry(Arc<VerifiedPrimitive>),
     Mips(Arc<VerifiedTextureMips>),
+    Gaussian(Arc<VerifiedGaussian>),
 }
 
 impl ResourceCacheValue {
@@ -51,6 +80,7 @@ impl ResourceCacheValue {
             Self::Raw(value) => value.len() as u64,
             Self::Geometry(value) => value.retained_bytes(),
             Self::Mips(value) => value.retained_bytes(),
+            Self::Gaussian(value) => value.cloud.retained_bytes(),
         }
     }
 
@@ -59,6 +89,7 @@ impl ResourceCacheValue {
             Self::Raw(_) => ResourceCacheClass::Raw,
             Self::Geometry(_) => ResourceCacheClass::Geometry,
             Self::Mips(_) => ResourceCacheClass::Mips,
+            Self::Gaussian(value) => gaussian_class(value.format),
         }
     }
 
@@ -67,6 +98,7 @@ impl ResourceCacheValue {
             Self::Raw(value) => BlobId::for_bytes(value),
             Self::Geometry(value) => value.fingerprint(),
             Self::Mips(value) => value.fingerprint(),
+            Self::Gaussian(value) => value.source,
         }
     }
 
@@ -78,6 +110,9 @@ impl ResourceCacheValue {
             }
             Self::Mips(value) => {
                 Arc::strong_count(value) == 1 && value.iter().all(|mip| Arc::strong_count(mip) == 1)
+            }
+            Self::Gaussian(value) => {
+                Arc::strong_count(value) == 1 && Arc::strong_count(&value.cloud) == 1
             }
         }
     }
@@ -336,6 +371,63 @@ impl ResourceCache {
             })
         })
         .await
+    }
+
+    /// Share one validated Gaussian decode across Scene and preview consumers.
+    /// The caller must independently authorize the exact source role/revision;
+    /// this proof only binds these bytes to the frozen content digest.
+    pub async fn get_or_prepare_gaussian<P, F>(
+        &self,
+        bytes: Arc<[u8]>,
+        proof: VerifiedBlob,
+        format: GaussianSourceFormat,
+        caller: OperationContext,
+        prepare: P,
+    ) -> Result<Arc<GaussianCloud>, Error>
+    where
+        P: FnOnce(Arc<[u8]>, OperationContext) -> F,
+        F: Future<Output = Result<GaussianCloud, Error>>,
+    {
+        if !proof.matches(&bytes) || bytes.len() > 128 * 1024 * 1024 {
+            return Err(error(
+                Code::InvalidRequest,
+                "Gaussian source proof or size mismatch",
+            ));
+        }
+        let source = proof.digest();
+        let key = ResourceCacheKey {
+            class: gaussian_class(format),
+            digest: source,
+        };
+        let budget_splats = if format == GaussianSourceFormat::Splat {
+            (bytes.len() / 32).min(MAX_GAUSSIANS)
+        } else {
+            MAX_GAUSSIANS
+        };
+        let budget = ResourcePrepareBudget {
+            // Includes a decoder Vec capacity rounded above the maximum valid splat count.
+            value_bytes: (budget_splats as u64)
+                .saturating_mul(std::mem::size_of::<cell_3d::gaussian::GaussianSplat>() as u64)
+                .saturating_mul(2)
+                .saturating_add(std::mem::size_of::<GaussianCloud>() as u64),
+            scratch_bytes: bytes.len() as u64,
+        };
+        let value = self
+            .get_or_prepare(key, budget, caller, move |context| async move {
+                context.check(0).map_err(|_| cancelled())?;
+                let cloud = prepare(bytes, context.clone()).await?;
+                context.check(0).map_err(|_| cancelled())?;
+                Ok(ResourceCacheValue::Gaussian(Arc::new(VerifiedGaussian {
+                    source,
+                    format,
+                    cloud: Arc::new(cloud),
+                })))
+            })
+            .await?;
+        let ResourceCacheValue::Gaussian(verified) = value else {
+            return Err(error(Code::InvalidRequest, "shared Gaussian resource type"));
+        };
+        Ok(verified.cloud.clone())
     }
     /// Only the canonical hasher can construct the proof carried across this crate's loader.
     /// Shares bytes only after the caller has authorized the current descriptor and
@@ -820,6 +912,70 @@ mod tests {
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
         task::{Context, Wake},
     };
+
+    #[test]
+    fn gaussian_decode_is_shared_only_for_the_same_proven_source_and_format() {
+        let cloud = || {
+            GaussianCloud::new(
+                vec![cell_3d::gaussian::GaussianSplat {
+                    position: [0.; 3],
+                    scale: [1.; 3],
+                    rotation_wxyz: [1., 0., 0., 0.],
+                    opacity: 1.,
+                    sh: [[0.; 3]; 16],
+                }],
+                0,
+            )
+            .unwrap()
+        };
+        let bytes: Arc<[u8]> = vec![1_u8; 32].into();
+        let digest = BlobId::for_bytes(&bytes);
+        let proof = VerifiedBlob::verify(&bytes, digest).unwrap();
+        let cache = ResourceCache::default();
+        let first = pollster::block_on(cache.get_or_prepare_gaussian(
+            bytes.clone(),
+            proof.clone(),
+            GaussianSourceFormat::Splat,
+            OperationContext::default(),
+            |_, _| async { Ok(cloud()) },
+        ))
+        .unwrap();
+        let second = pollster::block_on(cache.get_or_prepare_gaussian(
+            bytes.clone(),
+            proof.clone(),
+            GaussianSourceFormat::Splat,
+            OperationContext::default(),
+            |_, _| async { panic!("a cache hit must not decode again") },
+        ))
+        .unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(cache.stats().preparations, 1);
+        assert_eq!(cache.stats().cache_hits, 1);
+
+        let copied: Arc<[u8]> = bytes.to_vec().into();
+        assert_eq!(
+            pollster::block_on(cache.get_or_prepare_gaussian(
+                copied,
+                proof.clone(),
+                GaussianSourceFormat::Splat,
+                OperationContext::default(),
+                |_, _| async { Ok(cloud()) },
+            ))
+            .unwrap_err()
+            .code(),
+            Code::InvalidRequest
+        );
+        assert!(
+            pollster::block_on(cache.get_or_prepare_gaussian(
+                bytes,
+                proof,
+                GaussianSourceFormat::Ply,
+                OperationContext::default(),
+                |_, _| async { Err(error(Code::InvalidRequest, "different format")) },
+            ))
+            .is_err()
+        );
+    }
 
     fn raw_key(bytes: &[u8]) -> ResourceCacheKey {
         ResourceCacheKey {

@@ -263,8 +263,8 @@ impl SceneResourceSnapshot {
         while let Some((version, kind)) = pending.queue.pop_front() {
             loader.check()?;
             if matches!(&kind, AssetKind::Custom(value) if value == "gaussian-splat") {
-                let bytes = loader
-                    .raw_content_from_catalog(version, limits.max_resource_bytes, &catalog)
+                let (bytes, digest) = loader
+                    .raw_content_payload_from_catalog(version, limits.max_resource_bytes, &catalog)
                     .await?;
                 let path = &catalog.assets[&version.asset].path;
                 let extension = path
@@ -274,13 +274,54 @@ impl SceneResourceSnapshot {
                     .ok_or_else(|| invalid("Gaussian source has no extension"))?;
                 let format = cell_3d_tools::gaussian::GaussianFormat::from_extension(extension)
                     .ok_or_else(|| invalid("Gaussian source format"))?;
-                let cloud = cell_3d_tools::gaussian::decode_gaussian(
-                    &bytes,
-                    format,
-                    cell_3d_tools::gaussian::GaussianDecodeLimits::default(),
-                )
-                .map(Arc::new)
-                .map_err(invalid)?;
+                let cloud = if let Some(cache) = cache.as_ref() {
+                    let bytes: Arc<[u8]> = bytes.into();
+                    let proof = VerifiedBlob::verify(&bytes, digest).map_err(invalid)?;
+                    let cache_format = match format {
+                        cell_3d_tools::gaussian::GaussianFormat::Splat => {
+                            crate::resource_cache::GaussianSourceFormat::Splat
+                        }
+                        cell_3d_tools::gaussian::GaussianFormat::Ply => {
+                            crate::resource_cache::GaussianSourceFormat::Ply
+                        }
+                        cell_3d_tools::gaussian::GaussianFormat::Ksplat => {
+                            crate::resource_cache::GaussianSourceFormat::Ksplat
+                        }
+                    };
+                    cache
+                        .get_or_prepare_gaussian(
+                            bytes,
+                            proof,
+                            cache_format,
+                            loader.context.clone(),
+                            move |bytes, context| async move {
+                                context
+                                    .check(0)
+                                    .map_err(|cause| error(Code::Cancelled, cause.to_string()))?;
+                                cell_3d_tools::gaussian::decode_gaussian(
+                                    &bytes,
+                                    format,
+                                    cell_3d_tools::gaussian::GaussianDecodeLimits::default(),
+                                )
+                                .map_err(invalid)
+                            },
+                        )
+                        .await?
+                } else {
+                    if BlobId::for_bytes(&bytes) != digest {
+                        return Err(invalid(
+                            "raw resource content disagrees with frozen Catalog",
+                        ));
+                    }
+                    Arc::new(
+                        cell_3d_tools::gaussian::decode_gaussian(
+                            &bytes,
+                            format,
+                            cell_3d_tools::gaussian::GaussianDecodeLimits::default(),
+                        )
+                        .map_err(invalid)?,
+                    )
+                };
                 snapshot.resources.gaussians.insert(version.asset, version);
                 snapshot.gaussians.insert(version, cloud);
                 continue;
@@ -766,12 +807,14 @@ impl<'a> Loader<'a> {
         Ok(bytes)
     }
 
-    async fn raw_content_from_catalog(
+    /// Returns bounded bytes plus the frozen Catalog digest; the sole caller
+    /// must prove that digest before decoding or entering the shared cache.
+    async fn raw_content_payload_from_catalog(
         &mut self,
         version: ResourceVersion,
         max_bytes: u64,
         catalog: &ResourceCatalog,
-    ) -> Result<Vec<u8>, Error> {
+    ) -> Result<(Vec<u8>, BlobId), Error> {
         let record = catalog
             .revisions
             .get(&version.revision)
@@ -785,7 +828,7 @@ impl<'a> Loader<'a> {
             return Err(error(Code::BudgetExceeded, "raw resource content"));
         }
         let bytes = self.read(version, "content", max_bytes).await?;
-        if content.len != bytes.len() as u64 || content.blob != BlobId::for_bytes(&bytes) {
+        if content.len != bytes.len() as u64 {
             return Err(invalid(
                 "raw resource content disagrees with frozen Catalog",
             ));
@@ -801,7 +844,7 @@ impl<'a> Loader<'a> {
             self.limits.max_resource_bytes,
         )?;
         self.check()?;
-        Ok(bytes)
+        Ok((bytes, content.blob))
     }
 
     /// Shared Scene and single-resource graph decoder. Callers first authorize this resource's

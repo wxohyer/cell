@@ -1,7 +1,7 @@
 //! Authorized, disposable mesh/animation and Gaussian reads for one active document.
 use super::*;
 use cell_3d::{
-    asset::{AssetData, AssetDocument},
+    asset::{AssetData, AssetDocument, VerifiedBlob},
     import_record::{IMPORT_RECORD_KIND, ImportRecord},
     projection::{ProjectionLimits, ResourceVersion},
 };
@@ -429,6 +429,42 @@ async fn read_header(
     budget: &mut u64,
     context: &OperationContext,
 ) -> Result<Vec<u8>, PreviewReadError> {
+    let (bytes, digest, len) =
+        read_header_payload(session, key, catalog, version, *budget, context).await?;
+    if db::BlobId::for_bytes(&bytes) != digest {
+        return Err("模型预览返回的摘要不匹配".into());
+    }
+    checkpoint(context)?;
+    *budget -= len;
+    Ok(bytes)
+}
+
+async fn read_header_verified(
+    session: &ProjectSessionHandle,
+    key: PreviewKey,
+    catalog: &db::ResourceCatalog,
+    version: ResourceVersion,
+    budget: &mut u64,
+    context: &OperationContext,
+) -> Result<(Arc<[u8]>, VerifiedBlob), PreviewReadError> {
+    let (bytes, digest, len) =
+        read_header_payload(session, key, catalog, version, *budget, context).await?;
+    let bytes: Arc<[u8]> = bytes.into();
+    let proof = VerifiedBlob::verify(&bytes, digest)
+        .map_err(|_| PreviewReadError::from("模型预览返回的摘要不匹配"))?;
+    checkpoint(context)?;
+    *budget -= len;
+    Ok((bytes, proof))
+}
+
+async fn read_header_payload(
+    session: &ProjectSessionHandle,
+    key: PreviewKey,
+    catalog: &db::ResourceCatalog,
+    version: ResourceVersion,
+    budget: u64,
+    context: &OperationContext,
+) -> Result<(Vec<u8>, db::BlobId, u64), PreviewReadError> {
     checkpoint(context)?;
     let record = catalog
         .revisions
@@ -440,7 +476,7 @@ async fn read_header(
         .iter()
         .find(|blob| blob.role == "content")
         .ok_or("资源没有内容块")?;
-    if reference.len > *budget {
+    if reference.len > budget {
         return Err("模型预览来源超过读取预算".into());
     }
     let result = session
@@ -450,10 +486,10 @@ async fn read_header(
                 asset: version.asset,
                 revision: version.revision,
                 role: "content".into(),
-                max_bytes: *budget,
+                max_bytes: budget,
                 expected_project_revision: Some(key.project_revision),
             },
-            context.clone().with_budget(*budget),
+            context.clone().with_budget(budget),
         )
         .await
         .map_err(PreviewReadError::from)?;
@@ -464,13 +500,10 @@ async fn read_header(
         || result.role != reference.role
         || result.blob != reference.blob
         || result.bytes.len() as u64 != reference.len
-        || db::BlobId::for_bytes(&result.bytes) != reference.blob
     {
         return Err("模型预览返回的身份、版本或摘要不匹配".into());
     }
-    checkpoint(context)?;
-    *budget -= reference.len;
-    Ok(result.bytes)
+    Ok((result.bytes, reference.blob, reference.len))
 }
 
 #[cfg(test)]
@@ -584,14 +617,55 @@ async fn load_preview_with_cache(
             .ok_or("高斯来源扩展名不支持")?;
         let format = GaussianFormat::from_extension(extension).ok_or("高斯来源格式不支持")?;
         let mut budget = SOURCE_BYTES;
-        let bytes = read_header(&session, key, &catalog, key.model, &mut budget, &context).await?;
+        let (bytes, proof) =
+            read_header_verified(&session, key, &catalog, key.model, &mut budget, &context).await?;
         ModelPreviewData::Gaussian(Arc::new(GaussianPreviewResource {
             project: key.project,
             version: key.model,
-            cloud: Arc::new(
-                decode_gaussian(&bytes, format, GaussianDecodeLimits::default())
-                    .map_err(|e| e.to_string())?,
-            ),
+            cloud: if let Some(cache) = cache.as_ref() {
+                let cache_format = match format {
+                    GaussianFormat::Splat => {
+                        editor_resources::resource_cache::GaussianSourceFormat::Splat
+                    }
+                    GaussianFormat::Ply => {
+                        editor_resources::resource_cache::GaussianSourceFormat::Ply
+                    }
+                    GaussianFormat::Ksplat => {
+                        editor_resources::resource_cache::GaussianSourceFormat::Ksplat
+                    }
+                };
+                cache
+                    .get_or_prepare_gaussian(
+                        bytes,
+                        proof,
+                        cache_format,
+                        context.clone(),
+                        move |bytes, context| async move {
+                            context.check(0).map_err(|cause| {
+                                ProjectSessionPortError::new(
+                                    ProjectSessionErrorCode::Cancelled,
+                                    "decode Gaussian",
+                                    cause.to_string(),
+                                )
+                            })?;
+                            decode_gaussian(&bytes, format, GaussianDecodeLimits::default())
+                                .map_err(|cause| {
+                                    ProjectSessionPortError::new(
+                                        ProjectSessionErrorCode::InvalidRequest,
+                                        "decode Gaussian",
+                                        cause.to_string(),
+                                    )
+                                })
+                        },
+                    )
+                    .await
+                    .map_err(PreviewReadError::from)?
+            } else {
+                Arc::new(
+                    decode_gaussian(&bytes, format, GaussianDecodeLimits::default())
+                        .map_err(|e| e.to_string())?,
+                )
+            },
         }))
     };
     checkpoint(&context)?;
@@ -1125,6 +1199,8 @@ mod tests {
         let gui = import_splat(&mut controller, "Gui.splat", true);
         let headless = import_splat(&mut controller, "Headless.splat", false);
         let before = controller.image_authority_for_test();
+        let preparations = controller.resource_cache.stats().preparations;
+        let mut clouds = Vec::new();
         for asset in [gui, headless] {
             controller.select_browser_asset(&browser_entry("project", asset.to_string()));
             assert_eq!(
@@ -1137,8 +1213,64 @@ mod tests {
                 panic!("Gaussian expected")
             };
             assert_eq!(cloud.len(), 1);
+            clouds.push(cloud.cloud.clone());
         }
+        assert!(Arc::ptr_eq(&clouds[0], &clouds[1]));
+        assert_eq!(
+            controller.resource_cache.stats().preparations,
+            preparations + 1
+        );
         assert_eq!(controller.image_authority_for_test(), before);
+    }
+    #[test]
+    fn scene_and_model_preview_share_one_authorized_gaussian_cloud() {
+        let (_directory, mut controller) = controller_fixture("SharedSceneGaussian");
+        let initial = controller.create_asset(None, ProjectAssetTemplate::Scene);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|result| result.error_code.is_none())
+        );
+        let scene = controller
+            .current_catalog()
+            .unwrap()
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Scene)
+            .unwrap()
+            .id;
+        let gaussian = import_splat(&mut controller, "Shared.splat", true);
+        controller.select_browser_asset(&browser_entry("project", scene.to_string()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.scene_snapshot().is_none() {
+            controller.poll_async();
+            assert!(Instant::now() < deadline, "Scene load timed out");
+            std::thread::yield_now();
+        }
+        let target = controller.scene_drop_target_id().unwrap();
+        let placed =
+            controller.scene_drop_resource(&target, browser_entry("project", gaussian.to_string()));
+        assert!(
+            drain_scene_tasks(&mut controller, placed)
+                .iter()
+                .all(|result| result.error_code.is_none())
+        );
+        let scene_cloud = controller
+            .scene_snapshot()
+            .unwrap()
+            .gaussians
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        let preparations = controller.resource_cache.stats().preparations;
+        controller.request_model_preview(gaussian);
+        let preview = wait_preview(&mut controller, gaussian);
+        let ModelPreviewData::Gaussian(preview_cloud) = preview.as_ref() else {
+            panic!("Gaussian preview expected")
+        };
+        assert!(Arc::ptr_eq(&scene_cloud, &preview_cloud.cloud));
+        assert_eq!(controller.resource_cache.stats().preparations, preparations);
     }
     #[test]
     fn model_preview_ksplat_import_command_preview_undo_redo_and_reopen() {

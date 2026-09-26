@@ -141,6 +141,16 @@ P7b 首个调度切片把已授权的派生缓存查找从 300ms 空闲门槛前
 应用缩略图 17 项与整包库 269 项通过/20 项忽略，wasm 编译通过。整包回归
 发生在前冷后热筛选修正前；修正后的缩略图定向 17 项及 wasm 已重新通过。
 
+P6b 首个高斯资源复用切片让 Scene 与模型预览使用同一 `ResourceCache` 的已验证
+解码结果。键同时包含内容摘要和 `.splat`/PLY/KSplat 格式；调用方分别通过自己的
+ProjectSession/Catalog 读取和来源证明后才能复用，缓存命中不代替授权。
+高斯 `Arc` 的驻留字节按实际 Vec capacity 计费；原生测试验证两个不同资产、
+同一内容只解码一次并复用同一 Cloud；另有场景拖入高斯并切到模型预览的
+真实 ProjectSession 回归，验证两种消费者复用同一 Cloud。通用资源图读取
+仍在 Scene loader，原始来源读取尚未去重，Web Worker/GPU 压力及多场景
+文档复用仍待验收。本切片资源/Scene/预览相关 crate 全测试、应用整包库
+269 项通过/20 项忽略，新增跨模块定向测试与 wasm 编译通过。
+
 后续 P2 子切片把 Scene 文档的快照安装、片段按钮文案和可编辑工具租约投影
 从 `editor_documents` 迁入 Scene 前端的只读 `SceneViewFrame` 同步函数。
 `scene_editor_frontend` 31 项通过/1 项忽略，应用 Scene 50 项、Tab 14 项通过，

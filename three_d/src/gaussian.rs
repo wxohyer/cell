@@ -112,6 +112,11 @@ impl GaussianCloud {
     pub fn len(&self) -> usize {
         self.splats.len()
     }
+    pub fn retained_bytes(&self) -> u64 {
+        (self.splats.capacity() as u64)
+            .saturating_mul(std::mem::size_of::<GaussianSplat>() as u64)
+            .saturating_add(std::mem::size_of::<Self>() as u64)
+    }
     pub fn is_empty(&self) -> bool {
         self.splats.is_empty()
     }

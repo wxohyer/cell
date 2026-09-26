@@ -7,7 +7,9 @@ the M0 current running screenshot. UI author document and Project Adapter remain
 Public entries are `DESCRIPTOR`, `UiAuthorViews`, `UiAuthorAction`, `LayoutPreview` and
 `UiFontReceipt`. The Workbench Inspector slot is declared in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml); the retained leaf handles the dynamic
-Slot schema and its edit lease. Validate with `cargo test --locked -p ui_editor_frontend` and the
+Slot controls and edit lease, while `ui_editor::slot_inspector` owns their stable
+field projection. Full declarative Slot rows remain a later P5 migration. Validate
+with `cargo test --locked -p ui_editor_frontend` and the
 Cell Editor integration tests. The app's UI ProjectController adapter is still pending
 Shell slimming in M5; this crate must not grow a second author document or undo history.
 The live [`ui/document.eui.xml`](ui/document.eui.xml) declares the three-layer

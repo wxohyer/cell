@@ -21,6 +21,7 @@ use ui_editor::{
         LayoutBudget, LayoutDocument, StoredAlign, StoredAnchorAxis, StoredDockRegion,
         StoredDockSize, StoredItemLayout, StoredLength, StoredSlot,
     },
+    slot_inspector::slot_field_specs,
 };
 
 #[allow(dead_code)]
@@ -1692,25 +1693,32 @@ fn inspector_fields(s: &State) -> Vec<(String, String)> {
             "多个父容器"
         };
         rows.push((format!("Slot（{parent_type}）"), String::new()));
-        let mut slot_fields = fields(slot);
+        let mut slot_fields = slot_field_specs(slot);
         if s.selected_nodes.len() > 1 {
-            slot_fields.retain_mut(|(key, value)| {
+            slot_fields.retain_mut(|field| {
                 for id in &s.selected_nodes {
                     let Some(other) = s.document.as_ref().and_then(|doc| doc.layout(*id)) else {
                         return false;
                     };
-                    let Some((_, other_value)) = fields(*other).into_iter().find(|(k, _)| k == key)
+                    let Some(other_value) = slot_field_specs(*other)
+                        .into_iter()
+                        .find(|candidate| candidate.key == field.key)
+                        .map(|candidate| candidate.value)
                     else {
                         return false;
                     };
-                    if other_value != *value {
-                        *value = "多个值".into();
+                    if other_value != field.value {
+                        field.value = "多个值".into();
                     }
                 }
                 true
             });
         }
-        rows.extend(slot_fields);
+        rows.extend(
+            slot_fields
+                .into_iter()
+                .map(|field| (field.label, field.value)),
+        );
         if s.selected_nodes.iter().all(|id| {
             matches!(
                 s.document.as_ref().and_then(|doc| doc.layout(*id)),
@@ -2024,13 +2032,6 @@ fn item_mut(slot: &mut StoredSlot) -> Option<&mut StoredItemLayout> {
         | StoredSlot::Dock { item, .. } => Some(item),
     }
 }
-fn length(v: StoredLength) -> String {
-    match v {
-        StoredLength::Auto => "Auto".into(),
-        StoredLength::Pixels(v) => format!("{v}px"),
-        StoredLength::Percent(v) => format!("{}%", v * 100.),
-    }
-}
 fn parse_length(v: &str) -> Option<StoredLength> {
     let v = v.trim();
     if v.eq_ignore_ascii_case("auto") {
@@ -2041,130 +2042,6 @@ fn parse_length(v: &str) -> Option<StoredLength> {
         Some(StoredLength::Pixels(
             v.strip_suffix("px").unwrap_or(v).parse().ok()?,
         ))
-    }
-}
-fn fields(slot: StoredSlot) -> Vec<(String, String)> {
-    let Some(i) = slot.item() else {
-        return vec![("布局".into(), "单一内容".into())];
-    };
-    let mut out = vec![
-        ("宽度".into(), length(i.width)),
-        ("高度".into(), length(i.height)),
-    ];
-    for (j, k) in ["左边距", "上边距", "右边距", "下边距"].iter().enumerate() {
-        out.push((k.to_string(), i.margin[j].to_string()));
-    }
-    for (j, k) in ["最小宽度", "最小高度"].iter().enumerate() {
-        out.push((k.to_string(), i.min[j].to_string()));
-    }
-    for (j, k) in ["最大宽度", "最大高度"].iter().enumerate() {
-        out.push((
-            k.to_string(),
-            i.max[j].map(|v| v.to_string()).unwrap_or("Auto".into()),
-        ));
-    }
-    match slot {
-        StoredSlot::Anchor { x, y, pivot, .. } => {
-            for (label, axis) in [("横", x), ("纵", y)] {
-                match axis {
-                    StoredAnchorAxis::Point { at, offset } => {
-                        out.push((format!("{label}锚点"), at.to_string()));
-                        out.push((format!("{label}偏移"), offset.to_string()));
-                    }
-                    StoredAnchorAxis::Stretch {
-                        min,
-                        max,
-                        start_inset,
-                        end_inset,
-                    } => {
-                        for (k, v) in [
-                            ("起锚点", min),
-                            ("止锚点", max),
-                            ("起缩进", start_inset),
-                            ("止缩进", end_inset),
-                        ] {
-                            out.push((format!("{label}{k}"), v.to_string()));
-                        }
-                    }
-                }
-            }
-            out.push(("轴心X".into(), pivot[0].to_string()));
-            out.push(("轴心Y".into(), pivot[1].to_string()));
-        }
-        StoredSlot::Linear {
-            grow, cross_align, ..
-        } => {
-            out.push(("扩展权重".into(), grow.to_string()));
-            out.push(("交叉对齐".into(), align_name(cross_align).into()));
-        }
-        StoredSlot::Overlay {
-            horizontal,
-            vertical,
-            ..
-        } => {
-            out.push(("水平对齐".into(), align_name(horizontal).into()));
-            out.push(("垂直对齐".into(), align_name(vertical).into()));
-        }
-        StoredSlot::Grid {
-            row,
-            column,
-            horizontal,
-            vertical,
-            ..
-        } => {
-            out.push(("行".into(), row.to_string()));
-            out.push(("列".into(), column.to_string()));
-            out.push(("水平对齐".into(), align_name(horizontal).into()));
-            out.push(("垂直对齐".into(), align_name(vertical).into()));
-        }
-        StoredSlot::Dock {
-            region,
-            size,
-            min_size,
-            max_size,
-            resizable,
-            horizontal,
-            vertical,
-            ..
-        } => {
-            out.push(("停靠区域".into(), dock_region_name(region).into()));
-            if region != StoredDockRegion::Center {
-                out.push((
-                    "区域尺寸".into(),
-                    match size {
-                        StoredDockSize::Pixels(v) => format!("{v}px"),
-                        StoredDockSize::Fraction(v) => format!("{v}fr"),
-                    },
-                ));
-                out.push(("区域最小尺寸".into(), min_size.to_string()));
-                out.push((
-                    "区域最大尺寸".into(),
-                    max_size.map(|v| v.to_string()).unwrap_or("Auto".into()),
-                ));
-                out.push(("区域可调整".into(), resizable.to_string()));
-            }
-            out.push(("水平对齐".into(), align_name(horizontal).into()));
-            out.push(("垂直对齐".into(), align_name(vertical).into()));
-        }
-        _ => {}
-    }
-    out
-}
-fn dock_region_name(region: StoredDockRegion) -> &'static str {
-    match region {
-        StoredDockRegion::Top => "Top",
-        StoredDockRegion::Bottom => "Bottom",
-        StoredDockRegion::Left => "Left",
-        StoredDockRegion::Right => "Right",
-        StoredDockRegion::Center => "Center",
-    }
-}
-fn align_name(v: StoredAlign) -> &'static str {
-    match v {
-        StoredAlign::Start => "Start",
-        StoredAlign::Center => "Center",
-        StoredAlign::End => "End",
-        StoredAlign::Stretch => "Stretch",
     }
 }
 fn alignment_axis(key: &str) -> Option<AlignmentAxis> {
@@ -5402,7 +5279,11 @@ mod tests {
             }
         ));
         assert_eq!(center.item(), Some(item));
-        assert!(!fields(center).iter().any(|(key, _)| key == "区域尺寸"));
+        assert!(
+            !slot_field_specs(center)
+                .iter()
+                .any(|field| field.label == "区域尺寸")
+        );
         for region in ["Top", "Bottom", "Left", "Right"] {
             let edge = edit_field(center, "停靠区域", region).unwrap();
             assert!(matches!(

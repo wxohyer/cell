@@ -9,6 +9,9 @@ Workbench 布局和 GPU 预览仍属于应用层。
 `layout_document` 提供 schema 3：节点保存内容和容器属性，有序 `ChildLink` 唯一保存
 `StoredSlot`，不再重复保存位置与尺寸。作者支持 Anchor、Overlay、Linear、Grid（含
 UniformGrid）、Dock、Wrap 和单内容边；Palette、创建参数与校验由同一注册表能力筛选。
+`slot_inspector` 从同一 `StoredSlot` 投影稳定字段 key、中文标题、显示值和编辑类型，
+覆盖宽高/边距/对齐/Anchor/Dock 等父容器特有参数；根节点没有 incoming Slot，
+前端只对真实子边调用该投影。字段身份不以标题或作者 Revision 命名。
 新增 Slot kind 是 schema 3 的严格扩展；旧读取器会拒绝不认识的 kind，不会静默丢失参数。
 
 正式作者入口新建文档时使用 `OverlayPanel` 作为根节点。Overlay 子项通过同一个

@@ -12,7 +12,7 @@
 | P2 Scene | `a8a3cb89` 固定工具层 XML；`e21c1a22` 显示设置 XML；`cbfd5487` 至 `d79a5abb` 归位 Transform、材质、Mesh 与 Inspector；`816fafad`、`706bed5a` 归位层级；`8775c338` 特效绑定固定外壳；`a359963b` Scene 文档同步归位；本次补类型化单文档工厂、命令匹配及关闭 Draft 生命周期 | `SceneUi` 剩余授权适配、特效动态行、完整模块注册与 Inspector provider，更多文档交互逻辑仍在 Host |
 | P3 | `5bf3f884` 保留式 keyed 行增删/重排；`3b80c606` 起接入 Scene 材质动态行；Blueprint 已有稳定字段 schema 与生产 keyed 行 | UI 动态字段、其它 Scene 字段、真实 IME 与多选租约 |
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影；`b11d1985` 语义请求规划；`6cfcaf83`、`f8b1fae8` 字段 schema；本次全部 Inspector 字段行进入保留式 XML 模板 | 节点库/层级容器、Host 剩余行为归位与真实多文档验收 |
-| P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除规划；`b76a0d86` 复制/层级命令规划；本次将工具栏六按钮声明在 XML 并删旧整块 Toolbar 叶 | 组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
+| P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除规划；`b76a0d86` 复制/层级命令规划；`cccdf257` 六按钮 XML；本次将父容器 Slot 字段投影归到 `ui_editor` | 组件库、层级容器与父 Slot Inspector 生产模板、布局小控件和其余命令纵切 |
 | 共用层级 | `69363714` 将共用 TreeView 输入/选择/重命名/拖放适配移至 `frontend/shared`，保留 app 装配别名 | app 中三域动作执行的余下分派逐域收口 |
 | P8a 精确失效 | `096b8305` 起建立连续票据并保留无关 Scene/UI/Blueprint 视图；本次将单步反向 Undo 纳入票据，未激活视图延迟到切回时验证 | 复合/含依赖变化的 Undo、外改等精确失效仍待完成 |
 | P6a 缩略图/预览策略 | `0de42d3a` 缩略图兴趣与版本投影；`736e4b64` 内存 LRU/重试；`09f1d47f` read→GPU 身份；本次将三者收成 Preview 前端唯一的 `ThumbnailCoordinator` 展示状态 | Session 授权、任务调度、磁盘写与其它预览读取策略仍待窄端口收口；实际 GPU 工作留 Host |
@@ -164,6 +164,14 @@ ProjectSession 回归覆盖 Blueprint 改名后 Undo 与 Scene 的完整 UNLIT�
 `cell_editor` 整包库 272 项通过/20 项忽略；追加的撤销后作者回显断言
 定向复验通过，wasm 编译和文档检查通过。真实 Native/Web 操作、长尾帧
 以及多消费者压力仍待 P9。
+
+P5 的 Slot schema 首切片将原 `author_view` 中的宽高、四边距、范围、Anchor
+点/拉伸、Overlay/Linear/Grid/Dock 对齐和 Dock 区域参数投影迁入
+`ui_editor::slot_inspector`。每项有稳定 key 和编辑器类型，前端多选比较也按 key
+而非中文标题；显示文本保持原格式，真正的提交、Draft 和当前 UI 不变。
+`ui_editor` 59 项、`ui_editor_frontend` 63 项通过/1 项忽略，应用 UI 作者
+定向 9 项和 wasm 编译通过。两张 UI Metal 截图与 P0 全图零差异；生产
+`UiAuthorInspector` 仍是自绘叶，声明式 Slot 行与 UMG 风格小控件尚未完成。
 
 后续 P2 子切片把 Scene 文档的快照安装、片段按钮文案和可编辑工具租约投影
 从 `editor_documents` 迁入 Scene 前端的只读 `SceneViewFrame` 同步函数。

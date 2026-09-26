@@ -2,6 +2,7 @@ pub mod author_commands;
 mod discovery;
 pub mod layout_delta;
 pub mod layout_document;
+pub mod slot_inspector;
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
 use math::{Rect, Vec2};

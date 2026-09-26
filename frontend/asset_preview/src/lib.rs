@@ -23,3 +23,4 @@ pub mod preview_resource_frame;
 pub mod project_port;
 pub mod registration;
 pub mod thumbnail_cache;
+pub mod thumbnail_interest;

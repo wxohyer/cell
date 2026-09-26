@@ -5,38 +5,21 @@ use crate::asset_thumbnail::{
     THUMBNAIL_EDGE, THUMBNAIL_PROFILE, ThumbnailRequestKey, ThumbnailResult,
 };
 use asset_preview::thumbnail_cache::{self, CacheLimits, ThumbnailCacheHit, ThumbnailIdentity};
+use asset_preview::thumbnail_interest::{
+    InterestContext, ThumbnailInterest, ThumbnailResource, ThumbnailScope, visible_interest,
+};
+#[cfg(test)]
+use asset_preview::thumbnail_interest::{RAW_INTEREST_LIMIT, VISIBLE_LIMIT};
 use cell_3d::projection::{ProjectionLimits, ResourceVersion};
 use cell_project::ProjectRevision;
 use scene_editor::AssetResourceSnapshot;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const CACHE_BYTES: usize = 16 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 128;
-const VISIBLE_LIMIT: usize = 64;
-const RAW_INTEREST_LIMIT: usize = 1024;
 const TRANSIENT_RETRIES: u8 = 3;
 const DESCRIPTOR_BYTES: u64 = 8 * 1024 * 1024;
 const SOURCE_BYTES: u64 = 64 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ThumbnailScope {
-    project: ProjectId,
-    revision: ProjectRevision,
-    generation: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct InterestContext {
-    project: Option<ProjectId>,
-    revision: Option<ProjectRevision>,
-    generation: u64,
-}
-
-#[derive(Clone)]
-struct ThumbnailResource {
-    revision: AssetRevisionId,
-    kind: AssetKind,
-}
 
 struct CachedThumbnail {
     key: ThumbnailRequestKey,
@@ -65,11 +48,7 @@ pub(super) struct AssetThumbnailState {
     gpu_pending: Option<ThumbnailRequestKey>,
     gpu_dependencies: Option<BTreeMap<AssetId, ResourceVersion>>,
     scope: Option<ThumbnailScope>,
-    generation: u64,
-    raw_interest: Vec<AssetId>,
-    interest_context: Option<InterestContext>,
-    visible: Vec<AssetId>,
-    resources: BTreeMap<AssetId, ThumbnailResource>,
+    interest: ThumbnailInterest,
     cache: BTreeMap<AssetId, CachedThumbnail>,
     failures: BTreeMap<AssetId, (AssetRevisionId, String)>,
     retries: BTreeMap<AssetId, u8>,
@@ -89,11 +68,7 @@ impl Default for AssetThumbnailState {
             gpu_pending: None,
             gpu_dependencies: None,
             scope: None,
-            generation: 0,
-            raw_interest: Vec::new(),
-            interest_context: None,
-            visible: Vec::new(),
-            resources: BTreeMap::new(),
+            interest: ThumbnailInterest::default(),
             cache: BTreeMap::new(),
             failures: BTreeMap::new(),
             retries: BTreeMap::new(),
@@ -121,20 +96,14 @@ impl AssetThumbnailState {
     pub(super) fn reset(&mut self) {
         // Keep both in-flight receipts until consumed. Switching projects must not create a
         // second snapshot reader/GPU job or allow an old receipt to release a newer job.
-        self.generation = self
-            .generation
-            .checked_add(1)
-            .expect("asset thumbnail generation exhausted");
+        self.interest.reset();
         self.invalidate_scope();
-        self.raw_interest.clear();
-        self.interest_context = None;
-        self.visible.clear();
     }
 
     fn invalidate_scope(&mut self) {
         self.read.cancel();
         self.scope = None;
-        self.resources.clear();
+        self.interest.clear_resources();
         self.ready = None;
         self.gpu_dependencies = None;
         self.cache.clear();
@@ -144,7 +113,7 @@ impl AssetThumbnailState {
     fn rebase_same_project(&mut self) {
         self.read.cancel();
         self.scope = None;
-        self.resources.clear();
+        self.interest.clear_resources();
         self.ready = None;
         self.gpu_dependencies = None;
         self.clear_failures();
@@ -155,7 +124,7 @@ impl AssetThumbnailState {
         scope: ThumbnailScope,
         current_revision: impl Fn(AssetId) -> Option<AssetRevisionId>,
     ) {
-        let resources = &self.resources;
+        let resources = self.interest.resources();
         self.cache.retain(|asset, cached| {
             resources
                 .get(asset)
@@ -177,14 +146,7 @@ impl AssetThumbnailState {
     }
 
     fn update_interest(&mut self, assets: &[AssetId], context: InterestContext) -> bool {
-        let bounded = &assets[..assets.len().min(RAW_INTEREST_LIMIT)];
-        if self.interest_context == Some(context) && self.raw_interest == bounded {
-            return false;
-        }
-        self.raw_interest.clear();
-        self.raw_interest.extend_from_slice(bounded);
-        self.interest_context = Some(context);
-        true
+        self.interest.update(assets, context)
     }
 
     #[cfg(test)]
@@ -210,24 +172,13 @@ impl AssetThumbnailState {
     }
 
     fn key_is_current(&self, key: &ThumbnailRequestKey) -> bool {
-        self.scope
-            == Some(ThumbnailScope {
-                project: key.project,
-                revision: key.project_revision,
-                generation: key.generation,
-            })
-            && key.profile == THUMBNAIL_PROFILE
-            && self.visible.contains(&key.asset)
-            && self.resources.get(&key.asset).is_some_and(|resource| {
-                resource.revision == key.revision
-                    && matches!(resource.kind, AssetKind::Model | AssetKind::Material)
-            })
+        self.interest.key_is_current(self.scope, key)
     }
 
     fn next_candidate(&self) -> Option<(ThumbnailRequestKey, AssetKind)> {
         let scope = self.scope?;
-        self.visible.iter().find_map(|asset| {
-            let resource = self.resources.get(asset)?;
+        self.interest.visible().iter().find_map(|asset| {
+            let resource = self.interest.resource(*asset)?;
             let key = ThumbnailRequestKey {
                 project: scope.project,
                 asset: *asset,
@@ -265,7 +216,9 @@ impl AssetThumbnailState {
             let victim = self
                 .cache
                 .iter()
-                .min_by_key(|(asset, entry)| (self.visible.contains(asset), entry.touched))
+                .min_by_key(|(asset, entry)| {
+                    (self.interest.visible().contains(asset), entry.touched)
+                })
                 .map(|(asset, _)| *asset);
             let Some(victim) = victim else { break };
             self.cache.remove(&victim);
@@ -274,7 +227,7 @@ impl AssetThumbnailState {
             let victim = self
                 .failures
                 .keys()
-                .find(|asset| !self.visible.contains(asset))
+                .find(|asset| !self.interest.visible().contains(asset))
                 .copied();
             let Some(victim) = victim else { break };
             self.failures.remove(&victim);
@@ -379,9 +332,9 @@ impl ProjectController {
         let context = InterestContext {
             project: self.current_project_id(),
             revision: self.document_revision,
-            generation: self.asset_thumbnails.generation,
+            generation: self.asset_thumbnails.interest.generation(),
         };
-        let context_changed = self.asset_thumbnails.interest_context != Some(context);
+        let context_changed = self.asset_thumbnails.interest.context() != Some(context);
         // This API is called while panning unrelated image documents. Repeated interest within
         // the parent's already-observed context must not clone Catalog or Explorer every frame.
         // Actual source reads and completions still refresh the authoritative scope below.
@@ -389,7 +342,7 @@ impl ProjectController {
             return false;
         }
         if assets.is_empty() {
-            self.asset_thumbnails.visible.clear();
+            self.asset_thumbnails.interest.clear_visible();
             self.asset_thumbnails.ready = None;
             return true;
         }
@@ -397,13 +350,13 @@ impl ProjectController {
             .session
             .as_ref()
             .and_then(|session| session.current_catalog().ok());
-        let visible = visible_interest(&self.asset_thumbnails.raw_interest, catalog.as_ref());
-        if self.asset_thumbnails.visible == visible && !context_changed {
+        let visible = visible_interest(self.asset_thumbnails.interest.raw(), catalog.as_ref());
+        if self.asset_thumbnails.interest.visible() == visible && !context_changed {
             return false;
         }
-        self.asset_thumbnails.visible = visible;
+        self.asset_thumbnails.interest.set_visible(visible);
         self.asset_thumbnails.tick = self.asset_thumbnails.tick.wrapping_add(1);
-        for asset in &self.asset_thumbnails.visible {
+        for asset in self.asset_thumbnails.interest.visible() {
             if let Some(cached) = self.asset_thumbnails.cache.get_mut(asset) {
                 cached.touched = self.asset_thumbnails.tick;
             }
@@ -432,7 +385,7 @@ impl ProjectController {
         let scope = ThumbnailScope {
             project,
             revision: ProjectRevision::new(snapshot.generation),
-            generation: self.asset_thumbnails.generation,
+            generation: self.asset_thumbnails.interest.generation(),
         };
         if self.asset_thumbnails.scope != Some(scope) {
             if self
@@ -460,11 +413,14 @@ impl ProjectController {
         }
         // Re-filter the bounded raw interest after metadata recovery or a parent revision change.
         // This also admits an item whose kind changed while the visible IDs stayed identical.
-        self.asset_thumbnails.visible =
-            visible_interest(&self.asset_thumbnails.raw_interest, Some(&catalog));
-        self.asset_thumbnails.resources = self
+        self.asset_thumbnails.interest.set_visible(visible_interest(
+            self.asset_thumbnails.interest.raw(),
+            Some(&catalog),
+        ));
+        let resources = self
             .asset_thumbnails
-            .visible
+            .interest
+            .visible()
             .iter()
             .filter_map(|asset| {
                 let record = catalog.assets.get(asset)?;
@@ -486,6 +442,9 @@ impl ProjectController {
                 ))
             })
             .collect();
+        self.asset_thumbnails
+            .interest
+            .set_projected_resources(resources);
         self.asset_thumbnails.reauthorize_cache(scope, |id| {
             catalog
                 .assets
@@ -493,9 +452,12 @@ impl ProjectController {
                 .filter(|record| record.id == id)
                 .and_then(|record| record.current_revision)
         });
-        self.asset_thumbnails
-            .retries
-            .retain(|asset, _| self.asset_thumbnails.resources.contains_key(asset));
+        self.asset_thumbnails.retries.retain(|asset, _| {
+            self.asset_thumbnails
+                .interest
+                .resources()
+                .contains_key(asset)
+        });
         if self
             .asset_thumbnails
             .ready
@@ -739,7 +701,8 @@ impl ProjectController {
 
     pub fn asset_thumbnail_previews(&self) -> Vec<(AssetId, ImageRaster)> {
         self.asset_thumbnails
-            .visible
+            .interest
+            .visible()
             .iter()
             .filter_map(|asset| {
                 let cached = self.asset_thumbnails.cache.get(asset)?;
@@ -777,8 +740,8 @@ impl ProjectController {
                             && snapshot.root.revision == event.key.revision
                             && self
                                 .asset_thumbnails
-                                .resources
-                                .get(&event.key.asset)
+                                .interest
+                                .resource(event.key.asset)
                                 .is_some_and(|resource| resource.kind == snapshot.kind)
                         {
                             self.asset_thumbnails.retries.remove(&event.key.asset);
@@ -838,24 +801,6 @@ fn thumbnail_limits() -> SceneSnapshotLimits {
             ..Default::default()
         },
     }
-}
-
-fn visible_interest(assets: &[AssetId], catalog: Option<&db::ResourceCatalog>) -> Vec<AssetId> {
-    let mut seen = BTreeSet::new();
-    assets
-        .iter()
-        .copied()
-        .filter(|asset| {
-            seen.insert(*asset)
-                && catalog.is_none_or(|catalog| {
-                    catalog.assets.get(asset).is_some_and(|record| {
-                        record.id == *asset
-                            && matches!(record.kind, AssetKind::Model | AssetKind::Material)
-                    })
-                })
-        })
-        .take(VISIBLE_LIMIT)
-        .collect()
 }
 
 fn validate_raster(raster: ImageRaster) -> Result<ImageRaster, String> {
@@ -920,16 +865,18 @@ mod tests {
     fn state(keys: &[ThumbnailRequestKey]) -> AssetThumbnailState {
         let mut state = AssetThumbnailState::default();
         if let Some(first) = keys.first() {
-            state.generation = first.generation;
+            for _ in 0..first.generation {
+                state.interest.reset();
+            }
             state.scope = Some(ThumbnailScope {
                 project: first.project,
                 revision: first.project_revision,
                 generation: first.generation,
             });
         }
+        let mut resources = BTreeMap::new();
         for key in keys {
-            state.visible.push(key.asset);
-            state.resources.insert(
+            resources.insert(
                 key.asset,
                 ThumbnailResource {
                     revision: key.revision,
@@ -937,6 +884,10 @@ mod tests {
                 },
             );
         }
+        state
+            .interest
+            .set_visible(keys.iter().map(|key| key.asset).collect());
+        state.interest.set_projected_resources(resources);
         state
     }
 
@@ -976,13 +927,13 @@ mod tests {
             generation: root.generation,
         };
         current.scope = Some(scope);
-        current.resources.insert(
+        current.interest.set_projected_resources(BTreeMap::from([(
             root.asset,
             ThumbnailResource {
                 revision: root.revision,
                 kind: AssetKind::Model,
             },
-        );
+        )]));
         current.reauthorize_cache(scope, |id| (id == dependent).then_some(pinned));
         assert!(current.next_candidate().is_none());
         assert_eq!(
@@ -1069,7 +1020,7 @@ mod tests {
         }
         let mut hidden = state(std::slice::from_ref(&original));
         hidden.gpu_pending = Some(original.clone());
-        hidden.visible.clear();
+        hidden.interest.clear_visible();
         assert!(!hidden.complete_gpu(ThumbnailResult {
             key: original,
             result: Ok(raster())
@@ -1115,12 +1066,12 @@ mod tests {
         let context = current.read.begin(cell_storage::OperationPriority::Low);
         current.reset();
         assert!(context.cancellation.is_cancelled());
-        assert_eq!(current.generation, old.generation + 1);
+        assert_eq!(current.interest.generation(), old.generation + 1);
         assert_eq!(current.pending, Some(old.clone()));
         assert_eq!(current.gpu_pending, Some(old.clone()));
         assert!(current.scope.is_none());
         assert!(current.cache.is_empty());
-        assert!(current.visible.is_empty());
+        assert!(current.interest.visible().is_empty());
         assert!(current.is_pending());
         assert!(!current.complete_gpu(ThumbnailResult {
             key: old,
@@ -1225,7 +1176,7 @@ mod tests {
         let mut current = state(std::slice::from_ref(&first));
         let ids: Vec<_> = (1..=2048).map(asset).collect();
         assert!(current.update_interest(&ids, context));
-        assert_eq!(current.raw_interest.len(), RAW_INTEREST_LIMIT);
+        assert_eq!(current.interest.raw().len(), RAW_INTEREST_LIMIT);
         assert!(!current.update_interest(&ids, context));
         let revision_changed = InterestContext {
             revision: Some(ProjectRevision::new(8)),
@@ -1234,7 +1185,7 @@ mod tests {
         assert!(current.update_interest(&ids, revision_changed));
         assert!(!current.update_interest(&ids, revision_changed));
         current.reset();
-        assert!(current.raw_interest.is_empty());
+        assert!(current.interest.raw().is_empty());
         assert!(current.update_interest(&ids, context));
     }
     #[test]

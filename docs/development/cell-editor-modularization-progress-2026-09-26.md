@@ -404,3 +404,16 @@ P3 动态行保留切片让锚点、时间源、偏移、Clip 与说明行都进
 Animator Clip 增删、跨项目迟到动作和长尾成本还需 P9 联验。
 `editor_ui_shared` 19 项、`eui` 536 项通过/1 项忽略、`cell_editor`
 整包库 278 项通过/21 项忽略，wasm、依赖和文档检查通过。
+
+P9 的首个真实 Web 运行检查在 `http://127.0.0.1:8080/` 发现首帧前
+`std::time` 的 `time not implemented on this platform` panic；先前的 wasm
+编译通过并没有覆盖该调用。生产路径中的模型预览退避时钟、Blueprint
+点击/拖拽时钟和 Host 场景重试时钟改用已有 workspace 的 `web-time`，
+不改变计时阈值或回执协议。重新构建后，在独立浏览器会话中启动 WebGPU
+Workbench、创建 Web 项目、打开蓝图、刷新页面、从浏览器项目列表重新打开
+工程并确认原蓝图仍在；这些步骤控制台均为零错误。见
+[蓝图工作区画面](evidence/cell-editor-modularization-progress-2026-09-26/web-blueprint-after-clock-fix.png)
+与[重开项目画面](evidence/cell-editor-modularization-progress-2026-09-26/web-project-reopened-after-clock-fix.png)。
+`asset_preview` 模型请求 1 项、Blueprint 即时拖动 4 项、应用模型预览
+15 项通过/2 项忽略，原生与 wasm 编译通过。此检查只覆盖浏览器启动、
+项目创建/重开和蓝图打开；未覆盖三域全部编辑操作与 P95/P99。

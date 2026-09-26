@@ -19,6 +19,7 @@ eui_winit = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }
 log = { workspace = true }
+web-time = { workspace = true }
 wgpu = { workspace = true }
 
 [dev-dependencies]

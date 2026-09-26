@@ -291,6 +291,7 @@ dependencies = [
  "tempfile",
  "texture2ddecoder",
  "uuid",
+ "web-time",
  "wgpu",
 ]
 
@@ -464,6 +465,7 @@ dependencies = [
  "math",
  "pollster",
  "render",
+ "web-time",
  "wgpu",
  "winit",
 ]
@@ -664,6 +666,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "wgpu",
  "winit",
 ]

@@ -63,6 +63,7 @@ uuid = { workspace = true, features = ["v4", "js"] }
 math = { path = "../../math" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+web-time = { workspace = true }
 scene_editor = { path = "../../editor/scene" }
 scene_editor_frontend = { path = "../../frontend/scene" }
 ui_editor = { path = "../../editor/ui" }

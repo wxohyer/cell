@@ -48,8 +48,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};

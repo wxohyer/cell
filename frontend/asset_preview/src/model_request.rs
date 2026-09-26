@@ -1,9 +1,7 @@
 //! Disposable Model/Gaussian/Prefab/Effect preview interest and retry policy.
 //! The Host alone owns ProjectSession, authorization, tasks and GPU submission.
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
+use web_time::Instant;
 
 use cell_3d::projection::ResourceVersion;
 use cell_project::ProjectRevision;

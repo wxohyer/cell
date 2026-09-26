@@ -18,8 +18,8 @@ use std::{
     collections::BTreeSet,
     rc::Rc,
     sync::Arc,
-    time::Instant,
 };
+use web_time::Instant;
 
 #[path = "blueprint_field_feedback.rs"]
 mod field_feedback;

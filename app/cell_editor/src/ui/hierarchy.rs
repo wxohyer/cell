@@ -92,7 +92,7 @@ impl CellEditor {
                         roots = self
                             .project_controller
                             .blueprint_snapshot()
-                            .map(|s| crate::hierarchy_views::blueprint_roots(&s.document));
+                            .map(|s| blueprint_editor_frontend::hierarchy::roots(&s.document));
                         selected = self
                             .project_controller
                             .blueprint_selected_node()

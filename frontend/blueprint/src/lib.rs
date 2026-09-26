@@ -11,6 +11,7 @@ pub mod blueprint_pan_gpu;
 pub mod blueprint_runtime;
 pub mod blueprint_surface;
 pub mod document;
+pub mod hierarchy;
 pub mod input_intent;
 
 /// Declarative Blueprint Inspector slot; node-family fields stay domain owned.

@@ -13,6 +13,8 @@ Workbench UiScene. The template declares the retained canvas leaf, three-layer
 tool structure, current toolbar buttons and status label, and keeps command metadata
 per document. The Shell passes read-only capability/status values and keeps the sole
 ProjectSession and author command path.
+`hierarchy::roots` projects the author graph into stable keyed TreeNode rows for
+the shared hierarchy Widget without holding a second graph copy.
 The Workbench Inspector slot is declared in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml); node-family fields remain in the
 retained Blueprint view with the existing revision-bound edit path.

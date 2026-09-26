@@ -1163,24 +1163,6 @@ impl Widget for Hierarchy {
     }
 }
 
-pub fn blueprint_roots(document: &blueprint_editor::BlueprintEditor) -> Vec<TreeNode> {
-    document
-        .nodes
-        .iter()
-        .map(|n| {
-            TreeNode::new(&n.title)
-                .with_key(n.id.to_string())
-                .with_secondary(n.template.category().label())
-                .with_icon(eui::TreeNodeIcon::reference(match n.template {
-                    blueprint_editor::NodeTemplate::BeginPlay => cell_icons::builtin::editor::EVENT,
-                    blueprint_editor::NodeTemplate::Branch => cell_icons::builtin::editor::BRANCH,
-                    blueprint_editor::NodeTemplate::Delay => cell_icons::builtin::editor::DELAY,
-                    blueprint_editor::NodeTemplate::Boolean => cell_icons::builtin::editor::BOOLEAN,
-                    _ => cell_icons::builtin::editor::FUNCTION,
-                }))
-        })
-        .collect()
-}
 pub fn ui_roots(document: &ui_editor::layout_document::LayoutDocument) -> Vec<TreeNode> {
     fn icon(tag: &str) -> cell_icons::IconRef {
         use cell_icons::builtin::widgets;

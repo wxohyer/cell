@@ -18,3 +18,11 @@ Blueprint 工具栏 23,040 像素、整个编辑视口 621,256 像素及右侧 I
 节点库、节点族 Inspector 字段仍需从保留式手绘迁至声明式模板，并接入 P3
 稳定动态行机制；P4 不能因文档工具栏已声明而标完成。真实 Native/Web 手势、
 IME/焦点与长尾响应仍按最终门禁分别验收。
+
+## P4b Blueprint 层级树投影
+
+Blueprint 前端的 [`hierarchy::roots`](../../frontend/blueprint/src/hierarchy.rs)
+从作者图构造节点 TreeNode，保留节点序号、完整 NodeId、节点族副标题和
+原图标引用。app 不再定义 Blueprint 专属树投影，只装配活动文档侧栏。
+纯投影、应用层级 6 项、Blueprint 交互 16 项及 wasm 编译通过。
+公共 TreeView 与节点族 Inspector 仍需后续纵切。

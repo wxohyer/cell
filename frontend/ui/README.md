@@ -29,3 +29,7 @@ button presentation now live in `author_toolbar` rather than the author canvas.
 returns a typed reorder/reparent request for the Host's one Project Command.
 `hierarchy::roots` projects the author widget graph into stable keyed TreeNodes
 with the current component icons and ordered children.
+The live Workbench hierarchy and component-library mount points are declared in
+[`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml) and
+[`ui/palette.eui.xml`](ui/palette.eui.xml) and contributed by this frontend's
+`REGISTRATION`; their complex tree/cards remain retained controls.

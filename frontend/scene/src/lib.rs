@@ -2,6 +2,7 @@
 
 use editor_ui_shared::{
     EditorDescriptor, EditorInspectorContribution, EditorKind, EditorModuleRegistration,
+    EditorSidebarContribution,
 };
 
 pub mod effect_binding_view;
@@ -22,6 +23,7 @@ pub use scene_view::{scene_effects, scene_gizmo, scene_interaction, scene_previe
 /// Declarative Scene Inspector contribution mounted into the shared Workbench.
 pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
 pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
+pub const HIERARCHY_TEMPLATE: &str = include_str!("../ui/hierarchy.eui.xml");
 
 pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Scene,
@@ -34,5 +36,9 @@ pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
     inspector: Some(EditorInspectorContribution {
         xml: INSPECTOR_TEMPLATE,
         css: INSPECTOR_STYLES,
+    }),
+    sidebar: Some(EditorSidebarContribution {
+        hierarchy: HIERARCHY_TEMPLATE,
+        library: None,
     }),
 };

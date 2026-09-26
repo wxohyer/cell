@@ -18,6 +18,10 @@ target/argument mapping now lives in `editor/blueprint::author_commands` rather
 than the application controller. Canvas/palette still own the interaction Draft.
 `hierarchy::roots` projects the author graph into stable keyed TreeNode rows for
 the shared hierarchy Widget without holding a second graph copy.
+The live Workbench hierarchy and node-library mount points are owned by
+[`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml) and
+[`ui/palette.eui.xml`](ui/palette.eui.xml), contributed through `REGISTRATION`.
+The tree rows and searchable node cards remain specialized retained controls.
 The Workbench Inspector slot is declared in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml). The core
 `editor/blueprint::inspector_schema` projects typed node-family fields and parses their

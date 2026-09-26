@@ -5,16 +5,16 @@ device-independent pointer/wheel/key intents, descriptors, immutable parsed
 `ParsedTemplate` values and per-view `TemplateInstance` metadata. Instances build
 against the Workbench's active theme and keep command/binding metadata after their
 roots mount into its one UiScene. Scene, Blueprint and UI document chrome use this
-path. Each compile-time registration also contributes its Inspector XML/CSS;
-the Shell composes the registered fragments without copying domain markup. The implementation sequence is in
+path. Each compile-time registration contributes its Inspector XML/CSS and,
+where applicable, hierarchy/library mount markup. The Shell composes these
+fragments without copying domain markup. The implementation sequence is in
 [`cell-editor-modularization-implementation-plan-2026-09-26.md`](../../docs/development/cell-editor-modularization-implementation-plan-2026-09-26.md).
 It does not own ProjectSession, author documents, rendering or business rules. Its
 only public entry point is `src/lib.rs`; validate with
 `cargo test --locked -p editor_ui_shared` and the workspace dependency checker.
 `field_rows` coordinates keyed dynamic Inspector rows in the shared UiScene. Frontends
 must supply full target identities; author revisions and selection generations stay
-in edit leases. Scene material and Blueprint fields use it in production;
-UI Slot fields are still being migrated.
+in edit leases. Scene material, Blueprint and UI Inspector fields use it in production.
 `hierarchy_intent::HierarchyPlacement` is the shared tree drop position used by
 domain frontends without exposing a platform pointer event or Project controller.
 `hierarchy_tree` owns the reusable retained TreeView input/selection/rename/drop

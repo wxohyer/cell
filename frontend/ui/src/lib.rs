@@ -2,6 +2,7 @@
 
 use editor_ui_shared::{
     EditorDescriptor, EditorInspectorContribution, EditorKind, EditorModuleRegistration,
+    EditorSidebarContribution,
 };
 
 pub mod author_preview;
@@ -20,6 +21,8 @@ pub use font_receipt::UiFontReceipt;
 /// Declarative UI Inspector shell and retained keyed field-row templates.
 pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
 pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
+pub const HIERARCHY_TEMPLATE: &str = include_str!("../ui/hierarchy.eui.xml");
+pub const LIBRARY_TEMPLATE: &str = include_str!("../ui/palette.eui.xml");
 
 pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Ui,
@@ -32,5 +35,9 @@ pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
     inspector: Some(EditorInspectorContribution {
         xml: INSPECTOR_TEMPLATE,
         css: INSPECTOR_STYLES,
+    }),
+    sidebar: Some(EditorSidebarContribution {
+        hierarchy: HIERARCHY_TEMPLATE,
+        library: Some(LIBRARY_TEMPLATE),
     }),
 };

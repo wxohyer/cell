@@ -338,3 +338,11 @@ P8b 的 Scene 标量纵切把实体名称、局部坐标和 TRS 的 Project Comm
 随后将十二个内存会话专项回归从 `project_controller.rs` 移到独立测试模块，
 不改变产品代码和测试断言；主控制器文件由约 9000 行降到约 7600 行。
 这只是测试组织清理，Host 的会话/资源职责仍需继续拆分。
+
+P1/P4/P5 的侧栏结构切片把 Scene/UI/Blueprint 层级入口及 UI、Blueprint
+库入口的生产 XML 移入对应前端，由模块注册装配进 Workbench 的既有停靠页。
+域前端现在能直接定位这些入口结构；复杂树和卡片仍保留专用 Widget。
+三域页面键、控件 ID 与停靠生命周期未变。相同夹具的 Blueprint/UI/已选
+UI Inspector Metal 截图与切片前 PPM 逐字节一致，空 Scene 截图也逐字节
+一致；GPU validation 通过。此切片不代表层级、搜索与卡片内容已全部
+声明式化，后续 P4/P5 仍要处理内部结构。

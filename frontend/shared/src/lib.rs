@@ -136,6 +136,14 @@ pub struct EditorInspectorContribution {
     pub css: &'static str,
 }
 
+/// Domain-owned content inside the Workbench's shared sidebar pages. The
+/// Workbench owns docking; each frontend owns the hierarchy/library structure.
+#[derive(Clone, Copy)]
+pub struct EditorSidebarContribution {
+    pub hierarchy: &'static str,
+    pub library: Option<&'static str>,
+}
+
 /// A compile-time frontend contribution. Matching reads Catalog metadata only;
 /// opening an asset still requires the Shell's authorized ProjectSession.
 #[derive(Clone, Copy)]
@@ -143,6 +151,7 @@ pub struct EditorModuleRegistration {
     pub descriptor: EditorDescriptor,
     pub accepts: fn(&db::AssetKind, &str) -> bool,
     pub inspector: Option<EditorInspectorContribution>,
+    pub sidebar: Option<EditorSidebarContribution>,
 }
 
 #[cfg(test)]

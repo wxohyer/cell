@@ -15,6 +15,7 @@ pub const PREFAB: EditorModuleRegistration = EditorModuleRegistration {
     },
     accepts: |kind, _| matches!(kind, AssetKind::Prefab),
     inspector: None,
+    sidebar: None,
 };
 pub const MATERIAL: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: EditorDescriptor {
@@ -24,6 +25,7 @@ pub const MATERIAL: EditorModuleRegistration = EditorModuleRegistration {
     },
     accepts: |kind, _| matches!(kind, AssetKind::Material),
     inspector: None,
+    sidebar: None,
 };
 pub const MODEL: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: EditorDescriptor {
@@ -37,6 +39,7 @@ pub const MODEL: EditorModuleRegistration = EditorModuleRegistration {
             || (*kind == AssetKind::Binary && gaussian_extension(path).is_some())
     },
     inspector: None,
+    sidebar: None,
 };
 pub const EFFECT: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: EditorDescriptor {
@@ -46,6 +49,7 @@ pub const EFFECT: EditorModuleRegistration = EditorModuleRegistration {
     },
     accepts: |kind, _| matches!(kind,AssetKind::Custom(value) if value == "cell.effect"),
     inspector: None,
+    sidebar: None,
 };
 pub const ASSET: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: EditorDescriptor {
@@ -55,4 +59,5 @@ pub const ASSET: EditorModuleRegistration = EditorModuleRegistration {
     },
     accepts: |_, _| true,
     inspector: None,
+    sidebar: None,
 };

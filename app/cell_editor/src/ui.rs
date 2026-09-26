@@ -46,6 +46,7 @@ use crate::command::{
     CellEditorCommand, CellEditorCommandContext, CellEditorCommandExecution,
     CellEditorCommandRegistry, ProjectSelectionPurpose,
 };
+use crate::editor_registry::EditorKind;
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project_picker::{PlatformProjectPicker, ProjectPicker, ProjectSelectionResult};
@@ -219,10 +220,39 @@ impl CellEditor {
                 .join("\n")
         };
         let registry = crate::editor_registry::EditorRegistry::new();
-        let layout = shell_layout.replace(
+        let mut layout = shell_layout.replace(
             "<!-- editor-inspector-templates -->",
             &registry.inspector_markup(),
         );
+        for (marker, markup) in [
+            (
+                "<!-- scene-hierarchy-template -->",
+                registry.hierarchy_markup(EditorKind::Scene),
+            ),
+            (
+                "<!-- ui-hierarchy-template -->",
+                registry.hierarchy_markup(EditorKind::Ui),
+            ),
+            (
+                "<!-- ui-library-template -->",
+                registry.library_markup(EditorKind::Ui),
+            ),
+            (
+                "<!-- blueprint-hierarchy-template -->",
+                registry.hierarchy_markup(EditorKind::Blueprint),
+            ),
+            (
+                "<!-- blueprint-library-template -->",
+                registry.library_markup(EditorKind::Blueprint),
+            ),
+        ] {
+            assert_eq!(
+                layout.matches(marker).count(),
+                1,
+                "missing Workbench slot: {marker}"
+            );
+            layout = layout.replace(marker, markup);
+        }
         let styles = format!("{LAYOUT_CSS}\n{}", registry.inspector_styles());
         let mut declarative = DeclarativeUi::new_with_theme(
             &layout,

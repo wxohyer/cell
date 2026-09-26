@@ -1,8 +1,8 @@
 //! Compile-time editor contributions; the app only composes and routes them.
 pub(crate) use asset_preview::registration::gaussian_extension;
 use db::AssetKind;
-use editor_ui_shared::EditorModuleRegistration;
 pub use editor_ui_shared::{EditorDescriptor, EditorKind};
+use editor_ui_shared::{EditorModuleRegistration, EditorSidebarContribution};
 
 const REGISTRATIONS: [EditorModuleRegistration; 8] = [
     blueprint_editor_frontend::REGISTRATION,
@@ -35,6 +35,20 @@ impl EditorRegistry {
             .filter(|css| !css.is_empty())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+    fn sidebar(&self, kind: EditorKind) -> Option<EditorSidebarContribution> {
+        REGISTRATIONS
+            .iter()
+            .find(|registration| registration.descriptor.kind == kind)
+            .and_then(|registration| registration.sidebar)
+    }
+    pub fn hierarchy_markup(&self, kind: EditorKind) -> &'static str {
+        self.sidebar(kind).map_or("", |sidebar| sidebar.hierarchy)
+    }
+    pub fn library_markup(&self, kind: EditorKind) -> &'static str {
+        self.sidebar(kind)
+            .and_then(|sidebar| sidebar.library)
+            .unwrap_or("")
     }
     pub fn descriptor(&self, kind: EditorKind) -> EditorDescriptor {
         REGISTRATIONS
@@ -118,5 +132,33 @@ mod tests {
             assert_eq!(xml.matches(&format!("key=\"{key}\"")).count(), 1);
         }
         assert!(registry.inspector_styles().contains("bp-inspector-scroll"));
+    }
+
+    #[test]
+    fn registered_sidebar_contributions_have_the_live_widget_ids() {
+        let registry = EditorRegistry::new();
+        for (kind, id) in [
+            (EditorKind::Scene, "scene-hierarchy"),
+            (EditorKind::Ui, "ui-author-hierarchy"),
+            (EditorKind::Blueprint, "blueprint-hierarchy"),
+        ] {
+            assert!(
+                registry
+                    .hierarchy_markup(kind)
+                    .contains(&format!("id=\"{id}\""))
+            );
+        }
+        assert!(
+            registry
+                .library_markup(EditorKind::Ui)
+                .contains("id=\"ui-author-palette\"")
+        );
+        assert!(
+            registry
+                .library_markup(EditorKind::Blueprint)
+                .contains("id=\"blueprint-node-library\"")
+        );
+        assert!(registry.library_markup(EditorKind::Scene).is_empty());
+        assert!(registry.hierarchy_markup(EditorKind::Model).is_empty());
     }
 }

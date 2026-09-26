@@ -46,6 +46,9 @@ transform is retained until its write result is consumed, including across tab c
 parent/index request; the Host still performs the authorized Project Command.
 `hierarchy::roots` projects the authorized Scene entity tree, preserving author
 order and stable keys for the shared TreeView.
+The Workbench hierarchy mount point is declared in
+[`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml) and contributed through this
+frontend's `REGISTRATION`; the entity tree remains a specialized retained control.
 `inspector_material` owns transient displayed slot keys, inherited/overridden values
 and pin choice projection. Its `MaterialEditState` also owns the per-view option
 cache, target selection, presentation generation and same-frame gesture lease.

@@ -6014,6 +6014,80 @@ mod tests {
     }
 
     #[test]
+    fn isolated_second_scene_edit_retains_first_scene_payload_and_display_plan() {
+        use cell_3d::display::ResourceDemand;
+
+        let (_temporary, mut controller, first, second) = scene_fixture("TwoSceneScopedDiff");
+        let project = controller.current_project_id().unwrap();
+        open_scene_for_test(&mut controller, first);
+        let imported = controller.scene_import_glb(scene_test_glb(), "scoped.glb".into());
+        assert!(
+            drain_scene_tasks(&mut controller, imported)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let placed = controller.scene_instantiate_selected_prefab();
+        assert!(
+            drain_scene_tasks(&mut controller, placed)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let before = controller.scene.snapshot.as_ref().unwrap().clone();
+        assert!(!before.blocks.is_empty());
+        assert_eq!(before.demand, ResourceDemand::UNLIT);
+        let opened = controller.open_document(project, second);
+        assert!(
+            drain_scene_tasks(&mut controller, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let created = controller.scene_create_entity();
+        assert!(
+            drain_scene_tasks(&mut controller, created)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let revision = cell_project::ProjectRevision::new(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation,
+        );
+        assert_eq!(
+            controller.verified_changed_assets(project, before.project_revision, revision),
+            Some(std::collections::BTreeSet::from([second]))
+        );
+        let opened = controller.open_document(project, first);
+        assert!(
+            drain_scene_tasks(&mut controller, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let after = controller.scene.snapshot.as_ref().unwrap();
+        assert_eq!(after.project_revision, revision);
+        assert!(controller.scene.load_plan.is_none());
+        assert_eq!(
+            controller.scene.cached_load_plans[&first]
+                .snapshot()
+                .project_revision,
+            revision
+        );
+        for (id, bytes) in &before.blocks {
+            assert!(Arc::ptr_eq(bytes, &after.blocks[id]));
+        }
+        let generation = controller.scene.generation.load(Ordering::Acquire);
+        assert!(controller.set_scene_resource_demand(ResourceDemand::FULL));
+        drain_scene_tasks(&mut controller, ProjectControllerOutcome::default());
+        assert_eq!(
+            controller.scene.generation.load(Ordering::Acquire),
+            generation
+        );
+    }
+
+    #[test]
     fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return() {
         use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
         use cell_semantics::SemanticValue;

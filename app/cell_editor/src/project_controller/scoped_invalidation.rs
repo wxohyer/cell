@@ -124,10 +124,11 @@ impl ProjectController {
                 latest.project_id == current.project_id && latest.generation == current.generation
             })
             || changed_assets.iter().any(|asset| {
-                catalog
-                    .assets
-                    .get(asset)
-                    .is_none_or(|record| record.id != *asset || record.kind != AssetKind::Blueprint)
+                catalog.assets.get(asset).is_none_or(|record| {
+                    record.id != *asset
+                        || !(matches!(record.kind, AssetKind::Blueprint | AssetKind::Scene)
+                            || matches!(&record.kind, AssetKind::Custom(kind) if kind == "ui"))
+                })
             })
             || snapshot.current_versions.iter().any(|(asset, version)| {
                 catalog
@@ -138,8 +139,8 @@ impl ProjectController {
         {
             return false;
         }
-        // Catalog edges point source -> target. Walk reverse dependants of the
-        // changed Blueprint to reject indirect Scene/model/material consumers.
+        // Catalog edges point source -> target. Walk reverse dependants of
+        // every changed author asset to reject indirect Scene/resource consumers.
         let affected = dependent_closure(changed_assets, &catalog.dependencies);
         if affected.contains(&scene_asset)
             || snapshot

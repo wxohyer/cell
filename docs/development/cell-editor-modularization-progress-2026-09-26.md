@@ -359,3 +359,9 @@ Save All、恢复选择界面、保存中 S+1 重基与 Web CPU Worker。
 `cell_project` 调度器 5 项、`memory-authoring-test` 应用整包库 293 项通过/
 20 项忽略，feature wasm 编译、文档/依赖检查通过。真实强杀与 Web 浏览器
 恢复仍待验收。
+
+P8a 的已证实作者 Diff 桥现在允许无资源关系变化的独立 Scene/UI 作者编辑
+与 Blueprint 编辑一样衔接其它 Scene 的项目基线；Catalog 身份、完整反向
+依赖闭包、资源版本和完整 SceneLoadPlan 仍须逐项通过。双 Scene 真项目回归
+验证编辑第二个 Scene 后，回到首 Scene 保留模型块 `Arc`，原 UNLIT 计划
+还能扩展到 FULL 而不重建载入的资源。带依赖/复合/外改仍保守刷新。

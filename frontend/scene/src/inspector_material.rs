@@ -6,7 +6,11 @@ use cell_3d::{
     document::SceneEntityId,
     projection::{MaterialBindingSource, ResolvedMaterialBinding},
 };
-use db::{AssetId, AssetRevisionId};
+use db::{AssetId, AssetRevisionId, ProjectId};
+use editor_ui_shared::{
+    ParsedTemplate,
+    field_rows::{FieldRowKey, KeyedFieldRows},
+};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, UiValue, WidgetId,
@@ -15,6 +19,100 @@ use scene_editor::SceneResourceSnapshot;
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue};
 
 use crate::inspector_transform::SceneInspectorVersion;
+
+thread_local! {
+    static SUMMARY_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
+        "scene", "material-summary", 1,
+        include_str!("../ui/material_summary.eui.xml"),
+        include_str!("../ui/inspector.eui.css"),
+    ).expect("valid Scene material summary template");
+}
+
+type SummaryTarget = (ProjectId, AssetId, SceneMaterialTarget);
+
+/// One retained read-only row for the selected material slot. The key uses the
+/// complete author target; revisions and presentation generations remain edit
+/// leases and never cause a Widget rebuild.
+pub struct MaterialSummaryRows {
+    container: WidgetId,
+    rows: KeyedFieldRows<SummaryTarget>,
+    selected: Option<FieldRowKey<SummaryTarget>>,
+}
+
+impl MaterialSummaryRows {
+    pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
+        let container =
+            output
+                .id("scene-material-summary-rows")
+                .ok_or_else(|| DeclarativeError::Build {
+                    tag: "MaterialSummaryRows".into(),
+                    message: "missing material summary container".into(),
+                })?;
+        Ok(Self {
+            container,
+            rows: KeyedFieldRows::new(container),
+            selected: None,
+        })
+    }
+
+    pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
+        self.rows.outputs_mut()
+    }
+
+    pub fn label_ids(&mut self) -> Option<(WidgetId, WidgetId)> {
+        let row = self.rows.row(self.selected.as_ref()?)?;
+        Some((
+            row.id("scene-material-inherited")?,
+            row.id("scene-material-effective")?,
+        ))
+    }
+
+    pub fn sync(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        presented: Option<&MaterialPresentation>,
+        text: &MaterialTextSummary,
+    ) -> Result<(), DeclarativeError> {
+        let desired = presented.and_then(|presentation| {
+            presentation.selected().map(|slot| {
+                FieldRowKey::new(
+                    self.container,
+                    [(
+                        presentation.context.version.0,
+                        presentation.context.version.1,
+                        slot.target.clone(),
+                    )],
+                    "material.summary",
+                    "readonly-summary-v1",
+                )
+            })
+        });
+        let theme = ui.theme();
+        self.rows.reconcile(
+            ui.runtime_mut().scene_mut(),
+            &desired.iter().cloned().collect::<Vec<_>>(),
+            |_| {
+                let factories = eui::WidgetFactoryRegistry::new();
+                SUMMARY_TEMPLATE.with(|parsed| parsed.instantiate(&factories, &theme))
+            },
+        )?;
+        self.selected = desired;
+        if let Some((inherited, effective)) = self.label_ids() {
+            for (id, value) in [(inherited, &text.inherited), (effective, &text.effective)] {
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<eui::Label>()
+                            .expect("material summary label")
+                            .set_text(value);
+                    });
+            }
+        }
+        Ok(())
+    }
+}
 
 pub type MaterialOption = (AssetId, String, AssetRevisionId);
 
@@ -256,8 +354,6 @@ pub fn sync_widgets(
         });
     for (key, value) in [
         ("scene.material-state", text.state),
-        ("scene.material-effective", text.effective),
-        ("scene.material-inherited", text.inherited),
         ("scene.material-pin-status", text.pin),
         ("scene.material-empty", text.empty),
     ] {

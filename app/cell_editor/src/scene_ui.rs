@@ -7,8 +7,8 @@ use eui::{
 use scene_editor::SceneResourceSnapshot;
 use scene_editor_frontend::{
     inspector_material::{
-        MaterialActionGate, MaterialDecision, MaterialEditState, MaterialTextStatus,
-        MaterialTextSummary, MaterialWidgetIds, sync_widgets,
+        MaterialActionGate, MaterialDecision, MaterialEditState, MaterialSummaryRows,
+        MaterialTextStatus, MaterialTextSummary, MaterialWidgetIds, sync_widgets,
     },
     inspector_transform::{
         SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
@@ -24,6 +24,7 @@ pub struct SceneUi {
     pub hierarchy: WidgetId,
     widgets: SceneInspectorWidgets,
     material_ids: MaterialWidgetIds,
+    material_summaries: MaterialSummaryRows,
     material: MaterialEditState,
     mesh_summary_cache: scene_editor_frontend::inspector::MeshSummaryCache,
     transform: TransformEditState,
@@ -45,6 +46,7 @@ impl SceneUi {
             hierarchy: id("scene-hierarchy")?,
             widgets: SceneInspectorWidgets::new(output)?,
             material_ids: MaterialWidgetIds::new(output)?,
+            material_summaries: MaterialSummaryRows::new(output)?,
             material: MaterialEditState::default(),
             mesh_summary_cache: Default::default(),
             transform: TransformEditState::default(),
@@ -57,6 +59,15 @@ impl SceneUi {
     pub fn set_canvas_ids(&mut self, ids: crate::editor_documents::SceneCanvasIds) {
         self.viewport = ids.viewport;
         self.widgets.set_canvas_ids(ids);
+    }
+
+    pub fn material_summary_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
+        self.material_summaries.outputs_mut()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn material_summary_label_ids(&mut self) -> Option<(WidgetId, WidgetId)> {
+        self.material_summaries.label_ids()
     }
 
     pub fn sync(
@@ -192,6 +203,9 @@ impl SceneUi {
                 failure: failure.as_deref(),
             },
         );
+        self.material_summaries
+            .sync(ui, presented, &text)
+            .expect("mounted Scene material summary rows");
         sync_widgets(
             ui,
             self.material_ids,

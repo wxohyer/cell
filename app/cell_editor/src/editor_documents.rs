@@ -67,6 +67,7 @@ impl EditorDocuments {
         &mut self,
         ui: &mut DeclarativeUi,
         theme: eui::Theme,
+        additional: &mut [&mut eui::BuildOutput],
     ) -> Result<(), eui::DeclarativeError> {
         let mut mounted = Vec::new();
         for record in self.records.values_mut() {
@@ -93,6 +94,7 @@ impl EditorDocuments {
         {
             mounted.push(output);
         }
+        mounted.extend(additional.iter_mut().map(|output| &mut **output));
         ui.set_theme_with_mounted_outputs(theme, &mut mounted)
     }
 

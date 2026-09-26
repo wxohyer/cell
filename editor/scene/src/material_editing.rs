@@ -12,7 +12,7 @@ use cell_project::{ProjectCommandError, ProjectErrorCode};
 use cell_semantics::{SemanticActionRequest, SemanticName, SemanticValue};
 use db::AssetId;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SceneMaterialTarget {
     Renderer {
         entity: SceneEntityId,

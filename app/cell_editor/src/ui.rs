@@ -153,8 +153,9 @@ pub struct CellEditor {
 impl CellEditor {
     /// Change the Workbench theme together with every mounted frontend template.
     pub fn set_theme(&mut self, theme: eui::Theme) -> Result<(), eui::DeclarativeError> {
+        let mut material_rows = self.scene_ui.material_summary_outputs_mut();
         self.editor_documents
-            .set_theme(&mut self.declarative, theme)
+            .set_theme(&mut self.declarative, theme, &mut material_rows)
     }
 
     pub fn new() -> Self {

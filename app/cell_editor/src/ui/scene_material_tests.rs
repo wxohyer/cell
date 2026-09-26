@@ -170,6 +170,73 @@ fn prefab_inspector_mesh_summary_counts_projected_draws() {
 }
 
 #[test]
+fn material_summary_row_keeps_identity_across_revision_and_theme_but_retires_on_slot_change() {
+    let mut fixture = fixture("MaterialSummaryKeyedRows");
+    let original = fixture.app.scene_ui.material_summary_label_ids().unwrap();
+    let original_text = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(original.0, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::Label>()
+                .unwrap()
+                .text()
+                .to_owned()
+        })
+        .unwrap();
+    assert!(original_text.starts_with("继承来源："));
+
+    enable(&mut fixture.app);
+    assert_eq!(
+        fixture.app.scene_ui.material_summary_label_ids(),
+        Some(original)
+    );
+    fixture.app.set_theme(eui::Theme::light()).unwrap();
+    assert_eq!(
+        fixture.app.scene_ui.material_summary_label_ids(),
+        Some(original)
+    );
+
+    let second_target = slots(&fixture.app, fixture.first)[1].target.selection_key();
+    let switch_slot = select_action(&fixture.app, "scene-material-slot", |option| {
+        option.value().ends_with(&second_target)
+    });
+    submit(&mut fixture.app, switch_slot);
+    let next = fixture.app.scene_ui.material_summary_label_ids().unwrap();
+    assert_ne!(next, original);
+    assert!(
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(original.0, |_| ())
+            .is_none()
+    );
+    assert!(selected_slot(&fixture.app).ends_with(&second_target));
+
+    let selected = fixture
+        .app
+        .project_controller
+        .select_scene_entity(fixture.second);
+    settle(&mut fixture.app, Some(selected));
+    let other_entity = fixture.app.scene_ui.material_summary_label_ids().unwrap();
+    assert_ne!(other_entity, next);
+    assert!(
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(next.0, |_| ())
+            .is_none()
+    );
+}
+
+#[test]
 fn material_inspector_migrates_explicitly_and_edits_inherit_clear_pin_with_history() {
     let mut fixture = fixture("MaterialInspectorValues");
     let before_roots = fixture

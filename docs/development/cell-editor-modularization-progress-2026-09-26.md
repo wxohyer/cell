@@ -10,7 +10,7 @@
 | P0 | `f77b4f5d` 更新当前目录导航，捕获 Blueprint/UI/Scene 当前 Metal 基线及环境/LFS 检查 | 真实 Native/Web 和完整输入、保存、长尾基线 |
 | P1 | `cf53be5b` 解析模板/实例主题与命令身份；`4228927e` Scene 主工具栏 XML；`4ca47b24` Scene 三层文档 XML | 注册工厂和 Inspector provider 的完整文档生命周期；其它固定模块逐域接入 |
 | P2 Scene | `a8a3cb89` 固定工具层 XML；`e21c1a22` 显示设置 XML；`cbfd5487` 至 `d79a5abb` 连续归位 Transform、材质、Mesh 与 Inspector 控件/动作；`816fafad`、`706bed5a` 归位层级拖放规划和树投影；本次将特效绑定弹窗固定外壳移入 Scene XML，保留现有动态草稿与命令 | Scene `SceneUi` 剩余授权适配收口；特效绑定动态锚点/Clip 行；Hierarchy/Inspector 模块注册及完整生命周期 |
-| P3 | `5bf3f884` 保留式 keyed 行增删/重排，聚焦输入框光标、旧命令失效与失败原子性回归 | 接入真实 Scene/Blueprint/UI 动态字段；类型化字段 schema、IME 和多选租约 |
+| P3 | `5bf3f884` 保留式 keyed 行增删/重排，聚焦输入框光标、旧命令失效与失败原子性回归；本次接入 Scene 生产 Inspector 的当前材质槽只读摘要行 | Scene 可编辑材质行、Blueprint/UI 动态字段、类型化字段 schema、IME 和多选租约 |
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影 | 节点库/层级容器、节点族 Inspector 字段模板、领域命令规划和回执纵切 |
 | P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除命令规划；本次再收拢复制集合、层级重排及重设父级的纯命令规划 | 工具按钮、组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
 | 共用层级 | `69363714` 将共用 TreeView 输入/选择/重命名/拖放适配移至 `frontend/shared`，保留 app 装配别名 | app 中三域动作执行的余下分派逐域收口 |
@@ -40,6 +40,14 @@ P0 没有其展开态旧图，因此仅记录可视检查。
 后续 P5 子切片将复制、重排、重设父级的目标与语义参数下沉到同一无窗口
 规划器。`ui_editor` 规划测试和 `cell_editor` UI 作者结构、层级真实指针、
 剪贴板保存重开回归通过，wasm 检查通过；仍未替代原生/Web 手工验收。
+
+后续 P3 子切片开始在实际 Scene Inspector 使用 keyed 动态行：同材质槽跨作者
+Revision/主题切换保留 Label WidgetId，切槽和实体时卸载旧行。编辑用 Select、
+pin 及原 MaterialDecision/Project Command 路径不变。此切片只覆盖只读摘要行，
+不能据此宣称动态可编辑 Inspector 已完成。`cell_editor` 整包库测试 263 项通过、
+20 项忽略；wasm 检查、Scene Metal GPU validation 通过。Metal 截图
+`/tmp/cell-scene-viewport-model.ppm` 与 P0 `scene-current.png` 的 Inspector 区域
+`(1200,0)-(1600,1000)` 为零差异像素；全图仅底部状态文字时间区域有差异。
 
 当前 `app/cell_editor/src` 为 71 个 Rust 文件、约 47,774 行（含大量集成测试），
 起点为 72 个文件、约 50,057 行。迁出共用层级测试也影响行数；真正的退出门禁

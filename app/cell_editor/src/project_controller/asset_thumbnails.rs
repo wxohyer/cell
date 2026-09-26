@@ -10,12 +10,14 @@ use asset_preview::thumbnail_interest::{
 };
 #[cfg(test)]
 use asset_preview::thumbnail_interest::{RAW_INTEREST_LIMIT, VISIBLE_LIMIT};
+use asset_preview::thumbnail_jobs::ThumbnailJobs;
 use asset_preview::thumbnail_policy::ThumbnailMemoryPolicy;
 #[cfg(test)]
 use asset_preview::thumbnail_policy::{CACHE_BYTES, CACHE_ENTRIES, TRANSIENT_RETRIES};
 use cell_3d::projection::{ProjectionLimits, ResourceVersion};
 use cell_project::ProjectRevision;
 use scene_editor::AssetResourceSnapshot;
+#[cfg(test)]
 use std::collections::BTreeMap;
 
 const DESCRIPTOR_BYTES: u64 = 8 * 1024 * 1024;
@@ -35,11 +37,8 @@ pub(super) struct AssetThumbnailState {
     cache_writes: ProjectTaskHost<()>,
     #[cfg(not(target_arch = "wasm32"))]
     cache_store: Option<Arc<cell_storage::DesktopFsStorage>>,
-    pending: Option<ThumbnailRequestKey>,
     read: ReadTaskControl,
-    ready: Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)>,
-    gpu_pending: Option<ThumbnailRequestKey>,
-    gpu_dependencies: Option<BTreeMap<AssetId, ResourceVersion>>,
+    jobs: ThumbnailJobs,
     scope: Option<ThumbnailScope>,
     interest: ThumbnailInterest,
     policy: ThumbnailMemoryPolicy,
@@ -52,11 +51,8 @@ impl Default for AssetThumbnailState {
             cache_writes: ProjectTaskHost::new(),
             #[cfg(not(target_arch = "wasm32"))]
             cache_store: native_thumbnail_cache_store(),
-            pending: None,
             read: ReadTaskControl::default(),
-            ready: None,
-            gpu_pending: None,
-            gpu_dependencies: None,
+            jobs: ThumbnailJobs::default(),
             scope: None,
             interest: ThumbnailInterest::default(),
             policy: ThumbnailMemoryPolicy::default(),
@@ -75,7 +71,7 @@ impl AssetThumbnailState {
         if !self.read.is_cancelled() || self.tasks.poll().is_none() {
             return false;
         }
-        self.pending = None;
+        self.jobs.clear_pending_read();
         self.read.finish();
         true
     }
@@ -91,8 +87,7 @@ impl AssetThumbnailState {
         self.read.cancel();
         self.scope = None;
         self.interest.clear_resources();
-        self.ready = None;
-        self.gpu_dependencies = None;
+        self.jobs.reset_view();
         self.policy.clear();
     }
 
@@ -100,8 +95,7 @@ impl AssetThumbnailState {
         self.read.cancel();
         self.scope = None;
         self.interest.clear_resources();
-        self.ready = None;
-        self.gpu_dependencies = None;
+        self.jobs.reset_view();
         self.policy.clear_failures();
     }
 
@@ -125,9 +119,9 @@ impl AssetThumbnailState {
     #[cfg(test)]
     pub(super) fn is_pending(&self) -> bool {
         self.tasks.is_pending()
-            || self.pending.is_some()
-            || self.ready.is_some()
-            || self.gpu_pending.is_some()
+            || self.jobs.pending_read().is_some()
+            || self.jobs.ready().is_some()
+            || self.jobs.gpu_pending().is_some()
             || self.next_candidate().is_some()
     }
 
@@ -136,12 +130,12 @@ impl AssetThumbnailState {
     pub(super) fn needs_background_poll(&self) -> bool {
         self.read_in_flight()
             || self.cache_writes.is_pending()
-            || (self.gpu_pending.is_none()
-                && (self.ready.is_some() || self.next_candidate().is_some()))
+            || (self.jobs.gpu_pending().is_none()
+                && (self.jobs.ready().is_some() || self.next_candidate().is_some()))
     }
 
     pub(super) fn read_in_flight(&self) -> bool {
-        self.tasks.is_pending() || self.pending.is_some()
+        self.tasks.is_pending() || self.jobs.pending_read().is_some()
     }
 
     fn key_is_current(&self, key: &ThumbnailRequestKey) -> bool {
@@ -190,11 +184,9 @@ impl AssetThumbnailState {
     }
 
     fn complete_gpu(&mut self, result: ThumbnailResult) -> bool {
-        if self.gpu_pending.as_ref() != Some(&result.key) {
+        let Some(dependencies) = self.jobs.finish_gpu(&result.key) else {
             return false;
-        }
-        self.gpu_pending = None;
-        let dependencies = self.gpu_dependencies.take().unwrap_or_default();
+        };
         if !self.key_is_current(&result.key) {
             return false;
         }
@@ -228,7 +220,7 @@ impl AssetThumbnailState {
 impl ProjectController {
     /// The Browser supplies visible interest, not a request to scan all project resources.
     pub fn set_visible_asset_thumbnails(&mut self, assets: &[AssetId]) -> bool {
-        if self.asset_thumbnails.pending.as_ref().is_some_and(|p| {
+        if self.asset_thumbnails.jobs.pending_read().is_some_and(|p| {
             !assets.contains(&p.asset)
                 || Some(p.project) != self.current_project_id()
                 || Some(p.project_revision) != self.document_revision
@@ -254,7 +246,7 @@ impl ProjectController {
         }
         if assets.is_empty() {
             self.asset_thumbnails.interest.clear_visible();
-            self.asset_thumbnails.ready = None;
+            self.asset_thumbnails.jobs.clear_ready();
             return true;
         }
         let catalog = self
@@ -362,11 +354,11 @@ impl ProjectController {
         });
         if self
             .asset_thumbnails
-            .ready
-            .as_ref()
+            .jobs
+            .ready()
             .is_some_and(|(key, _)| !self.asset_thumbnails.key_is_current(key))
         {
-            self.asset_thumbnails.ready = None;
+            self.asset_thumbnails.jobs.clear_ready();
         }
         self.asset_thumbnails.trim();
     }
@@ -376,9 +368,9 @@ impl ProjectController {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.cache_writes.is_pending()
-            || self.asset_thumbnails.pending.is_some()
-            || self.asset_thumbnails.ready.is_some()
-            || self.asset_thumbnails.gpu_pending.is_some()
+            || self.asset_thumbnails.jobs.pending_read().is_some()
+            || self.asset_thumbnails.jobs.ready().is_some()
+            || self.asset_thumbnails.jobs.gpu_pending().is_some()
             || self.asset_thumbnails.next_candidate().is_none()
         {
             return false;
@@ -387,9 +379,9 @@ impl ProjectController {
             || !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.cache_writes.is_pending()
-            || self.asset_thumbnails.pending.is_some()
-            || self.asset_thumbnails.ready.is_some()
-            || self.asset_thumbnails.gpu_pending.is_some()
+            || self.asset_thumbnails.jobs.pending_read().is_some()
+            || self.asset_thumbnails.jobs.ready().is_some()
+            || self.asset_thumbnails.jobs.gpu_pending().is_some()
         {
             return false;
         }
@@ -402,7 +394,7 @@ impl ProjectController {
         let Some(session) = self.session.clone() else {
             return false;
         };
-        self.asset_thumbnails.pending = Some(key.clone());
+        self.asset_thumbnails.jobs.begin_read(key.clone());
         let context = self
             .asset_thumbnails
             .read
@@ -483,7 +475,7 @@ impl ProjectController {
         match dispatch {
             Ok(ProjectTaskDispatch::Pending) => true,
             Ok(ProjectTaskDispatch::Busy) => {
-                self.asset_thumbnails.pending = None;
+                self.asset_thumbnails.jobs.clear_pending_read();
                 self.asset_thumbnails.read.finish();
                 self.asset_thumbnails.read_failed(
                     &key,
@@ -496,7 +488,7 @@ impl ProjectController {
                 false
             }
             Err(error) => {
-                self.asset_thumbnails.pending = None;
+                self.asset_thumbnails.jobs.clear_pending_read();
                 self.asset_thumbnails.read.finish();
                 self.asset_thumbnails
                     .fail(&key, format!("缩略图读取任务未启动：{error}"));
@@ -510,22 +502,23 @@ impl ProjectController {
         &mut self,
     ) -> Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)> {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
-            || self.asset_thumbnails.gpu_pending.is_some()
-            || self.asset_thumbnails.ready.is_none()
+            || self.asset_thumbnails.jobs.gpu_pending().is_some()
+            || self.asset_thumbnails.jobs.ready().is_none()
         {
             return None;
         }
         if !self.refresh_asset_thumbnail_read_context() {
             return None;
         }
-        let (key, snapshot) = self.asset_thumbnails.ready.take()?;
+        let (key, snapshot) = self.asset_thumbnails.jobs.take_ready()?;
         if !self.asset_thumbnails.key_is_current(&key)
             || self.document_revision != Some(key.project_revision)
         {
             return None;
         }
-        self.asset_thumbnails.gpu_pending = Some(key.clone());
-        self.asset_thumbnails.gpu_dependencies = Some(snapshot.current_versions.clone());
+        self.asset_thumbnails
+            .jobs
+            .begin_gpu(key.clone(), snapshot.current_versions.clone());
         Some((key, snapshot))
     }
 
@@ -533,17 +526,11 @@ impl ProjectController {
         if !self.refresh_asset_thumbnail_read_context() {
             // Consume the GPU receipt without querying the session or accepting an
             // un-revalidated result. Its candidate remains available after the model read.
-            if self.asset_thumbnails.gpu_pending.as_ref() == Some(&result.key) {
-                self.asset_thumbnails.gpu_pending = None;
-                self.asset_thumbnails.gpu_dependencies = None;
-            }
+            self.asset_thumbnails.jobs.discard_gpu(&result.key);
             return false;
         }
         if self.document_revision != Some(result.key.project_revision) {
-            if self.asset_thumbnails.gpu_pending.as_ref() == Some(&result.key) {
-                self.asset_thumbnails.gpu_pending = None;
-                self.asset_thumbnails.gpu_dependencies = None;
-            }
+            self.asset_thumbnails.jobs.discard_gpu(&result.key);
             return false;
         }
         let key = result.key.clone();
@@ -618,7 +605,7 @@ impl ProjectController {
     pub(super) fn poll_asset_thumbnails(&mut self) -> Option<ProjectControllerOutcome> {
         let _ = self.asset_thumbnails.cache_writes.poll();
         let event = self.asset_thumbnails.tasks.poll()?;
-        let pending = self.asset_thumbnails.pending.take();
+        let pending = self.asset_thumbnails.jobs.finish_read();
         if self.asset_thumbnails.read.finish() {
             return Some(outcome("已丢弃取消的缩略图读取回执"));
         }
@@ -649,7 +636,9 @@ impl ProjectController {
                             self.asset_thumbnails
                                 .policy
                                 .mark_read_succeeded(event.key.asset);
-                            self.asset_thumbnails.ready = Some((event.key, snapshot));
+                            self.asset_thumbnails
+                                .jobs
+                                .install_ready(event.key, snapshot);
                         } else {
                             self.asset_thumbnails
                                 .fail(&event.key, "缩略图资源快照身份不匹配");
@@ -850,19 +839,19 @@ mod tests {
             current.needs_background_poll(),
             "an idle candidate still needs scheduling"
         );
-        current.gpu_pending = Some(first.clone());
+        current.jobs.begin_gpu(first.clone(), BTreeMap::new());
         assert!(current.is_pending(), "the one-task gate must remain held");
         assert!(current.next_candidate().is_some());
         assert!(
             !current.needs_background_poll(),
             "queued candidates cannot bypass the active GPU gate"
         );
-        current.pending = Some(second.clone());
+        current.jobs.begin_read(second.clone());
         assert!(
             current.needs_background_poll(),
             "CPU read receipts must still be drained"
         );
-        current.pending = None;
+        current.jobs.clear_pending_read();
         assert!(current.complete_gpu(ThumbnailResult {
             key: first,
             result: Ok(raster())
@@ -871,7 +860,7 @@ mod tests {
             current.needs_background_poll(),
             "GPU completion must allow the next idle candidate"
         );
-        current.gpu_pending = Some(second.clone());
+        current.jobs.begin_gpu(second.clone(), BTreeMap::new());
         assert!(!current.needs_background_poll());
         assert!(current.complete_gpu(ThumbnailResult {
             key: second,
@@ -904,40 +893,40 @@ mod tests {
         variants.push(changed);
         for stale in variants {
             let mut current = state(std::slice::from_ref(&original));
-            current.gpu_pending = Some(stale.clone());
+            current.jobs.begin_gpu(stale.clone(), BTreeMap::new());
             assert!(!current.complete_gpu(ThumbnailResult {
                 key: stale,
                 result: Ok(raster())
             }));
             assert_eq!(current.policy.len(), 0);
-            assert!(current.gpu_pending.is_none());
+            assert!(current.jobs.gpu_pending().is_none());
         }
         let mut hidden = state(std::slice::from_ref(&original));
-        hidden.gpu_pending = Some(original.clone());
+        hidden.jobs.begin_gpu(original.clone(), BTreeMap::new());
         hidden.interest.clear_visible();
         assert!(!hidden.complete_gpu(ThumbnailResult {
             key: original,
             result: Ok(raster())
         }));
         assert_eq!(hidden.policy.len(), 0);
-        assert!(hidden.gpu_pending.is_none());
+        assert!(hidden.jobs.gpu_pending().is_none());
     }
 
     #[test]
     fn unrelated_gpu_receipt_cannot_release_current_job() {
         let current_key = key(10);
         let mut current = state(std::slice::from_ref(&current_key));
-        current.gpu_pending = Some(current_key.clone());
+        current.jobs.begin_gpu(current_key.clone(), BTreeMap::new());
         assert!(!current.complete_gpu(ThumbnailResult {
             key: key(11),
             result: Ok(raster())
         }));
-        assert_eq!(current.gpu_pending, Some(current_key.clone()));
+        assert_eq!(current.jobs.gpu_pending(), Some(&current_key));
         assert!(current.complete_gpu(ThumbnailResult {
             key: current_key.clone(),
             result: Ok(raster())
         }));
-        assert!(current.gpu_pending.is_none());
+        assert!(current.jobs.gpu_pending().is_none());
         assert!(current.policy.contains(current_key.asset));
         assert!(!current.is_pending());
     }
@@ -946,8 +935,8 @@ mod tests {
     fn project_reset_retains_inflight_receipts_but_drops_authorized_pixels() {
         let old = key(10);
         let mut current = state(std::slice::from_ref(&old));
-        current.pending = Some(old.clone());
-        current.gpu_pending = Some(old.clone());
+        current.jobs.begin_read(old.clone());
+        current.jobs.begin_gpu(old.clone(), BTreeMap::new());
         current
             .policy
             .install(
@@ -961,8 +950,8 @@ mod tests {
         current.reset();
         assert!(context.cancellation.is_cancelled());
         assert_eq!(current.interest.generation(), old.generation + 1);
-        assert_eq!(current.pending, Some(old.clone()));
-        assert_eq!(current.gpu_pending, Some(old.clone()));
+        assert_eq!(current.jobs.pending_read(), Some(&old));
+        assert_eq!(current.jobs.gpu_pending(), Some(&old));
         assert!(current.scope.is_none());
         assert_eq!(current.policy.len(), 0);
         assert!(current.interest.visible().is_empty());
@@ -971,7 +960,7 @@ mod tests {
             key: old,
             result: Ok(raster())
         }));
-        assert!(current.gpu_pending.is_none());
+        assert!(current.jobs.gpu_pending().is_none());
         assert_eq!(current.policy.len(), 0);
     }
 
@@ -997,7 +986,7 @@ mod tests {
     fn invalid_gpu_dimensions_and_failure_keep_default_icon() {
         let id = key(10);
         let mut current = state(std::slice::from_ref(&id));
-        current.gpu_pending = Some(id.clone());
+        current.jobs.begin_gpu(id.clone(), BTreeMap::new());
         let mut invalid = raster();
         invalid.width += 1;
         assert!(current.complete_gpu(ThumbnailResult {
@@ -1008,7 +997,7 @@ mod tests {
         assert!(current.policy.failure(id.asset).is_some());
         assert!(!current.is_pending());
         current.clear_failures();
-        current.gpu_pending = Some(id.clone());
+        current.jobs.begin_gpu(id.clone(), BTreeMap::new());
         assert!(current.complete_gpu(ThumbnailResult {
             key: id.clone(),
             result: Err("no GPU".into())

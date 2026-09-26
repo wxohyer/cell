@@ -14,7 +14,11 @@ Catalog-authorized metadata and still verifies each actual read, GPU completion
 and cache write against its one ProjectSession. `thumbnail_policy` owns the
 16 MiB/128-entry hidden-first memory LRU, exact dependency reauthorization,
 bounded transient retry and raster validation. The Host retains the in-flight
-read/GPU/write gates and supplies only identity-checked completions.
+read/GPU/write task runners and supplies only identity-checked completions.
+`thumbnail_jobs` holds disposable read→GPU identities and ready snapshot handoff;
+project reset clears display authority but leaves unconsumed job keys until the
+Host drains their receipts. Session queries, actual GPU work and disk writes
+remain in the Host.
 `PreviewDocument` is the registered lifecycle facade for the generic Image/Asset view
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.

@@ -24,4 +24,5 @@ pub mod project_port;
 pub mod registration;
 pub mod thumbnail_cache;
 pub mod thumbnail_interest;
+pub mod thumbnail_jobs;
 pub mod thumbnail_policy;

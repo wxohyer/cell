@@ -44,6 +44,7 @@ async fn yield_blueprint_feedback_frame() {
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
+#[derive(Clone)]
 pub struct BlueprintAuthorSnapshot {
     pub project: ProjectId,
     pub asset: AssetId,
@@ -78,6 +79,10 @@ pub(super) enum BlueprintTaskEvent {
     },
 }
 impl ProjectController {
+    pub(super) fn blueprint_author_has_error(&self) -> bool {
+        self.blueprint_author.error.is_some()
+    }
+
     fn blueprint_key(&self) -> Option<(ProjectId, AssetId, u64)> {
         let (asset, kind) = self.active_document()?;
         if kind != EditorKind::Blueprint {
@@ -95,6 +100,75 @@ impl ProjectController {
             .snapshot
             .as_deref()
             .filter(|s| (s.project, s.asset, s.project_revision.value()) == key)
+    }
+    /// Activate a retained graph without a new author read when the exact
+    /// intervening Scene edits cannot affect its Catalog dependency closure.
+    pub(super) fn try_rebase_retained_blueprint(
+        &mut self,
+        asset: AssetId,
+        current: &ProjectExplorerSnapshot,
+    ) -> bool {
+        let Some(snapshot) = self.blueprint_author.snapshot.as_ref() else {
+            return false;
+        };
+        if self.blueprint_author.pending_edit || self.blueprint_author.error.is_some() {
+            return false;
+        }
+        let target_revision = ProjectRevision::new(current.generation);
+        if snapshot.project == current.project_id
+            && snapshot.asset == asset
+            && snapshot.project_revision == target_revision
+        {
+            self.blueprint_author.attempted = Some((current.project_id, asset, current.generation));
+            return true;
+        }
+        if snapshot.project != current.project_id
+            || snapshot.asset != asset
+            || snapshot.project_revision.value() > target_revision.value()
+        {
+            return false;
+        }
+        let Some(changed_assets) = self.verified_changed_assets(
+            current.project_id,
+            snapshot.project_revision,
+            target_revision,
+        ) else {
+            return false;
+        };
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let Ok(catalog) = session.current_catalog() else {
+            return false;
+        };
+        if catalog.project_id != current.project_id
+            || !session.current_explorer_snapshot().is_ok_and(|latest| {
+                latest.project_id == current.project_id && latest.generation == current.generation
+            })
+            || catalog
+                .assets
+                .get(&asset)
+                .is_none_or(|record| record.id != asset || record.kind != AssetKind::Blueprint)
+            || changed_assets.iter().any(|changed| {
+                catalog
+                    .assets
+                    .get(changed)
+                    .is_none_or(|record| record.id != *changed || record.kind != AssetKind::Scene)
+            })
+            || super::scoped_invalidation::dependent_closure(changed_assets, &catalog.dependencies)
+                .contains(&asset)
+        {
+            return false;
+        }
+        Arc::make_mut(
+            self.blueprint_author
+                .snapshot
+                .as_mut()
+                .expect("checked snapshot"),
+        )
+        .project_revision = target_revision;
+        self.blueprint_author.attempted = Some((current.project_id, asset, current.generation));
+        true
     }
     pub fn blueprint_applied_receipt(
         &self,
@@ -237,7 +311,7 @@ impl ProjectController {
                         BlueprintEditDelivery::Local { snapshot, property } => {
                             let applied = result.as_ref().expect("checked Applied");
                             if property {
-                                self.record_verified_blueprint_edit(key.1, applied);
+                                self.record_verified_author_edit(applied);
                             }
                             self.model.generation = applied.revision.value();
                             self.model.can_undo = applied.history.can_undo;

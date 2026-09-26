@@ -1,13 +1,13 @@
-//! Conservative bridge for a retained Scene after an unrelated Blueprint author edit.
-//! It records only a cheap Diff ticket on the Blueprint completion path; Catalog
-//! dependency proof and the snapshot clone occur only if the user returns to Scene.
+//! Conservative revision bridges for retained editor views after unrelated
+//! author edits. Completion records only a small verified Diff ticket; Catalog
+//! proof and projection cloning happen only on later tab activation.
 use super::*;
 use std::collections::BTreeSet;
 
 const MAX_BRIDGES: usize = 256;
 
 #[derive(Clone, Copy)]
-pub(super) struct VerifiedBlueprintRevision {
+pub(super) struct VerifiedAuthorRevision {
     project: ProjectId,
     changed_asset: AssetId,
     from: cell_project::ProjectRevision,
@@ -15,32 +15,30 @@ pub(super) struct VerifiedBlueprintRevision {
 }
 
 impl ProjectController {
-    pub(super) fn record_verified_blueprint_edit(
+    pub(super) fn record_verified_author_edit(
         &mut self,
-        changed_asset: AssetId,
         result: &cell_project::ProjectCommandResult,
     ) {
+        let Some((changed_asset, _, _, _)) = result.diff.isolated_author_edit() else {
+            return;
+        };
         if result.status != ProjectCommandStatus::Applied
             || result.diff.to_revision != result.revision
-            || result
-                .diff
-                .isolated_author_edit()
-                .is_none_or(|(asset, _, _, _)| asset != changed_asset)
         {
             return;
         }
         let Some(project) = self.current_project_id() else {
             return;
         };
-        self.verified_blueprint_revisions
-            .push_back(VerifiedBlueprintRevision {
+        self.verified_author_revisions
+            .push_back(VerifiedAuthorRevision {
                 project,
                 changed_asset,
                 from: result.diff.from_revision,
                 to: result.revision,
             });
-        while self.verified_blueprint_revisions.len() > MAX_BRIDGES {
-            self.verified_blueprint_revisions.pop_front();
+        while self.verified_author_revisions.len() > MAX_BRIDGES {
+            self.verified_author_revisions.pop_front();
         }
     }
 
@@ -57,7 +55,7 @@ impl ProjectController {
                 break;
             }
             let ticket = self
-                .verified_blueprint_revisions
+                .verified_author_revisions
                 .iter()
                 .find(|ticket| ticket.project == project && ticket.from == revision)?;
             if ticket.to.value() > to.value() {

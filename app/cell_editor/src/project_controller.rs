@@ -100,7 +100,7 @@ pub struct ProjectController {
     clipboard_generation: u64,
     /// Bounded, ProjectSession-confirmed author Diff chain shared by retained
     /// Scene and UI views. It never supplies author bytes or a writable revision.
-    verified_blueprint_revisions: VecDeque<scoped_invalidation::VerifiedBlueprintRevision>,
+    verified_author_revisions: VecDeque<scoped_invalidation::VerifiedAuthorRevision>,
     scene: SceneControllerState,
     scene_import_cancel: Option<cell_storage::CancellationToken>,
     ui_author: UiControllerState,
@@ -325,7 +325,7 @@ impl ProjectController {
                 document_revision: None,
                 clipboard: None,
                 clipboard_generation: 0,
-                verified_blueprint_revisions: VecDeque::new(),
+                verified_author_revisions: VecDeque::new(),
                 scene: SceneControllerState::default(),
                 scene_import_cancel: None,
                 ui_author: UiControllerState::default(),
@@ -366,7 +366,7 @@ impl ProjectController {
                 document_revision: None,
                 clipboard: None,
                 clipboard_generation: 0,
-                verified_blueprint_revisions: VecDeque::new(),
+                verified_author_revisions: VecDeque::new(),
                 scene: SceneControllerState::default(),
                 scene_import_cancel: None,
                 ui_author: UiControllerState::default(),
@@ -1468,7 +1468,7 @@ impl ProjectController {
     }
 
     fn reset_scene_state(&mut self) {
-        self.verified_blueprint_revisions.clear();
+        self.verified_author_revisions.clear();
         self.invalidate_blueprint_work();
         self.active_document = None;
         self.document_metadata.clear();
@@ -2156,6 +2156,7 @@ impl ProjectController {
         {
             return outcome(format!("已激活 {name}"));
         }
+        let blueprint_had_error = self.blueprint_author_has_error();
         self.invalidate_blueprint_work();
         self.active_editor = descriptor.kind;
         self.active_document = Some((id, descriptor.kind));
@@ -2175,7 +2176,16 @@ impl ProjectController {
                 self.start_ui_refresh();
             }
         } else if descriptor.kind == EditorKind::Blueprint {
-            self.start_blueprint_refresh();
+            let reusable = !blueprint_had_error
+                && self
+                    .session
+                    .as_ref()
+                    .and_then(|session| session.current_explorer_snapshot().ok())
+                    .as_ref()
+                    .is_some_and(|current| self.try_rebase_retained_blueprint(id, current));
+            if !reusable {
+                self.start_blueprint_refresh();
+            }
         }
         if descriptor.kind == EditorKind::Scene {
             let changed_scene = self.scene.asset != Some(id);
@@ -2798,6 +2808,7 @@ impl ProjectController {
                     self.invalidate_scene_snapshot();
                 }
                 if result.status == ProjectCommandStatus::Applied {
+                    self.record_verified_author_edit(&result);
                     if let Some(generation) = effects.clear_clipboard_generation {
                         self.clear_clipboard_if_generation(generation);
                     }
@@ -4031,7 +4042,7 @@ mod tests {
             document_revision: None,
             clipboard: None,
             clipboard_generation: 0,
-            verified_blueprint_revisions: VecDeque::new(),
+            verified_author_revisions: VecDeque::new(),
             scene: SceneControllerState::default(),
             scene_import_cancel: None,
             ui_author: UiControllerState::default(),
@@ -4559,7 +4570,7 @@ mod tests {
             document_revision: None,
             clipboard: None,
             clipboard_generation: 0,
-            verified_blueprint_revisions: VecDeque::new(),
+            verified_author_revisions: VecDeque::new(),
             scene: SceneControllerState::default(),
             scene_import_cancel: None,
             ui_author: UiControllerState::default(),
@@ -5282,7 +5293,21 @@ mod tests {
             },
         });
         drain_scene_tasks(&mut controller, edited);
-        assert_eq!(controller.verified_blueprint_revisions.len(), 1);
+        let current_revision = cell_project::ProjectRevision::new(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation,
+        );
+        assert_eq!(
+            controller
+                .verified_changed_assets(project, before.project_revision, current_revision)
+                .unwrap(),
+            std::collections::BTreeSet::from([blueprint])
+        );
 
         open_scene_for_test(&mut controller, scene_asset);
         let after = controller.scene.snapshot.as_ref().unwrap();
@@ -5412,6 +5437,71 @@ mod tests {
                 .nodes
                 .len()
                 > 1
+        );
+    }
+
+    #[test]
+    fn isolated_scene_edit_preserves_unrelated_blueprint_graph_on_tab_return() {
+        use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+        use cell_semantics::SemanticValue;
+        let (_dir, mut controller, scene_asset, _) = scene_fixture("SceneBlueprintScopedDiff");
+        let blueprint: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
+                .parse()
+                .unwrap();
+        let project = controller.current_project_id().unwrap();
+        let opened = controller.open_document(project, blueprint);
+        drain_scene_tasks(&mut controller, opened);
+        let created = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::Create {
+                template: blueprint_editor::NodeTemplate::Text,
+                position: math::Vec2::new(10., 20.),
+            },
+        });
+        drain_scene_tasks(&mut controller, created);
+        let before = controller.blueprint_snapshot().unwrap().document.clone();
+        let node = before.nodes[0].id;
+        let author_revision = controller.blueprint_snapshot().unwrap().document_revision;
+
+        open_scene_for_test(&mut controller, scene_asset);
+        let edited = controller.scene_create_entity();
+        drain_scene_tasks(&mut controller, edited);
+        assert!(!controller.verified_author_revisions.is_empty());
+        let opened = controller.open_document(project, blueprint);
+        drain_scene_tasks(&mut controller, opened);
+        let after = controller.blueprint_snapshot().unwrap();
+        assert!(Arc::ptr_eq(&before, &after.document));
+        assert_eq!(after.document_revision, author_revision);
+        assert_eq!(
+            after.project_revision.value(),
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation
+        );
+        let edited = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::SetProperty {
+                node,
+                name: "blueprint.title".into(),
+                value: SemanticValue::Text("Still editable".into()),
+            },
+        });
+        assert!(edited.error_code.is_none(), "{edited:?}");
+        drain_scene_tasks(&mut controller, edited);
+        assert_eq!(
+            controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .title,
+            "Still editable"
         );
     }
 

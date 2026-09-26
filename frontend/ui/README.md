@@ -11,8 +11,12 @@ Slot schema and its edit lease. Validate with `cargo test --locked -p ui_editor_
 Cell Editor integration tests. The app's UI ProjectController adapter is still pending
 Shell slimming in M5; this crate must not grow a second author document or undo history.
 The live [`ui/document.eui.xml`](ui/document.eui.xml) declares the three-layer
-document/AnchorPanel shell; the current UI canvas and toolbar are typed leaves
-with the same layout and input behavior.
+document/AnchorPanel shell. The current canvas stays a typed leaf; the toolbar
+declares its six actions as separate `UiAuthorTool` children under a small
+responsive layout widget. These retain the current 450×36 and compact geometry,
+press-time action, icon/text/selection treatment and per-document IDs. The old
+monolithic `AuthorView` Toolbar branch has been removed; the bounded layout and
+button presentation now live in `author_toolbar` rather than the author canvas.
 `hierarchy_intent` plans UI tree drops from the immutable LayoutDocument and
 returns a typed reorder/reparent request for the Host's one Project Command.
 `hierarchy::roots` projects the author widget graph into stable keyed TreeNodes

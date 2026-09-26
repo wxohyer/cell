@@ -4,6 +4,7 @@ mod widget_palette;
 use widget_palette::UiWidgetPalette;
 
 use crate::author_preview::{LayoutPreview, PreviewGeneration};
+use crate::author_toolbar::{AuthorToolButton, AuthorToolbar};
 use cell_icons::{IconRef, builtin};
 use editor_ui_shared::input_intent as editor_input;
 use eui::layout::LayoutSupport;
@@ -152,7 +153,7 @@ fn key_action(s: &State, event: &UiEvent, action: UiAuthorKeyAction) -> bool {
     #[cfg(not(test))]
     false
 }
-struct State {
+pub(super) struct State {
     document: Option<Arc<LayoutDocument>>,
     revision: u64,
     selected: Option<UiNodeId>,
@@ -185,6 +186,26 @@ struct State {
     images: eui::SharedImageAtlas,
 }
 impl State {
+    pub(super) fn toolbar_epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub(super) fn toolbar_save_enabled(&self) -> bool {
+        !self.read_only && !self.busy && self.document.is_some()
+    }
+
+    pub(super) fn toolbar_viewport(&self) -> Vec2 {
+        self.viewport
+    }
+
+    pub(super) fn toolbar_is_design(&self) -> bool {
+        self.mode == UiAuthorMode::Design
+    }
+
+    pub(super) fn toolbar_activate(&mut self, index: usize) {
+        AuthorView::activate_toolbar(self, index);
+    }
+
     fn collect_platform(&mut self, mut frame: eui::UiFrame) {
         self.platform
             .clipboard_requests
@@ -262,10 +283,6 @@ impl UiAuthorViews {
     }
     pub fn canvas_widget(&self) -> eui::WidgetRef {
         Box::new(AuthorView::new(Kind::Canvas, self.state.clone()))
-    }
-
-    pub fn canvas_toolbar_widget(&self) -> eui::WidgetRef {
-        Box::new(AuthorView::new(Kind::Toolbar, self.state.clone()))
     }
 
     pub fn is_design_mode(&self) -> bool {
@@ -411,9 +428,7 @@ impl UiAuthorViews {
                     let Some(view) = widget.as_any_mut().downcast_mut::<AuthorView>() else {
                         return false;
                     };
-                    if matches!(view.kind, Kind::Canvas | Kind::Toolbar)
-                        || Rc::ptr_eq(&view.state, &self.state)
-                    {
+                    if matches!(view.kind, Kind::Canvas) || Rc::ptr_eq(&view.state, &self.state) {
                         return false;
                     }
                     let focus_owner = focused == Some(view.field_input.id())
@@ -454,7 +469,6 @@ impl UiAuthorViews {
             ("UiAuthorHierarchy", Kind::Hierarchy),
             ("UiAuthorPalette", Kind::Palette),
             ("UiAuthorCanvas", Kind::Canvas),
-            ("UiAuthorToolbar", Kind::Toolbar),
             ("UiAuthorInspector", Kind::Inspector),
         ] {
             let state = self.state.clone();
@@ -470,6 +484,78 @@ impl UiAuthorViews {
                 },
             )?;
         }
+        let button_state = self.state.clone();
+        let mut button_descriptor = WidgetDescriptor::custom("UiAuthorTool");
+        button_descriptor.properties = vec!["index".into(), "text".into(), "icon-ref".into()];
+        registry.register_composite_descriptor(button_descriptor, move |_, element, _| {
+            let index = element
+                .attribute("index")
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|index| *index < 6)
+                .ok_or_else(|| DeclarativeError::Build {
+                    tag: "UiAuthorTool".into(),
+                    message: "index must be 0..5".into(),
+                })?;
+            let label = element
+                .attribute("text")
+                .ok_or_else(|| DeclarativeError::Build {
+                    tag: "UiAuthorTool".into(),
+                    message: "missing text".into(),
+                })?;
+            let icon = element
+                .attribute("icon-ref")
+                .ok_or_else(|| DeclarativeError::Build {
+                    tag: "UiAuthorTool".into(),
+                    message: "missing icon-ref".into(),
+                })?;
+            let icon = IconRef::parse(icon).map_err(|error| DeclarativeError::Build {
+                tag: "UiAuthorTool".into(),
+                message: error.to_string(),
+            })?;
+            Ok(Box::new(AuthorToolButton::new(
+                index,
+                label.into(),
+                icon,
+                button_state.clone(),
+            )))
+        })?;
+        registry.register_layout_descriptor(
+            "UiAuthorTool",
+            eui::WidgetLayoutDescriptor {
+                capability: eui::WidgetLayoutCapability::Slot,
+                ..Default::default()
+            },
+        )?;
+        let toolbar_state = self.state.clone();
+        let mut toolbar_descriptor = WidgetDescriptor::custom("UiAuthorToolbar");
+        toolbar_descriptor.child_policy = eui::WidgetChildPolicy::Multiple;
+        registry.register_composite_descriptor(
+            toolbar_descriptor,
+            move |context, element, _| {
+                if element.children.len() != 6 {
+                    return Err(DeclarativeError::Build {
+                        tag: "UiAuthorToolbar".into(),
+                        message: "expected six tool buttons".into(),
+                    });
+                }
+                let children = element
+                    .children
+                    .iter()
+                    .map(|child| context.build_widget(child))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Box::new(AuthorToolbar::new(
+                    children,
+                    toolbar_state.clone(),
+                )))
+            },
+        )?;
+        registry.register_layout_descriptor(
+            "UiAuthorToolbar",
+            eui::WidgetLayoutDescriptor {
+                capability: eui::WidgetLayoutCapability::Slot,
+                ..Default::default()
+            },
+        )?;
         Ok(())
     }
     pub fn apply_font_receipt(&self, receipt: &crate::UiFontReceipt) -> bool {
@@ -750,7 +836,6 @@ enum Kind {
     Hierarchy,
     Palette,
     Canvas,
-    Toolbar,
     Inspector,
 }
 struct Drag {
@@ -789,6 +874,8 @@ struct AuthorView {
     painted_epoch: u64,
     local_dirty: bool,
 }
+
+/// Exact current toolbar geometry; its six actions are separate XML children.
 const CANVAS_RULER_SIZE: f32 = 24.0;
 
 fn canvas_grid_step(zoom: f32) -> f32 {
@@ -870,40 +957,6 @@ impl AuthorView {
         Rect::from_min_max(min, min + Vec2::splat(16.))
     }
 
-    fn toolbar_rect(&self, index: usize) -> Rect {
-        let width = self.bounds.width().max(0.);
-        let (start, end) = if width < 420. {
-            (index as f32 * width / 6., (index + 1) as f32 * width / 6.)
-        } else {
-            let positions = [0., 56., 112., 172., 204., 236., width];
-            (positions[index], positions[index + 1])
-        };
-        Rect::from_min_max(
-            self.bounds.min + Vec2::new(start, 0.),
-            self.bounds.min + Vec2::new(end, self.bounds.height()),
-        )
-    }
-    fn toolbar_icon(&self, index: usize) -> IconRef {
-        [
-            builtin::editor::SELECT,
-            builtin::editor::PREVIEW,
-            builtin::actions::SAVE,
-            builtin::navigation::ZOOM_OUT,
-            builtin::navigation::ZOOM_IN,
-            builtin::editor::DESKTOP,
-        ][index]
-            .clone()
-    }
-    fn toolbar_icon_rect(&self, index: usize) -> Rect {
-        let cell = self.toolbar_rect(index);
-        let x = if self.bounds.width() < 420. || matches!(index, 3 | 4) {
-            (cell.width() - 16.) * 0.5
-        } else {
-            4.
-        };
-        let min = cell.min + Vec2::new(x.max(0.), ((cell.height() - 16.) * 0.5).max(0.));
-        Rect::from_min_max(min, min + Vec2::splat(16.))
-    }
     fn clear_preview_interaction(s: &mut State) {
         s.preview_focused = false;
         s.preview_pointer = None;
@@ -963,11 +1016,6 @@ impl AuthorView {
     fn header_icons(&self) -> Vec<(IconRef, Rect)> {
         let placements = match self.kind {
             Kind::Canvas => Vec::new(),
-            Kind::Toolbar => {
-                return (0..6)
-                    .map(|index| (self.toolbar_icon(index), self.toolbar_icon_rect(index)))
-                    .collect();
-            }
             Kind::Hierarchy => vec![(builtin::editor::UI_HIERARCHY, 12.)],
             Kind::Palette => vec![(builtin::editor::NODE_ADD, 12.)],
             Kind::Inspector => vec![(builtin::editor::PROPERTIES, 12.)],
@@ -2350,11 +2398,7 @@ impl Widget for AuthorView {
         self.id
     }
     fn preferred_size(&self) -> Vec2 {
-        if matches!(self.kind, Kind::Toolbar) {
-            Vec2::new(450., 36.)
-        } else {
-            Vec2::new(260., 500.)
-        }
+        Vec2::new(260., 500.)
     }
     fn bounds(&self) -> Rect {
         self.bounds
@@ -2419,11 +2463,6 @@ impl Widget for AuthorView {
                 "上下方向键选择字段，Enter 编辑；Enter 提交，Escape 取消",
             ),
             Kind::Canvas => (eui::SemanticsRole::Group, "UI 画布", "UI 作者画布"),
-            Kind::Toolbar => (
-                eui::SemanticsRole::Group,
-                "UI 画布工具",
-                "设计、预览、保存、缩放和尺寸预设",
-            ),
         };
         eui::WidgetSemantics {
             role,
@@ -2434,50 +2473,6 @@ impl Widget for AuthorView {
         }
     }
     fn semantics_children(&self) -> Vec<eui::SemanticsNode> {
-        if matches!(self.kind, Kind::Toolbar) {
-            let state = self.state.borrow();
-            return [
-                "设计模式",
-                "预览模式",
-                "保存 UI",
-                "缩小",
-                "放大",
-                "切换画布尺寸",
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(index, label)| {
-                let enabled =
-                    index != 2 || (!state.read_only && !state.busy && state.document.is_some());
-                eui::SemanticsNode {
-                    id: eui::virtual_semantics_id(
-                        self.id,
-                        &format!(
-                            "tool:{:?}:{}:{index}",
-                            state.document.as_ref().map(|d| d.root),
-                            state.revision
-                        ),
-                    ),
-                    owner: self.id,
-                    bounds: self.toolbar_rect(index),
-                    enabled,
-                    focused: false,
-                    clips_children: false,
-                    semantics: eui::WidgetSemantics {
-                        role: eui::SemanticsRole::Button,
-                        label: Some(label.into()),
-                        actions: if enabled {
-                            vec![eui::SemanticsActionKind::Activate]
-                        } else {
-                            vec![]
-                        },
-                        ..Default::default()
-                    },
-                    children: vec![],
-                }
-            })
-            .collect();
-        }
         if self.palette_controls.is_some() {
             return Vec::new();
         }
@@ -2528,7 +2523,7 @@ impl Widget for AuthorView {
                     )
                 })
                 .collect(),
-            Kind::Canvas | Kind::Toolbar => Vec::new(),
+            Kind::Canvas => Vec::new(),
         };
         let node_rows = rows.len();
         if matches!(self.kind, Kind::Hierarchy) {
@@ -2622,18 +2617,11 @@ impl Widget for AuthorView {
                     s.actions.push(command);
                 }
             }
-            Kind::Toolbar => {
-                if *action == eui::SemanticsAction::Activate {
-                    Self::activate_toolbar(&mut s, index);
-                }
-            }
             Kind::Inspector if !s.read_only && !s.busy => self.activate_field(&mut s, index),
             _ => return None,
         }
         s.epoch = s.epoch.wrapping_add(1);
-        if !matches!(self.kind, Kind::Toolbar) {
-            self.reveal_row(index);
-        }
+        self.reveal_row(index);
         Some(eui::WidgetUpdate {
             focus_requested: true,
             layout_requested: true,
@@ -2721,46 +2709,7 @@ impl Widget for AuthorView {
         let s = self.state.borrow();
         r.draw_rect(self.bounds, Some(Color32::from_rgb(28, 30, 35)), None);
         r.push_clip(self.bounds);
-        if matches!(self.kind, Kind::Toolbar) {
-            let compact = self.bounds.width() < 420.;
-            for index in 0..6 {
-                let cell = self.toolbar_rect(index);
-                let enabled = index != 2 || (!s.read_only && !s.busy && s.document.is_some());
-                let tint = if enabled {
-                    Color32::from_rgb(211, 219, 232)
-                } else {
-                    Color32::from_rgb(107, 118, 135)
-                };
-                r.push_clip(cell);
-                r.draw_icon(
-                    &self.toolbar_icon(index),
-                    self.toolbar_icon_rect(index),
-                    tint,
-                );
-                if !compact && !matches!(index, 3 | 4) {
-                    let label = match index {
-                        0 => "设计".into(),
-                        1 => "预览".into(),
-                        2 => "保存".into(),
-                        _ => format!("{}×{} ▾", s.viewport.x as u32, s.viewport.y as u32),
-                    };
-                    r.draw_text(cell.min + Vec2::new(26., 9.), &label, tint, 12., None);
-                }
-                if index == if s.mode == UiAuthorMode::Design { 0 } else { 1 } {
-                    r.draw_rect(
-                        Rect::from_min_max(
-                            Vec2::new(cell.min.x + 4., cell.max.y - 2.),
-                            Vec2::new((cell.max.x - 4.).max(cell.min.x + 4.), cell.max.y),
-                        ),
-                        Some(Color32::from_rgb(86, 157, 255)),
-                        None,
-                    );
-                }
-                r.pop_clip();
-            }
-            r.pop_clip();
-            return;
-        } else if !matches!(self.kind, Kind::Canvas) {
+        if !matches!(self.kind, Kind::Canvas) {
             let title = if matches!(self.kind, Kind::Hierarchy) {
                 "层级 · UI"
             } else if matches!(self.kind, Kind::Palette) {
@@ -2785,10 +2734,6 @@ impl Widget for AuthorView {
         }
         for (icon, bounds) in self.header_icons() {
             r.draw_icon(&icon, bounds, Color32::from_rgb(187, 194, 206));
-        }
-        if matches!(self.kind, Kind::Toolbar) {
-            r.pop_clip();
-            return;
         }
         let row_icons = self.hierarchy_row_icons(&s);
         let draw_row = |r: &mut Renderer, index: usize, label: &str, selected: bool| {
@@ -2833,7 +2778,6 @@ impl Widget for AuthorView {
             r.pop_clip();
         };
         match self.kind {
-            Kind::Toolbar => {}
             Kind::Hierarchy => {
                 let rows = self.rows(&s);
                 for (i, (label, id)) in rows.iter().enumerate() {
@@ -3098,24 +3042,6 @@ impl AuthorView {
         }
         let shared = self.state.clone();
         let mut s = shared.borrow_mut();
-        if matches!(self.kind, Kind::Toolbar) {
-            if let Some(pointer) = editor_input::pointer(event) {
-                if pointer.phase == editor_input::PointerPhase::Begin {
-                    let index = (0..6).find(|index| {
-                        let rect = self.toolbar_rect(*index);
-                        pointer.position.x >= rect.min.x
-                            && pointer.position.x < rect.max.x
-                            && pointer.position.y >= rect.min.y
-                            && pointer.position.y < rect.max.y
-                    });
-                    if let Some(index) = index {
-                        Self::activate_toolbar(&mut s, index);
-                    }
-                    ctx.stop_propagation();
-                }
-            }
-            return;
-        }
         let preview_event = matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview;
         if preview_event {
             s.canvas_origin = self.bounds.min;
@@ -3506,7 +3432,6 @@ impl AuthorView {
                         self.begin_field(&mut s, row as usize, ctx);
                     }
                 }
-                Kind::Toolbar => {}
                 Kind::Canvas => {
                     if s.mode == UiAuthorMode::Design {
                         let point = self.point(pointer.position, &s);
@@ -3709,6 +3634,32 @@ impl AuthorView {
 mod tests {
     use super::*;
     use eui::{UiInput, UiKey};
+
+    fn toolbar_scene(views: &UiAuthorViews) -> eui::UiScene {
+        let icons = [
+            builtin::editor::SELECT,
+            builtin::editor::PREVIEW,
+            builtin::actions::SAVE,
+            builtin::navigation::ZOOM_OUT,
+            builtin::navigation::ZOOM_IN,
+            builtin::editor::DESKTOP,
+        ];
+        let labels = ["设计", "预览", "保存", "缩小", "放大", "切换画布尺寸"];
+        let children = icons
+            .into_iter()
+            .zip(labels)
+            .enumerate()
+            .map(|(index, (icon, label))| {
+                Box::new(AuthorToolButton::new(
+                    index,
+                    label.into(),
+                    icon,
+                    views.state.clone(),
+                )) as eui::WidgetRef
+            })
+            .collect();
+        eui::UiScene::new(AuthorToolbar::new(children, views.state.clone()))
+    }
     #[test]
     fn ui_basics_managed_delete_never_double_dispatches_canvas_action() {
         let (views, mut scene, node) = canvas_fixture();
@@ -4817,26 +4768,8 @@ mod tests {
         assert_eq!(views.state.borrow().selected, Some(id));
     }
     #[test]
-    fn floating_toolbar_compacts_without_losing_actions_and_canvas_uses_full_origin() {
+    fn canvas_uses_full_origin_independent_of_floating_toolbar() {
         let (views, _, _) = canvas_fixture();
-        let mut toolbar = AuthorView::new(Kind::Toolbar, views.state.clone());
-        for width in [450., 240., 150.] {
-            toolbar.arrange_in_slot(Rect::from_min_max(
-                Vec2::new(30., 20.),
-                Vec2::new(30. + width, 56.),
-            ));
-            let nodes = toolbar.semantics_children();
-            assert_eq!(nodes.len(), 6);
-            for node in nodes {
-                assert!(node.bounds.min.x >= 30. && node.bounds.max.x <= 30. + width);
-            }
-            let zoom = toolbar.semantics_children()[4].id;
-            let before = views.state.borrow().zoom;
-            toolbar
-                .perform_semantics_action(zoom, &eui::SemanticsAction::Activate)
-                .unwrap();
-            assert!(views.state.borrow().zoom > before);
-        }
         let mut canvas = AuthorView::new(Kind::Canvas, views.state.clone());
         canvas.arrange_in_slot(Rect::from_min_max(
             Vec2::new(20., 50.),
@@ -4868,7 +4801,7 @@ mod tests {
                 .drag
                 .is_some()
         );
-        let mut tools = eui::UiScene::new(AuthorView::new(Kind::Toolbar, views.state.clone()));
+        let mut tools = toolbar_scene(&views);
         tools.update(
             Vec2::new(450., 36.),
             pointer(Vec2::new(270., 18.), true, false),

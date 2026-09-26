@@ -12,7 +12,7 @@
 | P2 Scene | `a8a3cb89` 固定工具层 XML；`e21c1a22` 显示设置 XML；`cbfd5487` 至 `d79a5abb` 归位 Transform、材质、Mesh 与 Inspector；`816fafad`、`706bed5a` 归位层级；`8775c338` 特效绑定固定外壳；`a359963b` Scene 文档同步归位；本次补类型化单文档工厂、命令匹配及关闭 Draft 生命周期 | `SceneUi` 剩余授权适配、特效动态行、完整模块注册与 Inspector provider，更多文档交互逻辑仍在 Host |
 | P3 | `5bf3f884` 保留式 keyed 行增删/重排；`3b80c606` 接入 Scene 生产 Inspector 的当前材质槽只读摘要行；本次再将可编辑材质 Select、pin 和状态行放进同一 keyed 模板 | Blueprint/UI 动态字段、其它 Scene 字段、类型化字段 schema、IME 和多选租约 |
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影 | 节点库/层级容器、节点族 Inspector 字段模板、领域命令规划和回执纵切 |
-| P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除命令规划；本次再收拢复制集合、层级重排及重设父级的纯命令规划 | 工具按钮、组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
+| P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除规划；`b76a0d86` 复制/层级命令规划；本次将工具栏六按钮声明在 XML 并删旧整块 Toolbar 叶 | 组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
 | 共用层级 | `69363714` 将共用 TreeView 输入/选择/重命名/拖放适配移至 `frontend/shared`，保留 app 装配别名 | app 中三域动作执行的余下分派逐域收口 |
 | P8a 精确失效 | `096b8305` 为单 Blueprint 属性 Diff 建立连续票据；`e97e8d42` 将通用命令失效推迟到实际 Applied/Conflict 回执；`5224e3fb` 让完整 SceneLoadPlan 衔接 Revision；`5719eb64` 保留无关 UI 作者视图；本次对称保留无关 Scene 修改后的 Blueprint 图视图 | 含依赖变化的命令、Undo/外改等精确失效仍待完成 |
 | P6a 缩略图/预览策略 | `0de42d3a` 缩略图兴趣与版本投影；`736e4b64` 内存 LRU/重试；`09f1d47f` read→GPU 身份；本次将三者收成 Preview 前端唯一的 `ThumbnailCoordinator` 展示状态 | Session 授权、任务调度、磁盘写与其它预览读取策略仍待窄端口收口；实际 GPU 工作留 Host |
@@ -39,6 +39,16 @@ P0 没有其展开态旧图，因此仅记录可视检查。
 修订和事务入口。本次 `ui_editor` 57 项测试通过；`cell_editor` 的 UI 作者
 布局、结构、只读/忙碌及剪贴板保存重开定向回归通过，wasm 检查通过。
 此子切片不改变 UI 面板外观，其它 UI 命令规划与 Inspector 结构仍待迁移。
+
+后续 P5 子切片将 UI 工具栏拆成六个 XML 声明的独立控件，按下即执行、
+450/419/240/150 宽度和辅助功能激活经前端测试验证；真实应用遮挡和分屏
+回归通过。首次 Metal 捕获的 `ui-current` 与 `ui-inspector-current` 对照 P0
+均为全图零差异像素；旧 Toolbar 叶已删除。清理后的 `cell_editor` 整包
+测试 267 项通过、20 项忽略，wasm 和 Metal GPU validation 通过，
+两张 UI 图再次全图零差异像素。真实 Native/Web 指针与 IME 仍待 P9 验证。
+工具栏布局和单个按钮的渲染/输入随后归到 UI 前端的 `author_toolbar`
+模块，作者画布只保留共用的视图状态及动作语义；不是把第二套整块工具栏
+留在 `author_view.rs`。
 后续 P5 子切片将复制、重排、重设父级的目标与语义参数下沉到同一无窗口
 规划器。`ui_editor` 规划测试和 `cell_editor` UI 作者结构、层级真实指针、
 剪贴板保存重开回归通过，wasm 检查通过；仍未替代原生/Web 手工验收。

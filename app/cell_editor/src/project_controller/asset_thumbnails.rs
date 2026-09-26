@@ -1,32 +1,25 @@
 //! Bounded, idle-only Model/Material preview reads. All state here is disposable view data.
 
 use super::*;
-use crate::asset_thumbnail::{
-    THUMBNAIL_EDGE, THUMBNAIL_PROFILE, ThumbnailRequestKey, ThumbnailResult,
-};
+#[cfg(test)]
+use crate::asset_thumbnail::THUMBNAIL_EDGE;
+use crate::asset_thumbnail::{THUMBNAIL_PROFILE, ThumbnailRequestKey, ThumbnailResult};
 use asset_preview::thumbnail_cache::{self, CacheLimits, ThumbnailCacheHit, ThumbnailIdentity};
 use asset_preview::thumbnail_interest::{
     InterestContext, ThumbnailInterest, ThumbnailResource, ThumbnailScope, visible_interest,
 };
 #[cfg(test)]
 use asset_preview::thumbnail_interest::{RAW_INTEREST_LIMIT, VISIBLE_LIMIT};
+use asset_preview::thumbnail_policy::ThumbnailMemoryPolicy;
+#[cfg(test)]
+use asset_preview::thumbnail_policy::{CACHE_BYTES, CACHE_ENTRIES, TRANSIENT_RETRIES};
 use cell_3d::projection::{ProjectionLimits, ResourceVersion};
 use cell_project::ProjectRevision;
 use scene_editor::AssetResourceSnapshot;
 use std::collections::BTreeMap;
 
-const CACHE_BYTES: usize = 16 * 1024 * 1024;
-const CACHE_ENTRIES: usize = 128;
-const TRANSIENT_RETRIES: u8 = 3;
 const DESCRIPTOR_BYTES: u64 = 8 * 1024 * 1024;
 const SOURCE_BYTES: u64 = 64 * 1024 * 1024;
-
-struct CachedThumbnail {
-    key: ThumbnailRequestKey,
-    raster: ImageRaster,
-    dependencies: BTreeMap<AssetId, ResourceVersion>,
-    touched: u64,
-}
 
 struct ThumbnailReadEvent {
     key: ThumbnailRequestKey,
@@ -49,10 +42,7 @@ pub(super) struct AssetThumbnailState {
     gpu_dependencies: Option<BTreeMap<AssetId, ResourceVersion>>,
     scope: Option<ThumbnailScope>,
     interest: ThumbnailInterest,
-    cache: BTreeMap<AssetId, CachedThumbnail>,
-    failures: BTreeMap<AssetId, (AssetRevisionId, String)>,
-    retries: BTreeMap<AssetId, u8>,
-    tick: u64,
+    policy: ThumbnailMemoryPolicy,
 }
 
 impl Default for AssetThumbnailState {
@@ -69,10 +59,7 @@ impl Default for AssetThumbnailState {
             gpu_dependencies: None,
             scope: None,
             interest: ThumbnailInterest::default(),
-            cache: BTreeMap::new(),
-            failures: BTreeMap::new(),
-            retries: BTreeMap::new(),
-            tick: 0,
+            policy: ThumbnailMemoryPolicy::default(),
         }
     }
 }
@@ -106,8 +93,7 @@ impl AssetThumbnailState {
         self.interest.clear_resources();
         self.ready = None;
         self.gpu_dependencies = None;
-        self.cache.clear();
-        self.clear_failures();
+        self.policy.clear();
     }
 
     fn rebase_same_project(&mut self) {
@@ -116,7 +102,7 @@ impl AssetThumbnailState {
         self.interest.clear_resources();
         self.ready = None;
         self.gpu_dependencies = None;
-        self.clear_failures();
+        self.policy.clear_failures();
     }
 
     fn reauthorize_cache(
@@ -124,25 +110,12 @@ impl AssetThumbnailState {
         scope: ThumbnailScope,
         current_revision: impl Fn(AssetId) -> Option<AssetRevisionId>,
     ) {
-        let resources = self.interest.resources();
-        self.cache.retain(|asset, cached| {
-            resources
-                .get(asset)
-                .is_some_and(|resource| resource.revision == cached.key.revision)
-                && cached
-                    .dependencies
-                    .iter()
-                    .all(|(id, version)| current_revision(*id) == Some(version.revision))
-        });
-        for cached in self.cache.values_mut() {
-            cached.key.project_revision = scope.revision;
-            cached.key.generation = scope.generation;
-        }
+        self.policy
+            .retain_authorized(scope, self.interest.resources(), current_revision);
     }
 
     pub(super) fn clear_failures(&mut self) {
-        self.failures.clear();
-        self.retries.clear();
+        self.policy.clear_failures();
     }
 
     fn update_interest(&mut self, assets: &[AssetId], context: InterestContext) -> bool {
@@ -188,13 +161,10 @@ impl AssetThumbnailState {
                 profile: THUMBNAIL_PROFILE,
             };
             if self
-                .cache
-                .get(asset)
+                .policy
+                .get(*asset)
                 .is_some_and(|cached| cached.key == key)
-                || self
-                    .failures
-                    .get(asset)
-                    .is_some_and(|(revision, _)| *revision == key.revision)
+                || self.policy.failed_at(*asset, key.revision)
             {
                 return None;
             }
@@ -202,63 +172,21 @@ impl AssetThumbnailState {
         })
     }
 
+    #[cfg(test)]
     fn cache_bytes(&self) -> usize {
-        self.cache
-            .values()
-            .map(|entry| entry.raster.pixels.len())
-            .sum()
+        self.policy.bytes()
     }
 
     fn trim(&mut self) {
-        // At most 64 visible 192px targets fit within the byte budget. Evict hidden LRU entries
-        // first so scrolling never causes the current visible directory to endlessly regenerate.
-        while self.cache.len() > CACHE_ENTRIES || self.cache_bytes() > CACHE_BYTES {
-            let victim = self
-                .cache
-                .iter()
-                .min_by_key(|(asset, entry)| {
-                    (self.interest.visible().contains(asset), entry.touched)
-                })
-                .map(|(asset, _)| *asset);
-            let Some(victim) = victim else { break };
-            self.cache.remove(&victim);
-        }
-        while self.failures.len() > CACHE_ENTRIES {
-            let victim = self
-                .failures
-                .keys()
-                .find(|asset| !self.interest.visible().contains(asset))
-                .copied();
-            let Some(victim) = victim else { break };
-            self.failures.remove(&victim);
-        }
+        self.policy.trim(self.interest.visible());
     }
 
     fn fail(&mut self, key: &ThumbnailRequestKey, message: impl AsRef<str>) {
-        self.failures.insert(
-            key.asset,
-            (key.revision, message.as_ref().chars().take(512).collect()),
-        );
-        self.retries.remove(&key.asset);
-        self.trim();
+        self.policy.fail(key, message, self.interest.visible());
     }
 
     fn read_failed(&mut self, key: &ThumbnailRequestKey, error: &ProjectSessionPortError) {
-        if error.code() == ProjectSessionErrorCode::Cancelled {
-            return;
-        }
-        if matches!(
-            error.code(),
-            ProjectSessionErrorCode::Busy | ProjectSessionErrorCode::RevisionConflict
-        ) {
-            let attempts = self.retries.entry(key.asset).or_default();
-            *attempts = attempts.saturating_add(1);
-            if *attempts >= TRANSIENT_RETRIES {
-                self.fail(key, "缩略图读取暂时不可用，请刷新项目后重试");
-            }
-        } else {
-            self.fail(key, error.provider_message());
-        }
+        self.policy.read_failed(key, error, self.interest.visible());
     }
 
     fn complete_gpu(&mut self, result: ThumbnailResult) -> bool {
@@ -270,22 +198,16 @@ impl AssetThumbnailState {
         if !self.key_is_current(&result.key) {
             return false;
         }
-        let pixels = result.result.and_then(validate_raster);
-        match pixels {
+        match result.result {
             Ok(raster) => {
-                self.tick = self.tick.wrapping_add(1);
-                self.failures.remove(&result.key.asset);
-                self.retries.remove(&result.key.asset);
-                self.cache.insert(
-                    result.key.asset,
-                    CachedThumbnail {
-                        key: result.key,
-                        raster,
-                        dependencies,
-                        touched: self.tick,
-                    },
-                );
-                self.trim();
+                if let Err(error) = self.policy.install(
+                    result.key.clone(),
+                    raster,
+                    dependencies,
+                    self.interest.visible(),
+                ) {
+                    self.fail(&result.key, error);
+                }
             }
             Err(error) => self.fail(&result.key, error),
         }
@@ -296,21 +218,10 @@ impl AssetThumbnailState {
         if !self.key_is_current(&key) {
             return;
         }
-        if let Ok(raster) = validate_raster(hit.raster) {
-            self.tick = self.tick.wrapping_add(1);
-            self.failures.remove(&key.asset);
-            self.retries.remove(&key.asset);
-            self.cache.insert(
-                key.asset,
-                CachedThumbnail {
-                    key,
-                    raster,
-                    dependencies: hit.dependencies,
-                    touched: self.tick,
-                },
-            );
-            self.trim();
-        }
+        // Corrupt disk hits are disposable misses, not permanent resource failures.
+        let _ = self
+            .policy
+            .install(key, hit.raster, hit.dependencies, self.interest.visible());
     }
 }
 
@@ -355,12 +266,9 @@ impl ProjectController {
             return false;
         }
         self.asset_thumbnails.interest.set_visible(visible);
-        self.asset_thumbnails.tick = self.asset_thumbnails.tick.wrapping_add(1);
-        for asset in self.asset_thumbnails.interest.visible() {
-            if let Some(cached) = self.asset_thumbnails.cache.get_mut(asset) {
-                cached.touched = self.asset_thumbnails.tick;
-            }
-        }
+        self.asset_thumbnails
+            .policy
+            .touch_visible(self.asset_thumbnails.interest.visible());
         self.refresh_asset_thumbnails();
         true
     }
@@ -451,12 +359,6 @@ impl ProjectController {
                 .get(&id)
                 .filter(|record| record.id == id)
                 .and_then(|record| record.current_revision)
-        });
-        self.asset_thumbnails.retries.retain(|asset, _| {
-            self.asset_thumbnails
-                .interest
-                .resources()
-                .contains_key(asset)
         });
         if self
             .asset_thumbnails
@@ -649,8 +551,8 @@ impl ProjectController {
         if accepted && !self.asset_thumbnails.cache_writes.is_pending() {
             let cached = self
                 .asset_thumbnails
-                .cache
-                .get(&key.asset)
+                .policy
+                .get(key.asset)
                 .filter(|entry| entry.key == key);
             if let Some(cached) = cached {
                 let identity = ThumbnailIdentity::from(&key);
@@ -705,7 +607,7 @@ impl ProjectController {
             .visible()
             .iter()
             .filter_map(|asset| {
-                let cached = self.asset_thumbnails.cache.get(asset)?;
+                let cached = self.asset_thumbnails.policy.get(*asset)?;
                 (self.asset_thumbnails.key_is_current(&cached.key)
                     && self.document_revision == Some(cached.key.project_revision))
                 .then(|| (*asset, cached.raster.clone()))
@@ -744,7 +646,9 @@ impl ProjectController {
                                 .resource(event.key.asset)
                                 .is_some_and(|resource| resource.kind == snapshot.kind)
                         {
-                            self.asset_thumbnails.retries.remove(&event.key.asset);
+                            self.asset_thumbnails
+                                .policy
+                                .mark_read_succeeded(event.key.asset);
                             self.asset_thumbnails.ready = Some((event.key, snapshot));
                         } else {
                             self.asset_thumbnails
@@ -801,16 +705,6 @@ fn thumbnail_limits() -> SceneSnapshotLimits {
             ..Default::default()
         },
     }
-}
-
-fn validate_raster(raster: ImageRaster) -> Result<ImageRaster, String> {
-    if raster.width != THUMBNAIL_EDGE
-        || raster.height != THUMBNAIL_EDGE
-        || raster.pixels.len() != (THUMBNAIL_EDGE * THUMBNAIL_EDGE * 4) as usize
-    {
-        return Err("缩略图尺寸或像素长度不符合预览配置".into());
-    }
-    Ok(raster)
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
@@ -905,21 +799,21 @@ mod tests {
         let dependent = asset(99);
         let pinned = AssetRevisionId::from_bytes(199_u128.to_be_bytes()).unwrap();
         let mut current = state(std::slice::from_ref(&root));
-        current.cache.insert(
-            root.asset,
-            CachedThumbnail {
-                key: root.clone(),
-                raster: raster(),
-                dependencies: BTreeMap::from([(
+        current
+            .policy
+            .install(
+                root.clone(),
+                raster(),
+                BTreeMap::from([(
                     dependent,
                     ResourceVersion {
                         asset: dependent,
                         revision: pinned,
                     },
                 )]),
-                touched: 1,
-            },
-        );
+                current.interest.visible(),
+            )
+            .unwrap();
         current.rebase_same_project();
         let scope = ThumbnailScope {
             project: root.project,
@@ -937,13 +831,13 @@ mod tests {
         current.reauthorize_cache(scope, |id| (id == dependent).then_some(pinned));
         assert!(current.next_candidate().is_none());
         assert_eq!(
-            current.cache[&root.asset].key.project_revision,
+            current.policy.get(root.asset).unwrap().key.project_revision,
             scope.revision
         );
 
         let newer = AssetRevisionId::from_bytes(200_u128.to_be_bytes()).unwrap();
         current.reauthorize_cache(scope, |id| (id == dependent).then_some(newer));
-        assert!(current.cache.is_empty());
+        assert_eq!(current.policy.len(), 0);
         assert_eq!(current.next_candidate().unwrap().0.asset, root.asset);
     }
 
@@ -1015,7 +909,7 @@ mod tests {
                 key: stale,
                 result: Ok(raster())
             }));
-            assert!(current.cache.is_empty());
+            assert_eq!(current.policy.len(), 0);
             assert!(current.gpu_pending.is_none());
         }
         let mut hidden = state(std::slice::from_ref(&original));
@@ -1025,7 +919,7 @@ mod tests {
             key: original,
             result: Ok(raster())
         }));
-        assert!(hidden.cache.is_empty());
+        assert_eq!(hidden.policy.len(), 0);
         assert!(hidden.gpu_pending.is_none());
     }
 
@@ -1044,7 +938,7 @@ mod tests {
             result: Ok(raster())
         }));
         assert!(current.gpu_pending.is_none());
-        assert!(current.cache.contains_key(&current_key.asset));
+        assert!(current.policy.contains(current_key.asset));
         assert!(!current.is_pending());
     }
 
@@ -1054,15 +948,15 @@ mod tests {
         let mut current = state(std::slice::from_ref(&old));
         current.pending = Some(old.clone());
         current.gpu_pending = Some(old.clone());
-        current.cache.insert(
-            old.asset,
-            CachedThumbnail {
-                key: old.clone(),
-                raster: raster(),
-                dependencies: Default::default(),
-                touched: 1,
-            },
-        );
+        current
+            .policy
+            .install(
+                old.clone(),
+                raster(),
+                Default::default(),
+                current.interest.visible(),
+            )
+            .unwrap();
         let context = current.read.begin(cell_storage::OperationPriority::Low);
         current.reset();
         assert!(context.cancellation.is_cancelled());
@@ -1070,7 +964,7 @@ mod tests {
         assert_eq!(current.pending, Some(old.clone()));
         assert_eq!(current.gpu_pending, Some(old.clone()));
         assert!(current.scope.is_none());
-        assert!(current.cache.is_empty());
+        assert_eq!(current.policy.len(), 0);
         assert!(current.interest.visible().is_empty());
         assert!(current.is_pending());
         assert!(!current.complete_gpu(ThumbnailResult {
@@ -1078,7 +972,7 @@ mod tests {
             result: Ok(raster())
         }));
         assert!(current.gpu_pending.is_none());
-        assert!(current.cache.is_empty());
+        assert_eq!(current.policy.len(), 0);
     }
 
     #[test]
@@ -1110,8 +1004,8 @@ mod tests {
             key: id.clone(),
             result: Ok(invalid)
         }));
-        assert!(current.cache.is_empty());
-        assert!(current.failures.contains_key(&id.asset));
+        assert_eq!(current.policy.len(), 0);
+        assert!(current.policy.failure(id.asset).is_some());
         assert!(!current.is_pending());
         current.clear_failures();
         current.gpu_pending = Some(id.clone());
@@ -1119,8 +1013,8 @@ mod tests {
             key: id.clone(),
             result: Err("no GPU".into())
         }));
-        assert!(current.cache.is_empty());
-        assert!(current.failures.contains_key(&id.asset));
+        assert_eq!(current.policy.len(), 0);
+        assert!(current.policy.failure(id.asset).is_some());
     }
 
     #[test]
@@ -1130,22 +1024,22 @@ mod tests {
         let pixels = raster();
         for value in 10..150 {
             let key = key(value);
-            current.cache.insert(
-                key.asset,
-                CachedThumbnail {
+            current
+                .policy
+                .install(
                     key,
-                    raster: pixels.clone(),
-                    dependencies: Default::default(),
-                    touched: value as u64,
-                },
-            );
+                    pixels.clone(),
+                    Default::default(),
+                    current.interest.visible(),
+                )
+                .unwrap();
         }
         current.trim();
         assert!(current.cache_bytes() <= CACHE_BYTES);
-        assert!(current.cache.len() <= CACHE_ENTRIES);
-        assert!(current.cache.contains_key(&visible.asset));
-        assert!(!current.cache.contains_key(&asset(11)));
-        assert!(current.cache.contains_key(&asset(149)));
+        assert!(current.policy.len() <= CACHE_ENTRIES);
+        assert!(current.policy.contains(visible.asset));
+        assert!(!current.policy.contains(asset(11)));
+        assert!(current.policy.contains(asset(149)));
     }
 
     #[test]
@@ -1196,8 +1090,8 @@ mod tests {
             &key,
             &ProjectSessionPortError::new(ProjectSessionErrorCode::Cancelled, "read", "cancelled"),
         );
-        assert!(current.failures.is_empty());
-        assert!(current.retries.is_empty());
+        assert!(current.policy.failure(key.asset).is_none());
+        assert_eq!(current.policy.retry_count(key.asset), 0);
         assert_eq!(current.next_candidate().unwrap().0, key);
     }
 }

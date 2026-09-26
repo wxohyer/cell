@@ -11,8 +11,10 @@ acceptance paths in `docs/development/cell-editor-modularization-m4-2026-09-25.m
 `thumbnail_interest` owns bounded visible/raw interests, context memoization,
 source kind/version projection and exact key visibility checks. The Host passes
 Catalog-authorized metadata and still verifies each actual read, GPU completion
-and cache write against its one ProjectSession. Retry and in-memory LRU policy
-remain in the Host pending the next P6a slice.
+and cache write against its one ProjectSession. `thumbnail_policy` owns the
+16 MiB/128-entry hidden-first memory LRU, exact dependency reauthorization,
+bounded transient retry and raster validation. The Host retains the in-flight
+read/GPU/write gates and supplies only identity-checked completions.
 `PreviewDocument` is the registered lifecycle facade for the generic Image/Asset view
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.

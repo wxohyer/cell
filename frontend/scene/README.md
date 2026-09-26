@@ -88,4 +88,8 @@ rows now use the parsed
 [`ui/effect_binding_number_row.eui.xml`](ui/effect_binding_number_row.eui.xml)
 template. Anchor and clock choice rows use
 [`ui/effect_binding_choice_row.eui.xml`](ui/effect_binding_choice_row.eui.xml).
-Stable keyed reuse and active-edit leases remain to be migrated.
+The dynamic explanation, anchor, clock and Clip rows now use stable field keys
+within the open dialog. Changing the clock reconciles only rows whose membership
+changes, retaining the other widgets and their edit buffers. Switching the
+component or resource establishes a new draft and remounts the form; broader
+multi-target edit leases and real-window IME acceptance remain to be verified.

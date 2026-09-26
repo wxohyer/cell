@@ -495,6 +495,42 @@ fn effect_binding_numbers_and_checkbox_are_draft_and_cancel_is_zero_commands() {
 }
 
 #[test]
+fn choosing_current_effect_clock_keeps_dynamic_and_fixed_edit_widgets() {
+    let (mut fixture, effect) = fixture_with_effect("effect-clock-retained-rows");
+    open_dialog(&mut fixture.app);
+    wait_definition(&mut fixture.app, effect);
+    let before = author_state(&fixture.app);
+    let seed = input(&fixture.app, "种子（空 = 使用文件种子）");
+    let offset = input(&fixture.app, "  偏移 X");
+    let clock = control(&fixture.app, modal_id(&fixture.app), |widget| {
+        widget
+            .as_any()
+            .downcast_ref::<eui::Select>()
+            .is_some_and(|select| {
+                select
+                    .options()
+                    .iter()
+                    .any(|option| option.label() == "场景自由时间")
+            })
+    });
+    queue_frame(
+        &mut fixture.app,
+        &eui::UiInputFrame::default(),
+        vec![
+            UiAction::new(clock, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text("0".into())),
+                },
+            ),
+        ],
+    );
+    assert_eq!(input(&fixture.app, "种子（空 = 使用文件种子）"), seed);
+    assert_eq!(input(&fixture.app, "  偏移 X"), offset);
+    assert_eq!(author_state(&fixture.app), before);
+}
+
+#[test]
 #[ignore = "renders actual Effect binding dialog through Metal to /tmp"]
 fn capture_effect_binding_dialog_gpu() {
     let (mut fixture, effect) = fixture_with_effect("effect-dialog-visual");

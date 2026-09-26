@@ -2,6 +2,7 @@
 //! exactly one revision-checked Project Command through the same controller as headless callers.
 use crate::effect_binding_view::{
     EffectBindingChoiceRow, EffectBindingForm, EffectBindingNumberRow, EffectBindingShell,
+    effect_text_row,
 };
 use cell_3d::{
     asset::{AssetRef, LocalId},
@@ -13,6 +14,7 @@ use cell_3d::{
     projection::{ProjectedComponentId, ProjectedEntityId, ResourceVersion},
 };
 use db::AssetId;
+use editor_ui_shared::field_rows::{FieldRowKey, KeyedFieldRows};
 use eui::{
     DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId,
     WidgetRef,
@@ -74,6 +76,23 @@ enum Control {
     Confirm,
     Cancel,
 }
+enum DynamicRowKind {
+    Text,
+    Choice {
+        options: Vec<(String, String)>,
+        index: usize,
+        control: Control,
+    },
+    Number {
+        value: String,
+        control: Control,
+    },
+}
+struct DynamicRow {
+    key: FieldRowKey<SceneEntityId>,
+    label: String,
+    kind: DynamicRowKind,
+}
 #[derive(Clone)]
 struct TargetChoice {
     label: String,
@@ -117,7 +136,7 @@ pub struct EffectBindingDialog {
     controls: Vec<(WidgetId, Control)>,
     shell_template: Option<editor_ui_shared::TemplateInstance>,
     form_template: Option<editor_ui_shared::TemplateInstance>,
-    row_templates: Vec<editor_ui_shared::TemplateInstance>,
+    dynamic_rows: Option<KeyedFieldRows<SceneEntityId>>,
 }
 impl EffectBindingDialog {
     pub fn new() -> (WidgetRef, Self) {
@@ -143,7 +162,7 @@ impl EffectBindingDialog {
                 controls: vec![],
                 shell_template: None,
                 form_template: None,
-                row_templates: Vec::new(),
+                dynamic_rows: None,
             },
         )
     }
@@ -158,11 +177,9 @@ impl EffectBindingDialog {
         if let Some(template) = self.form_template.as_mut() {
             outputs.push(template.output_mut());
         }
-        outputs.extend(
-            self.row_templates
-                .iter_mut()
-                .map(|template| template.output_mut()),
-        );
+        if let Some(rows) = self.dynamic_rows.as_mut() {
+            outputs.extend(rows.outputs_mut());
+        }
         outputs
     }
     /// Keep the existing authorized preview reader alive while this dialog owns its request.
@@ -345,6 +362,7 @@ impl EffectBindingDialog {
             return true;
         };
         self.message.clear();
+        let clock_change = matches!(control, Control::Clock);
         let result = match control {
             Control::Component => self.select_component(index.checked_sub(1), controller),
             Control::Resource => self.select_resource(index, controller),
@@ -362,7 +380,11 @@ impl EffectBindingDialog {
         if let Err(error) = result {
             self.message = error;
         }
-        self.rebuild(ui);
+        if clock_change {
+            self.reconcile_dynamic(ui);
+        } else {
+            self.rebuild(ui);
+        }
         self.refresh_status(ui, controller);
         true
     }
@@ -699,10 +721,7 @@ impl EffectBindingDialog {
     }
     fn rebuild(&mut self, ui: &mut DeclarativeUi) {
         let mut controls = Vec::new();
-        let mut row_templates = Vec::new();
-        let mut body = eui::VBox::new();
-        body.set_spacing(8.);
-        body.set_padding(Vec2::ZERO);
+        self.dynamic_rows = None;
         let component_options = std::iter::once(("0".to_owned(), "新增特效组件".to_owned()))
             .chain(self.components.iter().enumerate().map(|(i, (_, binding))| {
                 let name = self
@@ -724,123 +743,13 @@ impl EffectBindingDialog {
             .draft
             .as_ref()
             .and_then(|d| self.resources.iter().position(|(v, _)| *v == d.version));
-        if let Some(draft) = &self.draft {
-            if let Some(definition) = &draft.definition {
-                body.push(label(format!(
-                    "{} · {} ticks · 锚点 {}",
-                    definition.name,
-                    definition.duration_ticks,
-                    definition.anchors.len()
-                )));
-            }
-            body.push(label(
-                "锚点：偏移相对目标局部坐标，单位米；原有旋转和缩放保持。",
-            ));
-            for (anchor, binding) in &draft.binding.anchors {
-                let mut options: Vec<_> = self
-                    .targets
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| (i.to_string(), c.label.clone()))
-                    .collect();
-                let index = self
-                    .targets
-                    .iter()
-                    .position(|c| c.target == binding.target)
-                    .unwrap_or_else(|| {
-                        let index = options.len();
-                        options.push((index.to_string(), "当前绑定（保留原完整身份）".into()));
-                        index
-                    });
-                select_row(
-                    &mut body,
-                    &mut controls,
-                    &mut row_templates,
-                    &ui.theme(),
-                    &format!("锚点 {}", anchor.as_str()),
-                    options,
-                    Some(index),
-                    Control::Anchor(anchor.clone()),
-                );
-                for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
-                    numeric_row(
-                        &mut body,
-                        &mut controls,
-                        &mut row_templates,
-                        &ui.theme(),
-                        &format!("  偏移 {name}"),
-                        draft,
-                        NumberField::Offset(anchor.clone(), axis),
-                    );
-                }
-            }
-            let mut options: Vec<_> = std::iter::once(("0".to_owned(), "场景自由时间".to_owned()))
-                .chain(
-                    self.clocks
-                        .iter()
-                        .enumerate()
-                        .map(|(i, c)| ((i + 1).to_string(), c.label.clone())),
-                )
-                .collect();
-            let clock_index = match &draft.binding.clock {
-                EffectClockBinding::Scene { .. } => 0,
-                EffectClockBinding::Animator { target } => self
-                    .clocks
-                    .iter()
-                    .position(|c| &c.target == target)
-                    .map(|i| i + 1)
-                    .unwrap_or_else(|| {
-                        let index = options.len();
-                        options.push((index.to_string(), "当前 Animator 绑定（保留）".into()));
-                        index
-                    }),
-            };
-            select_row(
-                &mut body,
-                &mut controls,
-                &mut row_templates,
-                &ui.theme(),
-                "时间源",
-                options,
-                Some(clock_index),
-                Control::Clock,
-            );
-            if matches!(draft.binding.clock, EffectClockBinding::Animator { .. }) {
-                body.push(label(
-                    "每个 Clip 手动填写效果相位区间；整行留空表示不映射。",
-                ));
-                body.push(label(
-                    "不根据动画名称推断阶段。至少填写一个区间，终点 ≤ 特效时长。",
-                ));
-                for (clip, name) in clip_rows(draft, &self.clocks) {
-                    body.push(label(name));
-                    numeric_row(
-                        &mut body,
-                        &mut controls,
-                        &mut row_templates,
-                        &ui.theme(),
-                        "  起点 ticks",
-                        draft,
-                        NumberField::Start(clip.asset),
-                    );
-                    numeric_row(
-                        &mut body,
-                        &mut controls,
-                        &mut row_templates,
-                        &ui.theme(),
-                        "  终点 ticks",
-                        draft,
-                        NumberField::End(clip.asset),
-                    );
-                }
-            }
-        }
         let name = self
             .baseline
             .as_ref()
             .and_then(|b| b.snapshot.scene.entities.get(&b.entity))
             .map(|e| e.name.as_str())
-            .unwrap_or("");
+            .unwrap_or("")
+            .to_owned();
         let shell = EffectBindingShell::build(&ui.theme())
             .expect("validated Scene effect binding template");
         let form = EffectBindingForm::build(&ui.theme(), self.draft.is_some())
@@ -918,16 +827,21 @@ impl EffectBindingDialog {
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut(dynamic, |widget| {
+                    let mut body = eui::VBox::new();
+                    body.set_spacing(8.);
+                    body.set_padding(Vec2::ZERO);
+                    let body_id = body.id();
                     widget
                         .as_any_mut()
                         .downcast_mut::<eui::VBox>()
                         .expect("effect binding dynamic field slot")
                         .push(body);
+                    self.dynamic_rows = Some(KeyedFieldRows::new(body_id));
                 });
         }
         self.form_template = Some(form.template);
-        self.row_templates = row_templates;
         self.controls = controls;
+        self.reconcile_dynamic(ui);
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(shell.title, |widget| {
@@ -938,6 +852,190 @@ impl EffectBindingDialog {
                     .set_text(format!("特效绑定 · {name}"));
             });
     }
+
+    fn dynamic_spec(&self) -> Vec<DynamicRow> {
+        let (Some(baseline), Some(draft)) = (&self.baseline, &self.draft) else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        let key = |field: String, variant: &str| {
+            FieldRowKey::new(self.modal, [baseline.entity], field, variant)
+        };
+        if let Some(definition) = &draft.definition {
+            push_dynamic_text(
+                &mut rows,
+                key("definition".into(), "text"),
+                format!(
+                    "{} · {} ticks · 锚点 {}",
+                    definition.name,
+                    definition.duration_ticks,
+                    definition.anchors.len()
+                ),
+            );
+        }
+        push_dynamic_text(
+            &mut rows,
+            key("anchor-help".into(), "text"),
+            "锚点：偏移相对目标局部坐标，单位米；原有旋转和缩放保持。".into(),
+        );
+        for (anchor, binding) in &draft.binding.anchors {
+            let mut options: Vec<_> = self
+                .targets
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (i.to_string(), c.label.clone()))
+                .collect();
+            let index = self
+                .targets
+                .iter()
+                .position(|c| c.target == binding.target)
+                .unwrap_or_else(|| {
+                    let index = options.len();
+                    options.push((index.to_string(), "当前绑定（保留原完整身份）".into()));
+                    index
+                });
+            rows.push(DynamicRow {
+                key: key(format!("anchor:{}", anchor.as_str()), "choice"),
+                label: format!("锚点 {}", anchor.as_str()),
+                kind: DynamicRowKind::Choice {
+                    options,
+                    index,
+                    control: Control::Anchor(anchor.clone()),
+                },
+            });
+            for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
+                let field = NumberField::Offset(anchor.clone(), axis);
+                rows.push(DynamicRow {
+                    key: key(format!("offset:{}:{axis}", anchor.as_str()), "number"),
+                    label: format!("  偏移 {name}"),
+                    kind: DynamicRowKind::Number {
+                        value: draft.numbers.get(&field).cloned().unwrap_or_default(),
+                        control: Control::Number(field),
+                    },
+                });
+            }
+        }
+        let mut options: Vec<_> = std::iter::once(("0".to_owned(), "场景自由时间".to_owned()))
+            .chain(
+                self.clocks
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| ((i + 1).to_string(), c.label.clone())),
+            )
+            .collect();
+        let clock_index = match &draft.binding.clock {
+            EffectClockBinding::Scene { .. } => 0,
+            EffectClockBinding::Animator { target } => self
+                .clocks
+                .iter()
+                .position(|c| &c.target == target)
+                .map(|i| i + 1)
+                .unwrap_or_else(|| {
+                    let index = options.len();
+                    options.push((index.to_string(), "当前 Animator 绑定（保留）".into()));
+                    index
+                }),
+        };
+        rows.push(DynamicRow {
+            key: key("clock".into(), "choice"),
+            label: "时间源".into(),
+            kind: DynamicRowKind::Choice {
+                options,
+                index: clock_index,
+                control: Control::Clock,
+            },
+        });
+        if matches!(draft.binding.clock, EffectClockBinding::Animator { .. }) {
+            push_dynamic_text(
+                &mut rows,
+                key("clip-help-1".into(), "text"),
+                "每个 Clip 手动填写效果相位区间；整行留空表示不映射。".into(),
+            );
+            push_dynamic_text(
+                &mut rows,
+                key("clip-help-2".into(), "text"),
+                "不根据动画名称推断阶段。至少填写一个区间，终点 ≤ 特效时长。".into(),
+            );
+            for (clip, name) in clip_rows(draft, &self.clocks) {
+                push_dynamic_text(&mut rows, key(format!("clip:{}", clip.asset), "text"), name);
+                for (field_key, label, field) in [
+                    ("start", "  起点 ticks", NumberField::Start(clip.asset)),
+                    ("end", "  终点 ticks", NumberField::End(clip.asset)),
+                ] {
+                    rows.push(DynamicRow {
+                        key: key(format!("clip-{field_key}:{}", clip.asset), "number"),
+                        label: label.into(),
+                        kind: DynamicRowKind::Number {
+                            value: draft.numbers.get(&field).cloned().unwrap_or_default(),
+                            control: Control::Number(field),
+                        },
+                    });
+                }
+            }
+        }
+        rows
+    }
+
+    fn reconcile_dynamic(&mut self, ui: &mut DeclarativeUi) {
+        let specs = self.dynamic_spec();
+        let Some(rows) = self.dynamic_rows.as_mut() else {
+            return;
+        };
+        let desired = specs.iter().map(|row| row.key.clone()).collect::<Vec<_>>();
+        let theme = ui.theme();
+        rows.reconcile(ui.runtime_mut().scene_mut(), &desired, |key| {
+            let row = specs
+                .iter()
+                .find(|row| row.key == *key)
+                .expect("desired row has spec");
+            match &row.kind {
+                DynamicRowKind::Text => effect_text_row(&theme, &row.label),
+                DynamicRowKind::Choice { options, index, .. } => EffectBindingChoiceRow::template(
+                    &theme,
+                    &row.label,
+                    options.clone(),
+                    Some(*index),
+                ),
+                DynamicRowKind::Number { value, .. } => {
+                    EffectBindingNumberRow::template(&theme, &row.label, value)
+                }
+            }
+        })
+        .expect("validated Scene effect row set");
+        self.controls
+            .retain(|(_, control)| !is_dynamic_control(control));
+        for row in &specs {
+            let (id, control) = match &row.kind {
+                DynamicRowKind::Text => continue,
+                DynamicRowKind::Choice { control, .. } => ("effect-choice-select", control.clone()),
+                DynamicRowKind::Number { control, .. } => ("effect-number-input", control.clone()),
+            };
+            let widget = rows
+                .row(&row.key)
+                .and_then(|template| template.id(id))
+                .expect("mounted dynamic control");
+            self.controls.push((widget, control));
+        }
+    }
+}
+
+fn push_dynamic_text(rows: &mut Vec<DynamicRow>, key: FieldRowKey<SceneEntityId>, label: String) {
+    rows.push(DynamicRow {
+        key,
+        label,
+        kind: DynamicRowKind::Text,
+    });
+}
+
+fn is_dynamic_control(control: &Control) -> bool {
+    matches!(
+        control,
+        Control::Anchor(_)
+            | Control::Clock
+            | Control::Number(
+                NumberField::Offset(_, _) | NumberField::Start(_) | NumberField::End(_)
+            )
+    )
 }
 fn configure_select(
     ui: &mut DeclarativeUi,
@@ -962,11 +1060,6 @@ fn configure_select(
         select.style_mut().popup_width = 570.;
     });
 }
-fn label(text: impl Into<String>) -> eui::Label {
-    let mut label = eui::Label::new(text);
-    label.style_mut().font_size = 12.;
-    label
-}
 fn wrap(text: &str) -> String {
     let mut result = String::new();
     let mut column = 0;
@@ -981,41 +1074,6 @@ fn wrap(text: &str) -> String {
         column += 1;
     }
     result
-}
-fn select_row(
-    body: &mut eui::VBox,
-    controls: &mut Vec<(WidgetId, Control)>,
-    templates: &mut Vec<editor_ui_shared::TemplateInstance>,
-    theme: &eui::Theme,
-    name: &str,
-    options: Vec<(String, String)>,
-    index: Option<usize>,
-    control: Control,
-) {
-    let row = EffectBindingChoiceRow::build(theme, name, options, index)
-        .expect("validated Scene effect choice row template");
-    controls.push((row.select, control));
-    body.add_child(row.root);
-    templates.push(row.template);
-}
-fn numeric_row(
-    body: &mut eui::VBox,
-    controls: &mut Vec<(WidgetId, Control)>,
-    templates: &mut Vec<editor_ui_shared::TemplateInstance>,
-    theme: &eui::Theme,
-    name: &str,
-    draft: &Draft,
-    field: NumberField,
-) {
-    let row = EffectBindingNumberRow::build(
-        theme,
-        name,
-        draft.numbers.get(&field).map_or("", String::as_str),
-    )
-    .expect("validated Scene effect number row template");
-    controls.push((row.input, Control::Number(field)));
-    body.add_child(row.root);
-    templates.push(row.template);
 }
 fn fill_numbers(draft: &mut Draft) {
     let effect = &draft.binding;

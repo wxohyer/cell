@@ -326,6 +326,15 @@ impl BuildOutput {
         self.root.take().expect("declarative root already taken")
     }
 
+    /// Configure a newly built template before its root is mounted. Once the
+    /// root has been moved into a UiScene, callers update it through that scene.
+    pub fn with_unmounted_root_mut<T>(
+        &mut self,
+        update: impl FnOnce(&mut dyn Widget) -> T,
+    ) -> Option<T> {
+        self.root.as_deref_mut().map(update)
+    }
+
     pub fn id(&self, name: &str) -> Option<WidgetId> {
         self.ids.get(name).copied()
     }

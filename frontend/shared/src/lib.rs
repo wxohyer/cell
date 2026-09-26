@@ -90,6 +90,13 @@ impl TemplateInstance {
         self.output.take_root()
     }
 
+    pub fn with_unmounted_root_mut<T>(
+        &mut self,
+        update: impl FnOnce(&mut dyn eui::Widget) -> T,
+    ) -> Option<T> {
+        self.output.with_unmounted_root_mut(update)
+    }
+
     pub fn id(&self, name: &str) -> Option<WidgetId> {
         self.output.id(name)
     }

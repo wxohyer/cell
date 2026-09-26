@@ -15,7 +15,7 @@ mod editor_registry;
 mod editor_toolbar;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
-mod effect_binding_dialog;
+use scene_editor_frontend::effect_binding_dialog;
 mod effect_file_picker;
 mod gltf_source;
 use editor_ui_shared::hierarchy_tree as hierarchy_views;

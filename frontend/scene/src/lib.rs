@@ -5,6 +5,7 @@ use editor_ui_shared::{
     EditorSidebarContribution,
 };
 
+pub mod effect_binding_dialog;
 pub mod effect_binding_view;
 pub mod hierarchy;
 pub mod hierarchy_intent;

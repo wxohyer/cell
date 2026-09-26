@@ -74,6 +74,9 @@ focus follows the replacement selector after a target switch; the existing
 generation and gesture gate rejects a late input from the removed row.
 The Effect binding dialog's fixed header, field mount, status and buttons are
 declared in [`ui/effect_binding.eui.xml`](ui/effect_binding.eui.xml). The app
-still supplies disposable anchor/Clip draft rows, validates the frozen Scene
-baseline and submits the existing one Project Command. Its mounted template
-participates in Workbench theme changes.
+supplies a narrow `EffectBindingHost` with authorized Scene/Effect reads and the
+one Project Command submitter. `effect_binding_dialog` now owns the disposable
+anchor/Clip Draft, frozen-baseline comparison, dynamic form and confirmation
+presentation in this frontend. Its mounted template participates in Workbench
+theme changes. Dynamic anchor/Clip rows are retained widgets pending the P3
+keyed-template migration; they are not yet fully declarative.

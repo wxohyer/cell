@@ -257,6 +257,82 @@ impl ProjectController {
         Ok(snapshot)
     }
 }
+
+impl scene_editor_frontend::effect_binding_dialog::EffectBindingHost for ProjectController {
+    fn scene_snapshot(&self) -> Option<&SceneResourceSnapshot> {
+        ProjectController::scene_snapshot(self)
+    }
+    fn current_project_id(&self) -> Option<ProjectId> {
+        ProjectController::current_project_id(self)
+    }
+    fn active_scene_asset(&self) -> Option<AssetId> {
+        ProjectController::active_scene_asset(self)
+    }
+    fn scene_selected_entity(&self) -> Option<SceneEntityId> {
+        ProjectController::scene_selected_entity(self)
+    }
+    fn has_project_write_access(&self) -> bool {
+        ProjectController::has_project_write_access(self)
+    }
+    fn can_modify_project(&self) -> bool {
+        ProjectController::can_modify_project(self)
+    }
+    fn scene_effect_options(
+        &self,
+    ) -> Result<Vec<(cell_3d::projection::ResourceVersion, String)>, String> {
+        ProjectController::scene_effect_options(self)
+    }
+    fn effect_preview(&self, asset: AssetId) -> Option<Arc<scene_editor::AssetResourceSnapshot>> {
+        match ProjectController::model_preview_data(self, asset)?.as_ref() {
+            ModelPreviewData::Effect(snapshot) => Some(snapshot.clone()),
+            _ => None,
+        }
+    }
+    fn effect_preview_error(&self, asset: AssetId) -> Option<&str> {
+        if ProjectController::model_preview_data(self, asset)
+            .is_some_and(|data| !matches!(data.as_ref(), ModelPreviewData::Effect(_)))
+        {
+            Some("所选资源不是可绑定的特效文件")
+        } else {
+            ProjectController::model_preview_error(self, asset)
+        }
+    }
+    fn request_effect_preview(&mut self, asset: AssetId) {
+        ProjectController::request_model_preview(self, asset);
+    }
+    fn set_effect_at_revision(
+        &mut self,
+        target: SceneEditTarget,
+        author_revision: u64,
+        component: SceneComponentId,
+        effect: EffectComponent,
+    ) -> Result<(), String> {
+        let outcome = ProjectController::scene_set_effect_at_revision(
+            self,
+            target,
+            author_revision,
+            component,
+            effect,
+        );
+        outcome.error_code.map_or(Ok(()), |_| Err(outcome.status))
+    }
+    fn add_effect_at_revision(
+        &mut self,
+        target: SceneEditTarget,
+        author_revision: u64,
+        entity: SceneEntityId,
+        effect: EffectComponent,
+    ) -> Result<(), String> {
+        let outcome = ProjectController::scene_add_effect_at_revision(
+            self,
+            target,
+            author_revision,
+            entity,
+            effect,
+        );
+        outcome.error_code.map_or(Ok(()), |_| Err(outcome.status))
+    }
+}
 async fn cancel_failed_import(
     port: &dyn ProjectSessionPort,
     run: &ImportRun,

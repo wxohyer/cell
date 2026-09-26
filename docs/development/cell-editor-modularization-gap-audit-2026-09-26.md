@@ -35,9 +35,11 @@
   Browser/预览状态和三域 `scene`、`ui_author`、`blueprint_author` 状态。保留唯一 Session、授权、
   任务完成与回执调度；前端产生领域意图，供 GUI/CLI/Agent 共用的命令规划与校验归
   领域核心/Adapter，不能各建 Session。
-- [SceneUi](../../app/cell_editor/src/scene_ui.rs) 仍解释 Transform、材质槽、字段 Draft、
-  Inspector 回显与确认动作；[特效绑定对话框](../../app/cell_editor/src/effect_binding_dialog.rs)
-  也包含 Scene 专属交互。它们属于 Scene 前端的展示/交互，Host 只提供授权快照与提交端口。
+- 审查时 [SceneUi](../../app/cell_editor/src/scene_ui.rs) 解释 Transform、材质槽、字段 Draft、
+  Inspector 回显与确认动作；现有展示/Draft 已下沉
+  [Scene 前端](../../frontend/scene/src/scene_ui.rs)。审查时
+  [特效绑定对话框](../../frontend/scene/src/effect_binding_dialog.rs)
+  也在 App 中包含 Scene 专属交互，现已迁至所链的 Scene 前端模块。Host 只提供授权快照与提交端口。
 - 审查时 [HierarchyViews（现为共享 TreeView）](../../frontend/shared/src/hierarchy_tree.rs) 和
   [层级动作分发](../../app/cell_editor/src/ui/hierarchy.rs) 横跨三个领域；前者已在后续
   阶段迁入共享层，各域树投影与放置规划也已下沉，剩余动作装配仍待继续。

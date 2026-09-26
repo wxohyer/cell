@@ -1,6 +1,6 @@
 //! A disposable binding draft. Widgets never become Scene author state; confirmation dispatches
 //! exactly one revision-checked Project Command through the same controller as headless callers.
-use crate::project_controller::{ModelPreviewData, ProjectController};
+use crate::effect_binding_view::EffectBindingShell;
 use cell_3d::{
     asset::{AssetRef, LocalId},
     document::{
@@ -16,12 +16,40 @@ use eui::{
     WidgetRef,
 };
 use math::Vec2;
-use scene_editor::{SceneEditTarget, SceneResourceSnapshot};
-use scene_editor_frontend::effect_binding_view::EffectBindingShell;
+use scene_editor::{AssetResourceSnapshot, SceneEditTarget, SceneResourceSnapshot};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+
+/// Narrow authorized inputs and the one author-command submitter supplied by
+/// the application Host. The dialog owns only a disposable interaction Draft.
+pub trait EffectBindingHost {
+    fn scene_snapshot(&self) -> Option<&SceneResourceSnapshot>;
+    fn current_project_id(&self) -> Option<db::ProjectId>;
+    fn active_scene_asset(&self) -> Option<AssetId>;
+    fn scene_selected_entity(&self) -> Option<SceneEntityId>;
+    fn has_project_write_access(&self) -> bool;
+    fn can_modify_project(&self) -> bool;
+    fn scene_effect_options(&self) -> Result<Vec<(ResourceVersion, String)>, String>;
+    fn effect_preview(&self, asset: AssetId) -> Option<Arc<AssetResourceSnapshot>>;
+    fn effect_preview_error(&self, asset: AssetId) -> Option<&str>;
+    fn request_effect_preview(&mut self, asset: AssetId);
+    fn set_effect_at_revision(
+        &mut self,
+        target: SceneEditTarget,
+        author_revision: u64,
+        component: SceneComponentId,
+        effect: EffectComponent,
+    ) -> Result<(), String>;
+    fn add_effect_at_revision(
+        &mut self,
+        target: SceneEditTarget,
+        author_revision: u64,
+        entity: SceneEntityId,
+        effect: EffectComponent,
+    ) -> Result<(), String>;
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum NumberField {
@@ -71,7 +99,7 @@ struct Baseline {
     writable: bool,
     snapshot: Arc<SceneResourceSnapshot>,
 }
-pub(crate) struct EffectBindingDialog {
+pub struct EffectBindingDialog {
     pub modal: WidgetId,
     status: Option<WidgetId>,
     confirm: Option<WidgetId>,
@@ -128,7 +156,7 @@ impl EffectBindingDialog {
     pub fn open(
         &mut self,
         ui: &mut DeclarativeUi,
-        controller: &mut ProjectController,
+        controller: &mut dyn EffectBindingHost,
     ) -> Result<(), String> {
         if self.open {
             return Err("已有未确认的绑定草稿，请先确认或取消".into());
@@ -196,7 +224,7 @@ impl EffectBindingDialog {
         self.sync(ui, controller);
         Ok(())
     }
-    pub fn sync(&mut self, ui: &mut DeclarativeUi, controller: &mut ProjectController) {
+    pub fn sync(&mut self, ui: &mut DeclarativeUi, controller: &mut dyn EffectBindingHost) {
         if !self.open {
             return;
         }
@@ -206,24 +234,20 @@ impl EffectBindingDialog {
         }
         if !self.stale && self.draft.as_ref().is_some_and(|d| d.definition.is_none()) {
             let version = self.draft.as_ref().unwrap().version;
-            if let Some(data) = controller.model_preview_data(version.asset) {
-                if let ModelPreviewData::Effect(snapshot) = data.as_ref() {
-                    let baseline = self.baseline.as_ref().unwrap();
-                    if snapshot.project != baseline.target.project
-                        || snapshot.project_revision != baseline.target.expected_project_revision
-                        || snapshot.root != version
-                    {
-                        self.message = "特效读取版本与草稿基线不一致；请取消后重新打开".into();
-                        self.stale = true;
-                    } else if let Some(definition) = snapshot.effects.get(&version) {
-                        self.message.clear();
-                        self.install_definition(definition.clone());
-                        self.rebuild(ui);
-                    }
-                } else {
-                    self.message = "所选资源不是可绑定的特效文件".into();
+            if let Some(snapshot) = controller.effect_preview(version.asset) {
+                let baseline = self.baseline.as_ref().unwrap();
+                if snapshot.project != baseline.target.project
+                    || snapshot.project_revision != baseline.target.expected_project_revision
+                    || snapshot.root != version
+                {
+                    self.message = "特效读取版本与草稿基线不一致；请取消后重新打开".into();
+                    self.stale = true;
+                } else if let Some(definition) = snapshot.effects.get(&version) {
+                    self.message.clear();
+                    self.install_definition(definition.clone());
+                    self.rebuild(ui);
                 }
-            } else if let Some(error) = controller.model_preview_error(version.asset) {
+            } else if let Some(error) = controller.effect_preview_error(version.asset) {
                 self.message = error.to_owned();
             }
         }
@@ -232,7 +256,7 @@ impl EffectBindingDialog {
     pub fn action(
         &mut self,
         ui: &mut DeclarativeUi,
-        controller: &mut ProjectController,
+        controller: &mut dyn EffectBindingHost,
         action: &UiAction,
     ) -> bool {
         if !self.open {
@@ -326,7 +350,7 @@ impl EffectBindingDialog {
         self.refresh_status(ui, controller);
         true
     }
-    fn check_baseline(&self, controller: &ProjectController) -> Result<(), String> {
+    fn check_baseline(&self, controller: &dyn EffectBindingHost) -> Result<(), String> {
         let baseline = self.baseline.as_ref().ok_or("没有特效编辑基线")?;
         let current = controller
             .scene_snapshot()
@@ -347,7 +371,7 @@ impl EffectBindingDialog {
     fn select_component(
         &mut self,
         index: Option<usize>,
-        controller: &mut ProjectController,
+        controller: &mut dyn EffectBindingHost,
     ) -> Result<(), String> {
         let baseline = self.baseline.as_ref().ok_or("未打开场景")?;
         let existing = match index {
@@ -412,7 +436,7 @@ impl EffectBindingDialog {
     fn select_resource(
         &mut self,
         index: usize,
-        controller: &mut ProjectController,
+        controller: &mut dyn EffectBindingHost,
     ) -> Result<(), String> {
         let version = self.resources.get(index).ok_or("无效特效资源")?.0;
         let draft = self.draft.as_mut().ok_or("请先选择特效组件")?;
@@ -429,7 +453,7 @@ impl EffectBindingDialog {
         self.load_definition(controller);
         Ok(())
     }
-    fn load_definition(&mut self, controller: &mut ProjectController) {
+    fn load_definition(&mut self, controller: &mut dyn EffectBindingHost) {
         let Some(draft) = &self.draft else {
             return;
         };
@@ -442,7 +466,7 @@ impl EffectBindingDialog {
         {
             self.install_definition(definition);
         } else {
-            controller.request_model_preview(version.asset);
+            controller.request_effect_preview(version.asset);
         }
     }
     fn install_definition(&mut self, definition: Arc<EffectAsset>) {
@@ -508,7 +532,7 @@ impl EffectBindingDialog {
         }
         Ok(())
     }
-    fn confirm(&mut self, controller: &mut ProjectController) -> Result<(), String> {
+    fn confirm(&mut self, controller: &mut dyn EffectBindingHost) -> Result<(), String> {
         self.check_baseline(controller)?;
         if self.stale {
             return Err("草稿基线已失效，请取消后重新打开".into());
@@ -588,25 +612,20 @@ impl EffectBindingDialog {
         effect
             .validate()
             .map_err(|e| format!("绑定参数无效：{e}"))?;
-        let outcome = if let Some(component) = draft.component {
-            controller.scene_set_effect_at_revision(
+        if let Some(component) = draft.component {
+            controller.set_effect_at_revision(
                 baseline.target,
                 baseline.author_revision,
                 component,
                 effect,
             )
         } else {
-            controller.scene_add_effect_at_revision(
+            controller.add_effect_at_revision(
                 baseline.target,
                 baseline.author_revision,
                 baseline.entity,
                 effect,
             )
-        };
-        if outcome.error_code.is_some() {
-            Err(outcome.status)
-        } else {
-            Ok(())
         }
     }
     fn close(&mut self, ui: &mut DeclarativeUi) {
@@ -625,7 +644,7 @@ impl EffectBindingDialog {
                 }
             });
     }
-    fn refresh_status(&mut self, ui: &mut DeclarativeUi, controller: &ProjectController) {
+    fn refresh_status(&mut self, ui: &mut DeclarativeUi, controller: &dyn EffectBindingHost) {
         let text = if !self.message.is_empty() {
             self.message.clone()
         } else if let Some(reason) = self.draft.as_ref().and_then(|d| d.read_only.clone()) {

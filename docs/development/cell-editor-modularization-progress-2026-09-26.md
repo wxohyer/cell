@@ -365,3 +365,8 @@ P8a 的已证实作者 Diff 桥现在允许无资源关系变化的独立 Scene/
 依赖闭包、资源版本和完整 SceneLoadPlan 仍须逐项通过。双 Scene 真项目回归
 验证编辑第二个 Scene 后，回到首 Scene 保留模型块 `Arc`，原 UNLIT 计划
 还能扩展到 FULL 而不重建载入的资源。带依赖/复合/外改仍保守刷新。
+
+P2 的特效绑定对话框及其动态草稿/校验/展示整体归到 Scene 前端，App 仅通过
+`EffectBindingHost` 提供已授权快照、特效预览读请求和一次 Project Command
+提交。五项应用特效绑定回归保持通过；固定外壳 XML 未变，动态锚点/Clip
+行仍是保留式控件，P3 的 keyed 声明模板仍待补齐。

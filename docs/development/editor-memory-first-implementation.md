@@ -108,6 +108,11 @@ Prefab/高斯/特效、材质与动画相关命令仍走现行耐久路径，不
 保存期间继续编辑的冻结、影子重基、历史插入与恢复换基约束详见
 [并行保存合同](../architecture/editor-session-save-concurrency.md)；该合同仍待实施，
 不能用当前持锁 Save 的通过测试宣称完成。
+Save All 的内部候选准备现显式返回冻结的 `EditSeq`、候选状态、历史变更、
+关系校验证据和待发布版本，发布成功后只以该冻结序号报告
+`saved_through`。当前 Native/Web Port 仍在准备及发布期间持有同一 Session
+锁；没有影子后缀、锁外准备或保存中编辑能力。这个拆分只明确后续冻结点，
+不改变默认产品路径或保存期间的门禁。
 测试模式的 Host 已将 `SessionAutosaveScheduler` 的恢复批次接到独立任务通道：
 接受回执记录序号，250 ms 或 32 条时经原 ProjectSession Port 冻结并刷盘，
 回执只确认冻结前缀，不占作者命令 pending 门禁。项目切换后旧任务继续排空，

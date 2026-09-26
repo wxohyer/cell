@@ -28,6 +28,9 @@ are unchanged; a cached image is still never a permission token.
 best-effort derived-cache writes, replacing duplicate exact identities and
 preserving a later result while an earlier write is in flight. Cache I/O and
 its failure logs remain in the Host; writes do not block thumbnail reads.
+The coordinator exposes cumulative derived-cache hit/miss and read/write-error
+counts plus a bounded last error; a failed cache lookup remains eligible for
+authorized source generation and is logged by the Host.
 `model_request` owns the disposable Model/Gaussian/Prefab/Effect preview interest,
 exact generation key and bounded Busy retry policy. The Host retains the one
 ProjectSession, task runner, cancellation token and all authorized reads; an old

@@ -31,8 +31,8 @@ struct ThumbnailReadEvent {
 }
 enum ThumbnailReadResult {
     Disk(ThumbnailCacheHit),
-    DiskMiss,
-    Snapshot(Arc<AssetResourceSnapshot>),
+    DiskMiss(Option<String>),
+    Snapshot(Arc<AssetResourceSnapshot>, Option<String>),
 }
 struct ThumbnailWriteEvent {
     identity: ThumbnailIdentity,
@@ -402,6 +402,7 @@ impl ProjectController {
         #[cfg(not(target_arch = "wasm32"))]
         let cache_store = self.asset_thumbnails.cache_store.clone();
         let dispatch = self.asset_thumbnails.tasks.dispatch(move || async move {
+            let mut cache_fault = None;
             let catalog_result = session.current_catalog();
             if cache_only && let Err(error) = &catalog_result {
                 return ThumbnailReadEvent {
@@ -438,28 +439,49 @@ impl ProjectController {
                     let identity = ThumbnailIdentity::from(&worker_key);
                     #[cfg(not(target_arch = "wasm32"))]
                     let hit = if let Some(store) = cache_store.as_ref() {
-                        thumbnail_cache::load(store.as_ref(), identity, &catalog, &context)
+                        match thumbnail_cache::load(store.as_ref(), identity, &catalog, &context)
                             .await
-                            .ok()
-                            .flatten()
+                        {
+                            Ok(hit) => hit,
+                            Err(error) => {
+                                cache_fault = Some(error.to_string());
+                                None
+                            }
+                        }
                     } else {
                         None
                     };
                     #[cfg(target_arch = "wasm32")]
-                    let hit = if let Ok(store) =
-                        cell_storage::WebStorage::open("cell-editor-derived-thumbnails-v1").await
-                    {
-                        thumbnail_cache::load(&store, identity, &catalog, &context)
+                    let hit =
+                        match cell_storage::WebStorage::open("cell-editor-derived-thumbnails-v1")
                             .await
-                            .ok()
-                            .flatten()
-                    } else {
-                        None
-                    };
+                        {
+                            Ok(store) => {
+                                match thumbnail_cache::load(&store, identity, &catalog, &context)
+                                    .await
+                                {
+                                    Ok(hit) => hit,
+                                    Err(error) => {
+                                        cache_fault = Some(error.to_string());
+                                        None
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                cache_fault = Some(error.to_string());
+                                None
+                            }
+                        };
                     if let Some(hit) = hit {
                         return ThumbnailReadEvent {
                             key: worker_key,
                             result: Ok(ThumbnailReadResult::Disk(hit)),
+                        };
+                    }
+                    if cache_only {
+                        return ThumbnailReadEvent {
+                            key: worker_key,
+                            result: Ok(ThumbnailReadResult::DiskMiss(cache_fault)),
                         };
                     }
                 }
@@ -467,7 +489,7 @@ impl ProjectController {
             if cache_only {
                 return ThumbnailReadEvent {
                     key: worker_key,
-                    result: Ok(ThumbnailReadResult::DiskMiss),
+                    result: Ok(ThumbnailReadResult::DiskMiss(None)),
                 };
             }
             let result = AssetResourceSnapshot::load_with_cache(
@@ -487,7 +509,7 @@ impl ProjectController {
             )
             .await
             .map(Arc::new)
-            .map(ThumbnailReadResult::Snapshot);
+            .map(|snapshot| ThumbnailReadResult::Snapshot(snapshot, cache_fault));
             ThumbnailReadEvent {
                 key: worker_key,
                 result,
@@ -667,10 +689,13 @@ impl ProjectController {
         if let Some(receipt) = self.asset_thumbnails.cache_writes.poll() {
             match receipt {
                 Ok(event) => {
-                    let error = event
-                        .result
-                        .err()
-                        .filter(|_| self.current_project_id() == Some(event.identity.project));
+                    let current_project = self.current_project_id() == Some(event.identity.project);
+                    let error = event.result.err().filter(|_| current_project);
+                    if current_project {
+                        self.asset_thumbnails
+                            .coordinator
+                            .record_cache_write(error.as_deref());
+                    }
                     if let Some(error) = &error {
                         log::warn!("thumbnail derived-cache write failed: {error}");
                     }
@@ -690,6 +715,9 @@ impl ProjectController {
                         .then(|| error.to_string());
                     if let Some(error) = &error {
                         log::warn!("thumbnail derived-cache task failed: {error}");
+                        self.asset_thumbnails
+                            .coordinator
+                            .record_cache_write(Some(error));
                     }
                     self.asset_thumbnails.write_queue.finish(None, error);
                 }
@@ -714,10 +742,21 @@ impl ProjectController {
                     Ok(ThumbnailReadResult::Disk(hit)) => {
                         self.asset_thumbnails.complete_disk(event.key, hit);
                     }
-                    Ok(ThumbnailReadResult::DiskMiss) => {
-                        self.asset_thumbnails.coordinator.mark_disk_miss(event.key);
+                    Ok(ThumbnailReadResult::DiskMiss(fault)) => {
+                        if let Some(error) = &fault {
+                            log::warn!("thumbnail derived-cache read failed: {error}");
+                        }
+                        self.asset_thumbnails
+                            .coordinator
+                            .record_cache_miss(event.key, fault);
                     }
-                    Ok(ThumbnailReadResult::Snapshot(snapshot)) => {
+                    Ok(ThumbnailReadResult::Snapshot(snapshot, cache_fault)) => {
+                        if let Some(error) = cache_fault {
+                            log::warn!("thumbnail derived-cache read failed: {error}");
+                            self.asset_thumbnails
+                                .coordinator
+                                .record_cache_read_error(&error);
+                        }
                         if snapshot.project == event.key.project
                             && snapshot.project_revision == event.key.project_revision
                             && snapshot.root.asset == event.key.asset
@@ -1432,6 +1471,31 @@ mod tests {
         assert_eq!(controller.asset_thumbnail_previews().len(), 1);
         assert_eq!(
             controller.asset_thumbnails.write_queue.last_error(),
+            Some("缩略图派生缓存不可用")
+        );
+        assert_eq!(
+            controller
+                .asset_thumbnails
+                .coordinator
+                .cache_health()
+                .disk_write_errors,
+            1
+        );
+        assert_eq!(
+            controller
+                .asset_thumbnails
+                .coordinator
+                .cache_health()
+                .disk_writes,
+            0
+        );
+        assert_eq!(
+            controller
+                .asset_thumbnails
+                .coordinator
+                .cache_health()
+                .last_error
+                .as_deref(),
             Some("缩略图派生缓存不可用")
         );
     }

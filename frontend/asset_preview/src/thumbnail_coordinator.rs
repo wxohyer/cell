@@ -25,9 +25,52 @@ pub struct ThumbnailCoordinator {
     /// Exact cache misses checked for the current visible source identity.
     /// Generation may proceed without reading the same derived file twice.
     disk_probed: Vec<ThumbnailRequestKey>,
+    cache_health: ThumbnailCacheHealth,
+}
+
+/// Best-effort derived-cache diagnostics. They never determine author state or
+/// whether an authorized source may be regenerated after a cache fault.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThumbnailCacheHealth {
+    pub disk_hits: u64,
+    pub disk_misses: u64,
+    pub disk_read_errors: u64,
+    pub disk_write_errors: u64,
+    pub disk_writes: u64,
+    pub last_error: Option<String>,
 }
 
 impl ThumbnailCoordinator {
+    pub fn cache_health(&self) -> &ThumbnailCacheHealth {
+        &self.cache_health
+    }
+
+    pub fn record_cache_miss(&mut self, key: ThumbnailRequestKey, fault: Option<String>) -> bool {
+        if !self.mark_disk_miss(key) {
+            return false;
+        }
+        if let Some(error) = fault {
+            self.record_cache_read_error(&error);
+        } else {
+            self.cache_health.disk_misses = self.cache_health.disk_misses.saturating_add(1);
+        }
+        true
+    }
+
+    pub fn record_cache_read_error(&mut self, error: &str) {
+        self.cache_health.disk_read_errors = self.cache_health.disk_read_errors.saturating_add(1);
+        self.cache_health.last_error = Some(error.chars().take(512).collect());
+    }
+
+    pub fn record_cache_write(&mut self, error: Option<&str>) {
+        if let Some(error) = error {
+            self.cache_health.disk_write_errors =
+                self.cache_health.disk_write_errors.saturating_add(1);
+            self.cache_health.last_error = Some(error.chars().take(512).collect());
+        } else {
+            self.cache_health.disk_writes = self.cache_health.disk_writes.saturating_add(1);
+        }
+    }
     pub fn scope(&self) -> Option<ThumbnailScope> {
         self.scope
     }
@@ -258,9 +301,13 @@ impl ThumbnailCoordinator {
     pub fn complete_disk(&mut self, key: ThumbnailRequestKey, hit: ThumbnailCacheHit) {
         if self.key_is_current(&key) {
             // Corrupt derived bytes are a miss, not a permanent resource failure.
-            let _ = self
+            if self
                 .memory
-                .install(key, hit.raster, hit.dependencies, self.interest.visible());
+                .install(key, hit.raster, hit.dependencies, self.interest.visible())
+                .is_ok()
+            {
+                self.cache_health.disk_hits = self.cache_health.disk_hits.saturating_add(1);
+            }
         }
     }
 
@@ -376,5 +423,45 @@ mod tests {
         assert!(coordinator.mark_disk_miss(second));
         coordinator.reset();
         assert_eq!(coordinator.disk_probe_count(), 0);
+    }
+
+    #[test]
+    fn derived_cache_faults_are_observable_without_poisoning_source_generation() {
+        let project = ProjectId::from_bytes(1_u128.to_be_bytes()).unwrap();
+        let target = asset(10);
+        let revision = AssetRevisionId::from_bytes(11_u128.to_be_bytes()).unwrap();
+        let mut coordinator = ThumbnailCoordinator::default();
+        coordinator.set_scope(ThumbnailScope {
+            project,
+            revision: cell_project::ProjectRevision::new(7),
+            generation: 0,
+        });
+        coordinator.set_visible(vec![target]);
+        coordinator.set_projected_resources(BTreeMap::from([(
+            target,
+            ThumbnailResource {
+                revision,
+                kind: AssetKind::Model,
+            },
+        )]));
+        let key = coordinator.next_cache_probe_candidate().unwrap().0;
+        assert!(coordinator.record_cache_miss(key.clone(), Some("cache I/O denied".into())));
+        assert_eq!(coordinator.cache_health().disk_read_errors, 1);
+        assert_eq!(coordinator.cache_health().disk_misses, 0);
+        assert_eq!(
+            coordinator.cache_health().last_error.as_deref(),
+            Some("cache I/O denied")
+        );
+        assert_eq!(
+            coordinator.next_candidate().unwrap().0,
+            key,
+            "derived-cache failure must still allow source generation"
+        );
+        assert!(!coordinator.record_cache_miss(key, None));
+        assert_eq!(coordinator.cache_health().disk_read_errors, 1);
+        coordinator.record_cache_write(Some("quota"));
+        coordinator.record_cache_write(None);
+        assert_eq!(coordinator.cache_health().disk_write_errors, 1);
+        assert_eq!(coordinator.cache_health().disk_writes, 1);
     }
 }

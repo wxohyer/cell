@@ -4,7 +4,7 @@ use eui::layout::{AnchorAxis, AnchorSlot, ItemLayout, LayoutLength, LayoutSize, 
 use eui::{
     Button, EventContext, HitTestBehavior, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
     OverlayPointerPolicy, Renderer, StrokeStyle, UiEvent, UiEventPhase, Widget, WidgetId,
-    WidgetRef, WidgetSemantics, WidgetUpdate,
+    WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
@@ -373,57 +373,49 @@ pub fn fixed_slot(size: Vec2, right: bool, top: f32) -> AnchorSlot {
     }
 }
 
-pub fn add_strips(
-    tools: &mut eui_components::ViewportTools,
-    commands: &mut Vec<(WidgetId, &'static str)>,
-) -> WidgetId {
-    let size = Vec2::new(44., 180.);
-    let transforms = SceneToolStrip::new(
+pub fn transform_strip(commands: &mut Vec<(WidgetId, &'static str)>) -> SceneToolStrip {
+    SceneToolStrip::new(
         &[
             ("平移", "cell/editor/move", "scene-tool-move"),
             ("旋转", "cell/editor/rotate", "scene-tool-rotate"),
             ("缩放", "cell/editor/scale", "scene-tool-scale"),
             ("通用变换", "cell/editor/transform", "scene-tool-universal"),
         ],
-        size,
+        Vec2::new(44., 180.),
         commands,
-    );
-    let id = transforms.id();
-    tools
-        .add_anchored_tool(Box::new(transforms), fixed_slot(size, false, 64.))
-        .expect("valid transform strip");
-    let size = Vec2::new(36., 152.);
-    let view = SceneToolStrip::new(
+    )
+}
+
+pub fn view_strip(commands: &mut Vec<(WidgetId, &'static str)>) -> SceneToolStrip {
+    SceneToolStrip::new(
         &[
             ("缩放视图", "cell/navigation/zoom-in", "scene-view-zoom"),
             ("平移视图", "cell/editor/pan", "scene-view-pan"),
             ("显示网格", "cell/navigation/layout-grid", "scene-view-grid"),
             ("相机视角", "cell/resources/camera", "scene-view-camera"),
         ],
-        size,
+        Vec2::new(36., 152.),
         commands,
-    );
-    tools
-        .add_anchored_tool(Box::new(view) as WidgetRef, fixed_slot(size, true, 144.))
-        .expect("valid view strip");
-    id
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use eui::{PointerState, UiInput, UiScene};
-    use eui_components::{ImageViewport, ImageViewportAction, ViewportTools};
+    use eui_components::ImageViewportAction;
     #[test]
     fn disabled_scene_tool_has_label_tooltip_and_does_not_start_camera_drag() {
-        let image = ImageViewport::new(cell_graphics::paint_image::ExternalImageId::new());
-        let image_id = image.id();
-        let mut tools =
-            ViewportTools::new(Box::new(image), Box::new(Button::new("commands"))).unwrap();
-        let mut commands = Vec::new();
-        let strip = add_strips(&mut tools, &mut commands);
-        let button = commands[0].0;
-        let mut scene = UiScene::new(tools);
+        let document = crate::scene_document_view::SceneViewParts::new();
+        let image_id = document.ids.viewport;
+        let strip = document.ids.transform_tools;
+        let button = document
+            .commands
+            .iter()
+            .find(|(_, command)| *command == "scene-tool-move")
+            .unwrap()
+            .0;
+        let mut scene = UiScene::from_boxed(document.root);
         let size = Vec2::new(600., 400.);
         scene.update(size, UiInput::default());
         assert_eq!(

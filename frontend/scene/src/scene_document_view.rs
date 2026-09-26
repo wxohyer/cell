@@ -6,7 +6,6 @@ use eui::{
     WidgetLayoutCapability, WidgetLayoutDescriptor, WidgetRef,
 };
 use eui_components::ImageViewport;
-use math::Vec2;
 use std::{cell::RefCell, rc::Rc};
 
 use crate::scene_display;
@@ -132,7 +131,62 @@ impl SceneViewParts {
                     })
             })
             .expect("Scene toolbar factory");
-        for tag in ["SceneViewport", "SceneToolbar"] {
+        let strip_commands: Rc<RefCell<Vec<(WidgetId, &'static str)>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let transform_commands = strip_commands.clone();
+        factories
+            .register_composite_descriptor(
+                WidgetDescriptor::custom("SceneTransformStrip"),
+                move |_, _, _| {
+                    let mut commands = transform_commands.borrow_mut();
+                    Ok(Box::new(crate::scene_tools::transform_strip(&mut commands)))
+                },
+            )
+            .expect("Scene transform strip factory");
+        let view_commands = strip_commands.clone();
+        factories
+            .register_composite_descriptor(
+                WidgetDescriptor::custom("SceneViewStrip"),
+                move |_, _, _| {
+                    let mut commands = view_commands.borrow_mut();
+                    Ok(Box::new(crate::scene_tools::view_strip(&mut commands)))
+                },
+            )
+            .expect("Scene view strip factory");
+        factories
+            .register_composite_descriptor(
+                WidgetDescriptor::custom("SceneNavigation"),
+                |_, _, _| {
+                    Ok(Box::new(eui_components::ViewNavigation::new(
+                        crate::scene_tools::navigation_model(
+                            &render::three_d::OrbitCamera::default(),
+                        ),
+                    )))
+                },
+            )
+            .expect("Scene navigation factory");
+        let display_result = Rc::new(RefCell::new(None));
+        let display_capture = display_result.clone();
+        factories
+            .register_composite_descriptor(
+                WidgetDescriptor::custom("SceneDisplay"),
+                move |_, _, _| {
+                    let (panel, controls) = scene_display::DisplayControls::new();
+                    *display_capture.borrow_mut() = Some(controls);
+                    let mut host = eui_components::EditToolbar::new(panel);
+                    host.set_width(296.);
+                    Ok(Box::new(host))
+                },
+            )
+            .expect("Scene display factory");
+        for tag in [
+            "SceneViewport",
+            "SceneToolbar",
+            "SceneTransformStrip",
+            "SceneViewStrip",
+            "SceneNavigation",
+            "SceneDisplay",
+        ] {
             factories
                 .register_layout_descriptor(
                     tag,
@@ -150,32 +204,18 @@ impl SceneViewParts {
                 .expect("Scene document build")
         });
         let viewport_id = document_template.id("scene-viewport").unwrap();
-        let mut root = document_template.take_root();
-        let tools = root
-            .as_any_mut()
-            .downcast_mut::<eui_components::ViewportTools>()
-            .expect("Scene document ViewportTools");
-        let transform_tools = crate::scene_tools::add_strips(tools, &mut commands);
-        let navigation = eui_components::ViewNavigation::new(crate::scene_tools::navigation_model(
-            &render::three_d::OrbitCamera::default(),
-        ));
-        let navigation = tools
-            .add_anchored_tool(
-                Box::new(navigation),
-                crate::scene_tools::fixed_slot(Vec2::splat(104.), true, 14.),
-            )
-            .expect("valid navigation region");
-        let (display_panel, display_controls) = scene_display::DisplayControls::new();
-        let mut display_slot = crate::scene_tools::fixed_slot(Vec2::new(296., 28.), true, 132.);
-        display_slot.item.size.height = eui::layout::LayoutLength::Auto;
-        let mut display_host = eui_components::EditToolbar::new(display_panel);
-        display_host.set_width(296.);
-        tools
-            .add_anchored_tool(Box::new(display_host), display_slot)
-            .expect("display settings region");
+        let transform_tools = document_template.id("scene-transform-strip").unwrap();
+        let navigation = document_template.id("scene-navigation").unwrap();
+        commands.extend(strip_commands.borrow().iter().copied());
+        let display_controls = display_result
+            .borrow_mut()
+            .take()
+            .expect("Scene display controls");
+        let root = document_template.take_root();
+        assert!(root.as_any().is::<eui_components::ViewportTools>());
         let ids = SceneCanvasIds {
             viewport: viewport_id,
-            tools: tools.id(),
+            tools: document_template.id("scene-tools").unwrap(),
             import_button: toolbar_template.id("scene-import").unwrap(),
             write_buttons: ["scene-create", "scene-place", "scene-delete", "scene-save"].map(
                 |name| {

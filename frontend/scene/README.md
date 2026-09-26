@@ -14,8 +14,8 @@ with its [`CSS`](ui/toolbar.eui.css). Its parsed template is reused per UI threa
 while each open document keeps its own widget IDs and command metadata.
 [`ui/document.eui.xml`](ui/document.eui.xml) declares the live ViewportTools
 content and AnchorPanel tool layer. Scene viewport/GPU image identity and toolbar
-are typed leaves; transform, navigation and display tools still enter the same
-tool layer through its existing anchored-tool API.
+are typed leaves. The transform/view strips, navigation and display region have
+their current sizes, anchors and order declared in that one tool layer.
 The Scene Inspector's declarative Transform and material layout lives in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml) with its
 [`CSS`](ui/inspector.eui.css); the app injects its field values and

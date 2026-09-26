@@ -5,6 +5,10 @@
       <FloatingToolPanel id="scene-main-tools" slot-x="point(0, 12px)" slot-y="point(0, 12px)">
         <SceneToolbar id="scene-toolbar-host"/>
       </FloatingToolPanel>
+      <SceneTransformStrip id="scene-transform-strip" slot-width="44px" slot-height="180px" slot-x="point(0, 12px)" slot-y="point(0, 64px)"/>
+      <SceneViewStrip id="scene-view-strip" slot-width="36px" slot-height="152px" slot-x="point(1, -14px)" slot-y="point(0, 144px)" slot-pivot-x="1"/>
+      <SceneNavigation id="scene-navigation" slot-width="104px" slot-height="104px" slot-x="point(1, -14px)" slot-y="point(0, 14px)" slot-pivot-x="1"/>
+      <SceneDisplay id="scene-display" slot-width="296px" slot-height="auto" slot-x="point(1, -14px)" slot-y="point(0, 132px)" slot-pivot-x="1"/>
     </AnchorPanel>
   </ToolLayer>
 </ViewportTools>

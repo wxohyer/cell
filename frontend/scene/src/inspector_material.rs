@@ -8,7 +8,8 @@ use cell_3d::{
 };
 use db::{AssetId, AssetRevisionId};
 use eui::{
-    DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, UiValue, WidgetId,
+    BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
+    UiSelectionKey, UiValue, WidgetId,
 };
 use scene_editor::SceneResourceSnapshot;
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue};
@@ -108,6 +109,33 @@ pub struct MaterialWidgetIds {
     pub material: WidgetId,
     pub pin: WidgetId,
     pub enable: WidgetId,
+}
+
+impl MaterialWidgetIds {
+    pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
+        let id = |name: &str| {
+            output.id(name).ok_or_else(|| DeclarativeError::Build {
+                tag: "MaterialWidgetIds".into(),
+                message: format!("required id '{name}' is missing"),
+            })
+        };
+        Ok(Self {
+            tabs: id("scene-material-tabs")?,
+            slot: id("scene-material-slot")?,
+            material: id("scene-material-select")?,
+            pin: id("scene-material-pin")?,
+            enable: id("scene-material-enable")?,
+        })
+    }
+
+    pub fn action_ids(self) -> MaterialControlIds {
+        MaterialControlIds {
+            slot: self.slot,
+            material: self.material,
+            pin: self.pin,
+            enable: self.enable,
+        }
+    }
 }
 
 pub fn sync_widgets(

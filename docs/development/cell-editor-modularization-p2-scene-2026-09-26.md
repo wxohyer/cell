@@ -108,4 +108,12 @@ Scene 作者与资源驻留版本失效；Host 只提供已授权快照。
 最终仍以职责和功能门禁为准。`scene_editor_frontend` 27 项通过/1 项显式忽略，
 `cell_editor` Scene 49 项及 wasm 编译通过，覆盖九轴编辑、Gizmo、取消、只读与 Undo。
 文档 Tab/分屏 14 项也通过。
+
+## P2i 材质控件身份收口
+
+材质 Tab、槽位、材质 Select、版本 pin 和升级按钮的声明式 Widget ID 现在由
+Scene 前端 `MaterialWidgetIds::new(BuildOutput)` 一次解析并保留。app 只持有该
+展示组件的句柄，交给同一前端的 `sync_widgets` 与 `MaterialEditState::action`；
+不再重复解析一组领域字段 ID。`scene_editor_frontend` 27 项通过/1 项显式忽略，
+`cell_editor` 材质专项 7 项与 wasm 编译通过。
 此切片没有修改 Inspector XML 或字段布局，真实窗口输入仍待验收。

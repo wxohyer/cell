@@ -44,3 +44,5 @@ The read-only mesh/Gaussian summary cache likewise follows the authorized Scene
 and residency version in `inspector::MeshSummaryCache`.
 The material Widget synchronization now lives in `inspector_material::sync_widgets`;
 the app supplies authorized read/status values and retains the one command submitter.
+`MaterialWidgetIds` also owns the current declarative IDs for its Tab, slot,
+material, pin and upgrade controls.

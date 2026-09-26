@@ -7,8 +7,8 @@ use eui::{
 use scene_editor::SceneResourceSnapshot;
 use scene_editor_frontend::{
     inspector_material::{
-        MaterialActionGate, MaterialControlIds, MaterialDecision, MaterialEditState,
-        MaterialTextStatus, MaterialTextSummary, MaterialWidgetIds, sync_widgets,
+        MaterialActionGate, MaterialDecision, MaterialEditState, MaterialTextStatus,
+        MaterialTextSummary, MaterialWidgetIds, sync_widgets,
     },
     inspector_transform::{
         SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
@@ -23,11 +23,7 @@ pub struct SceneUi {
     pub viewport: WidgetId,
     pub hierarchy: WidgetId,
     widgets: SceneInspectorWidgets,
-    material_tabs: WidgetId,
-    material_slot: WidgetId,
-    material_select: WidgetId,
-    material_pin: WidgetId,
-    material_enable: WidgetId,
+    material_ids: MaterialWidgetIds,
     material: MaterialEditState,
     mesh_summary_cache: scene_editor_frontend::inspector::MeshSummaryCache,
     transform: TransformEditState,
@@ -48,11 +44,7 @@ impl SceneUi {
             viewport: WidgetId::new_v4(),
             hierarchy: id("scene-hierarchy")?,
             widgets: SceneInspectorWidgets::new(output)?,
-            material_tabs: id("scene-material-tabs")?,
-            material_slot: id("scene-material-slot")?,
-            material_select: id("scene-material-select")?,
-            material_pin: id("scene-material-pin")?,
-            material_enable: id("scene-material-enable")?,
+            material_ids: MaterialWidgetIds::new(output)?,
             material: MaterialEditState::default(),
             mesh_summary_cache: Default::default(),
             transform: TransformEditState::default(),
@@ -202,13 +194,7 @@ impl SceneUi {
         );
         sync_widgets(
             ui,
-            MaterialWidgetIds {
-                tabs: self.material_tabs,
-                slot: self.material_slot,
-                material: self.material_select,
-                pin: self.material_pin,
-                enable: self.material_enable,
-            },
+            self.material_ids,
             presented,
             changed,
             !controller.scene_residency_loading(),
@@ -233,12 +219,7 @@ impl SceneUi {
         });
         let decision = self.material.action(
             action,
-            MaterialControlIds {
-                slot: self.material_slot,
-                material: self.material_select,
-                pin: self.material_pin,
-                enable: self.material_enable,
-            },
+            self.material_ids.action_ids(),
             MaterialActionGate {
                 version,
                 selected_entity: controller.scene_selected_entity(),

@@ -320,29 +320,14 @@ impl CellEditor {
         let source: cell_3d::document::SceneEntityId = source.parse().ok()?;
         let target: cell_3d::document::SceneEntityId = target.parse().ok()?;
         let doc = &self.project_controller.scene_snapshot()?.scene;
-        let old_parent = doc.entities.get(&source)?.parent;
-        let parent = if placement == HierarchyPlacement::Inside {
-            Some(target)
-        } else {
-            doc.entities.get(&target)?.parent
-        };
-        let siblings = match parent {
-            Some(id) => &doc.entities.get(&id)?.children,
-            None => &doc.roots,
-        };
-        let mut index = if placement == HierarchyPlacement::Inside {
-            siblings.len()
-        } else {
-            siblings.iter().position(|v| *v == target)?
-                + usize::from(placement == HierarchyPlacement::After)
-        };
-        if old_parent == parent && siblings.iter().position(|v| *v == source)? < index {
-            index -= 1;
-        }
-        Some(
-            self.project_controller
-                .scene_move_entity(source, parent, index, old_parent == parent),
-        )
+        let intent =
+            scene_editor_frontend::hierarchy_intent::plan_drop(doc, source, target, placement)?;
+        Some(self.project_controller.scene_move_entity(
+            intent.source,
+            intent.parent,
+            intent.index,
+            intent.reorder,
+        ))
     }
 }
 

@@ -116,4 +116,13 @@ Scene 前端 `MaterialWidgetIds::new(BuildOutput)` 一次解析并保留。app �
 展示组件的句柄，交给同一前端的 `sync_widgets` 与 `MaterialEditState::action`；
 不再重复解析一组领域字段 ID。`scene_editor_frontend` 27 项通过/1 项显式忽略，
 `cell_editor` 材质专项 7 项与 wasm 编译通过。
+
+## P2j Scene 层级拖放意图
+
+`HierarchyPlacement` 作为领域无关的 Inside/Before/After 意图下沉共享前端。
+Scene 前端的 `hierarchy_intent::plan_drop` 从授权的不可变 Scene 文档计算
+父实体、移除后的插入序号与同父重排标志；app 只解析输入身份并通过
+ProjectController 调用既有 `scene_move_entity`。同父向后与跨父放入的纯规划
+回归、应用层级 6 项和 wasm 编译通过。共享层级 TreeView、本地选择与
+UI/Blueprint 操作路由仍在 app，未将其误报为已完成的三域迁移。
 此切片没有修改 Inspector XML 或字段布局，真实窗口输入仍待验收。

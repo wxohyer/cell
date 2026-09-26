@@ -28,12 +28,7 @@ pub struct HierarchyContext {
     pub project_revision: ProjectRevision,
     pub document_revision: u64,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HierarchyPlacement {
-    Inside,
-    Before,
-    After,
-}
+pub use editor_ui_shared::hierarchy_intent::HierarchyPlacement;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HierarchyCommand {
     Cut,

@@ -13,3 +13,5 @@ only public entry point is `src/lib.rs`; validate with
 `field_rows` coordinates keyed dynamic Inspector rows in the shared UiScene. Frontends
 must supply full target identities; author revisions and selection generations stay
 in edit leases. Its infrastructure is not yet connected to production domain fields.
+`hierarchy_intent::HierarchyPlacement` is the shared tree drop position used by
+domain frontends without exposing a platform pointer event or Project controller.

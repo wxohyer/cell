@@ -4,6 +4,7 @@
 //! a universal domain controller. Domain frontends contribute their own views.
 
 pub mod field_rows;
+pub mod hierarchy_intent;
 pub mod input_intent;
 
 use std::collections::BTreeMap;

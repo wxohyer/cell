@@ -8,7 +8,7 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 运行 Cell Editor：
 
 ```bash
-cargo run -p cell_editor
+cargo run --locked -p cell_editor
 ```
 
 运行 EUI 验证程序：
@@ -20,7 +20,7 @@ cargo run --locked -p ui_showcase
 运行工作区测试：
 
 ```bash
-cargo test --workspace --all-targets
+cargo test --locked --workspace --all-targets
 ```
 
 桌面与 Web 目标的当前入口和验证方式见
@@ -49,13 +49,14 @@ cargo test --workspace --all-targets
 | `eui_control/` | Control 命令到 EUI 宿主策略的可复用适配器 |
 | `eui_winit/` | EUI 桌面窗口、输入和 GPU 提交的共享平台集成 |
 | `render/` | wgpu 渲染上下文、UI 绘制、静态三维基础颜色预览和帧调度 |
-| `blueprint_editor/` | 平台无关的蓝图编辑状态与图编译 |
-| `ui_editor/` | 平台无关的 UI 文档、层级、绑定与项目适配 |
+| `editor/blueprint/` | 包 `blueprint_editor`：平台无关的蓝图编辑状态与图编译 |
+| `editor/ui/` | 包 `ui_editor`：平台无关的 UI 文档、层级、绑定与项目适配 |
 | `three_d/` | 三维作者文档、稳定 ID 与纯校验；Scene/Prefab 与静态 Model/Material/Texture 格式 |
 | `three_d_tools/` | 有预算的三维来源转换、身份 sidecar 与逐块输出 |
-| `scene_editor/` | Scene/Prefab 项目 Adapter、语义编辑与三维来源导入接入 |
+| `editor/scene/` | 包 `scene_editor`：Scene/Prefab 项目 Adapter、语义编辑与三维来源导入接入 |
+| `editor/resources/` | 包 `editor_resources`：共享授权资源读取与 CPU 缓存 |
+| `frontend/` | Blueprint、UI、Scene、资源浏览与预览的展示模块；职责和当前迁移状态见各模块 README |
 | `app/cell_editor/` | Blueprint、UI、Scene 的统一项目 Workbench 组合根 |
-| `arena/cell_*_workbench/` | 三个领域编辑器的独立试炼与回归入口；成熟能力提升后由 `cell_editor` 集成 |
 | `animation/` | 动画曲线、序列和运行时调度 |
 | `perf/` | 与应用无关的性能样本、统计和报告格式 |
 | `app/` | 可执行应用与组合根 |

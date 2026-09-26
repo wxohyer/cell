@@ -95,6 +95,7 @@
 - [Cell Editor 模块化补全 P2 Scene 固定界面与所有权纵切](development/cell-editor-modularization-p2-scene-2026-09-26.md)
 - [Cell Editor 模块化补全 P3 稳定动态字段行](development/cell-editor-modularization-p3-2026-09-26.md)
 - [Cell Editor 模块化补全 P4 Blueprint 声明式文档切片](development/cell-editor-modularization-p4-blueprint-2026-09-26.md)
+- [Cell Editor 模块化补全 P5 UI 声明式文档切片](development/cell-editor-modularization-p5-ui-2026-09-26.md)
 - [Web 蓝图局部编辑与提交响应方案（待评审）](architecture/web-blueprint-incremental-editing.md)
 - [系统改进计划与实施方案（提案）](development/system-improvement-plan.md)
 - [EUI 通用布局能力实施方案（提案）](development/eui-layout-implementation-plan.md)

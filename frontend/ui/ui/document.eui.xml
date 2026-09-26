@@ -1,0 +1,10 @@
+<ViewportTools id="ui-document">
+  <Content><UiAuthorCanvas id="ui-author-canvas"/></Content>
+  <ToolLayer>
+    <AnchorPanel id="ui-tool-layer">
+      <FloatingToolPanel id="ui-main-tools" slot-x="point(0, 12px)" slot-y="point(0, 12px)">
+        <UiAuthorToolbar id="ui-author-toolbar"/>
+      </FloatingToolPanel>
+    </AnchorPanel>
+  </ToolLayer>
+</ViewportTools>

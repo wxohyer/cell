@@ -454,6 +454,7 @@ impl UiAuthorViews {
             ("UiAuthorHierarchy", Kind::Hierarchy),
             ("UiAuthorPalette", Kind::Palette),
             ("UiAuthorCanvas", Kind::Canvas),
+            ("UiAuthorToolbar", Kind::Toolbar),
             ("UiAuthorInspector", Kind::Inspector),
         ] {
             let state = self.state.clone();

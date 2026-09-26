@@ -44,7 +44,7 @@ enum Surface {
         snapshot: Option<Arc<scene_editor::SceneResourceSnapshot>>,
     },
     Ui {
-        views: UiAuthorViews,
+        document: ui_editor_frontend::document::UiDocument,
         revision: Option<u64>,
     },
     Blueprint(blueprint_editor_frontend::document::BlueprintDocument),
@@ -82,7 +82,8 @@ impl EditorDocuments {
                     mounted.push(display_controls.output_mut());
                 }
                 Surface::Blueprint(document) => mounted.push(document.template_output_mut()),
-                Surface::Ui { .. } | Surface::Preview(_) => {}
+                Surface::Ui { document, .. } => mounted.push(document.template_output_mut()),
+                Surface::Preview(_) => {}
             }
         }
         ui.set_theme_with_mounted_outputs(theme, &mut mounted)
@@ -258,21 +259,16 @@ impl EditorDocuments {
                         )
                     }
                     EditorKind::Ui => {
-                        let views = UiAuthorViews::new();
-                        views.set_resources(
-                            ui.runtime().scene().font_atlas(),
-                            ui.runtime().scene().image_atlas(),
-                        );
+                        let (content, document) =
+                            ui_editor_frontend::document::UiDocument::new_with_theme(
+                                &ui.theme(),
+                                ui.runtime().scene().font_atlas(),
+                                ui.runtime().scene().image_atlas(),
+                            );
                         (
-                            Box::new(
-                                eui_components::ViewportTools::new(
-                                    views.canvas_widget(),
-                                    views.canvas_toolbar_widget(),
-                                )
-                                .expect("UI toolbar"),
-                            ),
+                            content,
                             Surface::Ui {
-                                views,
+                                document,
                                 revision: None,
                             },
                         )
@@ -515,7 +511,8 @@ impl EditorDocuments {
                                 );
                         });
                 }
-                Surface::Ui { views, revision } => {
+                Surface::Ui { document, revision } => {
+                    let views = &document.views;
                     views.set_read_only(!writable || Some(key) != active_key.as_ref());
                     views.set_busy(busy);
                     if Some(key) == active_key.as_ref() {
@@ -674,7 +671,7 @@ impl EditorDocuments {
 
     pub fn active_ui_views(&self) -> Option<UiAuthorViews> {
         match &self.records.get(self.active.as_ref()?)?.surface {
-            Surface::Ui { views, .. } => Some(views.clone()),
+            Surface::Ui { document, .. } => Some(document.views.clone()),
             _ => None,
         }
     }

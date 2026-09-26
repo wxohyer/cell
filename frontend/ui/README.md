@@ -10,3 +10,6 @@ Public entries are `DESCRIPTOR`, `UiAuthorViews`, `UiAuthorAction`, `LayoutPrevi
 Slot schema and its edit lease. Validate with `cargo test --locked -p ui_editor_frontend` and the
 Cell Editor integration tests. The app's UI ProjectController adapter is still pending
 Shell slimming in M5; this crate must not grow a second author document or undo history.
+The live [`ui/document.eui.xml`](ui/document.eui.xml) declares the three-layer
+document/AnchorPanel shell; the current UI canvas and toolbar are typed leaves
+with the same layout and input behavior.

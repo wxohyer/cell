@@ -3233,7 +3233,7 @@ impl ProjectController {
                     .is_some_and(|snapshot| snapshot.project_revision != result.revision);
                 if result.status == ProjectCommandStatus::Applied
                     && !effects.preserve_ui_snapshot
-                    && result.diff.isolated_author_edit().is_some()
+                    && result.diff.author_edits_without_catalog_changes().is_some()
                 {
                     // Catalog proof is deferred until an inactive document returns.
                     // An active editor still refreshes conservatively, but never

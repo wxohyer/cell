@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 
 const MAX_BRIDGES: usize = 256;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct VerifiedAuthorRevision {
     project: ProjectId,
-    changed_asset: AssetId,
+    changed_assets: BTreeSet<AssetId>,
     from: cell_project::ProjectRevision,
     to: cell_project::ProjectRevision,
 }
@@ -19,7 +19,7 @@ impl ProjectController {
         &mut self,
         result: &cell_project::ProjectCommandResult,
     ) {
-        let Some((changed_asset, _, _, _)) = result.diff.isolated_author_edit() else {
+        let Some(edits) = result.diff.author_edits_without_catalog_changes() else {
             return;
         };
         if result.status != ProjectCommandStatus::Applied
@@ -33,7 +33,7 @@ impl ProjectController {
         self.verified_author_revisions
             .push_back(VerifiedAuthorRevision {
                 project,
-                changed_asset,
+                changed_assets: edits.keys().copied().collect(),
                 from: result.diff.from_revision,
                 to: result.revision,
             });
@@ -61,7 +61,7 @@ impl ProjectController {
             if ticket.to.value() > to.value() {
                 return None;
             }
-            changed_assets.insert(ticket.changed_asset);
+            changed_assets.extend(ticket.changed_assets.iter().copied());
             revision = ticket.to;
         }
         (revision == to && !changed_assets.is_empty()).then_some(changed_assets)
@@ -216,6 +216,67 @@ pub(super) fn dependent_closure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn composite_author_receipt_bridges_all_changed_assets_but_catalog_change_does_not() {
+        let (_dir, mut controller) = super::super::tests::controller_fixture("CompositeBridge");
+        let project = controller.current_project_id().unwrap();
+        let first = AssetId::from_bytes(1_u128.to_be_bytes()).unwrap();
+        let second = AssetId::from_bytes(2_u128.to_be_bytes()).unwrap();
+        let changes = vec![
+            cell_project::ProjectChange::Semantic {
+                asset: first,
+                diff: Default::default(),
+                before_author_revision: Some(3),
+                after_author_revision: Some(4),
+            },
+            cell_project::ProjectChange::Semantic {
+                asset: second,
+                diff: Default::default(),
+                before_author_revision: Some(6),
+                after_author_revision: Some(5),
+            },
+            cell_project::ProjectChange::WorkingCopyChanged {
+                asset: first,
+                dirty: true,
+            },
+            cell_project::ProjectChange::WorkingCopyChanged {
+                asset: second,
+                dirty: false,
+            },
+        ];
+        let make_receipt = |changes| cell_project::ProjectCommandResult {
+            command_id: cell_project::ProjectCommandId::from_bytes([1; 16]).unwrap(),
+            status: ProjectCommandStatus::Applied,
+            revision: cell_project::ProjectRevision::new(9),
+            diff: cell_project::ProjectDiff {
+                from_revision: cell_project::ProjectRevision::new(8),
+                to_revision: cell_project::ProjectRevision::new(9),
+                changes,
+                history: Default::default(),
+            },
+            history: Default::default(),
+            diagnostics: Vec::new(),
+        };
+        controller.record_verified_author_edit(&make_receipt(changes.clone()));
+        assert_eq!(
+            controller.verified_changed_assets(
+                project,
+                cell_project::ProjectRevision::new(8),
+                cell_project::ProjectRevision::new(9)
+            ),
+            Some(BTreeSet::from([first, second]))
+        );
+        let count = controller.verified_author_revisions.len();
+        let mut with_dependency = changes;
+        with_dependency.push(cell_project::ProjectChange::AssetDependenciesChanged {
+            asset: first,
+            before: Vec::new(),
+            after: Vec::new(),
+        });
+        controller.record_verified_author_edit(&make_receipt(with_dependency));
+        assert_eq!(controller.verified_author_revisions.len(), count);
+    }
 
     #[test]
     fn dependency_closure_rejects_indirect_scene_consumers() {

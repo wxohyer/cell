@@ -1,6 +1,7 @@
 use cell_semantics::SemanticDiff;
 use db::{AssetId, AssetRevisionId, ProjectCheckpointId};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use crate::{
     ProjectEntryRef, ProjectEntrySnapshot, ProjectHistoryState, ProjectRevision,
@@ -72,31 +73,63 @@ pub struct ProjectDiff {
 }
 
 impl ProjectDiff {
+    /// Exact author-only changes in one project revision, including a composite
+    /// Undo. Every changed asset must carry one Semantic version edge and one
+    /// WorkingCopyChanged status; any Catalog or dependency change rejects the
+    /// classification. This is a projection hint, never a write credential.
+    pub fn author_edits_without_catalog_changes(
+        &self,
+    ) -> Option<BTreeMap<AssetId, (u64, u64, bool)>> {
+        if self.from_revision.value().checked_add(1) != Some(self.to_revision.value()) {
+            return None;
+        }
+        let mut versions = BTreeMap::new();
+        let mut dirty = BTreeMap::new();
+        for change in &self.changes {
+            match change {
+                ProjectChange::Semantic {
+                    asset,
+                    before_author_revision: Some(before),
+                    after_author_revision: Some(after),
+                    ..
+                } if before.checked_add(1) == Some(*after)
+                    || after.checked_add(1) == Some(*before) =>
+                {
+                    if versions.insert(*asset, (*before, *after)).is_some() {
+                        return None;
+                    }
+                }
+                ProjectChange::WorkingCopyChanged {
+                    asset,
+                    dirty: is_dirty,
+                } => {
+                    if dirty.insert(*asset, *is_dirty).is_some() {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        if versions.is_empty() || versions.len() != dirty.len() {
+            return None;
+        }
+        versions
+            .into_iter()
+            .map(|(asset, (before, after))| {
+                Some((asset, (before, after, dirty.get(&asset).copied()?)))
+            })
+            .collect()
+    }
+
     /// A complete one-asset, one-step author edit (including its inverse Undo)
     /// with no Catalog, dependency or other project changes. Consumers still
     /// verify domain and dependency closure before retaining a projection.
     pub fn isolated_author_edit(&self) -> Option<(AssetId, u64, u64, bool)> {
-        if self.from_revision.value().checked_add(1) != Some(self.to_revision.value()) {
-            return None;
-        }
-        let [
-            ProjectChange::Semantic {
-                asset,
-                before_author_revision: Some(before),
-                after_author_revision: Some(after),
-                ..
-            },
-            ProjectChange::WorkingCopyChanged {
-                asset: dirty_asset,
-                dirty,
-            },
-        ] = self.changes.as_slice()
-        else {
-            return None;
-        };
-        let adjacent =
-            before.checked_add(1) == Some(*after) || after.checked_add(1) == Some(*before);
-        (*asset == *dirty_asset && adjacent).then_some((*asset, *before, *after, *dirty))
+        let mut edits = self.author_edits_without_catalog_changes()?;
+        (edits.len() == 1).then(|| {
+            let (asset, (before, after, dirty)) = edits.pop_first().unwrap();
+            (asset, before, after, dirty)
+        })
     }
 
     pub fn empty(revision: ProjectRevision, history: ProjectHistoryState) -> Self {
@@ -181,5 +214,58 @@ mod tests {
             *after_author_revision = Some(7);
         }
         assert_eq!(diff.isolated_author_edit(), None);
+    }
+
+    #[test]
+    fn composite_author_classifier_requires_every_exact_pair_and_no_catalog_change() {
+        let first = AssetId::from_bytes(1_u128.to_be_bytes()).unwrap();
+        let second = AssetId::from_bytes(2_u128.to_be_bytes()).unwrap();
+        let semantic = |asset, before, after| ProjectChange::Semantic {
+            asset,
+            diff: SemanticDiff::default(),
+            before_author_revision: Some(before),
+            after_author_revision: Some(after),
+        };
+        let mut diff = ProjectDiff {
+            from_revision: ProjectRevision::new(10),
+            to_revision: ProjectRevision::new(11),
+            changes: vec![
+                semantic(first, 2, 3),
+                semantic(second, 9, 8),
+                ProjectChange::WorkingCopyChanged {
+                    asset: second,
+                    dirty: true,
+                },
+                ProjectChange::WorkingCopyChanged {
+                    asset: first,
+                    dirty: false,
+                },
+            ],
+            history: ProjectHistoryState::default(),
+        };
+        assert_eq!(
+            diff.author_edits_without_catalog_changes(),
+            Some(BTreeMap::from([
+                (first, (2, 3, false)),
+                (second, (9, 8, true)),
+            ]))
+        );
+        assert_eq!(diff.isolated_author_edit(), None);
+
+        diff.changes.push(ProjectChange::AssetDependenciesChanged {
+            asset: first,
+            before: Vec::new(),
+            after: Vec::new(),
+        });
+        assert_eq!(diff.author_edits_without_catalog_changes(), None);
+        diff.changes.pop();
+        diff.changes.push(ProjectChange::WorkingCopyChanged {
+            asset: first,
+            dirty: true,
+        });
+        assert_eq!(diff.author_edits_without_catalog_changes(), None);
+        diff.changes.pop();
+        diff.changes[1] = semantic(second, 9, 7);
+        assert_eq!(diff.author_edits_without_catalog_changes(), None);
     }
 }

@@ -3,6 +3,7 @@
 //! This crate does not own author state, ProjectSession, rendering devices, or
 //! a universal domain controller. Domain frontends contribute their own views.
 
+pub mod field_rows;
 pub mod input_intent;
 
 use std::collections::BTreeMap;
@@ -77,6 +78,10 @@ impl TemplateInstance {
     /// with the root document and all other mounted frontend templates.
     pub fn output_mut(&mut self) -> &mut BuildOutput {
         &mut self.output
+    }
+
+    pub fn output(&self) -> &BuildOutput {
+        &self.output
     }
 
     pub fn take_root(&mut self) -> WidgetRef {

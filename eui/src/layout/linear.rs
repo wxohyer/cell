@@ -331,6 +331,41 @@ impl LinearPanel {
         Some(self.children.remove(index))
     }
 
+    /// Reorders existing children without recreating their Widgets, slots or
+    /// local input state. Validate the complete identity set before mutation.
+    pub(crate) fn reorder_children(&mut self, order: &[WidgetId]) -> Result<bool, LayoutError> {
+        let current = self
+            .children
+            .iter()
+            .map(|child| child.id())
+            .collect::<Vec<_>>();
+        let existing = current.iter().copied().collect::<HashSet<_>>();
+        let requested = order.iter().copied().collect::<HashSet<_>>();
+        if order.len() != current.len()
+            || existing.len() != current.len()
+            || requested.len() != order.len()
+            || existing != requested
+        {
+            return Err(LayoutError::new(
+                "order",
+                "must contain every child WidgetId exactly once",
+            ));
+        }
+        if current == order {
+            return Ok(false);
+        }
+        let mut by_id = std::mem::take(&mut self.children)
+            .into_iter()
+            .map(|child| (child.id(), child))
+            .collect::<HashMap<_, _>>();
+        self.children = order
+            .iter()
+            .map(|id| by_id.remove(id).expect("validated child identity"))
+            .collect();
+        self.dirty = true;
+        Ok(true)
+    }
+
     pub(crate) fn pop(&mut self) -> Option<WidgetRef> {
         let child = self.children.pop();
         if let Some(child) = &child {

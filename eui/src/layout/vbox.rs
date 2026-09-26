@@ -77,6 +77,12 @@ impl VBox {
         self.inner.remove_child(id)
     }
 
+    /// Changes row order while preserving each retained Widget and its local
+    /// editing state. The order must list every current child exactly once.
+    pub fn reorder_children(&mut self, order: &[WidgetId]) -> Result<bool, LayoutError> {
+        self.inner.reorder_children(order)
+    }
+
     pub fn pop(&mut self) -> Option<WidgetRef> {
         self.inner.pop()
     }
@@ -209,7 +215,7 @@ impl Widget for VBox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::{Label, WidgetInvalidation};
+    use crate::widgets::{Label, TextInput, UiScene, WidgetInvalidation};
 
     #[test]
     fn scene_style_mutable_traversal_does_not_invalidate_layout() {
@@ -221,5 +227,48 @@ mod tests {
         box_layout.visit_children_mut(&mut |_child| {});
 
         assert_eq!(box_layout.invalidation(), WidgetInvalidation::Clean);
+    }
+
+    #[test]
+    fn keyed_row_reorder_preserves_focused_text_editor_and_rejects_bad_order() {
+        let mut root = VBox::new();
+        let first = root.push(Label::new("first"));
+        let mut input = TextInput::new();
+        input.set_text("hello");
+        input.set_cursor(2);
+        let editor = root.push(input);
+        let last = root.push(Label::new("last"));
+        let root_id = root.id();
+        let mut scene = UiScene::new(root);
+        let size = Vec2::new(300., 200.);
+        scene.update(size, Default::default());
+        scene.request_focus(editor);
+        scene.update(size, Default::default());
+        assert_eq!(scene.focused_widget(), Some(editor));
+        scene.with_widget_mut(root_id, |widget| {
+            let root = widget.as_any_mut().downcast_mut::<VBox>().unwrap();
+            assert!(root.reorder_children(&[editor, first, last]).unwrap());
+            assert!(root.reorder_children(&[editor, editor, last]).is_err());
+            assert_eq!(
+                root.children()
+                    .iter()
+                    .map(|child| child.id())
+                    .collect::<Vec<_>>(),
+                [editor, first, last]
+            );
+        });
+        scene.update(size, Default::default());
+        assert_eq!(scene.focused_widget(), Some(editor));
+        assert_eq!(
+            scene.with_widget(editor, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<TextInput>()
+                    .unwrap()
+                    .cursor()
+            }),
+            Some(2)
+        );
+        assert!(scene.duplicate_widget_ids().next().is_none());
     }
 }

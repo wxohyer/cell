@@ -31,6 +31,8 @@
   `WidgetBuildContext` 构建子树，双向绑定通过随注册项保存的 `WidgetBindingAdapter` 扩展；
 - Panel 与 ScrollView 共用滚动度量、滚动条布局和指针拖拽内核；Panel、线性/换行/网格容器
   支持运行时增删子节点，并用 `LayoutParticipation` 区分正常布局流与覆盖层；
+- `VBox::reorder_children` 可按完整 WidgetId 集合移动保留式行，保留输入框对象、
+  子 Slot 与焦点；无效顺序在修改前拒绝，供动态 Inspector 局部协调使用；
 - 由 `math` 提供几何、颜色，`cell_graphics` 提供 UI 网格数据。
 - 显式生成控件级 Mesh 快照并导出带层级、UV 与贴图的 glTF 诊断场景；常规帧仍保持合批。
 - Frame 默认保持 analytic SDF；复杂皮肤可选命名 atlas 资源驱动的 16 顶点 NineSlice Brush。

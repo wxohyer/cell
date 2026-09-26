@@ -3,12 +3,20 @@
 use cell_3d::display::{
     DisplayPreset, DisplayRequest, LightingSource, QualityProfile, ShadingMode, ViewPurpose,
 };
+use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
-    DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId,
-    WidgetRef,
+    DeclarativeUi, Theme, UiAction, UiActionKind, UiActionValue, UiSelectionKey,
+    WidgetFactoryRegistry, WidgetId, WidgetRef,
 };
-use math::Vec2;
 use render::three_d::{DirectionalShadowStatus, ResolvedRenderPlan};
+
+thread_local! {
+    static DISPLAY_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
+        "scene", "display", 1,
+        include_str!("../ui/display.eui.xml"),
+        include_str!("../ui/display.eui.css"),
+    ).expect("valid Scene display template");
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DisplayIntent {
@@ -57,8 +65,8 @@ impl DisplayIntent {
         Ok(request)
     }
 }
-#[derive(Clone, Copy)]
 pub struct DisplayControls {
+    template: TemplateInstance,
     panel: WidgetId,
     preset: WidgetId,
     shading: WidgetId,
@@ -74,125 +82,55 @@ pub struct DisplayControls {
     status: WidgetId,
     shadow_status: WidgetId,
 }
-fn select(options: &[(&str, &str)]) -> eui::Select {
-    let mut control = eui::Select::from_options(
-        options
-            .iter()
-            .map(|(key, label)| {
-                eui::SelectOption::new(*key, *label).with_disabled(*key == "custom")
-            })
-            .collect(),
-    );
-    control.style_mut().size = Vec2::new(158., 28.);
-    control.style_mut().font_size = 11.;
-    control.style_mut().popup_width = 220.;
-    control
-}
-fn number(value: f64, min: f64, max: f64, step: f64) -> eui::InputNumber {
-    let mut input = eui::InputNumber::new();
-    input.set_bounds(Some(min), Some(max));
-    input.set_step(step);
-    input.set_value(value);
-    input.style_mut().size = Vec2::new(158., 28.);
-    input.style_mut().font_size = 11.;
-    input
-}
-fn row(body: &mut eui::VBox, label: &str, control: impl Widget + 'static) -> WidgetId {
-    let id = control.id();
-    let mut row = eui::HBox::new();
-    row.set_spacing(6.);
-    let mut title = eui::Label::new(label);
-    title.style_mut().font_size = 11.;
-    title.style_mut().min_size = Some(Vec2::new(78., 28.));
-    row.push(title);
-    row.push(control);
-    body.push(row);
-    id
-}
-fn checkbox(body: &mut eui::VBox, label: &str) -> WidgetId {
-    let control = eui::Checkbox::new(label);
-    let id = control.id();
-    body.push(control);
-    id
-}
 impl DisplayControls {
     pub fn new() -> (WidgetRef, Self) {
-        let mut body = eui::VBox::new();
-        body.set_spacing(4.);
-        body.set_padding(Vec2::new(2., 4.));
-        let preset = row(
-            &mut body,
-            "预设",
-            select(&[
-                ("fast", "Edit Fast"),
-                ("preview", "Edit Preview"),
-                ("studio", "工作室预览"),
-                ("custom", "自定义"),
-            ]),
-        );
-        let shading = row(
-            &mut body,
-            "着色",
-            select(&[
-                ("flat", "纯色 · Flat Color"),
-                ("texture", "无光照纹理"),
-                ("pbr", "PBR 光照"),
-            ]),
-        );
-        let lighting = row(
-            &mut body,
-            "直接光",
-            select(&[
-                ("scene", "场景灯光"),
-                ("studio", "工作室灯光"),
-                ("none", "关闭直接光"),
-            ]),
-        );
-        let exposure = row(&mut body, "曝光 EV", number(0., -4., 4., 0.5));
-        let studio_intensity = row(&mut body, "工作室强度", number(1., 0., 16., 0.5));
-        let environment = checkbox(&mut body, "环境照明（IBL）");
-        let environment_intensity = row(&mut body, "环境强度", number(1., 0., 16., 0.5));
-        let rotation = row(&mut body, "环境角度 °", number(0., 0., 360., 45.));
-        let background = checkbox(&mut body, "显示环境背景");
-        let shadows = checkbox(&mut body, "方向光阴影");
-        let quality = row(
-            &mut body,
-            "质量",
-            select(&[
-                ("low", "低 · 阴影 512"),
-                ("balanced", "标准 · 阴影 1024"),
-                ("high", "高 · 阴影 2048"),
-            ]),
-        );
-        let mut text = eui::Label::new("仅此视图 · 不改变播放状态");
-        text.style_mut().font_size = 11.;
-        let status = text.id();
-        body.push(text);
-        let mut text = eui::Label::new("阴影：等待首帧");
-        text.style_mut().font_size = 11.;
-        let shadow_status = text.id();
-        body.push(text);
-        let mut scroll = eui::widgets::ScrollView::with_content(Box::new(body));
-        scroll.set_allow_horizontal_scroll(false);
-        scroll.set_padding(Vec2::ZERO);
-        scroll.style_mut().border_width = 0.;
-        scroll.style_mut().border_color = None;
-        scroll.style_mut().shadow = None;
-        let mut sized = eui::SizeBox::new();
-        sized.set_padding(Vec2::ZERO);
-        sized.set_width(Some(264.));
-        sized.set_max_height(Some(220.));
-        sized.set_child(Box::new(scroll));
-        let mut panel = eui::Collapse::new();
-        panel.set_size(eui::CollapseSize::Small);
-        let mut item = eui::CollapseItem::new("display", "显示设置", sized);
-        item.set_extra("仅此视图");
-        panel.add_item(item).expect("single display group");
-        let panel_id = panel.id();
+        Self::new_with_theme(&Theme::default())
+    }
+
+    pub fn new_with_theme(theme: &Theme) -> (WidgetRef, Self) {
+        let mut template = DISPLAY_TEMPLATE.with(|parsed| {
+            parsed
+                .instantiate(&WidgetFactoryRegistry::new(), theme)
+                .expect("Scene display build")
+        });
+        let id = |name| template.id(name).expect("declared Scene display control");
+        let [
+            panel,
+            preset,
+            shading,
+            lighting,
+            exposure,
+            studio_intensity,
+            environment,
+            environment_intensity,
+            rotation,
+            background,
+            shadows,
+            quality,
+            status,
+            shadow_status,
+        ] = [
+            id("scene-display-panel"),
+            id("scene-display-preset"),
+            id("scene-display-shading"),
+            id("scene-display-lighting"),
+            id("scene-display-exposure"),
+            id("scene-display-studio-intensity"),
+            id("scene-display-environment"),
+            id("scene-display-environment-intensity"),
+            id("scene-display-rotation"),
+            id("scene-display-background"),
+            id("scene-display-shadows"),
+            id("scene-display-quality"),
+            id("scene-display-status"),
+            id("scene-display-shadow-status"),
+        ];
+        let root = template.take_root();
         (
-            Box::new(panel),
+            root,
             Self {
-                panel: panel_id,
+                template,
+                panel,
                 preset,
                 shading,
                 lighting,
@@ -208,6 +146,10 @@ impl DisplayControls {
                 shadow_status,
             },
         )
+    }
+
+    pub fn output_mut(&mut self) -> &mut eui::BuildOutput {
+        self.template.output_mut()
     }
     /// Stable control IDs for cross-crate Workbench integration tests.
     pub fn test_ids(&self) -> [(&'static str, WidgetId); 12] {
@@ -446,6 +388,7 @@ fn shadow_label(status: Option<DirectionalShadowStatus>, preparing: bool) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::Widget;
     #[test]
     fn intents_are_independent_view_requests_and_keep_scene_lights_explicit() {
         let initial = DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit);

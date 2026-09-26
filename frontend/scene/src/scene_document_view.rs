@@ -167,11 +167,13 @@ impl SceneViewParts {
             .expect("Scene navigation factory");
         let display_result = Rc::new(RefCell::new(None));
         let display_capture = display_result.clone();
+        let display_theme = *theme;
         factories
             .register_composite_descriptor(
                 WidgetDescriptor::custom("SceneDisplay"),
                 move |_, _, _| {
-                    let (panel, controls) = scene_display::DisplayControls::new();
+                    let (panel, controls) =
+                        scene_display::DisplayControls::new_with_theme(&display_theme);
                     *display_capture.borrow_mut() = Some(controls);
                     let mut host = eui_components::EditToolbar::new(panel);
                     host.set_width(296.);

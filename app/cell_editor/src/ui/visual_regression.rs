@@ -7,6 +7,7 @@ use crate::{
     project_controller::ProjectAssetTemplate,
 };
 use blueprint_editor::{NodeId, NodeTemplate};
+use eui::Widget;
 use std::{io::Write, sync::Arc, time::Duration};
 
 const WIDTH: u32 = 1600;
@@ -408,6 +409,44 @@ fn capture_scene_viewport_environment_gpu() {
         app.refresh_scene_ui();
         settle(&mut app, None);
         capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-model", "Imported cube above editor grid, real ProjectSession, ScenePreview and full Workbench.", true).await;
+        let display = app.editor_documents.scene_display_ids_for_test().unwrap()["panel"];
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(display, |widget| {
+                let collapse = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
+                assert!(collapse.set_expanded("display", true));
+                collapse.update_frame(
+                    1.,
+                    eui::MotionTheme {
+                        reduced_motion: true,
+                        ..Default::default()
+                    },
+                );
+            });
+        capture(
+            &mut app,
+            &ctx,
+            &info,
+            "/tmp/cell-scene-display-expanded",
+            "Current Scene display controls expanded in the real Workbench.",
+            true,
+        )
+        .await;
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(display, |widget| {
+                let collapse = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
+                assert!(collapse.set_expanded("display", false));
+                collapse.update_frame(
+                    1.,
+                    eui::MotionTheme {
+                        reduced_motion: true,
+                        ..Default::default()
+                    },
+                );
+            });
         use eui_components::ImageViewportGestureAction as G;
         let point = app
             .editor_documents

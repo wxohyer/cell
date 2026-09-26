@@ -73,11 +73,13 @@ impl EditorDocuments {
             if let Surface::Scene {
                 document_template,
                 toolbar_template,
+                display_controls,
                 ..
             } = &mut record.surface
             {
                 mounted.push(document_template.output_mut());
                 mounted.push(toolbar_template.output_mut());
+                mounted.push(display_controls.output_mut());
             }
         }
         ui.set_theme_with_mounted_outputs(theme, &mut mounted)

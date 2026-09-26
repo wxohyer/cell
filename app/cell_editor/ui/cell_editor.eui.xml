@@ -80,12 +80,10 @@
         <SideBarHost id="secondary-side-bar" selected-key="properties">
           <SideBarPage key="properties" title="属性" icon-ref="cell/editor/properties">
             <TabView id="scene-properties-tabs" tab-bar="hidden" selected-key="other" class="ce-scene-tabs">
-              <!-- ui-inspector-template -->
               <Tab key="other" title="资源属性"><Frame class="ce-side-page"><VBox class="ce-side-content">
                 <Label class="ce-muted" bind="editor.properties-empty"/>
               </VBox></Frame></Tab>
-              <!-- blueprint-inspector-template -->
-              <!-- scene-inspector-template -->
+              <!-- editor-inspector-templates -->
             </TabView>
           </SideBarPage>
         </SideBarHost>

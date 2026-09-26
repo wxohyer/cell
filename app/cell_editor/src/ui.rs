@@ -216,24 +216,12 @@ impl CellEditor {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let layout = shell_layout
-            .replace(
-                "<!-- ui-inspector-template -->",
-                ui_editor_frontend::INSPECTOR_TEMPLATE,
-            )
-            .replace(
-                "<!-- blueprint-inspector-template -->",
-                blueprint_editor_frontend::INSPECTOR_TEMPLATE,
-            )
-            .replace(
-                "<!-- scene-inspector-template -->",
-                scene_editor_frontend::INSPECTOR_TEMPLATE,
-            );
-        let styles = format!(
-            "{LAYOUT_CSS}\n{}\n{}",
-            scene_editor_frontend::INSPECTOR_STYLES,
-            blueprint_editor_frontend::INSPECTOR_STYLES,
+        let registry = crate::editor_registry::EditorRegistry::new();
+        let layout = shell_layout.replace(
+            "<!-- editor-inspector-templates -->",
+            &registry.inspector_markup(),
         );
+        let styles = format!("{LAYOUT_CSS}\n{}", registry.inspector_styles());
         let mut declarative = DeclarativeUi::new_with_theme(
             &layout,
             &styles,

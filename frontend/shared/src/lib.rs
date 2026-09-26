@@ -130,12 +130,19 @@ pub struct EditorDescriptor {
     pub summary: &'static str,
 }
 
+#[derive(Clone, Copy)]
+pub struct EditorInspectorContribution {
+    pub xml: &'static str,
+    pub css: &'static str,
+}
+
 /// A compile-time frontend contribution. Matching reads Catalog metadata only;
 /// opening an asset still requires the Shell's authorized ProjectSession.
 #[derive(Clone, Copy)]
 pub struct EditorModuleRegistration {
     pub descriptor: EditorDescriptor,
     pub accepts: fn(&db::AssetKind, &str) -> bool,
+    pub inspector: Option<EditorInspectorContribution>,
 }
 
 #[cfg(test)]

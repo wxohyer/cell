@@ -14,6 +14,7 @@ pub const PREFAB: EditorModuleRegistration = EditorModuleRegistration {
         summary: "单根定义、层级与组件；嵌套和 variant 不支持",
     },
     accepts: |kind, _| matches!(kind, AssetKind::Prefab),
+    inspector: None,
 };
 pub const MATERIAL: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: EditorDescriptor {
@@ -22,6 +23,7 @@ pub const MATERIAL: EditorModuleRegistration = EditorModuleRegistration {
         summary: "球体、圆柱与项目模型的灯光材质预览",
     },
     accepts: |kind, _| matches!(kind, AssetKind::Material),
+    inspector: None,
 };
 pub const MODEL: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: EditorDescriptor {
@@ -34,6 +36,7 @@ pub const MODEL: EditorModuleRegistration = EditorModuleRegistration {
             || matches!(kind,AssetKind::Custom(value) if value == "gaussian-splat")
             || (*kind == AssetKind::Binary && gaussian_extension(path).is_some())
     },
+    inspector: None,
 };
 pub const EFFECT: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: EditorDescriptor {
@@ -42,6 +45,7 @@ pub const EFFECT: EditorModuleRegistration = EditorModuleRegistration {
         summary: "路径粒子、火花、烟雾与 UV 动画 · 可定位与逐帧回放",
     },
     accepts: |kind, _| matches!(kind,AssetKind::Custom(value) if value == "cell.effect"),
+    inspector: None,
 };
 pub const ASSET: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: EditorDescriptor {
@@ -50,4 +54,5 @@ pub const ASSET: EditorModuleRegistration = EditorModuleRegistration {
         summary: "通用资源预览与元数据",
     },
     accepts: |_, _| true,
+    inspector: None,
 };

@@ -1,6 +1,8 @@
 //! UI author views, palette, Inspector and retained preview presentation.
 
-use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
+use editor_ui_shared::{
+    EditorDescriptor, EditorInspectorContribution, EditorKind, EditorModuleRegistration,
+};
 
 pub mod author_preview;
 mod author_toolbar;
@@ -24,4 +26,8 @@ pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
 pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: DESCRIPTOR,
     accepts: |kind, _| matches!(kind, db::AssetKind::Custom(value) if value == "ui"),
+    inspector: Some(EditorInspectorContribution {
+        xml: INSPECTOR_TEMPLATE,
+        css: "",
+    }),
 };

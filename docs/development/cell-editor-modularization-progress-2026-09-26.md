@@ -8,7 +8,7 @@
 | 计划范围 | 本轮已提交的具体能力 | 仍需完成 |
 | --- | --- | --- |
 | P0 | `f77b4f5d` 更新当前目录导航，捕获 Blueprint/UI/Scene 当前 Metal 基线及环境/LFS 检查 | 真实 Native/Web 和完整输入、保存、长尾基线 |
-| P1 | `cf53be5b` 解析模板/实例主题与命令身份；`4228927e` Scene 主工具栏 XML；`4ca47b24` Scene 三层文档 XML | 注册工厂和 Inspector provider 的完整文档生命周期；其它固定模块逐域接入 |
+| P1 | `cf53be5b` 解析模板/实例主题与命令身份；`4228927e` Scene 主工具栏 XML；`4ca47b24` Scene 三层文档 XML；本次三个前端通过注册表贡献 Inspector XML/CSS | 注册工厂和 Inspector provider 的完整文档生命周期仍待完成；其它固定模块逐域接入 |
 | P2 Scene | `a8a3cb89` 起固定工具层/显示设置 XML 与 Transform、材质、Mesh、层级、特效外壳归位；`062a9625` 类型化文档工厂；本次将 SceneUi 展示状态与 Draft 迁入 Scene 前端 | Host 仍有授权适配、特效动态行、完整模块注册与 Inspector provider，更多文档交互逻辑待归位 |
 | P3 | `5bf3f884` 保留式 keyed 行增删/重排；`3b80c606` 起接入 Scene 材质动态行；Blueprint 已有稳定字段 schema 与生产 keyed 行 | UI 动态字段、其它 Scene 字段、真实 IME 与多选租约 |
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影；`b11d1985` 语义请求规划；`6cfcaf83`、`f8b1fae8` 字段 schema；本次全部 Inspector 字段行进入保留式 XML 模板 | 节点库/层级容器、Host 剩余行为归位与真实多文档验收 |
@@ -211,6 +211,13 @@ App 只汇集已授权 `SceneUiFrame`，在提交前核对当前对象与作者�
 Metal Scene Inspector 与工具栏对 P0 都是零像素差，GPU validation 通过。
 `cell_editor` 整包库 271 项通过/20 项忽略，依赖及文档检查通过。
 完整模块注册、特效动态行与 Host 其它跨域路由仍待后续阶段。
+
+P1 静态贡献子切片将 Blueprint/UI/Scene Inspector 模板与样式挂到各自的
+`EditorModuleRegistration`，`cell_editor` 只将注册列表组合进 Workbench，
+删除对三个前端常量的逐个替换。注册回归检查三种 Tab key 恰好各一份；
+真实 Metal 夹具中两张 UI 图与 P0 全图零差异，Blueprint Inspector 与
+上一已提交声明式截图全图零差异。模板贡献还不等于完整的注册文档工厂、
+activate/deactivate 与 Inspector provider 生命周期，P1 继续保持进行中。
 
 后续 P4 子切片将 Blueprint Inspector 的字段类型、节点族字段投影和输入值到
 领域意图的解析从绘制控件迁入 `blueprint_editor::inspector_schema`。布尔值仍投影为

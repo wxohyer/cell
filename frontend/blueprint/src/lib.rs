@@ -1,6 +1,8 @@
 //! Blueprint author canvas, palette, intent Draft and runtime presentation.
 
-use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
+use editor_ui_shared::{
+    EditorDescriptor, EditorInspectorContribution, EditorKind, EditorModuleRegistration,
+};
 
 pub mod blueprint_actions;
 pub mod blueprint_messages;
@@ -27,4 +29,8 @@ pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
 pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: DESCRIPTOR,
     accepts: |kind, _| matches!(kind, db::AssetKind::Blueprint),
+    inspector: Some(EditorInspectorContribution {
+        xml: INSPECTOR_TEMPLATE,
+        css: INSPECTOR_STYLES,
+    }),
 };

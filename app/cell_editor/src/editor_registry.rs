@@ -21,6 +21,21 @@ impl EditorRegistry {
     pub const fn new() -> Self {
         Self
     }
+    pub fn inspector_markup(&self) -> String {
+        REGISTRATIONS
+            .iter()
+            .filter_map(|registration| registration.inspector.map(|inspector| inspector.xml))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+    pub fn inspector_styles(&self) -> String {
+        REGISTRATIONS
+            .iter()
+            .filter_map(|registration| registration.inspector.map(|inspector| inspector.css))
+            .filter(|css| !css.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
     pub fn descriptor(&self, kind: EditorKind) -> EditorDescriptor {
         REGISTRATIONS
             .iter()
@@ -93,5 +108,15 @@ mod tests {
             registry.route_asset(&AssetKind::Image, "image.ply").kind,
             EditorKind::Asset
         );
+    }
+
+    #[test]
+    fn registered_inspector_slots_are_unique_and_complete() {
+        let registry = EditorRegistry::new();
+        let xml = registry.inspector_markup();
+        for key in ["blueprint", "ui", "scene"] {
+            assert_eq!(xml.matches(&format!("key=\"{key}\"")).count(), 1);
+        }
+        assert!(registry.inspector_styles().contains("bp-inspector-scroll"));
     }
 }

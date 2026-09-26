@@ -1,6 +1,8 @@
 //! Scene viewport, Gizmo, tools, Effect frames and runtime presentation.
 
-use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
+use editor_ui_shared::{
+    EditorDescriptor, EditorInspectorContribution, EditorKind, EditorModuleRegistration,
+};
 
 pub mod effect_binding_view;
 pub mod hierarchy;
@@ -29,4 +31,8 @@ pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
 pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: DESCRIPTOR,
     accepts: |kind, _| matches!(kind, db::AssetKind::Scene),
+    inspector: Some(EditorInspectorContribution {
+        xml: INSPECTOR_TEMPLATE,
+        css: INSPECTOR_STYLES,
+    }),
 };

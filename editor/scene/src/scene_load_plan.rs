@@ -184,6 +184,58 @@ impl SceneLoadPlan {
         Ok(())
     }
 
+    /// Carry a fully completed descriptor plan across a Project-only revision
+    /// after the caller proves a continuous isolated Diff chain. Recheck the
+    /// retained Catalog graph and every source version before changing any
+    /// proof; future demand expansion then reads at the new project revision.
+    pub fn rebase_unrelated_project_revision(
+        &mut self,
+        new_revision: ProjectRevision,
+        catalog: ResourceCatalog,
+    ) -> Result<(), Error> {
+        if !self.is_complete()
+            || new_revision.value() <= self.snapshot.project_revision.value()
+            || self.snapshot.project_revision != self.author.project_revision
+            || self.author.project != self.snapshot.project
+            || self.author.asset != self.snapshot.scene_asset
+            || catalog.project_id != self.snapshot.project
+            || self.catalog.dependencies != catalog.dependencies
+            || catalog
+                .assets
+                .get(&self.snapshot.scene_asset)
+                .is_none_or(|record| {
+                    self.catalog.assets.get(&self.snapshot.scene_asset) != Some(record)
+                })
+            || self.documents.keys().any(|version| {
+                catalog
+                    .revisions
+                    .get(&version.revision)
+                    .is_none_or(|record| {
+                        record.asset_id != version.asset
+                            || self.catalog.revisions.get(&version.revision) != Some(record)
+                    })
+            })
+            || self
+                .snapshot
+                .current_versions
+                .iter()
+                .any(|(asset, version)| {
+                    catalog
+                        .assets
+                        .get(asset)
+                        .is_none_or(|record| record.current_revision != Some(version.revision))
+                })
+        {
+            return Err(invalid(
+                "Scene load plan cannot rebase across changed sources",
+            ));
+        }
+        self.snapshot.project_revision = new_revision;
+        self.author.project_revision = new_revision;
+        self.catalog = catalog;
+        Ok(())
+    }
+
     /// Expand visual residency without rereading descriptors or dropping already ready data.
     /// Lower quality is a render preference: resources remain retained until document close.
     pub fn request_demand(

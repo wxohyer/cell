@@ -12,6 +12,9 @@
 `SceneResourceSnapshot` 从授权端口读取作者草稿与固定资源版本，展开静态实例并复用不可变几何块，
 见[静态场景快照](docs/static-scene-snapshot.md)。
 `SceneLoadPlan` 提供完整 descriptor 验证后的有界资源批次与独立就绪度，见[渐进场景读取](docs/progressive-scene-loading.md)。
+已完成的计划可在 Host 证明连续的无关作者 Diff 后调用
+`rebase_unrelated_project_revision`：计划自身再核对 Catalog 依赖、Scene 作者
+资源与每个描述版本，才衔接新项目修订。未完成计划或来源变化必须重新读取。
 `AssetResourceSnapshot::load` 以精确 Model、Material 或 Effect 版本为根读取完整 Material/Texture 依赖图，
 供[资源缩略图](../../docs/development/image-resource-browser-plan.md)使用，无需作者 Scene 或工作副本。
 它与 Scene 快照共用读取器、来源预算、descriptor/manifest/hash 校验和依赖解析；浮动引用仅在

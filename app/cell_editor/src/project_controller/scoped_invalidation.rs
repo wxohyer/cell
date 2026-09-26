@@ -61,19 +61,25 @@ impl ProjectController {
         if snapshot.project_revision == target_revision {
             return true;
         }
+        let cached_plan = self.scene.cached_load_plans.get(&scene_asset);
         if snapshot.project != current.project_id
             || snapshot.scene_asset != scene_asset
             || snapshot.project_revision.value() > target_revision.value()
-            || snapshot.demand != cell_3d::display::ResourceDemand::FULL
+            || (snapshot.demand != cell_3d::display::ResourceDemand::FULL && cached_plan.is_none())
             || self.scene.pending.is_some()
             || self.scene.pending_read.is_some()
             || self.scene.load_plan.is_some()
             || self.scene.pending_payload
-            || self
-                .scene
-                .cached_load_plans
-                .get(&scene_asset)
-                .is_some_and(|plan| !plan.is_complete())
+            || cached_plan.is_some_and(|plan| {
+                !plan.is_complete()
+                    || plan.snapshot().project != snapshot.project
+                    || plan.snapshot().scene_asset != snapshot.scene_asset
+                    || plan.snapshot().project_revision != snapshot.project_revision
+                    || plan.snapshot().author_revision != snapshot.author_revision
+                    || plan.snapshot().demand != snapshot.demand
+                    || plan.snapshot().current_versions != snapshot.current_versions
+                    || plan.snapshot().residency_generation != snapshot.residency_generation
+            })
         {
             return false;
         }
@@ -139,9 +145,25 @@ impl ProjectController {
             return false;
         }
 
-        let mut rebased = (*snapshot).clone();
-        rebased.project_revision = target_revision;
-        let rebased = Arc::new(rebased);
+        let rebased_plan = if let Some(plan) = cached_plan {
+            let mut plan = plan.clone();
+            if plan
+                .rebase_unrelated_project_revision(target_revision, catalog)
+                .is_err()
+            {
+                return false;
+            }
+            Some(plan)
+        } else {
+            None
+        };
+        let rebased = Arc::new(if let Some(plan) = &rebased_plan {
+            plan.snapshot().clone()
+        } else {
+            let mut rebased = (*snapshot).clone();
+            rebased.project_revision = target_revision;
+            rebased
+        });
         self.scene
             .cached_snapshots
             .insert(scene_asset, rebased.clone());
@@ -153,9 +175,12 @@ impl ProjectController {
         {
             self.scene.snapshot = Some(rebased);
         }
-        // The old plan carries an author/Catalog read at the old revision.
-        // FULL demand has no additional payload roles to request from it.
-        self.scene.cached_load_plans.remove(&scene_asset);
+        if let Some(plan) = rebased_plan {
+            self.scene.cached_load_plans.insert(scene_asset, plan);
+        } else {
+            // FULL demand has no additional payload roles to request.
+            self.scene.cached_load_plans.remove(&scene_asset);
+        }
         true
     }
 }

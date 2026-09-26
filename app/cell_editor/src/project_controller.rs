@@ -5218,7 +5218,7 @@ mod tests {
     }
 
     #[test]
-    fn isolated_blueprint_property_preserves_unrelated_full_scene_on_tab_return() {
+    fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab_return() {
         use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
         use cell_3d::display::ResourceDemand;
         use cell_semantics::SemanticValue;
@@ -5245,12 +5245,17 @@ mod tests {
         drain_scene_tasks(&mut controller, imported);
         let placed = controller.scene_instantiate_selected_prefab();
         drain_scene_tasks(&mut controller, placed);
-        controller.set_scene_resource_demand(ResourceDemand::FULL);
-        drain_scene_tasks(&mut controller, ProjectControllerOutcome::default());
         let before = controller.scene.snapshot.as_ref().unwrap().clone();
-        assert_eq!(before.demand, ResourceDemand::FULL);
+        assert_eq!(before.demand, ResourceDemand::UNLIT);
         assert!(!before.blocks.is_empty());
         assert!(controller.scene.load_plan.is_none());
+        assert!(
+            controller
+                .scene
+                .cached_load_plans
+                .get(&scene_asset)
+                .is_some_and(scene_editor::SceneLoadPlan::is_complete)
+        );
         let scene_generation = controller.scene.generation.load(Ordering::Acquire);
 
         let opened = controller.open_document(project, blueprint);
@@ -5283,9 +5288,29 @@ mod tests {
             scene_generation
         );
         assert!(controller.scene.load_plan.is_none());
+        assert_eq!(
+            controller
+                .scene
+                .cached_load_plans
+                .get(&scene_asset)
+                .unwrap()
+                .snapshot()
+                .project_revision,
+            after.project_revision
+        );
         for (id, bytes) in &before.blocks {
             assert!(Arc::ptr_eq(bytes, &after.blocks[id]));
         }
+        assert!(controller.set_scene_resource_demand(ResourceDemand::FULL));
+        drain_scene_tasks(&mut controller, ProjectControllerOutcome::default());
+        assert_eq!(
+            controller.scene.generation.load(Ordering::Acquire),
+            scene_generation
+        );
+        assert_eq!(
+            controller.scene.snapshot.as_ref().unwrap().demand,
+            ResourceDemand::FULL
+        );
         let moved = controller.scene_set_translation([2., 3., 4.]);
         assert!(moved.error_code.is_none(), "{moved:?}");
         drain_scene_tasks(&mut controller, moved);

@@ -1706,7 +1706,7 @@ impl View {
             let s = self.state.borrow();
             fields(s.document.as_ref()?.node(field.node)?)
                 .iter()
-                .position(|(key, _, _)| *key == field.field)
+                .position(|spec| spec.field == field.field)
         });
         if let Some(row) = row {
             let size = Vec2::new((self.bounds.width() - 104.).max(0.), 26.);
@@ -1743,15 +1743,14 @@ impl View {
                 })
                 .and_then(|context| {
                     let node = s.selected?;
-                    let (field, _, value) =
-                        fields(s.document.as_ref()?.node(node)?).get(row)?.clone();
+                    let spec = fields(s.document.as_ref()?.node(node)?).get(row)?.clone();
                     Some((
                         FieldLease {
                             context,
                             node,
-                            field,
+                            field: spec.field,
                         },
-                        value,
+                        spec.value,
                     ))
                 })
         };
@@ -2936,7 +2935,9 @@ impl Widget for View {
                 Kind::Inspector => {
                     if let Some(n) = s.selected.and_then(|id| d.node(id)) {
                         text(r, p + Vec2::new(38., 48.), &n.title, 13.);
-                        for (row, (field, label, value)) in fields(n).iter().enumerate() {
+                        for (row, spec) in fields(n).iter().enumerate() {
+                            let (field, label, value) =
+                                (spec.field, spec.label, spec.value.as_str());
                             let y = 76. + row as f32 * 32. - self.scroll;
                             if y < 72. || p.y + y + 26. > self.bounds.max.y {
                                 continue;
@@ -2944,7 +2945,7 @@ impl Widget for View {
                             text(r, p + Vec2::new(12., y + 6.), label, 12.);
                             if self.field.is_some_and(|f| {
                                 f.node == n.id
-                                    && f.field == *field
+                                    && f.field == field
                                     && (s.context == Some(f.context) || self.field_submitted)
                             }) {
                                 if self.field_uses_select(self.field.unwrap()) {
@@ -2969,9 +2970,9 @@ impl Widget for View {
                                 let value = s
                                     .pending_field
                                     .as_ref()
-                                    .filter(|p| p.lease.node == n.id && p.lease.field == *field)
-                                    .map_or(value.as_str(), |p| p.value.as_str());
-                                if field_editor_kind(n, *field) == FieldEditorKind::Boolean {
+                                    .filter(|p| p.lease.node == n.id && p.lease.field == field)
+                                    .map_or(value, |p| p.value.as_str());
+                                if spec.editor == FieldEditorKind::Boolean {
                                     let box_rect = Rect::from_min_max(
                                         rect.min + Vec2::new(7., 4.),
                                         rect.min + Vec2::new(25., 22.),
@@ -3450,19 +3451,19 @@ impl Widget for View {
                     let index = (y / 32.) as usize;
                     let selected = self.state.borrow().selected;
                     if let Some(node) = selected.and_then(|id| document.node(id))
-                        && let Some((field, _, current)) = fields(node).get(index)
-                        && field_editor_kind(node, *field) == FieldEditorKind::Boolean
+                        && let Some(spec) = fields(node).get(index)
+                        && spec.editor == FieldEditorKind::Boolean
                     {
                         let context = self.state.borrow().context;
                         if let Some(context) = context.filter(|context| self.editable(*context)) {
                             let value =
-                                (!matches!(current.as_str(), "true" | "1" | "是")).to_string();
+                                (!matches!(spec.value.as_str(), "true" | "1" | "是")).to_string();
                             let lease = FieldLease {
                                 context,
                                 node: node.id,
-                                field: *field,
+                                field: spec.field,
                             };
-                            if let Ok(kind) = parse_field(node, *field, &value) {
+                            if let Ok(kind) = parse_field(node, spec.field, &value) {
                                 self.cancel_field();
                                 self.state.borrow_mut().queue_field(lease, value, kind);
                                 ctx.request_paint();
@@ -3583,18 +3584,18 @@ impl Widget for View {
                                         if let Some(click) = value_click {
                                             if click.double_click {
                                                 let field = document.node(node).and_then(|node| {
-                                                    fields(node).into_iter().find(
-                                                        |(field, _, _)| *field == Field::Value,
-                                                    )
+                                                    fields(node)
+                                                        .into_iter()
+                                                        .find(|spec| spec.field == Field::Value)
                                                 });
-                                                if let Some((field, _, value)) = field {
+                                                if let Some(spec) = field {
                                                     self.begin_field_at(
                                                         FieldLease {
                                                             context,
                                                             node,
-                                                            field,
+                                                            field: spec.field,
                                                         },
-                                                        value,
+                                                        spec.value,
                                                         Some(click.anchor),
                                                         ctx,
                                                     );

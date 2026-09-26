@@ -18,6 +18,26 @@ pub enum Field {
     PrintKey,
 }
 
+impl Field {
+    /// Stable row identity. Labels and author revisions are not row keys.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Enabled => "enabled",
+            Self::X => "position.x",
+            Self::Y => "position.y",
+            Self::Arguments => "format.arguments",
+            Self::Value => "value",
+            Self::PrintText => "print.text",
+            Self::PrintScreen => "print.screen",
+            Self::PrintLog => "print.log",
+            Self::PrintColor => "print.color",
+            Self::PrintDuration => "print.duration",
+            Self::PrintKey => "print.key",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldEditorKind {
     Text,
@@ -26,6 +46,15 @@ pub enum FieldEditorKind {
     NumericList,
     Choice,
     Boolean,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldSpec {
+    pub field: Field,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub editor: FieldEditorKind,
+    pub value: String,
 }
 
 pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind {
@@ -46,7 +75,20 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
     }
 }
 
-pub fn fields(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
+pub fn fields(node: &BlueprintNode) -> Vec<FieldSpec> {
+    field_values(node)
+        .into_iter()
+        .map(|(field, label, value)| FieldSpec {
+            field,
+            key: field.key(),
+            label,
+            editor: field_editor_kind(node, field),
+            value,
+        })
+        .collect()
+}
+
+fn field_values(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
     let mut result = vec![
         (Field::Title, "名称", node.title.clone()),
         (Field::Enabled, "启用", node.enabled.to_string()),
@@ -212,9 +254,21 @@ mod tests {
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
     use cell_semantics::SemanticValue;
     use math::Vec2;
+    use std::collections::BTreeSet;
 
     fn node(template: NodeTemplate) -> BlueprintNode {
         BlueprintNode::new(SystemIdGenerator.generate(), template, Vec2::ZERO)
+    }
+
+    #[test]
+    fn all_node_families_have_unique_stable_inspector_row_keys() {
+        for template in NodeTemplate::ALL {
+            let node = node(template);
+            let specs = fields(&node);
+            let keys = specs.iter().map(|spec| spec.key).collect::<BTreeSet<_>>();
+            assert_eq!(keys.len(), specs.len(), "{template:?}");
+            assert!(specs.iter().all(|spec| spec.key == spec.field.key()));
+        }
     }
 
     #[test]
@@ -224,11 +278,7 @@ mod tests {
             field_editor_kind(&node, Field::Value),
             FieldEditorKind::Boolean
         );
-        assert!(
-            fields(&node)
-                .iter()
-                .any(|(field, _, _)| *field == Field::Value)
-        );
+        assert!(fields(&node).iter().any(|spec| spec.field == Field::Value));
         assert!(matches!(
             parse_field(&node, Field::Value, "false"),
             Ok(BlueprintEditKind::SetProperty { node: id, name, value: SemanticValue::Bool(false) })
@@ -247,7 +297,7 @@ mod tests {
         assert!(
             fields(&node)
                 .iter()
-                .any(|(field, _, _)| *field == Field::Arguments)
+                .any(|spec| spec.field == Field::Arguments)
         );
         assert!(matches!(
             parse_field(&node, Field::Arguments, "8"),

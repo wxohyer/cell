@@ -163,6 +163,12 @@ wasm 和 Metal GPU validation 通过；P0 当前 Scene 截图的 Inspector 与�
 提交与回执作为一个纵切迁出 Canvas，不能并存两条编辑路径。
 本切片 `blueprint_editor` 30 项、前端 134 项通过/1 项忽略，应用 Blueprint
 筛选 36 项通过/7 项忽略，wasm 编译和文档检查通过；尚未复验视觉与真实指针。
+下一 P4 子切片把字段投影定为带稳定 key、编辑器种类与显示值的 `FieldSpec`，
+所有节点族校验同一节点内无重复 key。现有 Inspector 与待提交状态判断都使用
+同一投影；后续 keyed XML 行的身份不再依赖中文标签或 Revision。这仍是准备
+界面纵切的类型边界，尚未将字段行声明进生产 XML。`blueprint_editor`
+31 项、前端 134 项通过/1 项忽略、应用 Blueprint 筛选 36 项通过/7 项忽略，
+wasm 编译通过。
 
 当前 `app/cell_editor/src` 为 71 个 Rust 文件、约 47,774 行（含大量集成测试），
 起点为 72 个文件、约 50,057 行。迁出共用层级测试也影响行数；真正的退出门禁

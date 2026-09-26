@@ -36,8 +36,8 @@ pub(super) fn painted_node(node: &BlueprintNode, pending: &PendingField) -> Opti
 pub(super) fn unchanged(node: &BlueprintNode, field: Field, kind: &BlueprintEditKind) -> bool {
     fields(node)
         .into_iter()
-        .find(|(f, _, _)| *f == field)
-        .and_then(|(_, _, value)| parse_field(node, field, &value).ok())
+        .find(|spec| spec.field == field)
+        .and_then(|spec| parse_field(node, field, &spec.value).ok())
         .is_some_and(|original| original == *kind)
 }
 

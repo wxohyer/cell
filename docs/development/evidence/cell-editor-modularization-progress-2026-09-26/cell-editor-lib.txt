@@ -1,0 +1,14 @@
+
+running 282 tests
+...........iiiiii..............................................i....i..........ii....i. 87/282
+...........................................................i..iiii..............Saved author output
+Saved author output
+.Saved author output
+.....edited output
+. 174/282
+...............................................test ui::blueprint_tests::immediate_drag_starts_from_body_and_value_across_frame_batches has been running for over 60 seconds
+....test ui::blueprint_tests::press_drag_host_tests::immediate_press_drag_full_host_event_matrix_commits_once has been running for over 60 seconds
+.................................... 261/282
+........iiii.........
+test result: ok. 262 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 169.04s
+

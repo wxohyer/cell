@@ -73,13 +73,30 @@ impl DeclarativeUi {
     }
 
     pub fn set_theme(&mut self, theme: Theme) -> Result<(), DeclarativeError> {
+        self.set_theme_with_mounted_outputs(theme, &mut [])
+    }
+
+    /// Rebind the Workbench and all declarative documents mounted in its one
+    /// UiScene. All token/style patches are prepared before the scene changes.
+    pub fn set_theme_with_mounted_outputs(
+        &mut self,
+        theme: Theme,
+        mounted: &mut [&mut BuildOutput],
+    ) -> Result<(), DeclarativeError> {
         theme.validate().map_err(theme_error)?;
         let prepared = self
             .output
-            .prepare_theme_styles(self.runtime.scene(), &theme)?;
+            .prepare_theme_update(self.runtime.scene(), &theme)?;
+        let children = mounted
+            .iter()
+            .map(|output| output.prepare_theme_update(self.runtime.scene(), &theme))
+            .collect::<Result<Vec<_>, _>>()?;
         self.runtime.set_theme(theme).map_err(theme_error)?;
         self.output
-            .apply_theme_styles(self.runtime.scene_mut(), prepared);
+            .apply_theme_update(self.runtime.scene_mut(), prepared);
+        for (output, prepared) in mounted.iter_mut().zip(children) {
+            output.apply_theme_update(self.runtime.scene_mut(), prepared);
+        }
         Ok(())
     }
 

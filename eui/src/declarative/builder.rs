@@ -50,6 +50,11 @@ mod frame_style;
 mod layout_slots;
 mod slot_style_bindings;
 use slot_style_bindings::{PreparedThemeStyles, SlotStyleBinding};
+
+/// A preflighted theme change for one mounted declarative document. Preparing
+/// every mounted output before changing the scene keeps a bad token from
+/// leaving only part of the Workbench on the new theme.
+pub struct PreparedOutputTheme(PreparedThemeStyles);
 mod layout_validation;
 mod registry;
 mod styles;
@@ -162,6 +167,19 @@ pub struct BuildOutput {
 }
 
 impl BuildOutput {
+    pub fn prepare_theme_update(
+        &self,
+        scene: &UiScene,
+        theme: &Theme,
+    ) -> Result<PreparedOutputTheme, DeclarativeError> {
+        self.prepare_theme_styles(scene, theme)
+            .map(PreparedOutputTheme)
+    }
+
+    pub fn apply_theme_update(&mut self, scene: &mut UiScene, prepared: PreparedOutputTheme) {
+        self.apply_theme_styles(scene, prepared.0);
+    }
+
     /// Update one style source through its registered adapter, preserving widget identity,
     /// declarative ownership, input state, and subsequent theme rebinding.
     /// The caller owns author identity/version checks; unsupported fields fail before mutation.

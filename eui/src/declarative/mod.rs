@@ -12,10 +12,11 @@ pub use style_adapter::{PreparedWidgetStyle, WidgetStyleAdapter};
 
 pub use builder::{
     BindingProperty, BuildOutput, CommandMap, DeclarativeImageResource, LayoutChildTopology,
-    LayoutDiagnostic, LayoutUnit, LayoutValidationReport, SlotFieldDescriptor, SlotFieldType,
-    SlotParentKind, UiBinding, UiValue, ValidatedLayoutNode, ValidatedSlot, WidgetBindingAdapter,
-    WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
-    WidgetLayoutCapability, WidgetLayoutDescriptor, validate_layout_document,
+    LayoutDiagnostic, LayoutUnit, LayoutValidationReport, PreparedOutputTheme, SlotFieldDescriptor,
+    SlotFieldType, SlotParentKind, UiBinding, UiValue, ValidatedLayoutNode, ValidatedSlot,
+    WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor,
+    WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor,
+    validate_layout_document,
 };
 pub use document::{DeclarativeError, SourceElementKey, UiDocument, UiElement};
 pub use runtime::{DeclarativeBuildStage, DeclarativeUi, DeclarativeUiResources};

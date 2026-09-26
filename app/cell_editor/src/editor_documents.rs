@@ -16,7 +16,10 @@ use eui::{
 };
 use eui_components::{ImageViewportAction, ViewportIntent, WorkbenchView, WorkbenchViewGrid};
 use math::Vec2;
-use scene_editor_frontend::scene_display;
+use scene_editor_frontend::{
+    scene_display,
+    scene_document_view::{SceneViewFrame, sync_scene_document_view},
+};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[cfg(test)]
@@ -454,71 +457,26 @@ impl EditorDocuments {
                     ..
                 } => {
                     let active = Some(key) == active_key.as_ref();
-                    let busy = controller.has_pending_author_operation();
-                    let writable = controller.scene_write_access();
-                    if let Some(current) = controller
-                        .scene_snapshot()
-                        .filter(|s| active && s.project == project && s.scene_asset == record.asset)
-                    {
-                        if snapshot.as_ref().is_none_or(|old| {
-                            old.project_revision != current.project_revision
-                                || old.author_revision != current.author_revision
-                                || old.demand != current.demand
-                                || old.residency_generation != current.residency_generation
-                        }) {
-                            preview.accept_snapshot(current);
-                            *snapshot = Some(Arc::new(current.clone()));
-                        }
-                    }
-                    if let Some((button, _)) = commands
-                        .iter()
-                        .find(|(_, command)| *command == "scene-next-clip")
-                    {
-                        let name = snapshot.as_ref().and_then(|snapshot| {
-                            preview.ensure_first_animation(snapshot).ok()?;
-                            preview.animation_name(snapshot)
-                        });
-                        let label = name
-                            .map_or_else(|| "片段：无".to_owned(), |name| format!("片段：{name}"));
-                        ui.runtime_mut()
-                            .scene_mut()
-                            .with_widget_mut_preserving_structure(*button, |widget| {
-                                let button =
-                                    widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
-                                button.set_label(label);
-                                button.set_enabled(name.is_some());
-                            });
-                    }
-                    let owner = if active
-                        && writable
-                        && !preview_blocked
-                        && ((!busy && controller.scene_error().is_none())
-                            || (busy && preview.interaction.has_submission()))
-                    {
-                        snapshot
-                            .as_ref()
-                            .zip(controller.scene_selected_entity())
-                            .map(|(s, e)| crate::scene_interaction::Lease::new(s, e))
-                    } else {
-                        None
-                    };
-                    preview.selected = if active && !preview_blocked {
-                        controller.scene_selected_entity()
-                    } else {
-                        None
-                    };
-                    preview.interaction.configure_frame(owner, busy);
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(ids.transform_tools, |w| {
-                            w.as_any_mut()
-                                .downcast_mut::<crate::scene_tools::SceneToolStrip>()
-                                .unwrap()
-                                .set_transform_state(
-                                    !busy && owner.is_some(),
-                                    preview.interaction.tool(),
-                                );
-                        });
+                    sync_scene_document_view(
+                        ui,
+                        preview,
+                        snapshot,
+                        *ids,
+                        commands,
+                        SceneViewFrame {
+                            active,
+                            current: controller.scene_snapshot().filter(|snapshot| {
+                                active
+                                    && snapshot.project == project
+                                    && snapshot.scene_asset == record.asset
+                            }),
+                            selected: controller.scene_selected_entity(),
+                            busy: controller.has_pending_author_operation(),
+                            writable: controller.scene_write_access(),
+                            preview_blocked,
+                            has_error: controller.scene_error().is_some(),
+                        },
+                    );
                 }
                 Surface::Ui { document, revision } => {
                     let views = &document.views;

@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | P0 | `f77b4f5d` 更新当前目录导航，捕获 Blueprint/UI/Scene 当前 Metal 基线及环境/LFS 检查 | 真实 Native/Web 和完整输入、保存、长尾基线 |
 | P1 | `cf53be5b` 解析模板/实例主题与命令身份；`4228927e` Scene 主工具栏 XML；`4ca47b24` Scene 三层文档 XML | 注册工厂和 Inspector provider 的完整文档生命周期；其它固定模块逐域接入 |
-| P2 Scene | `a8a3cb89` 固定工具层 XML；`e21c1a22` 显示设置 XML；`cbfd5487` 至 `d79a5abb` 连续归位 Transform、材质、Mesh 与 Inspector 控件/动作；`816fafad`、`706bed5a` 归位层级拖放规划和树投影；本次将特效绑定弹窗固定外壳移入 Scene XML，保留现有动态草稿与命令 | Scene `SceneUi` 剩余授权适配收口；特效绑定动态锚点/Clip 行；Hierarchy/Inspector 模块注册及完整生命周期 |
+| P2 Scene | `a8a3cb89` 固定工具层 XML；`e21c1a22` 显示设置 XML；`cbfd5487` 至 `d79a5abb` 归位 Transform、材质、Mesh 与 Inspector；`816fafad`、`706bed5a` 归位层级；`8775c338` 特效绑定固定外壳；本次把 Scene 文档快照投影、片段按钮和工具租约同步归入 Scene 前端 | `SceneUi` 剩余授权适配、特效动态行、视图工厂及完整生命周期，Hierarchy/Inspector 模块注册 |
 | P3 | `5bf3f884` 保留式 keyed 行增删/重排；`3b80c606` 接入 Scene 生产 Inspector 的当前材质槽只读摘要行；本次再将可编辑材质 Select、pin 和状态行放进同一 keyed 模板 | Blueprint/UI 动态字段、其它 Scene 字段、类型化字段 schema、IME 和多选租约 |
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影 | 节点库/层级容器、节点族 Inspector 字段模板、领域命令规划和回执纵切 |
 | P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除命令规划；本次再收拢复制集合、层级重排及重设父级的纯命令规划 | 工具按钮、组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
@@ -89,6 +89,12 @@ Revision，只衔接项目基线。无窗口回归检查原图 `Arc` 身份、�
 本次 `cell_editor` 整包库测试 268 项通过、20 项忽略；一次旧断言因票据
 从 Blueprint 专用扩为三域共用而失败，改为核对精确 Revision 区间和资产后
 定向及整包重跑均通过。Native/Web 输入、恢复与长尾性能尚未由该测试证明。
+
+后续 P2 子切片把 Scene 文档的快照安装、片段按钮文案和可编辑工具租约投影
+从 `editor_documents` 迁入 Scene 前端的只读 `SceneViewFrame` 同步函数。
+`scene_editor_frontend` 31 项通过/1 项忽略，应用 Scene 50 项、Tab 14 项通过，
+wasm 和 Metal GPU validation 通过；P0 当前 Scene 截图的 Inspector 与工具栏
+区域均为零差异像素。完整视图工厂、关闭生命周期和真实窗口操作仍待完成。
 
 当前 `app/cell_editor/src` 为 71 个 Rust 文件、约 47,774 行（含大量集成测试），
 起点为 72 个文件、约 50,057 行。迁出共用层级测试也影响行数；真正的退出门禁

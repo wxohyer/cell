@@ -3,17 +3,18 @@
 use super::*;
 #[cfg(test)]
 use crate::asset_thumbnail::THUMBNAIL_EDGE;
-use crate::asset_thumbnail::{THUMBNAIL_PROFILE, ThumbnailRequestKey, ThumbnailResult};
+#[cfg(test)]
+use crate::asset_thumbnail::THUMBNAIL_PROFILE;
+use crate::asset_thumbnail::{ThumbnailRequestKey, ThumbnailResult};
 use asset_preview::thumbnail_cache::{self, CacheLimits, ThumbnailCacheHit, ThumbnailIdentity};
+use asset_preview::thumbnail_coordinator::ThumbnailCoordinator;
 use asset_preview::thumbnail_interest::{
-    InterestContext, ThumbnailInterest, ThumbnailResource, ThumbnailScope, visible_interest,
+    InterestContext, ThumbnailResource, ThumbnailScope, visible_interest,
 };
 #[cfg(test)]
 use asset_preview::thumbnail_interest::{RAW_INTEREST_LIMIT, VISIBLE_LIMIT};
-use asset_preview::thumbnail_jobs::ThumbnailJobs;
-use asset_preview::thumbnail_policy::ThumbnailMemoryPolicy;
 #[cfg(test)]
-use asset_preview::thumbnail_policy::{CACHE_BYTES, CACHE_ENTRIES, TRANSIENT_RETRIES};
+use asset_preview::thumbnail_policy::TRANSIENT_RETRIES;
 use cell_3d::projection::{ProjectionLimits, ResourceVersion};
 use cell_project::ProjectRevision;
 use scene_editor::AssetResourceSnapshot;
@@ -38,10 +39,7 @@ pub(super) struct AssetThumbnailState {
     #[cfg(not(target_arch = "wasm32"))]
     cache_store: Option<Arc<cell_storage::DesktopFsStorage>>,
     read: ReadTaskControl,
-    jobs: ThumbnailJobs,
-    scope: Option<ThumbnailScope>,
-    interest: ThumbnailInterest,
-    policy: ThumbnailMemoryPolicy,
+    coordinator: ThumbnailCoordinator,
 }
 
 impl Default for AssetThumbnailState {
@@ -52,10 +50,7 @@ impl Default for AssetThumbnailState {
             #[cfg(not(target_arch = "wasm32"))]
             cache_store: native_thumbnail_cache_store(),
             read: ReadTaskControl::default(),
-            jobs: ThumbnailJobs::default(),
-            scope: None,
-            interest: ThumbnailInterest::default(),
-            policy: ThumbnailMemoryPolicy::default(),
+            coordinator: ThumbnailCoordinator::default(),
         }
     }
 }
@@ -64,39 +59,34 @@ impl AssetThumbnailState {
     pub(super) fn cancel_read(&self) {
         self.read.cancel();
     }
+
     pub(super) fn worker_pending(&self) -> bool {
         self.tasks.is_pending() || self.cache_writes.is_pending()
     }
+
     pub(super) fn drain_cancelled_read(&mut self) -> bool {
         if !self.read.is_cancelled() || self.tasks.poll().is_none() {
             return false;
         }
-        self.jobs.clear_pending_read();
+        self.coordinator.jobs_mut().clear_pending_read();
         self.read.finish();
         true
     }
 
     pub(super) fn reset(&mut self) {
-        // Keep both in-flight receipts until consumed. Switching projects must not create a
-        // second snapshot reader/GPU job or allow an old receipt to release a newer job.
-        self.interest.reset();
-        self.invalidate_scope();
+        // Keep in-flight receipts until consumed; a stale receipt cannot free a new gate.
+        self.read.cancel();
+        self.coordinator.reset();
     }
 
     fn invalidate_scope(&mut self) {
         self.read.cancel();
-        self.scope = None;
-        self.interest.clear_resources();
-        self.jobs.reset_view();
-        self.policy.clear();
+        self.coordinator.invalidate_scope();
     }
 
     fn rebase_same_project(&mut self) {
         self.read.cancel();
-        self.scope = None;
-        self.interest.clear_resources();
-        self.jobs.reset_view();
-        self.policy.clear_failures();
+        self.coordinator.rebase_same_project();
     }
 
     fn reauthorize_cache(
@@ -104,127 +94,81 @@ impl AssetThumbnailState {
         scope: ThumbnailScope,
         current_revision: impl Fn(AssetId) -> Option<AssetRevisionId>,
     ) {
-        self.policy
-            .retain_authorized(scope, self.interest.resources(), current_revision);
+        self.coordinator.reauthorize_cache(scope, current_revision);
     }
 
     pub(super) fn clear_failures(&mut self) {
-        self.policy.clear_failures();
+        self.coordinator.clear_failures();
     }
 
     fn update_interest(&mut self, assets: &[AssetId], context: InterestContext) -> bool {
-        self.interest.update(assets, context)
+        self.coordinator.update_interest(assets, context)
     }
 
     #[cfg(test)]
     pub(super) fn is_pending(&self) -> bool {
         self.tasks.is_pending()
-            || self.jobs.pending_read().is_some()
-            || self.jobs.ready().is_some()
-            || self.jobs.gpu_pending().is_some()
-            || self.next_candidate().is_some()
+            || self.coordinator.jobs().pending_read().is_some()
+            || self.coordinator.jobs().ready().is_some()
+            || self.coordinator.jobs().gpu_pending().is_some()
+            || self.coordinator.next_candidate().is_some()
     }
 
-    /// GPU work is advanced by the Host's frame budget and completion signals. A candidate
-    /// remains visible while its GPU task owns the serial gate; that is not new CPU work.
     pub(super) fn needs_background_poll(&self) -> bool {
         self.read_in_flight()
             || self.cache_writes.is_pending()
-            || (self.jobs.gpu_pending().is_none()
-                && (self.jobs.ready().is_some() || self.next_candidate().is_some()))
+            || (self.coordinator.jobs().gpu_pending().is_none()
+                && (self.coordinator.jobs().ready().is_some()
+                    || self.coordinator.next_candidate().is_some()))
     }
 
     pub(super) fn read_in_flight(&self) -> bool {
-        self.tasks.is_pending() || self.jobs.pending_read().is_some()
+        self.tasks.is_pending() || self.coordinator.jobs().pending_read().is_some()
     }
 
     fn key_is_current(&self, key: &ThumbnailRequestKey) -> bool {
-        self.interest.key_is_current(self.scope, key)
+        self.coordinator.key_is_current(key)
     }
 
     fn next_candidate(&self) -> Option<(ThumbnailRequestKey, AssetKind)> {
-        let scope = self.scope?;
-        self.interest.visible().iter().find_map(|asset| {
-            let resource = self.interest.resource(*asset)?;
-            let key = ThumbnailRequestKey {
-                project: scope.project,
-                asset: *asset,
-                revision: resource.revision,
-                project_revision: scope.revision,
-                generation: scope.generation,
-                profile: THUMBNAIL_PROFILE,
-            };
-            if self
-                .policy
-                .get(*asset)
-                .is_some_and(|cached| cached.key == key)
-                || self.policy.failed_at(*asset, key.revision)
-            {
-                return None;
-            }
-            Some((key, resource.kind.clone()))
-        })
-    }
-
-    #[cfg(test)]
-    fn cache_bytes(&self) -> usize {
-        self.policy.bytes()
+        self.coordinator.next_candidate()
     }
 
     fn trim(&mut self) {
-        self.policy.trim(self.interest.visible());
+        self.coordinator.trim();
     }
 
     fn fail(&mut self, key: &ThumbnailRequestKey, message: impl AsRef<str>) {
-        self.policy.fail(key, message, self.interest.visible());
+        self.coordinator.fail(key, message);
     }
 
     fn read_failed(&mut self, key: &ThumbnailRequestKey, error: &ProjectSessionPortError) {
-        self.policy.read_failed(key, error, self.interest.visible());
+        self.coordinator.read_failed(key, error);
     }
 
     fn complete_gpu(&mut self, result: ThumbnailResult) -> bool {
-        let Some(dependencies) = self.jobs.finish_gpu(&result.key) else {
-            return false;
-        };
-        if !self.key_is_current(&result.key) {
-            return false;
-        }
-        match result.result {
-            Ok(raster) => {
-                if let Err(error) = self.policy.install(
-                    result.key.clone(),
-                    raster,
-                    dependencies,
-                    self.interest.visible(),
-                ) {
-                    self.fail(&result.key, error);
-                }
-            }
-            Err(error) => self.fail(&result.key, error),
-        }
-        true
+        self.coordinator.complete_gpu(result)
     }
 
     fn complete_disk(&mut self, key: ThumbnailRequestKey, hit: ThumbnailCacheHit) {
-        if !self.key_is_current(&key) {
-            return;
-        }
-        // Corrupt disk hits are disposable misses, not permanent resource failures.
-        let _ = self
-            .policy
-            .install(key, hit.raster, hit.dependencies, self.interest.visible());
+        self.coordinator.complete_disk(key, hit);
     }
 }
 
 impl ProjectController {
     /// The Browser supplies visible interest, not a request to scan all project resources.
     pub fn set_visible_asset_thumbnails(&mut self, assets: &[AssetId]) -> bool {
-        if self.asset_thumbnails.jobs.pending_read().is_some_and(|p| {
-            !assets.contains(&p.asset)
-                || Some(p.project) != self.current_project_id()
-                || Some(p.project_revision) != self.document_revision
-        }) {
+        if self
+            .asset_thumbnails
+            .coordinator
+            .jobs()
+            .pending_read()
+            .is_some_and(|p| {
+                !assets.contains(&p.asset)
+                    || Some(p.project) != self.current_project_id()
+                    || Some(p.project_revision) != self.document_revision
+            })
+        {
             self.asset_thumbnails.read.cancel();
         }
         // The visible IDs are supplied again on the next frame. Do not mark this interest
@@ -235,9 +179,9 @@ impl ProjectController {
         let context = InterestContext {
             project: self.current_project_id(),
             revision: self.document_revision,
-            generation: self.asset_thumbnails.interest.generation(),
+            generation: self.asset_thumbnails.coordinator.generation(),
         };
-        let context_changed = self.asset_thumbnails.interest.context() != Some(context);
+        let context_changed = self.asset_thumbnails.coordinator.interest_context() != Some(context);
         // This API is called while panning unrelated image documents. Repeated interest within
         // the parent's already-observed context must not clone Catalog or Explorer every frame.
         // Actual source reads and completions still refresh the authoritative scope below.
@@ -245,22 +189,22 @@ impl ProjectController {
             return false;
         }
         if assets.is_empty() {
-            self.asset_thumbnails.interest.clear_visible();
-            self.asset_thumbnails.jobs.clear_ready();
+            self.asset_thumbnails.coordinator.clear_visible();
             return true;
         }
         let catalog = self
             .session
             .as_ref()
             .and_then(|session| session.current_catalog().ok());
-        let visible = visible_interest(self.asset_thumbnails.interest.raw(), catalog.as_ref());
-        if self.asset_thumbnails.interest.visible() == visible && !context_changed {
+        let visible = visible_interest(
+            self.asset_thumbnails.coordinator.raw_interest(),
+            catalog.as_ref(),
+        );
+        if self.asset_thumbnails.coordinator.visible() == visible && !context_changed {
             return false;
         }
-        self.asset_thumbnails.interest.set_visible(visible);
-        self.asset_thumbnails
-            .policy
-            .touch_visible(self.asset_thumbnails.interest.visible());
+        self.asset_thumbnails.coordinator.set_visible(visible);
+        self.asset_thumbnails.coordinator.touch_visible();
         self.refresh_asset_thumbnails();
         true
     }
@@ -285,19 +229,20 @@ impl ProjectController {
         let scope = ThumbnailScope {
             project,
             revision: ProjectRevision::new(snapshot.generation),
-            generation: self.asset_thumbnails.interest.generation(),
+            generation: self.asset_thumbnails.coordinator.generation(),
         };
-        if self.asset_thumbnails.scope != Some(scope) {
+        if self.asset_thumbnails.coordinator.scope() != Some(scope) {
             if self
                 .asset_thumbnails
-                .scope
+                .coordinator
+                .scope()
                 .is_some_and(|old| old.project == scope.project)
             {
                 self.asset_thumbnails.rebase_same_project();
             } else {
                 self.asset_thumbnails.invalidate_scope();
             }
-            self.asset_thumbnails.scope = Some(scope);
+            self.asset_thumbnails.coordinator.set_scope(scope);
         }
         let Ok(catalog) = session.current_catalog() else {
             self.asset_thumbnails.invalidate_scope();
@@ -313,13 +258,12 @@ impl ProjectController {
         }
         // Re-filter the bounded raw interest after metadata recovery or a parent revision change.
         // This also admits an item whose kind changed while the visible IDs stayed identical.
-        self.asset_thumbnails.interest.set_visible(visible_interest(
-            self.asset_thumbnails.interest.raw(),
-            Some(&catalog),
-        ));
+        self.asset_thumbnails
+            .coordinator
+            .refilter_visible(Some(&catalog));
         let resources = self
             .asset_thumbnails
-            .interest
+            .coordinator
             .visible()
             .iter()
             .filter_map(|asset| {
@@ -343,7 +287,7 @@ impl ProjectController {
             })
             .collect();
         self.asset_thumbnails
-            .interest
+            .coordinator
             .set_projected_resources(resources);
         self.asset_thumbnails.reauthorize_cache(scope, |id| {
             catalog
@@ -354,11 +298,12 @@ impl ProjectController {
         });
         if self
             .asset_thumbnails
-            .jobs
+            .coordinator
+            .jobs()
             .ready()
             .is_some_and(|(key, _)| !self.asset_thumbnails.key_is_current(key))
         {
-            self.asset_thumbnails.jobs.clear_ready();
+            self.asset_thumbnails.coordinator.jobs_mut().clear_ready();
         }
         self.asset_thumbnails.trim();
     }
@@ -368,9 +313,19 @@ impl ProjectController {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.cache_writes.is_pending()
-            || self.asset_thumbnails.jobs.pending_read().is_some()
-            || self.asset_thumbnails.jobs.ready().is_some()
-            || self.asset_thumbnails.jobs.gpu_pending().is_some()
+            || self
+                .asset_thumbnails
+                .coordinator
+                .jobs()
+                .pending_read()
+                .is_some()
+            || self.asset_thumbnails.coordinator.jobs().ready().is_some()
+            || self
+                .asset_thumbnails
+                .coordinator
+                .jobs()
+                .gpu_pending()
+                .is_some()
             || self.asset_thumbnails.next_candidate().is_none()
         {
             return false;
@@ -379,9 +334,19 @@ impl ProjectController {
             || !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.cache_writes.is_pending()
-            || self.asset_thumbnails.jobs.pending_read().is_some()
-            || self.asset_thumbnails.jobs.ready().is_some()
-            || self.asset_thumbnails.jobs.gpu_pending().is_some()
+            || self
+                .asset_thumbnails
+                .coordinator
+                .jobs()
+                .pending_read()
+                .is_some()
+            || self.asset_thumbnails.coordinator.jobs().ready().is_some()
+            || self
+                .asset_thumbnails
+                .coordinator
+                .jobs()
+                .gpu_pending()
+                .is_some()
         {
             return false;
         }
@@ -394,7 +359,10 @@ impl ProjectController {
         let Some(session) = self.session.clone() else {
             return false;
         };
-        self.asset_thumbnails.jobs.begin_read(key.clone());
+        self.asset_thumbnails
+            .coordinator
+            .jobs_mut()
+            .begin_read(key.clone());
         let context = self
             .asset_thumbnails
             .read
@@ -475,7 +443,10 @@ impl ProjectController {
         match dispatch {
             Ok(ProjectTaskDispatch::Pending) => true,
             Ok(ProjectTaskDispatch::Busy) => {
-                self.asset_thumbnails.jobs.clear_pending_read();
+                self.asset_thumbnails
+                    .coordinator
+                    .jobs_mut()
+                    .clear_pending_read();
                 self.asset_thumbnails.read.finish();
                 self.asset_thumbnails.read_failed(
                     &key,
@@ -488,7 +459,10 @@ impl ProjectController {
                 false
             }
             Err(error) => {
-                self.asset_thumbnails.jobs.clear_pending_read();
+                self.asset_thumbnails
+                    .coordinator
+                    .jobs_mut()
+                    .clear_pending_read();
                 self.asset_thumbnails.read.finish();
                 self.asset_thumbnails
                     .fail(&key, format!("缩略图读取任务未启动：{error}"));
@@ -502,22 +476,28 @@ impl ProjectController {
         &mut self,
     ) -> Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)> {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
-            || self.asset_thumbnails.jobs.gpu_pending().is_some()
-            || self.asset_thumbnails.jobs.ready().is_none()
+            || self
+                .asset_thumbnails
+                .coordinator
+                .jobs()
+                .gpu_pending()
+                .is_some()
+            || self.asset_thumbnails.coordinator.jobs().ready().is_none()
         {
             return None;
         }
         if !self.refresh_asset_thumbnail_read_context() {
             return None;
         }
-        let (key, snapshot) = self.asset_thumbnails.jobs.take_ready()?;
+        let (key, snapshot) = self.asset_thumbnails.coordinator.jobs_mut().take_ready()?;
         if !self.asset_thumbnails.key_is_current(&key)
             || self.document_revision != Some(key.project_revision)
         {
             return None;
         }
         self.asset_thumbnails
-            .jobs
+            .coordinator
+            .jobs_mut()
             .begin_gpu(key.clone(), snapshot.current_versions.clone());
         Some((key, snapshot))
     }
@@ -526,11 +506,17 @@ impl ProjectController {
         if !self.refresh_asset_thumbnail_read_context() {
             // Consume the GPU receipt without querying the session or accepting an
             // un-revalidated result. Its candidate remains available after the model read.
-            self.asset_thumbnails.jobs.discard_gpu(&result.key);
+            self.asset_thumbnails
+                .coordinator
+                .jobs_mut()
+                .discard_gpu(&result.key);
             return false;
         }
         if self.document_revision != Some(result.key.project_revision) {
-            self.asset_thumbnails.jobs.discard_gpu(&result.key);
+            self.asset_thumbnails
+                .coordinator
+                .jobs_mut()
+                .discard_gpu(&result.key);
             return false;
         }
         let key = result.key.clone();
@@ -538,8 +524,8 @@ impl ProjectController {
         if accepted && !self.asset_thumbnails.cache_writes.is_pending() {
             let cached = self
                 .asset_thumbnails
-                .policy
-                .get(key.asset)
+                .coordinator
+                .cached(key.asset)
                 .filter(|entry| entry.key == key);
             if let Some(cached) = cached {
                 let identity = ThumbnailIdentity::from(&key);
@@ -590,22 +576,14 @@ impl ProjectController {
 
     pub fn asset_thumbnail_previews(&self) -> Vec<(AssetId, ImageRaster)> {
         self.asset_thumbnails
-            .interest
-            .visible()
-            .iter()
-            .filter_map(|asset| {
-                let cached = self.asset_thumbnails.policy.get(*asset)?;
-                (self.asset_thumbnails.key_is_current(&cached.key)
-                    && self.document_revision == Some(cached.key.project_revision))
-                .then(|| (*asset, cached.raster.clone()))
-            })
-            .collect()
+            .coordinator
+            .previews(self.document_revision)
     }
 
     pub(super) fn poll_asset_thumbnails(&mut self) -> Option<ProjectControllerOutcome> {
         let _ = self.asset_thumbnails.cache_writes.poll();
         let event = self.asset_thumbnails.tasks.poll()?;
-        let pending = self.asset_thumbnails.jobs.finish_read();
+        let pending = self.asset_thumbnails.coordinator.jobs_mut().finish_read();
         if self.asset_thumbnails.read.finish() {
             return Some(outcome("已丢弃取消的缩略图读取回执"));
         }
@@ -629,15 +607,16 @@ impl ProjectController {
                             && snapshot.root.revision == event.key.revision
                             && self
                                 .asset_thumbnails
-                                .interest
+                                .coordinator
                                 .resource(event.key.asset)
                                 .is_some_and(|resource| resource.kind == snapshot.kind)
                         {
                             self.asset_thumbnails
-                                .policy
+                                .coordinator
                                 .mark_read_succeeded(event.key.asset);
                             self.asset_thumbnails
-                                .jobs
+                                .coordinator
+                                .jobs_mut()
                                 .install_ready(event.key, snapshot);
                         } else {
                             self.asset_thumbnails
@@ -665,10 +644,14 @@ impl ProjectController {
         let changed = self.session.as_ref().is_some_and(|session| {
             session.current_explorer_snapshot().is_ok_and(|snapshot| {
                 self.document_revision != Some(ProjectRevision::new(snapshot.generation))
-                    || self.asset_thumbnails.scope.is_some_and(|scope| {
-                        scope.project != snapshot.project_id
-                            || scope.revision.value() != snapshot.generation
-                    })
+                    || self
+                        .asset_thumbnails
+                        .coordinator
+                        .scope()
+                        .is_some_and(|scope| {
+                            scope.project != snapshot.project_id
+                                || scope.revision.value() != snapshot.generation
+                        })
             })
         });
         if changed {
@@ -678,7 +661,7 @@ impl ProjectController {
         }
         self.refresh_asset_thumbnails();
         self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
-            && self.asset_thumbnails.scope.is_some()
+            && self.asset_thumbnails.coordinator.scope().is_some()
     }
 }
 
@@ -749,9 +732,9 @@ mod tests {
         let mut state = AssetThumbnailState::default();
         if let Some(first) = keys.first() {
             for _ in 0..first.generation {
-                state.interest.reset();
+                state.coordinator.reset();
             }
-            state.scope = Some(ThumbnailScope {
+            state.coordinator.set_scope(ThumbnailScope {
                 project: first.project,
                 revision: first.project_revision,
                 generation: first.generation,
@@ -768,9 +751,9 @@ mod tests {
             );
         }
         state
-            .interest
+            .coordinator
             .set_visible(keys.iter().map(|key| key.asset).collect());
-        state.interest.set_projected_resources(resources);
+        state.coordinator.set_projected_resources(resources);
         state
     }
 
@@ -788,45 +771,50 @@ mod tests {
         let dependent = asset(99);
         let pinned = AssetRevisionId::from_bytes(199_u128.to_be_bytes()).unwrap();
         let mut current = state(std::slice::from_ref(&root));
-        current
-            .policy
-            .install(
-                root.clone(),
-                raster(),
-                BTreeMap::from([(
+        current.coordinator.complete_disk(
+            root.clone(),
+            ThumbnailCacheHit {
+                raster: raster(),
+                dependencies: BTreeMap::from([(
                     dependent,
                     ResourceVersion {
                         asset: dependent,
                         revision: pinned,
                     },
                 )]),
-                current.interest.visible(),
-            )
-            .unwrap();
+            },
+        );
         current.rebase_same_project();
         let scope = ThumbnailScope {
             project: root.project,
             revision: ProjectRevision::new(root.project_revision.value() + 1),
             generation: root.generation,
         };
-        current.scope = Some(scope);
-        current.interest.set_projected_resources(BTreeMap::from([(
-            root.asset,
-            ThumbnailResource {
-                revision: root.revision,
-                kind: AssetKind::Model,
-            },
-        )]));
+        current.coordinator.set_scope(scope);
+        current
+            .coordinator
+            .set_projected_resources(BTreeMap::from([(
+                root.asset,
+                ThumbnailResource {
+                    revision: root.revision,
+                    kind: AssetKind::Model,
+                },
+            )]));
         current.reauthorize_cache(scope, |id| (id == dependent).then_some(pinned));
         assert!(current.next_candidate().is_none());
         assert_eq!(
-            current.policy.get(root.asset).unwrap().key.project_revision,
+            current
+                .coordinator
+                .cached(root.asset)
+                .unwrap()
+                .key
+                .project_revision,
             scope.revision
         );
 
         let newer = AssetRevisionId::from_bytes(200_u128.to_be_bytes()).unwrap();
         current.reauthorize_cache(scope, |id| (id == dependent).then_some(newer));
-        assert_eq!(current.policy.len(), 0);
+        assert_eq!(current.coordinator.cache_len(), 0);
         assert_eq!(current.next_candidate().unwrap().0.asset, root.asset);
     }
 
@@ -839,19 +827,22 @@ mod tests {
             current.needs_background_poll(),
             "an idle candidate still needs scheduling"
         );
-        current.jobs.begin_gpu(first.clone(), BTreeMap::new());
+        current
+            .coordinator
+            .jobs_mut()
+            .begin_gpu(first.clone(), BTreeMap::new());
         assert!(current.is_pending(), "the one-task gate must remain held");
         assert!(current.next_candidate().is_some());
         assert!(
             !current.needs_background_poll(),
             "queued candidates cannot bypass the active GPU gate"
         );
-        current.jobs.begin_read(second.clone());
+        current.coordinator.jobs_mut().begin_read(second.clone());
         assert!(
             current.needs_background_poll(),
             "CPU read receipts must still be drained"
         );
-        current.jobs.clear_pending_read();
+        current.coordinator.jobs_mut().clear_pending_read();
         assert!(current.complete_gpu(ThumbnailResult {
             key: first,
             result: Ok(raster())
@@ -860,7 +851,10 @@ mod tests {
             current.needs_background_poll(),
             "GPU completion must allow the next idle candidate"
         );
-        current.jobs.begin_gpu(second.clone(), BTreeMap::new());
+        current
+            .coordinator
+            .jobs_mut()
+            .begin_gpu(second.clone(), BTreeMap::new());
         assert!(!current.needs_background_poll());
         assert!(current.complete_gpu(ThumbnailResult {
             key: second,
@@ -893,41 +887,50 @@ mod tests {
         variants.push(changed);
         for stale in variants {
             let mut current = state(std::slice::from_ref(&original));
-            current.jobs.begin_gpu(stale.clone(), BTreeMap::new());
+            current
+                .coordinator
+                .jobs_mut()
+                .begin_gpu(stale.clone(), BTreeMap::new());
             assert!(!current.complete_gpu(ThumbnailResult {
                 key: stale,
                 result: Ok(raster())
             }));
-            assert_eq!(current.policy.len(), 0);
-            assert!(current.jobs.gpu_pending().is_none());
+            assert_eq!(current.coordinator.cache_len(), 0);
+            assert!(current.coordinator.jobs().gpu_pending().is_none());
         }
         let mut hidden = state(std::slice::from_ref(&original));
-        hidden.jobs.begin_gpu(original.clone(), BTreeMap::new());
-        hidden.interest.clear_visible();
+        hidden
+            .coordinator
+            .jobs_mut()
+            .begin_gpu(original.clone(), BTreeMap::new());
+        hidden.coordinator.clear_visible();
         assert!(!hidden.complete_gpu(ThumbnailResult {
             key: original,
             result: Ok(raster())
         }));
-        assert_eq!(hidden.policy.len(), 0);
-        assert!(hidden.jobs.gpu_pending().is_none());
+        assert_eq!(hidden.coordinator.cache_len(), 0);
+        assert!(hidden.coordinator.jobs().gpu_pending().is_none());
     }
 
     #[test]
     fn unrelated_gpu_receipt_cannot_release_current_job() {
         let current_key = key(10);
         let mut current = state(std::slice::from_ref(&current_key));
-        current.jobs.begin_gpu(current_key.clone(), BTreeMap::new());
+        current
+            .coordinator
+            .jobs_mut()
+            .begin_gpu(current_key.clone(), BTreeMap::new());
         assert!(!current.complete_gpu(ThumbnailResult {
             key: key(11),
             result: Ok(raster())
         }));
-        assert_eq!(current.jobs.gpu_pending(), Some(&current_key));
+        assert_eq!(current.coordinator.jobs().gpu_pending(), Some(&current_key));
         assert!(current.complete_gpu(ThumbnailResult {
             key: current_key.clone(),
             result: Ok(raster())
         }));
-        assert!(current.jobs.gpu_pending().is_none());
-        assert!(current.policy.contains(current_key.asset));
+        assert!(current.coordinator.jobs().gpu_pending().is_none());
+        assert!(current.coordinator.cache_contains(current_key.asset));
         assert!(!current.is_pending());
     }
 
@@ -935,33 +938,34 @@ mod tests {
     fn project_reset_retains_inflight_receipts_but_drops_authorized_pixels() {
         let old = key(10);
         let mut current = state(std::slice::from_ref(&old));
-        current.jobs.begin_read(old.clone());
-        current.jobs.begin_gpu(old.clone(), BTreeMap::new());
+        current.coordinator.jobs_mut().begin_read(old.clone());
         current
-            .policy
-            .install(
-                old.clone(),
-                raster(),
-                Default::default(),
-                current.interest.visible(),
-            )
-            .unwrap();
+            .coordinator
+            .jobs_mut()
+            .begin_gpu(old.clone(), BTreeMap::new());
+        current.coordinator.complete_disk(
+            old.clone(),
+            ThumbnailCacheHit {
+                raster: raster(),
+                dependencies: Default::default(),
+            },
+        );
         let context = current.read.begin(cell_storage::OperationPriority::Low);
         current.reset();
         assert!(context.cancellation.is_cancelled());
-        assert_eq!(current.interest.generation(), old.generation + 1);
-        assert_eq!(current.jobs.pending_read(), Some(&old));
-        assert_eq!(current.jobs.gpu_pending(), Some(&old));
-        assert!(current.scope.is_none());
-        assert_eq!(current.policy.len(), 0);
-        assert!(current.interest.visible().is_empty());
+        assert_eq!(current.coordinator.generation(), old.generation + 1);
+        assert_eq!(current.coordinator.jobs().pending_read(), Some(&old));
+        assert_eq!(current.coordinator.jobs().gpu_pending(), Some(&old));
+        assert!(current.coordinator.scope().is_none());
+        assert_eq!(current.coordinator.cache_len(), 0);
+        assert!(current.coordinator.visible().is_empty());
         assert!(current.is_pending());
         assert!(!current.complete_gpu(ThumbnailResult {
             key: old,
             result: Ok(raster())
         }));
-        assert!(current.jobs.gpu_pending().is_none());
-        assert_eq!(current.policy.len(), 0);
+        assert!(current.coordinator.jobs().gpu_pending().is_none());
+        assert_eq!(current.coordinator.cache_len(), 0);
     }
 
     #[test]
@@ -986,49 +990,30 @@ mod tests {
     fn invalid_gpu_dimensions_and_failure_keep_default_icon() {
         let id = key(10);
         let mut current = state(std::slice::from_ref(&id));
-        current.jobs.begin_gpu(id.clone(), BTreeMap::new());
+        current
+            .coordinator
+            .jobs_mut()
+            .begin_gpu(id.clone(), BTreeMap::new());
         let mut invalid = raster();
         invalid.width += 1;
         assert!(current.complete_gpu(ThumbnailResult {
             key: id.clone(),
             result: Ok(invalid)
         }));
-        assert_eq!(current.policy.len(), 0);
-        assert!(current.policy.failure(id.asset).is_some());
+        assert_eq!(current.coordinator.cache_len(), 0);
+        assert!(current.coordinator.failure(id.asset).is_some());
         assert!(!current.is_pending());
         current.clear_failures();
-        current.jobs.begin_gpu(id.clone(), BTreeMap::new());
+        current
+            .coordinator
+            .jobs_mut()
+            .begin_gpu(id.clone(), BTreeMap::new());
         assert!(current.complete_gpu(ThumbnailResult {
             key: id.clone(),
             result: Err("no GPU".into())
         }));
-        assert_eq!(current.policy.len(), 0);
-        assert!(current.policy.failure(id.asset).is_some());
-    }
-
-    #[test]
-    fn cpu_cache_is_bounded_and_keeps_visible_pixels_ahead_of_hidden_lru() {
-        let visible = key(10);
-        let mut current = state(std::slice::from_ref(&visible));
-        let pixels = raster();
-        for value in 10..150 {
-            let key = key(value);
-            current
-                .policy
-                .install(
-                    key,
-                    pixels.clone(),
-                    Default::default(),
-                    current.interest.visible(),
-                )
-                .unwrap();
-        }
-        current.trim();
-        assert!(current.cache_bytes() <= CACHE_BYTES);
-        assert!(current.policy.len() <= CACHE_ENTRIES);
-        assert!(current.policy.contains(visible.asset));
-        assert!(!current.policy.contains(asset(11)));
-        assert!(current.policy.contains(asset(149)));
+        assert_eq!(current.coordinator.cache_len(), 0);
+        assert!(current.coordinator.failure(id.asset).is_some());
     }
 
     #[test]
@@ -1059,7 +1044,7 @@ mod tests {
         let mut current = state(std::slice::from_ref(&first));
         let ids: Vec<_> = (1..=2048).map(asset).collect();
         assert!(current.update_interest(&ids, context));
-        assert_eq!(current.interest.raw().len(), RAW_INTEREST_LIMIT);
+        assert_eq!(current.coordinator.raw_interest().len(), RAW_INTEREST_LIMIT);
         assert!(!current.update_interest(&ids, context));
         let revision_changed = InterestContext {
             revision: Some(ProjectRevision::new(8)),
@@ -1068,7 +1053,7 @@ mod tests {
         assert!(current.update_interest(&ids, revision_changed));
         assert!(!current.update_interest(&ids, revision_changed));
         current.reset();
-        assert!(current.interest.raw().is_empty());
+        assert!(current.coordinator.raw_interest().is_empty());
         assert!(current.update_interest(&ids, context));
     }
     #[test]
@@ -1079,8 +1064,8 @@ mod tests {
             &key,
             &ProjectSessionPortError::new(ProjectSessionErrorCode::Cancelled, "read", "cancelled"),
         );
-        assert!(current.policy.failure(key.asset).is_none());
-        assert_eq!(current.policy.retry_count(key.asset), 0);
+        assert!(current.coordinator.failure(key.asset).is_none());
+        assert_eq!(current.coordinator.retry_count(key.asset), 0);
         assert_eq!(current.next_candidate().unwrap().0, key);
     }
 }

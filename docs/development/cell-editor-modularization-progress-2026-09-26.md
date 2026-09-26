@@ -15,7 +15,7 @@
 | P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除命令规划；本次再收拢复制集合、层级重排及重设父级的纯命令规划 | 工具按钮、组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
 | 共用层级 | `69363714` 将共用 TreeView 输入/选择/重命名/拖放适配移至 `frontend/shared`，保留 app 装配别名 | app 中三域动作执行的余下分派逐域收口 |
 | P8a 精确失效 | `096b8305` 为单 Blueprint 属性 Diff 建立连续票据；`e97e8d42` 将通用命令失效推迟到实际 Applied/Conflict 回执；`5224e3fb` 让完整 SceneLoadPlan 衔接 Revision；`5719eb64` 保留无关 UI 作者视图；本次对称保留无关 Scene 修改后的 Blueprint 图视图 | 含依赖变化的命令、Undo/外改等精确失效仍待完成 |
-| P6a 缩略图/预览策略 | `0de42d3a` 缩略图兴趣与版本投影；`736e4b64` 内存 LRU、依赖重基、失败重试和像素校验；本次把 read→GPU 的在途/ready 身份协调迁入 `asset_preview` | Session 授权、任务调度、磁盘写与预览读取策略仍待窄端口收口；实际 GPU 工作留 Host |
+| P6a 缩略图/预览策略 | `0de42d3a` 缩略图兴趣与版本投影；`736e4b64` 内存 LRU/重试；`09f1d47f` read→GPU 身份；本次将三者收成 Preview 前端唯一的 `ThumbnailCoordinator` 展示状态 | Session 授权、任务调度、磁盘写与其它预览读取策略仍待窄端口收口；实际 GPU 工作留 Host |
 | P6b–P7、P8b–P9 | 本轮未启动其实现 | 中立资源读取、Web Worker、派生缓存、内存优先保存门禁、真实 Native/Web 与资源压力总验收 |
 
 本轮新代码的定向回归覆盖三个前端、应用 Scene 49 项、Blueprint 16 项、UI
@@ -106,6 +106,11 @@ P6a 再下一切片把可丢弃的缩略图读取/GPU 身份协调放进
 前端 78 项通过/5 项忽略、应用缩略图 11 项、模型读取优先级和 Browser
 兴趣回归及 wasm 检查通过；真正的 ProjectSession、TaskHost、GPU 与存储
 回执仍归 Host。
+
+P6a 后续把缩略图兴趣、内存缓存和任务身份组合为单一可丢弃协调器，避免
+Host 重复维护可见项、重试与在途 key。`asset_preview` 79 项通过/5 项忽略，
+应用缩略图 10 项、模型读取优先级和 Browser 兴趣回归及 wasm 检查通过；
+Host 仍在派发前与回执后复核 ProjectSession 身份。
 
 后续 P2 子切片把 Scene 文档的快照安装、片段按钮文案和可编辑工具租约投影
 从 `editor_documents` 迁入 Scene 前端的只读 `SceneViewFrame` 同步函数。

@@ -19,6 +19,9 @@ read/GPU/write task runners and supplies only identity-checked completions.
 project reset clears display authority but leaves unconsumed job keys until the
 Host drains their receipts. Session queries, actual GPU work and disk writes
 remain in the Host.
+`thumbnail_coordinator` now composes interest, memory policy and job identities
+as the single read-only presentation state. Host authorization and task admission
+are unchanged; a cached image is still never a permission token.
 `PreviewDocument` is the registered lifecycle facade for the generic Image/Asset view
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.

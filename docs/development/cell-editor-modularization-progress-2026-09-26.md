@@ -12,7 +12,7 @@
 | P2 Scene | `a8a3cb89` 起固定工具层/显示设置 XML 与 Transform、材质、Mesh、层级、特效外壳归位；`062a9625` 类型化文档工厂；本次将 SceneUi 展示状态与 Draft 迁入 Scene 前端 | Host 仍有授权适配、特效动态行、完整模块注册与 Inspector provider，更多文档交互逻辑待归位 |
 | P3 | `5bf3f884` 保留式 keyed 行增删/重排；`3b80c606` 起接入 Scene 材质动态行；Blueprint 已有稳定字段 schema 与生产 keyed 行 | UI 动态字段、其它 Scene 字段、真实 IME 与多选租约 |
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影；`b11d1985` 语义请求规划；`6cfcaf83`、`f8b1fae8` 字段 schema；本次全部 Inspector 字段行进入保留式 XML 模板 | 节点库/层级容器、Host 剩余行为归位与真实多文档验收 |
-| P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除规划；`b76a0d86` 复制/层级命令规划；`cccdf257` 六按钮 XML；本次将父容器 Slot 字段投影归到 `ui_editor` | 组件库、层级容器与父 Slot Inspector 生产模板、布局小控件和其余命令纵切 |
+| P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除规划；`b76a0d86` 复制/层级命令规划；`cccdf257` 六按钮 XML；`2970b004`、`14811123` 父容器 Slot 核心 schema；本次 UI Inspector 全字段类型化投影 | 组件库、层级容器与父 Slot Inspector 生产模板、布局小控件和其余命令纵切 |
 | 共用层级 | `69363714` 将共用 TreeView 输入/选择/重命名/拖放适配移至 `frontend/shared`，保留 app 装配别名 | app 中三域动作执行的余下分派逐域收口 |
 | P8a 精确失效 | `096b8305` 起建立连续票据并保留无关 Scene/UI/Blueprint 视图；本次将单步反向 Undo 纳入票据，未激活视图延迟到切回时验证 | 复合/含依赖变化的 Undo、外改等精确失效仍待完成 |
 | P6a 缩略图/预览策略 | `0de42d3a` 起将缩略图兴趣、内存策略与任务身份收成 `ThumbnailCoordinator`；`7b04874f` 将模型/高斯/预构件/特效预览需求归 `asset_preview`；本次接入材质及其可选模型需求 | Session 授权、任务调度、磁盘写与 Image 等其它预览读取策略仍待窄端口收口；实际 GPU 工作留 Host |
@@ -197,6 +197,15 @@ P5 的 Slot schema 首切片将原 `author_view` 中的宽高、四边距、范�
 `ui_editor` 59 项、`ui_editor_frontend` 63 项通过/1 项忽略，应用 UI 作者
 定向 9 项和 wasm 编译通过。两张 UI Metal 截图与 P0 全图零差异；生产
 `UiAuthorInspector` 仍是自绘叶，声明式 Slot 行与 UMG 风格小控件尚未完成。
+
+P5 后续在 UI 前端建立完整的类型化 Inspector 展示投影：节点基本字段、父容器、
+容器属性、多选混合值、父 Slot、锚点预设和单位工具都有稳定 key/编辑器种类。
+现有自绘 Inspector 消费同一投影的标题与值；辅助功能字段身份包含文档根、
+选择集合和字段 key，普通作者 Revision 不再重分配字段身份，切目标仍失效。
+根无 incoming Slot、多选按 key 比较及辅助功能回归通过。这仍是 P5 声明式
+生产行之前的 schema 切片，外观、提交和草稿路径未改变。
+`ui_editor_frontend` 66 项通过/1 项忽略，应用 UI 作者 9 项、wasm 编译
+及 Metal GPU validation 通过；两张 UI P0 截图全图零差异像素。
 
 后续 P2 子切片把 Scene 文档的快照安装、片段按钮文案和可编辑工具租约投影
 从 `editor_documents` 迁入 Scene 前端的只读 `SceneViewFrame` 同步函数。

@@ -9,6 +9,7 @@ mod author_toolbar;
 pub mod document;
 pub mod hierarchy;
 pub mod hierarchy_intent;
+pub mod inspector_schema;
 pub use author_preview::{LayoutPreview, PreviewGeneration, PreviewGeometry, PreviewNodeGeometry};
 pub mod author_view;
 pub use author_view::{UiAuthorAction, UiAuthorInputActions, UiAuthorViews};

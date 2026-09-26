@@ -5,6 +5,7 @@ use widget_palette::UiWidgetPalette;
 
 use crate::author_preview::{LayoutPreview, PreviewGeneration};
 use crate::author_toolbar::{AuthorToolButton, AuthorToolbar};
+use crate::inspector_schema::project_inspector_fields;
 use cell_icons::{IconRef, builtin};
 use editor_ui_shared::input_intent as editor_input;
 use eui::layout::LayoutSupport;
@@ -1633,140 +1634,13 @@ fn reparent_command(s: &State, name: &str) -> Result<UiAuthorAction, String> {
     })
 }
 fn inspector_fields(s: &State) -> Vec<(String, String)> {
-    let Some(node) = s
-        .selected
-        .and_then(|id| s.document.as_ref()?.nodes.get(&id))
-    else {
-        return vec![];
+    let Some(document) = s.document.as_ref() else {
+        return Vec::new();
     };
-    let mut rows = vec![
-        ("名称".into(), node.name.clone()),
-        ("文本".into(), node.text.clone()),
-        (
-            "可见".into(),
-            if node.visible { "true" } else { "false" }.into(),
-        ),
-    ];
-    if s.selected_nodes.len() > 1 {
-        rows.clear();
-    } else {
-        if let Some(parent) = s
-            .document
-            .as_ref()
-            .and_then(|d| d.parent_of(node.id))
-            .and_then(|id| s.document.as_ref()?.nodes.get(&id))
-        {
-            rows.push(("父容器".into(), parent.name.clone()));
-            rows.push(("移入规则".into(), "唯一名称 · 重置布局".into()));
-        }
-        if matches!(node.tag.as_str(), "GridPanel" | "UniformGridPanel") {
-            rows.push((
-                "单元尺寸".into(),
-                node.attributes
-                    .get("cell-size")
-                    .cloned()
-                    .unwrap_or("Auto".into()),
-            ));
-        }
-        if node.tag == "UniformGridPanel" {
-            rows.push((
-                "容器列数".into(),
-                node.attributes
-                    .get("columns")
-                    .cloned()
-                    .unwrap_or("1".into()),
-            ));
-        }
-    }
-    if let Some(slot) = incoming(s) {
-        let parent_types: std::collections::BTreeSet<_> = s
-            .selected_nodes
-            .iter()
-            .filter_map(|id| {
-                let document = s.document.as_ref()?;
-                let parent = document.parent_of(*id)?;
-                document.nodes.get(&parent).map(|node| node.tag.as_str())
-            })
-            .collect();
-        let parent_type = if parent_types.len() == 1 {
-            *parent_types.iter().next().unwrap()
-        } else {
-            "多个父容器"
-        };
-        rows.push((format!("Slot（{parent_type}）"), String::new()));
-        let mut slot_fields = slot_field_specs(slot);
-        if s.selected_nodes.len() > 1 {
-            slot_fields.retain_mut(|field| {
-                for id in &s.selected_nodes {
-                    let Some(other) = s.document.as_ref().and_then(|doc| doc.layout(*id)) else {
-                        return false;
-                    };
-                    let Some(other_value) = slot_field_specs(*other)
-                        .into_iter()
-                        .find(|candidate| candidate.key == field.key)
-                        .map(|candidate| candidate.value)
-                    else {
-                        return false;
-                    };
-                    if other_value != field.value {
-                        field.value = "多个值".into();
-                    }
-                }
-                true
-            });
-        }
-        rows.extend(
-            slot_fields
-                .into_iter()
-                .map(|field| (field.label, field.value)),
-        );
-        if s.selected_nodes.iter().all(|id| {
-            matches!(
-                s.document.as_ref().and_then(|doc| doc.layout(*id)),
-                Some(StoredSlot::Anchor { .. })
-            )
-        }) {
-            rows.extend([
-                (
-                    "预设模式".into(),
-                    if s.preset_keep_rect {
-                        "保持矩形 · 点击切换"
-                    } else {
-                        "重置偏移 · 点击切换"
-                    }
-                    .into(),
-                ),
-                (
-                    "锚点预设".into(),
-                    "左上/上中/右上/左中/居中/右中/左下/下中/右下/横拉伸/纵拉伸/全拉伸".into(),
-                ),
-            ]);
-        } else {
-            rows.push((
-                "布局工具".into(),
-                match slot {
-                    StoredSlot::Grid { .. } => "网格位置由行列控制；画布支持尺寸调整",
-                    StoredSlot::Dock { .. } => "停靠位置由区域控制；画布支持内容尺寸调整",
-                    StoredSlot::Wrap { .. } => "位置由自动换行决定；画布支持尺寸调整",
-                    _ => "锚点预设仅支持 Anchor 父容器",
-                }
-                .into(),
-            ));
-        }
-        if s.selected_nodes.iter().all(|id| {
-            s.document
-                .as_ref()
-                .and_then(|doc| doc.layout(*id))
-                .and_then(|slot| slot.item())
-                .is_some()
-        }) {
-            rows.extend([
-                ("宽度单位".into(), "输入 px / % 保持尺寸；Auto 重置".into()),
-                ("高度单位".into(), "输入 px / % 保持尺寸；Auto 重置".into()),
-            ]);
-        }
-    }
-    rows
+    project_inspector_fields(document, s.selected, &s.selected_nodes, s.preset_keep_rect)
+        .into_iter()
+        .map(|field| (field.label, field.value))
+        .collect()
 }
 /// Lower only locally leased runtime geometry to explicit domain slots.
 fn lower_layout_tool(
@@ -2222,14 +2096,31 @@ impl Widget for AuthorView {
                     )
                 })
                 .collect(),
-            Kind::Inspector => inspector_fields(&s)
+            Kind::Inspector => s
+                .document
+                .as_ref()
+                .map(|document| {
+                    project_inspector_fields(
+                        document,
+                        s.selected,
+                        &s.selected_nodes,
+                        s.preset_keep_rect,
+                    )
+                })
+                .unwrap_or_default()
                 .into_iter()
                 .enumerate()
-                .map(|(index, (key, value))| {
+                .map(|(index, field)| {
                     (
-                        format!("field:{:?}:{}:{key}", s.selected, s.revision),
-                        key,
-                        Some(value),
+                        format!(
+                            "field:{:?}:{:?}:{:?}:{}",
+                            s.document.as_ref().map(|doc| doc.root),
+                            s.selected,
+                            s.selected_nodes,
+                            field.key
+                        ),
+                        field.label,
+                        Some(field.value),
                         index == self.keyboard_row,
                         eui::SemanticsRole::ListItem,
                     )
@@ -3466,6 +3357,31 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn inspector_semantics_keep_field_identity_across_value_revision_only() {
+        let (views, scene, _) = inspector_fixture();
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let title = view
+            .semantics_children()
+            .into_iter()
+            .find(|row| row.semantics.label.as_deref() == Some("名称"))
+            .unwrap()
+            .id;
+        views.state.borrow_mut().revision += 1;
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        assert_eq!(
+            view.semantics_children()
+                .into_iter()
+                .find(|row| row.semantics.label.as_deref() == Some("名称"))
+                .unwrap()
+                .id,
+            title,
+        );
+        views.set_selection(None);
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        assert!(view.semantics_children().iter().all(|row| row.id != title));
+    }
     #[test]
     fn inspector_keyboard_enters_real_input_and_readonly_blocks_entry() {
         let (views, mut scene, _) = inspector_fixture();
@@ -3510,7 +3426,7 @@ mod tests {
         );
     }
     #[test]
-    fn inspector_ax_activation_focuses_retained_input_and_rejects_old_or_readonly_targets() {
+    fn inspector_ax_activation_keeps_same_field_across_revision_and_rejects_readonly() {
         let (views, scene, _) = inspector_fixture();
         let mut runtime = eui::UiRuntime::new(scene);
         let field_id = |runtime: &eui::UiRuntime| {
@@ -3549,7 +3465,7 @@ mod tests {
             action: eui::SemanticsAction::Activate,
         });
         runtime.update(Vec2::new(360., 600.));
-        assert!(
+        assert_eq!(
             runtime
                 .scene()
                 .root()
@@ -3557,7 +3473,8 @@ mod tests {
                 .downcast_ref::<AuthorView>()
                 .unwrap()
                 .field
-                .is_none()
+                .as_deref(),
+            Some("名称"),
         );
         let target = field_id(&runtime);
         views.set_read_only(true);

@@ -12,6 +12,10 @@ field projection and single-field parsing. Full declarative Slot rows remain a l
 with `cargo test --locked -p ui_editor_frontend` and the
 Cell Editor integration tests. The app's UI ProjectController adapter is still pending
 Shell slimming in M5; this crate must not grow a second author document or undo history.
+`inspector_schema` now projects basic widget, parent, multi-selection, parent Slot,
+Anchor preset and size-unit rows with stable keys and editor kinds. The current
+retained Inspector leaf consumes those values unchanged; its visible rows are not
+yet rewritten as declarative controls.
 The live [`ui/document.eui.xml`](ui/document.eui.xml) declares the three-layer
 document/AnchorPanel shell. The current canvas stays a typed leaf; the toolbar
 declares its six actions as separate `UiAuthorTool` children under a small

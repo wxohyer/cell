@@ -5,6 +5,9 @@
 没有运行编译、窗口或性能测试；界面外观继续以[M0 当前程序截图](cell-editor-modularization-m0-baseline-2026-09-25.md#运行界面与交互基线)
 和后续实际运行截图为准，旧设计图不作为验收标准。
 
+第二轮走查的补充、身份合同修正及逐阶段退出条件见
+[模块化与声明式界面补全实施计划](cell-editor-modularization-implementation-plan-2026-09-26.md)。
+
 ## 结论
 
 用户观察成立。`app/cell_editor/src` 现有 72 个 Rust 文件、50,057 行，包含大量集成测试，
@@ -30,7 +33,8 @@
 
 - [ProjectController](../../app/cell_editor/src/project_controller.rs) 同时持唯一 Session/任务宿主、
   Browser/预览状态和三域 `scene`、`ui_author`、`blueprint_author` 状态。保留唯一 Session、授权、
-  任务完成与回执调度；领域意图和命令参数构造分别交三个前端/领域 Adapter，不能各建 Session。
+  任务完成与回执调度；前端产生领域意图，供 GUI/CLI/Agent 共用的命令规划与校验归
+  领域核心/Adapter，不能各建 Session。
 - [SceneUi](../../app/cell_editor/src/scene_ui.rs) 仍解释 Transform、材质槽、字段 Draft、
   Inspector 回显与确认动作；[特效绑定对话框](../../app/cell_editor/src/effect_binding_dialog.rs)
   也包含 Scene 专属交互。它们属于 Scene 前端的展示/交互，Host 只提供授权快照与提交端口。
@@ -47,7 +51,8 @@
 ## 修正施工顺序与退出条件
 
 1. **补共用模板机制。** 在现有 `TemplateInstance`/EUI 构建器上增加每文档稳定作用域、
-   模板解析缓存、命令/绑定挂载和按 `(文档, 对象, 字段, 选择 generation)` 协调的动态行。
+   模板解析缓存、命令/绑定挂载和按 `(View, 完整目标身份, 字段, 编辑器模板类型)` 协调的动态行。
+   作者 Revision、选择/焦点 generation 只校验编辑租约与回执，不作为普通值更新的控件重建 key。
    更新字段值不重建 TextInput/InputNumber，不丢焦点、光标、IME 或 Draft；测试同一模板多 Tab、
    选择切换、取消/冲突、主题与键盘焦点。只在具备多个消费者的机制进入共享层。
 2. **按领域纵切声明界面。** 每个前端逐步提供 `document.eui.xml`、`toolbar.eui.xml`、

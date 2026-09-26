@@ -88,6 +88,8 @@
 - [Cell Editor 模块化 M4 资源预览与持久缩略图](development/cell-editor-modularization-m4-2026-09-25.md)
 - [Cell Editor 模块化 M5 Project Browser 前端](development/cell-editor-modularization-m5-browser-2026-09-25.md)
 - [Cell Editor 模块化 M5 文档 Host 装配](development/cell-editor-modularization-m5-host-2026-09-25.md)
+- [Cell Editor 模块边界与声明式界面缺口审查](development/cell-editor-modularization-gap-audit-2026-09-26.md)
+- [Cell Editor 模块化与声明式界面补全实施计划](development/cell-editor-modularization-implementation-plan-2026-09-26.md)
 - [Web 蓝图局部编辑与提交响应方案（待评审）](architecture/web-blueprint-incremental-editing.md)
 - [系统改进计划与实施方案（提案）](development/system-improvement-plan.md)
 - [EUI 通用布局能力实施方案（提案）](development/eui-layout-implementation-plan.md)

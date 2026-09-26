@@ -6,6 +6,7 @@
 
 pub mod author_commands;
 mod fragment;
+pub mod inspector_schema;
 mod model;
 mod project_adapter;
 mod semantics;

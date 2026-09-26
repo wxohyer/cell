@@ -2,6 +2,9 @@
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
 use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
 use crate::input_intent as editor_input;
+use blueprint_editor::inspector_schema::{
+    Field, FieldEditorKind, field_editor_kind, fields, parse_field,
+};
 use blueprint_editor::{BlueprintEditor, BlueprintNode, BlueprintPinId, NodeId, PinDirection};
 use cell_graphics::UiMesh;
 use eui::{
@@ -1245,54 +1248,11 @@ impl Gesture {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Field {
-    Title,
-    Enabled,
-    X,
-    Y,
-    Arguments,
-    Value,
-    PrintText,
-    PrintScreen,
-    PrintLog,
-    PrintColor,
-    PrintDuration,
-    PrintKey,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FieldEditorKind {
-    Text,
-    Integer,
-    Decimal,
-    NumericList,
-    Choice,
-    Boolean,
-}
 #[derive(Clone, Copy)]
 struct FieldLease {
     context: BlueprintEditContext,
     node: NodeId,
     field: Field,
-}
-
-fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind {
-    use blueprint_editor::NodeProperty as P;
-    match field {
-        Field::Enabled | Field::PrintScreen | Field::PrintLog => FieldEditorKind::Boolean,
-        Field::PrintColor => FieldEditorKind::Choice,
-        Field::Arguments => FieldEditorKind::Integer,
-        Field::X | Field::Y | Field::PrintDuration => FieldEditorKind::Decimal,
-        Field::Value => match node.property {
-            P::Boolean(_) => FieldEditorKind::Boolean,
-            P::Integer(_) => FieldEditorKind::Integer,
-            P::Float(_) | P::Duration(_) => FieldEditorKind::Decimal,
-            P::Vector(_) | P::Color(_) => FieldEditorKind::NumericList,
-            _ => FieldEditorKind::Text,
-        },
-        Field::Title | Field::PrintText | Field::PrintKey => FieldEditorKind::Text,
-    }
 }
 
 fn field_choice_options(field: Field) -> Vec<eui::SelectOption> {
@@ -1356,166 +1316,6 @@ fn sanitize_field_text(kind: FieldEditorKind, source: &str) -> String {
             .collect(),
     }
 }
-fn fields(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
-    let mut result = vec![
-        (Field::Title, "名称", node.title.clone()),
-        (Field::Enabled, "启用", node.enabled.to_string()),
-        (Field::X, "位置 X", node.position.x.to_string()),
-        (Field::Y, "位置 Y", node.position.y.to_string()),
-    ];
-    if node.template == blueprint_editor::NodeTemplate::FormatText {
-        result.push((
-            Field::Arguments,
-            "参数数量",
-            node.format_text_arguments.to_string(),
-        ));
-    }
-    match &node.property {
-        blueprint_editor::NodeProperty::None => {}
-        blueprint_editor::NodeProperty::PrintString(p) => result.extend([
-            (Field::PrintText, "文本", p.text.clone()),
-            (
-                Field::PrintScreen,
-                "屏幕输出",
-                p.print_to_screen.to_string(),
-            ),
-            (Field::PrintLog, "日志输出", p.print_to_log.to_string()),
-            (Field::PrintColor, "颜色", format!("{:?}", p.color)),
-            (Field::PrintDuration, "持续秒数", p.duration.to_string()),
-            (Field::PrintKey, "键", p.key.clone()),
-        ]),
-        value => {
-            let value = match value {
-                blueprint_editor::NodeProperty::Color(v) => v
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                blueprint_editor::NodeProperty::Vector(v) => v
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                blueprint_editor::NodeProperty::Text(v)
-                | blueprint_editor::NodeProperty::Object(v) => v.clone(),
-                blueprint_editor::NodeProperty::Boolean(v) => v.to_string(),
-                blueprint_editor::NodeProperty::Float(v)
-                | blueprint_editor::NodeProperty::Duration(v) => v.to_string(),
-                blueprint_editor::NodeProperty::Integer(v) => v.to_string(),
-                _ => value.display_value(),
-            };
-            result.push((Field::Value, "值", value));
-        }
-    }
-    result
-}
-fn parse_field(
-    node: &BlueprintNode,
-    field: Field,
-    value: &str,
-) -> Result<BlueprintEditKind, String> {
-    use blueprint_editor::NodeProperty as P;
-    use cell_semantics::SemanticValue as V;
-    let error = || "字段格式无效，未修改文档".to_owned();
-    let number = |text: &str| {
-        text.trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .ok_or_else(error)
-    };
-    let boolean = |text: &str| match text.trim().to_ascii_lowercase().as_str() {
-        "true" | "1" | "是" => Ok(true),
-        "false" | "0" | "否" => Ok(false),
-        _ => Err(error()),
-    };
-    let (name, value) = match field {
-        Field::Title => {
-            if value.trim().is_empty() {
-                return Err("名称不能为空".into());
-            }
-            ("blueprint.title", V::Text(value.into()))
-        }
-        Field::Enabled => ("blueprint.enabled", V::Bool(boolean(value)?)),
-        Field::X | Field::Y => {
-            let mut position = node.position;
-            let v = number(value)? as f32;
-            if !v.is_finite() {
-                return Err(error());
-            }
-            if field == Field::X {
-                position.x = v;
-            } else {
-                position.y = v;
-            }
-            return Ok(BlueprintEditKind::Move {
-                node: node.id,
-                position,
-            });
-        }
-        Field::Arguments => {
-            let count = number(value)?;
-            if count.fract() != 0. || !(1. ..=8.).contains(&count) {
-                return Err("参数数量应为 1 至 8 的整数".into());
-            }
-            ("blueprint.arguments", V::Number(count))
-        }
-        Field::Value => (
-            "blueprint.value",
-            match &node.property {
-                P::Float(_) => V::Number(number(value)?),
-                P::Integer(_) => V::Integer(value.trim().parse().map_err(|_| error())?),
-                P::Text(_) | P::Object(_) => V::Text(value.into()),
-                P::Boolean(_) => V::Bool(boolean(value)?),
-                P::Duration(_) => {
-                    let v = number(value)?;
-                    if v < 0. {
-                        return Err(error());
-                    }
-                    V::Number(v)
-                }
-                P::Vector(_) | P::Color(_) => {
-                    let parts = value
-                        .split(',')
-                        .map(number)
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let color = matches!(node.property, P::Color(_));
-                    if parts.len() != if color { 4 } else { 3 }
-                        || color && parts.iter().any(|v| !(0. ..=1.).contains(v))
-                    {
-                        return Err(error());
-                    }
-                    V::List(parts.into_iter().map(V::Number).collect())
-                }
-                _ => return Err(error()),
-            },
-        ),
-        Field::PrintText => ("blueprint.value", V::Text(value.into())),
-        Field::PrintScreen => ("blueprint.print_to_screen", V::Bool(boolean(value)?)),
-        Field::PrintLog => ("blueprint.print_to_log", V::Bool(boolean(value)?)),
-        Field::PrintKey => ("blueprint.key", V::Text(value.into())),
-        Field::PrintDuration => {
-            let v = number(value)?;
-            if v < 0. {
-                return Err(error());
-            }
-            ("blueprint.duration", V::Number(v))
-        }
-        Field::PrintColor => {
-            let color = value.trim().to_ascii_lowercase();
-            if !matches!(color.as_str(), "cyan" | "yellow" | "red" | "white") {
-                return Err("颜色使用 Cyan、Yellow、Red 或 White".into());
-            }
-            ("blueprint.text_color", V::Text(color))
-        }
-    };
-    Ok(BlueprintEditKind::SetProperty {
-        node: node.id,
-        name: name.into(),
-        value,
-    })
-}
-
 #[derive(Clone, Copy)]
 enum Kind {
     Canvas,

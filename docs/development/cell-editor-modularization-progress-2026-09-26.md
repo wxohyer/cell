@@ -145,6 +145,16 @@ wasm 和 Metal GPU validation 通过；P0 当前 Scene 截图的 Inspector 与�
 3 项通过，wasm 与 Metal GPU validation 通过；P0 Inspector/工具栏区域仍
 是零差异像素。完整模块注册与 Inspector provider 还没有关闭 P1/P2 门禁。
 
+后续 P4 子切片将 Blueprint Inspector 的字段类型、节点族字段投影和输入值到
+领域意图的解析从绘制控件迁入 `blueprint_editor::inspector_schema`。布尔值仍投影为
+复选框语义并产生一笔属性命令，Format Text 参数数量仍限制为 1–8 的整数。
+前端保留字段租约、焦点、输入缓冲和现有绘制；生产 XML 仍只有
+`BlueprintInspector` 叶节点，所以这一步仅建立领域 schema 边界，**不算**
+完成声明式 Inspector。后续须按节点族建立 keyed 字段模板，并把真实绘制、命中、
+提交与回执作为一个纵切迁出 Canvas，不能并存两条编辑路径。
+本切片 `blueprint_editor` 30 项、前端 134 项通过/1 项忽略，应用 Blueprint
+筛选 36 项通过/7 项忽略，wasm 编译和文档检查通过；尚未复验视觉与真实指针。
+
 当前 `app/cell_editor/src` 为 71 个 Rust 文件、约 47,774 行（含大量集成测试），
 起点为 72 个文件、约 50,057 行。迁出共用层级测试也影响行数；真正的退出门禁
 是 app 只保留 Session/Workbench/平台 Host/路由，新增字段或工具无需在 app

@@ -619,7 +619,7 @@ fn reference_widget(reference: &SemanticRef) -> Result<NodeId, ProjectCommandErr
         .map_err(|_| invalid("invalid UI widget ID"))
 }
 
-fn widget_ref(asset: AssetId, id: NodeId) -> SemanticRef {
+pub(crate) fn widget_ref(asset: AssetId, id: NodeId) -> SemanticRef {
     SemanticRef::document_path(
         name("ui.widget"),
         asset.into_raw(),

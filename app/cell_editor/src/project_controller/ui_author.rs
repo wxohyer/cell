@@ -8,6 +8,7 @@ use cell_semantics::{
 use std::collections::BTreeMap;
 use ui_editor::{
     UiNodeId,
+    author_commands::{UiAuthorCommandPlan, UiAuthorPlanError},
     layout_document::{LayoutBudget, LayoutDocument, StoredSlot},
 };
 
@@ -211,53 +212,31 @@ impl ProjectController {
         &mut self,
         edits: Vec<(UiNodeId, StoredSlot)>,
     ) -> ProjectControllerOutcome {
-        let Some(target) = edits.first().map(|edit| edit.0) else {
-            return scene_controller_error(ProjectSessionErrorCode::InvalidRequest, "布局编辑为空");
-        };
-        let mut values = Vec::new();
-        for (node, slot) in edits {
-            let Some(reference) = self.ui_node_reference(node) else {
-                return scene_controller_error(
-                    ProjectSessionErrorCode::InvalidTarget,
-                    "未打开 UI 资源",
-                );
-            };
-            let slot = match ui_editor::UiProjectAdapter::slot_value(&slot) {
-                Ok(v) => v,
-                Err(e) => {
-                    return scene_controller_error(
-                        ProjectSessionErrorCode::InvalidRequest,
-                        e.to_string(),
-                    );
-                }
-            };
-            values.push(SemanticValue::Object(BTreeMap::from([
-                (name("ui.node"), reference),
-                (name("ui.slot"), slot),
-            ])));
-        }
-        self.ui_action(
-            "ui.layout_set",
-            Some(target),
-            BTreeMap::from([(name("ui.edits"), SemanticValue::List(values))]),
-        )
+        self.ui_apply_plan(UiAuthorCommandPlan::layout_set(
+            self.active_ui_asset(),
+            edits,
+        ))
     }
     pub fn ui_delete_nodes(&mut self, nodes: Vec<UiNodeId>) -> ProjectControllerOutcome {
-        let Some(target) = nodes.first().copied() else {
-            return scene_controller_error(
+        self.ui_apply_plan(UiAuthorCommandPlan::delete_nodes(
+            self.active_ui_asset(),
+            nodes,
+        ))
+    }
+    fn ui_apply_plan(
+        &mut self,
+        plan: Result<UiAuthorCommandPlan, UiAuthorPlanError>,
+    ) -> ProjectControllerOutcome {
+        match plan {
+            Ok(plan) if self.active_ui_asset() == Some(plan.asset) => {
+                self.ui_action(plan.operation, Some(plan.target), plan.arguments)
+            }
+            Ok(_) => scene_controller_error(
                 ProjectSessionErrorCode::InvalidTarget,
-                "请先选择 UI 节点",
-            );
-        };
-        let values = nodes
-            .into_iter()
-            .filter_map(|node| self.ui_node_reference(node))
-            .collect();
-        self.ui_action(
-            "ui.widget_delete",
-            Some(target),
-            BTreeMap::from([(name("ui.nodes"), SemanticValue::List(values))]),
-        )
+                "UI 命令目标资源已改变",
+            ),
+            Err(error) => scene_controller_error(error.code, error.message),
+        }
     }
     pub fn ui_create_widget(
         &mut self,

@@ -26,6 +26,11 @@ Center 固定剩余区域，持久参数为 size=0、min=0、max=None、resizabl
 编码、重开和提交均校验预算、身份、树、Slot、CSS 与实际 builtin 构建参数。
 自定义作者控件尚未提供完整属性 schema 时拒绝写入。
 
+`author_commands::UiAuthorCommandPlan` 从 UI 资产身份和编辑参数纯构造批量
+`ui.layout_set`、`ui.widget_delete` 的目标及语义参数；Host 继续补请求 ID、
+当前作者修订和权限上下文，并经同一个 ProjectSession 提交。规划不持有
+Widget、Session 或第二份作者文档。其它 UI 命令尚待沿此边界逐步迁入。
+
 批量 `ui.layout_set` 的 `ui.edits` 与单项 `ui.slot` 互斥，批量删除使用 `ui.nodes`。
 所有目标必须属于同一文档并带当前 revision，一次批量修改只生成一条历史；失败保留原字节。
 `ui.widget_clone` 复制完整子树，重新生成持久 ID 并分配全文件唯一的 `_copy` 名称；

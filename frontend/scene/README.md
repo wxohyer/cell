@@ -86,4 +86,6 @@ with their current visual state preserved. Dynamic anchor/Clip rows are retained
 widgets pending the P3 keyed-template migration; numeric Offset and Clip ticks
 rows now use the parsed
 [`ui/effect_binding_number_row.eui.xml`](ui/effect_binding_number_row.eui.xml)
-template. Choice rows and keyed reuse remain to be migrated.
+template. Anchor and clock choice rows use
+[`ui/effect_binding_choice_row.eui.xml`](ui/effect_binding_choice_row.eui.xml).
+Stable keyed reuse and active-edit leases remain to be migrated.

@@ -1,6 +1,8 @@
 //! A disposable binding draft. Widgets never become Scene author state; confirmation dispatches
 //! exactly one revision-checked Project Command through the same controller as headless callers.
-use crate::effect_binding_view::{EffectBindingForm, EffectBindingNumberRow, EffectBindingShell};
+use crate::effect_binding_view::{
+    EffectBindingChoiceRow, EffectBindingForm, EffectBindingNumberRow, EffectBindingShell,
+};
 use cell_3d::{
     asset::{AssetRef, LocalId},
     document::{
@@ -753,6 +755,8 @@ impl EffectBindingDialog {
                 select_row(
                     &mut body,
                     &mut controls,
+                    &mut row_templates,
+                    &ui.theme(),
                     &format!("锚点 {}", anchor.as_str()),
                     options,
                     Some(index),
@@ -794,6 +798,8 @@ impl EffectBindingDialog {
             select_row(
                 &mut body,
                 &mut controls,
+                &mut row_templates,
+                &ui.theme(),
                 "时间源",
                 options,
                 Some(clock_index),
@@ -979,24 +985,18 @@ fn wrap(text: &str) -> String {
 fn select_row(
     body: &mut eui::VBox,
     controls: &mut Vec<(WidgetId, Control)>,
+    templates: &mut Vec<editor_ui_shared::TemplateInstance>,
+    theme: &eui::Theme,
     name: &str,
     options: Vec<(String, String)>,
     index: Option<usize>,
     control: Control,
 ) {
-    body.push(label(name));
-    let mut select = eui::Select::from_options(
-        options
-            .into_iter()
-            .map(|(key, text)| eui::SelectOption::new(key, text))
-            .collect(),
-    );
-    select.set_value(index.map(|i| i.to_string()).as_deref());
-    select.set_show_search(true);
-    select.style_mut().size = Vec2::new(555., 30.);
-    select.style_mut().popup_width = 570.;
-    controls.push((select.id(), control));
-    body.push(select);
+    let row = EffectBindingChoiceRow::build(theme, name, options, index)
+        .expect("validated Scene effect choice row template");
+    controls.push((row.select, control));
+    body.add_child(row.root);
+    templates.push(row.template);
 }
 fn numeric_row(
     body: &mut eui::VBox,

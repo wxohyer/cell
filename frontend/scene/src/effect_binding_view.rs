@@ -25,6 +25,11 @@ thread_local! {
         include_str!("../ui/effect_binding_number_row.eui.xml"),
         include_str!("../ui/effect_binding.eui.css"),
     ).expect("valid Scene effect number row template");
+    static CHOICE_ROW_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
+        "scene", "effect-binding-choice-row", 1,
+        include_str!("../ui/effect_binding_choice_row.eui.xml"),
+        include_str!("../ui/effect_binding.eui.css"),
+    ).expect("valid Scene effect choice row template");
 }
 
 fn visit_id(
@@ -49,6 +54,66 @@ pub struct EffectBindingNumberRow {
     pub root: WidgetRef,
     pub template: TemplateInstance,
     pub input: WidgetId,
+}
+
+pub struct EffectBindingChoiceRow {
+    pub root: WidgetRef,
+    pub template: TemplateInstance,
+    pub select: WidgetId,
+}
+
+impl EffectBindingChoiceRow {
+    pub fn build(
+        theme: &Theme,
+        label: &str,
+        options: Vec<(String, String)>,
+        index: Option<usize>,
+    ) -> Result<Self, DeclarativeError> {
+        let factories = WidgetFactoryRegistry::new();
+        let mut template =
+            CHOICE_ROW_TEMPLATE.with(|parsed| parsed.instantiate(&factories, theme))?;
+        let label_id =
+            template
+                .id("effect-choice-label")
+                .ok_or_else(|| DeclarativeError::Build {
+                    tag: "SceneEffectChoiceRow".into(),
+                    message: "missing label".into(),
+                })?;
+        let select =
+            template
+                .id("effect-choice-select")
+                .ok_or_else(|| DeclarativeError::Build {
+                    tag: "SceneEffectChoiceRow".into(),
+                    message: "missing select".into(),
+                })?;
+        let mut root = template.take_root();
+        assert!(visit_id(root.as_mut(), label_id, &mut |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Label>()
+                .unwrap()
+                .set_text(label);
+        }));
+        assert!(visit_id(root.as_mut(), select, &mut |widget| {
+            let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+            select.set_option_items(
+                options
+                    .clone()
+                    .into_iter()
+                    .map(|(key, text)| eui::SelectOption::new(key, text))
+                    .collect(),
+            );
+            select.set_value(index.map(|index| index.to_string()).as_deref());
+            select.set_show_search(true);
+            select.style_mut().size = Vec2::new(555., 30.);
+            select.style_mut().popup_width = 570.;
+        }));
+        Ok(Self {
+            root,
+            template,
+            select,
+        })
+    }
 }
 
 impl EffectBindingNumberRow {
@@ -215,5 +280,13 @@ mod tests {
         assert!(empty.numbers.is_none());
         let row = EffectBindingNumberRow::build(&Theme::dark(), "偏移 X", "4").unwrap();
         assert!(row.input != row.root.id());
+        let choice = EffectBindingChoiceRow::build(
+            &Theme::dark(),
+            "锚点",
+            vec![("0".into(), "Entity".into())],
+            Some(0),
+        )
+        .unwrap();
+        assert!(choice.select != choice.root.id());
     }
 }

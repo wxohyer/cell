@@ -386,3 +386,10 @@ P3 再将动态锚点偏移及 Clip 起止 ticks 的数字行改为预解析 XML
 [滚动后画面](evidence/cell-editor-modularization-progress-2026-09-26/effect-binding-scrolled-declarative.png)
 展示锚点区域。锚点目标/时间源 Select 仍在保留式代码中创建，跨重建
 的稳定 key 与 IME 租约还未接入，P3 未结束。
+
+P3 后续将锚点目标与时间源 Select 行也改为 Scene 前端预解析 XML 模板，
+并纳入同一主题事务。真实特效夹具的顶部与滚动后 Metal 弹窗区域
+`(490,175)-(1110,825)` 相对迁移前均为零差异像素；
+`scene_editor_frontend` 32 项通过/1 项忽略，应用特效绑定 5 项通过/1 项
+忽略，`cell_editor` wasm 编译通过。这个切片只迁移行结构，重建期间的
+稳定 key、活动 TextInput/IME 租约和真实窗口输入仍需后续处理。

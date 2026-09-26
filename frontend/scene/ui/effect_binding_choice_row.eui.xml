@@ -1,0 +1,4 @@
+<VBox spacing="8" padding="0">
+  <Label id="effect-choice-label" class="effect-binding-form-label"/>
+  <Select id="effect-choice-select" show-search="true"/>
+</VBox>

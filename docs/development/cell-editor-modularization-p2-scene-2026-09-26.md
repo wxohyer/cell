@@ -73,3 +73,15 @@ Project Command。前端的同帧 generation、准确槽位目标和版本门禁
 并在发出一次绑定意图后退休旧帧展示。此切片也不更改作者格式或控件树。
 `scene_editor_frontend` 26 项通过/1 项显式忽略、`cell_editor` Scene 49 项、
 文档 Tab/分屏 14 项及 wasm 编译通过。
+
+## P2f 材质状态与来源文案归位
+
+材质区的只读/忙碌/预览失败状态、有效与继承材质名、固定版本提示和空槽原因
+现由 Scene 前端的 `MaterialTextSummary` 生成。Host 仅提供当前授权/任务状态并
+将结果写入原声明式 Inspector 绑定；相邻版本后缀仍显示不同的 8 位身份。
+只读 Mesh/高斯摘要的派生缓存也由 Scene 前端 `MeshSummaryCache` 管理，按
+Scene 作者与资源驻留版本失效；Host 只提供已授权快照。
+前端材质回归和应用材质专项 7 项通过，wasm 编译通过。此切片没有改控件树，
+也没有增加新的材质作者规则。
+加入 Mesh/高斯摘要缓存迁移后，`scene_editor_frontend` 27 项通过/1 项显式忽略，
+`cell_editor` Scene 49 项及 wasm 目标编译通过。

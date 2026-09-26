@@ -1,9 +1,36 @@
 //! Read-only Scene Inspector summaries from the authorized resource snapshot.
+use crate::inspector_transform::SceneInspectorVersion;
 use cell_3d::{
     document::{SceneComponentKind, SceneEntityId},
     projection::ProjectedEntityId,
 };
 use scene_editor::SceneResourceSnapshot;
+
+/// Derived mesh text is cached by the authorized Scene and residency version.
+#[derive(Default)]
+pub struct MeshSummaryCache {
+    entry: Option<((SceneInspectorVersion, Option<SceneEntityId>, u64), String)>,
+}
+
+impl MeshSummaryCache {
+    pub fn present(
+        &mut self,
+        snapshot: Option<&SceneResourceSnapshot>,
+        version: Option<SceneInspectorVersion>,
+        selected: Option<SceneEntityId>,
+    ) -> String {
+        if let Some((snapshot, version)) = snapshot.zip(version) {
+            let key = (version, selected, snapshot.residency_generation);
+            if self.entry.as_ref().is_none_or(|(cached, _)| *cached != key) {
+                self.entry = Some((key, mesh_summary(Some(snapshot), selected)));
+            }
+            self.entry.as_ref().unwrap().1.clone()
+        } else {
+            self.entry = None;
+            mesh_summary(None, selected)
+        }
+    }
+}
 
 pub fn mesh_summary(
     snapshot: Option<&SceneResourceSnapshot>,

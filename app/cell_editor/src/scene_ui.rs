@@ -1,18 +1,14 @@
 //! Scene-specific presentation in the unified shell. Session state stays in ProjectController.
-use cell_3d::{
-    asset::AssetRef,
-    document::{SceneEntityId, SceneTransform},
-    projection::MaterialBindingSource,
-};
+use cell_3d::document::{SceneEntityId, SceneTransform};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, UiValue, WidgetId,
 };
-use scene_editor::{SceneMaterialTarget, SceneMaterialValue, SceneResourceSnapshot};
+use scene_editor::{SceneMaterialValue, SceneResourceSnapshot};
 use scene_editor_frontend::{
     inspector_material::{
         MaterialActionGate, MaterialControlIds, MaterialDecision, MaterialEditState,
-        MaterialOption, MaterialPresentation,
+        MaterialPresentation, MaterialTextStatus, MaterialTextSummary,
     },
     inspector_transform::{
         SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
@@ -35,7 +31,7 @@ pub struct SceneUi {
     material_pin: WidgetId,
     material_enable: WidgetId,
     material: MaterialEditState,
-    mesh_summary_cache: Option<((Version, Option<SceneEntityId>, u64), String)>,
+    mesh_summary_cache: scene_editor_frontend::inspector::MeshSummaryCache,
     transform: TransformEditState,
     pointer_down: bool,
     cancelled: bool,
@@ -78,7 +74,7 @@ impl SceneUi {
             material_pin: id("scene-material-pin")?,
             material_enable: id("scene-material-enable")?,
             material: MaterialEditState::default(),
-            mesh_summary_cache: None,
+            mesh_summary_cache: Default::default(),
             transform: TransformEditState::default(),
             pointer_down: false,
             cancelled: false,
@@ -218,23 +214,7 @@ impl SceneUi {
             .unwrap_or_else(|| "请选择场景对象".into());
         ui.view_model_mut()
             .insert("scene.selected-name".into(), UiValue::Text(name));
-        let mesh_summary = if let (Some(snapshot), Some(version)) = (current, version) {
-            let key = (version, selected, snapshot.residency_generation);
-            if self
-                .mesh_summary_cache
-                .as_ref()
-                .is_none_or(|(cached, _)| *cached != key)
-            {
-                self.mesh_summary_cache = Some((
-                    key,
-                    scene_editor_frontend::inspector::mesh_summary(Some(snapshot), selected),
-                ));
-            }
-            self.mesh_summary_cache.as_ref().unwrap().1.clone()
-        } else {
-            self.mesh_summary_cache = None;
-            scene_editor_frontend::inspector::mesh_summary(None, selected)
-        };
+        let mesh_summary = self.mesh_summary_cache.present(current, version, selected);
         ui.view_model_mut()
             .insert("scene.mesh-summary".into(), UiValue::Text(mesh_summary));
         ui.view_model_mut().insert(
@@ -388,73 +368,23 @@ impl SceneUi {
                 }
                 button.set_enabled(enabled && legacy && !controller.scene_residency_loading());
             });
-        let state = if self.preview_blocked {
-            "预览未更新 · 材质暂不可修改".into()
-        } else if controller.has_pending_author_operation() {
-            "正在处理 · 请稍候".into()
-        } else if snapshot.is_some() && !controller.scene_write_access() {
-            "只读 · 材质不可修改".into()
-        } else {
-            slot.map_or_else(String::new, |slot| {
-                match slot.binding.source {
-                    MaterialBindingSource::Model => "继承 Model 默认材质",
-                    MaterialBindingSource::Renderer
-                        if matches!(slot.target, SceneMaterialTarget::Prefab { .. }) =>
-                    {
-                        "继承 Definition 材质"
-                    }
-                    MaterialBindingSource::Renderer => "Renderer 覆盖 · 当前对象",
-                    MaterialBindingSource::Instance => "实例覆盖 · 仅影响当前实例",
-                }
-                .into()
-            })
-        };
-        let (effective, inherited, pin) = presented.zip(slot).map_or_else(
-            || (String::new(), String::new(), String::new()),
-            |(p, slot)| {
-                let inherited = match slot.target {
-                    SceneMaterialTarget::Prefab { .. } => slot
-                        .binding
-                        .renderer_override
-                        .unwrap_or(slot.binding.model_default),
-                    SceneMaterialTarget::Renderer { .. } => slot.binding.model_default,
-                };
-                let pin = match slot.value {
-                    SceneMaterialValue::Material(AssetRef {
-                        revision: Some(revision),
-                        ..
-                    }) => format!("已固定版本 {}", short_id(revision)),
-                    SceneMaterialValue::Material(_) => "跟随项目中的当前版本".into(),
-                    _ => "选择项目材质后可固定版本".into(),
-                };
-                (
-                    format!(
-                        "当前效果：{}",
-                        material_name(slot.binding.effective, &p.context.options)
-                    ),
-                    format!("继承来源：{}", material_name(inherited, &p.context.options)),
-                    pin,
-                )
+        let text = MaterialTextSummary::from_presentation(
+            presented,
+            MaterialTextStatus {
+                preview_blocked: self.preview_blocked,
+                author_pending: controller.has_pending_author_operation(),
+                has_snapshot: snapshot.is_some(),
+                writable: controller.scene_write_access(),
+                entity,
+                failure: failure.as_deref(),
             },
         );
         for (key, value) in [
-            ("scene.material-state", state),
-            ("scene.material-effective", effective),
-            ("scene.material-inherited", inherited),
-            ("scene.material-pin-status", pin),
-            (
-                "scene.material-empty",
-                failure.map_or_else(
-                    || {
-                        if entity.is_some() {
-                            "当前对象没有静态材质槽".into()
-                        } else {
-                            "请选择场景对象查看材质槽".into()
-                        }
-                    },
-                    |error| format!("材质不可编辑：{error}"),
-                ),
-            ),
+            ("scene.material-state", text.state),
+            ("scene.material-effective", text.effective),
+            ("scene.material-inherited", text.inherited),
+            ("scene.material-pin-status", text.pin),
+            ("scene.material-empty", text.empty),
         ] {
             ui.view_model_mut().insert(key.into(), UiValue::Text(value));
         }
@@ -632,50 +562,9 @@ pub fn preview_failure_status(error: &str) -> String {
     format!("场景预览未更新：{error} · 画面保留上次成功结果，场景暂不可编辑")
 }
 
-fn short_id(id: impl cell_id::TypedCellId) -> String {
-    // Typed Display starts with a kind prefix; UUID suffixes also distinguish nearby versions.
-    let raw = id.as_raw().to_string();
-    raw[raw.len() - 8..].to_owned()
-}
-
-fn material_name(reference: Option<AssetRef>, options: &[MaterialOption]) -> String {
-    reference.map_or_else(
-        || "无材质".into(),
-        |reference| {
-            let name = options
-                .iter()
-                .find(|option| option.0 == reference.asset)
-                .map(|option| option.1.clone())
-                .unwrap_or_else(|| format!("材质 {}", short_id(reference.asset)));
-            if reference.revision.is_some() {
-                format!("{name}（固定版本）")
-            } else {
-                name
-            }
-        },
-    )
-}
-
 pub(crate) fn status(message: impl Into<String>) -> ProjectControllerOutcome {
     ProjectControllerOutcome {
         status: message.into(),
         ..Default::default()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::short_id;
-
-    #[test]
-    fn short_revision_labels_distinguish_adjacent_ids_with_the_same_prefix() {
-        let first: db::AssetRevisionId = "revision:01900000-0000-7000-8000-000000000001"
-            .parse()
-            .unwrap();
-        let second: db::AssetRevisionId = "revision:01900000-0000-7000-8000-000000000002"
-            .parse()
-            .unwrap();
-        assert_eq!(short_id(first), "00000001");
-        assert_eq!(short_id(second), "00000002");
     }
 }

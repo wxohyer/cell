@@ -35,3 +35,7 @@ The Shell supplies authorized material choices and performs the Project Command;
 these view models never publish author data themselves. Material UI actions now
 resolve to typed `MaterialDecision` values inside the frontend; the Shell passes
 the current authorization/version gate and submits any resulting author command.
+Material labels and inherited/effective/pin status text are projected by
+`MaterialTextSummary` in this frontend from authorized input supplied by the Shell.
+The read-only mesh/Gaussian summary cache likewise follows the authorized Scene
+and residency version in `inspector::MeshSummaryCache`.

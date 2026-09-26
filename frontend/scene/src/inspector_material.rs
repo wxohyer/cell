@@ -1,7 +1,11 @@
 //! Material-slot presentation identities. The host supplies authorized choices and commits.
 use std::sync::Arc;
 
-use cell_3d::{asset::AssetRef, document::SceneEntityId, projection::ResolvedMaterialBinding};
+use cell_3d::{
+    asset::AssetRef,
+    document::SceneEntityId,
+    projection::{MaterialBindingSource, ResolvedMaterialBinding},
+};
 use db::{AssetId, AssetRevisionId};
 use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey, WidgetId};
 use scene_editor::SceneResourceSnapshot;
@@ -76,6 +80,121 @@ pub enum MaterialDecision {
     Unchanged,
     EnableBindings,
     SetBinding(SceneMaterialTarget, SceneMaterialValue),
+}
+
+pub struct MaterialTextSummary {
+    pub state: String,
+    pub effective: String,
+    pub inherited: String,
+    pub pin: String,
+    pub empty: String,
+}
+
+pub struct MaterialTextStatus<'a> {
+    pub preview_blocked: bool,
+    pub author_pending: bool,
+    pub has_snapshot: bool,
+    pub writable: bool,
+    pub entity: Option<SceneEntityId>,
+    pub failure: Option<&'a str>,
+}
+
+impl MaterialTextSummary {
+    pub fn from_presentation(
+        presented: Option<&MaterialPresentation>,
+        status: MaterialTextStatus<'_>,
+    ) -> Self {
+        let slot = presented.and_then(MaterialPresentation::selected);
+        let state = if status.preview_blocked {
+            "预览未更新 · 材质暂不可修改".into()
+        } else if status.author_pending {
+            "正在处理 · 请稍候".into()
+        } else if status.has_snapshot && !status.writable {
+            "只读 · 材质不可修改".into()
+        } else {
+            slot.map_or_else(String::new, |slot| {
+                match slot.binding.source {
+                    MaterialBindingSource::Model => "继承 Model 默认材质",
+                    MaterialBindingSource::Renderer
+                        if matches!(slot.target, SceneMaterialTarget::Prefab { .. }) =>
+                    {
+                        "继承 Definition 材质"
+                    }
+                    MaterialBindingSource::Renderer => "Renderer 覆盖 · 当前对象",
+                    MaterialBindingSource::Instance => "实例覆盖 · 仅影响当前实例",
+                }
+                .into()
+            })
+        };
+        let (effective, inherited, pin) = presented.zip(slot).map_or_else(
+            || (String::new(), String::new(), String::new()),
+            |(p, slot)| {
+                let inherited = match slot.target {
+                    SceneMaterialTarget::Prefab { .. } => slot
+                        .binding
+                        .renderer_override
+                        .unwrap_or(slot.binding.model_default),
+                    SceneMaterialTarget::Renderer { .. } => slot.binding.model_default,
+                };
+                let pin = match slot.value {
+                    SceneMaterialValue::Material(AssetRef {
+                        revision: Some(revision),
+                        ..
+                    }) => format!("已固定版本 {}", short_id(revision)),
+                    SceneMaterialValue::Material(_) => "跟随项目中的当前版本".into(),
+                    _ => "选择项目材质后可固定版本".into(),
+                };
+                (
+                    format!(
+                        "当前效果：{}",
+                        material_name(slot.binding.effective, &p.context.options)
+                    ),
+                    format!("继承来源：{}", material_name(inherited, &p.context.options)),
+                    pin,
+                )
+            },
+        );
+        let empty = status.failure.map_or_else(
+            || {
+                if status.entity.is_some() {
+                    "当前对象没有静态材质槽".into()
+                } else {
+                    "请选择场景对象查看材质槽".into()
+                }
+            },
+            |error| format!("材质不可编辑：{error}"),
+        );
+        Self {
+            state,
+            effective,
+            inherited,
+            pin,
+            empty,
+        }
+    }
+}
+
+fn short_id(id: impl std::fmt::Display) -> String {
+    let raw = id.to_string();
+    raw[raw.len() - 8..].to_owned()
+}
+
+fn material_name(reference: Option<AssetRef>, options: &[MaterialOption]) -> String {
+    reference.map_or_else(
+        || "无材质".into(),
+        |reference| {
+            let name = options
+                .iter()
+                .find(|option| option.0 == reference.asset)
+                .map(|option| option.1.clone())
+                .unwrap_or_else(|| format!("材质 {}", short_id(reference.asset)));
+            if reference.revision.is_some() {
+                format!("{name}（固定版本）")
+            } else {
+                name
+            }
+        },
+    )
 }
 
 impl MaterialEditState {
@@ -580,5 +699,17 @@ mod tests {
             _ => panic!("expected exact material binding intent"),
         }
         assert!(state.frame().is_none());
+    }
+
+    #[test]
+    fn short_revision_labels_distinguish_adjacent_ids_with_same_prefix() {
+        let first: db::AssetRevisionId = "revision:01900000-0000-7000-8000-000000000001"
+            .parse()
+            .unwrap();
+        let second: db::AssetRevisionId = "revision:01900000-0000-7000-8000-000000000002"
+            .parse()
+            .unwrap();
+        assert_eq!(short_id(first), "00000001");
+        assert_eq!(short_id(second), "00000002");
     }
 }

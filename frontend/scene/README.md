@@ -83,4 +83,7 @@ intensity and tint fields are declared in
 [`ui/effect_binding_form_empty.eui.xml`](ui/effect_binding_form_empty.eui.xml) and
 [`ui/effect_binding_form_edit.eui.xml`](ui/effect_binding_form_edit.eui.xml),
 with their current visual state preserved. Dynamic anchor/Clip rows are retained
-widgets pending the P3 keyed-template migration; they are not yet fully declarative.
+widgets pending the P3 keyed-template migration; numeric Offset and Clip ticks
+rows now use the parsed
+[`ui/effect_binding_number_row.eui.xml`](ui/effect_binding_number_row.eui.xml)
+template. Choice rows and keyed reuse remain to be migrated.

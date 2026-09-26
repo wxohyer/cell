@@ -1,6 +1,6 @@
 //! A disposable binding draft. Widgets never become Scene author state; confirmation dispatches
 //! exactly one revision-checked Project Command through the same controller as headless callers.
-use crate::effect_binding_view::{EffectBindingForm, EffectBindingShell};
+use crate::effect_binding_view::{EffectBindingForm, EffectBindingNumberRow, EffectBindingShell};
 use cell_3d::{
     asset::{AssetRef, LocalId},
     document::{
@@ -115,6 +115,7 @@ pub struct EffectBindingDialog {
     controls: Vec<(WidgetId, Control)>,
     shell_template: Option<editor_ui_shared::TemplateInstance>,
     form_template: Option<editor_ui_shared::TemplateInstance>,
+    row_templates: Vec<editor_ui_shared::TemplateInstance>,
 }
 impl EffectBindingDialog {
     pub fn new() -> (WidgetRef, Self) {
@@ -140,6 +141,7 @@ impl EffectBindingDialog {
                 controls: vec![],
                 shell_template: None,
                 form_template: None,
+                row_templates: Vec::new(),
             },
         )
     }
@@ -154,6 +156,11 @@ impl EffectBindingDialog {
         if let Some(template) = self.form_template.as_mut() {
             outputs.push(template.output_mut());
         }
+        outputs.extend(
+            self.row_templates
+                .iter_mut()
+                .map(|template| template.output_mut()),
+        );
         outputs
     }
     /// Keep the existing authorized preview reader alive while this dialog owns its request.
@@ -690,8 +697,10 @@ impl EffectBindingDialog {
     }
     fn rebuild(&mut self, ui: &mut DeclarativeUi) {
         let mut controls = Vec::new();
+        let mut row_templates = Vec::new();
         let mut body = eui::VBox::new();
         body.set_spacing(8.);
+        body.set_padding(Vec2::ZERO);
         let component_options = std::iter::once(("0".to_owned(), "新增特效组件".to_owned()))
             .chain(self.components.iter().enumerate().map(|(i, (_, binding))| {
                 let name = self
@@ -753,6 +762,8 @@ impl EffectBindingDialog {
                     numeric_row(
                         &mut body,
                         &mut controls,
+                        &mut row_templates,
+                        &ui.theme(),
                         &format!("  偏移 {name}"),
                         draft,
                         NumberField::Offset(anchor.clone(), axis),
@@ -800,6 +811,8 @@ impl EffectBindingDialog {
                     numeric_row(
                         &mut body,
                         &mut controls,
+                        &mut row_templates,
+                        &ui.theme(),
                         "  起点 ticks",
                         draft,
                         NumberField::Start(clip.asset),
@@ -807,6 +820,8 @@ impl EffectBindingDialog {
                     numeric_row(
                         &mut body,
                         &mut controls,
+                        &mut row_templates,
+                        &ui.theme(),
                         "  终点 ticks",
                         draft,
                         NumberField::End(clip.asset),
@@ -905,6 +920,7 @@ impl EffectBindingDialog {
                 });
         }
         self.form_template = Some(form.template);
+        self.row_templates = row_templates;
         self.controls = controls;
         ui.runtime_mut()
             .scene_mut()
@@ -985,23 +1001,21 @@ fn select_row(
 fn numeric_row(
     body: &mut eui::VBox,
     controls: &mut Vec<(WidgetId, Control)>,
+    templates: &mut Vec<editor_ui_shared::TemplateInstance>,
+    theme: &eui::Theme,
     name: &str,
     draft: &Draft,
     field: NumberField,
 ) {
-    let mut row = eui::HBox::new();
-    row.set_spacing(12.);
-    let mut size = eui::SizeBox::new();
-    size.set_width(Some(290.));
-    size.set_padding(Vec2::ZERO);
-    size.set_child(Box::new(label(name)));
-    row.push(size);
-    let mut input = eui::TextInput::new();
-    input.set_text(draft.numbers.get(&field).cloned().unwrap_or_default());
-    input.style_mut().min_size = Vec2::new(210., 28.);
-    controls.push((input.id(), Control::Number(field)));
-    row.push(input);
-    body.push(row);
+    let row = EffectBindingNumberRow::build(
+        theme,
+        name,
+        draft.numbers.get(&field).map_or("", String::as_str),
+    )
+    .expect("validated Scene effect number row template");
+    controls.push((row.input, Control::Number(field)));
+    body.add_child(row.root);
+    templates.push(row.template);
 }
 fn fill_numbers(draft: &mut Draft) {
     let effect = &draft.binding;

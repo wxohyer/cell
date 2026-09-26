@@ -1,0 +1,4 @@
+<HBox spacing="12">
+  <SizeBox width="290" padding="0"><Label id="effect-number-label" class="effect-binding-form-label"/></SizeBox>
+  <TextInput id="effect-number-input"/>
+</HBox>

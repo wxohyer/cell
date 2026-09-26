@@ -1,7 +1,8 @@
 //! Declarative shell and fixed fields for the Scene Effect binding dialog.
 //! Dynamic anchor and clip rows remain disposable frontend Draft presentation.
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
-use eui::{DeclarativeError, Theme, WidgetFactoryRegistry, WidgetId, WidgetRef};
+use eui::{DeclarativeError, Theme, Widget, WidgetFactoryRegistry, WidgetId, WidgetRef};
+use math::Vec2;
 
 thread_local! {
     static TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
@@ -19,6 +20,77 @@ thread_local! {
         include_str!("../ui/effect_binding_form_empty.eui.xml"),
         include_str!("../ui/effect_binding.eui.css"),
     ).expect("valid Scene effect empty form template");
+    static NUMBER_ROW_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
+        "scene", "effect-binding-number-row", 1,
+        include_str!("../ui/effect_binding_number_row.eui.xml"),
+        include_str!("../ui/effect_binding.eui.css"),
+    ).expect("valid Scene effect number row template");
+}
+
+fn visit_id(
+    widget: &mut dyn Widget,
+    id: WidgetId,
+    action: &mut dyn FnMut(&mut dyn Widget),
+) -> bool {
+    if widget.id() == id {
+        action(widget);
+        return true;
+    }
+    let mut found = false;
+    widget.visit_all_children_mut(&mut |child| {
+        if !found {
+            found = visit_id(child, id, action);
+        }
+    });
+    found
+}
+
+pub struct EffectBindingNumberRow {
+    pub root: WidgetRef,
+    pub template: TemplateInstance,
+    pub input: WidgetId,
+}
+
+impl EffectBindingNumberRow {
+    pub fn build(theme: &Theme, label: &str, value: &str) -> Result<Self, DeclarativeError> {
+        let factories = WidgetFactoryRegistry::new();
+        let mut template =
+            NUMBER_ROW_TEMPLATE.with(|parsed| parsed.instantiate(&factories, theme))?;
+        let label_id =
+            template
+                .id("effect-number-label")
+                .ok_or_else(|| DeclarativeError::Build {
+                    tag: "SceneEffectNumberRow".into(),
+                    message: "missing label".into(),
+                })?;
+        let input = template
+            .id("effect-number-input")
+            .ok_or_else(|| DeclarativeError::Build {
+                tag: "SceneEffectNumberRow".into(),
+                message: "missing input".into(),
+            })?;
+        let mut root = template.take_root();
+        assert!(visit_id(root.as_mut(), label_id, &mut |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Label>()
+                .unwrap()
+                .set_text(label);
+        }));
+        assert!(visit_id(root.as_mut(), input, &mut |widget| {
+            let input = widget
+                .as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap();
+            input.set_text(value);
+            input.style_mut().min_size = Vec2::new(210., 28.);
+        }));
+        Ok(Self {
+            root,
+            template,
+            input,
+        })
+    }
 }
 
 pub struct EffectBindingShell {
@@ -141,5 +213,7 @@ mod tests {
         let empty = EffectBindingForm::build(&Theme::dark(), false).unwrap();
         assert!(empty.enabled.is_none());
         assert!(empty.numbers.is_none());
+        let row = EffectBindingNumberRow::build(&Theme::dark(), "偏移 X", "4").unwrap();
+        assert!(row.input != row.root.id());
     }
 }

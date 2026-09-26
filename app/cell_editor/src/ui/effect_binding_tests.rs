@@ -504,6 +504,29 @@ fn capture_effect_binding_dialog_gpu() {
         &mut fixture.app,
         "/tmp/cell-effect-binding-dialog",
     );
+    let inner = control(&fixture.app, modal_id(&fixture.app), |widget| {
+        widget
+            .as_any()
+            .downcast_ref::<eui::widgets::ScrollView>()
+            .is_some_and(|scroll| scroll.bounds().height() < 550.)
+    });
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(inner, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::widgets::ScrollView>()
+                .unwrap()
+                .set_scroll_offset(Vec2::new(0., 350.));
+        });
+    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), vec![]);
+    super::super::visual_regression::capture_effect_dialog_gpu(
+        &mut fixture.app,
+        "/tmp/cell-effect-binding-dialog-scroll",
+    );
 }
 #[test]
 fn effect_binding_confirm_is_one_transaction_and_saved_binding_reopens_exactly() {

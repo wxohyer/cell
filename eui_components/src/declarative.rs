@@ -20,6 +20,73 @@ use crate::{
 pub fn register_declarative_factories(
     registry: &mut WidgetFactoryRegistry,
 ) -> Result<(), DeclarativeError> {
+    let mut alignment_descriptor = WidgetDescriptor::custom("AlignmentStrip");
+    alignment_descriptor.child_policy = WidgetChildPolicy::None;
+    alignment_descriptor.properties = vec!["axis".into(), "selected".into(), "disabled".into()];
+    alignment_descriptor.actions = vec![UiActionKind::SelectionChanged];
+    registry.register_composite_descriptor(alignment_descriptor, |_, element, _| {
+        let axis = match element.attribute("axis").unwrap_or("horizontal") {
+            "horizontal" => crate::AlignmentAxis::Horizontal,
+            "vertical" => crate::AlignmentAxis::Vertical,
+            "cross" => crate::AlignmentAxis::Cross,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "AlignmentStrip axis must be horizontal, vertical or cross",
+                ));
+            }
+        };
+        let mut widget = crate::AlignmentStripWidget::new(axis);
+        if let Some(value) = element.attribute("selected") {
+            widget
+                .set_selected(Some(crate::AlignmentChoice::parse(value).ok_or_else(
+                    || build_error(element, "invalid AlignmentStrip choice"),
+                )?));
+        }
+        widget.set_enabled(match element.attribute("disabled") {
+            None | Some("false") => true,
+            Some("true") => false,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "AlignmentStrip disabled must be true or false",
+                ));
+            }
+        });
+        Ok(Box::new(widget))
+    })?;
+    registry.register_layout_descriptor(
+        "AlignmentStrip",
+        eui::WidgetLayoutDescriptor {
+            capability: eui::WidgetLayoutCapability::Slot,
+            ..Default::default()
+        },
+    )?;
+    let mut anchor_descriptor = WidgetDescriptor::custom("AnchorPresetPicker");
+    anchor_descriptor.child_policy = WidgetChildPolicy::None;
+    anchor_descriptor.properties = vec!["disabled".into()];
+    anchor_descriptor.actions = vec![UiActionKind::SelectionChanged];
+    registry.register_composite_descriptor(anchor_descriptor, |_, element, _| {
+        let mut widget = crate::AnchorPresetPickerWidget::new();
+        widget.set_enabled(match element.attribute("disabled") {
+            None | Some("false") => true,
+            Some("true") => false,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "AnchorPresetPicker disabled must be true or false",
+                ));
+            }
+        });
+        Ok(Box::new(widget))
+    })?;
+    registry.register_layout_descriptor(
+        "AnchorPresetPicker",
+        eui::WidgetLayoutDescriptor {
+            capability: eui::WidgetLayoutCapability::Slot,
+            ..Default::default()
+        },
+    )?;
     let mut viewport_descriptor = WidgetDescriptor::custom("ImageViewport");
     viewport_descriptor.properties = vec!["alt".into()];
     viewport_descriptor.actions = vec![

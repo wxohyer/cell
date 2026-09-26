@@ -275,9 +275,26 @@ Inspector 重命名回退，限定字段提交必须匹配已交付的作者快�
 起点为 72 个文件、约 50,057 行。迁出共用层级测试也影响行数；真正的退出门禁
 是 app 只保留 Session/Workbench/平台 Host/路由，新增字段或工具无需在 app
 加入领域行为，功能、性能及资源复用有证据。当前 Blueprint Inspector 的
-字段行已在生产 XML 中声明，UI Inspector 仍主要是保留式专用叶；三个编辑
+字段行已在生产 XML 中声明，UI Inspector 的全部字段现也有声明式控件；三个编辑
 界面的层级/组件库及模块生命周期也未全部归位，故不得宣称整体完成。
 
 本轮未重新验证真实 macOS 窗口、Web 页面、IME/触控板、保存期间编辑、崩溃恢复、
 多文档资源压力或输入到可见帧的 P95/P99。P9 完成并提供这些证据后，再交用户
 进行最终手工验收。
+
+P5 的 UI Inspector 纵切在隔离分支 `codex/ui-inspector-declarative` 实施：
+原专用叶保留背景和标题以维持当前 Workbench 外观，全部实际字段改由
+`frontend/ui/ui/inspector*.eui.xml` 的 TextInput、Checkbox、Select、
+AlignmentStrip、AnchorPresetPicker 和只读行组成。动态行身份含项目、资源、
+目标集合、稳定字段 key 与控件类型；普通值/Revision 更新不重建控件。
+文本输入首次变化冻结作者 Revision，焦点中的文字、光标与 IME 候选不会因
+快照投影被覆盖。父 Slot 解析仍在 `editor/ui`，Host 继续执行唯一 Project
+Command。已删除旧 Inspector 手绘字段及其输入处理，旧测试改为对生产控件
+路径的回归。新增应用层真实 UI Inspector 改名→一次作者 Revision→保存→
+关闭重开测试。定向前端 63 项通过/1 项忽略、EUI 组件 241 项通过、
+`cell_editor` 整包库 273 项通过/20 项忽略，wasm 编译、文档/依赖检查和
+Metal GPU validation 通过。Metal 对照 P0 同夹具：Inspector 区
+`(1316,35)-(1600,712)` 有 82,906 个像素变化，Inspector 外部 0 个像素变化；
+[当前控件画面](evidence/cell-editor-modularization-progress-2026-09-26/ui-inspector-declarative.png)
+记录了预期的输入框/选择器外观增量。真实窗口指针、Web、IME 与长尾性能
+仍待 P9，不能以测试与截图代替用户验收。

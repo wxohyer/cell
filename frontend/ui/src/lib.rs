@@ -9,6 +9,7 @@ mod author_toolbar;
 pub mod document;
 pub mod hierarchy;
 pub mod hierarchy_intent;
+pub mod inspector_rows;
 pub mod inspector_schema;
 pub use author_preview::{LayoutPreview, PreviewGeneration, PreviewGeometry, PreviewNodeGeometry};
 pub mod author_view;
@@ -16,8 +17,9 @@ pub use author_view::{UiAuthorAction, UiAuthorInputActions, UiAuthorViews};
 mod font_receipt;
 pub use font_receipt::UiFontReceipt;
 
-/// Declarative UI Inspector slot; the retained author leaf owns dynamic fields.
+/// Declarative UI Inspector shell and retained keyed field-row templates.
 pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
+pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
 
 pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Ui,
@@ -29,6 +31,6 @@ pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
     accepts: |kind, _| matches!(kind, db::AssetKind::Custom(value) if value == "ui"),
     inspector: Some(EditorInspectorContribution {
         xml: INSPECTOR_TEMPLATE,
-        css: "",
+        css: INSPECTOR_STYLES,
     }),
 };

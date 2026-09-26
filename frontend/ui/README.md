@@ -5,17 +5,19 @@ Inspector, slot interactions and retained preview. The UI stays visually aligned
 the M0 current running screenshot. UI author document and Project Adapter remain in
 `editor/ui`; ProjectSession, accepted commands and GPU submission remain in the shell/host.
 Public entries are `DESCRIPTOR`, `UiAuthorViews`, `UiAuthorAction`, `LayoutPreview` and
-`UiFontReceipt`. The Workbench Inspector slot is declared in
-[`ui/inspector.eui.xml`](ui/inspector.eui.xml); the retained leaf handles the dynamic
-Slot controls and edit lease, while `ui_editor::slot_inspector` owns their stable
-field projection and single-field parsing. Full declarative Slot rows remain a later P5 migration. Validate
+`UiFontReceipt`. The Workbench Inspector shell is declared in
+[`ui/inspector.eui.xml`](ui/inspector.eui.xml), with keyed field templates under
+`ui/inspector_*_row.eui.xml`. `inspector_rows` owns transient focus and revision-bound
+edit leases; `inspector_schema` projects stable keys, and
+`ui_editor::slot_inspector` parses Slot fields. Alignment and anchor presets use
+shared `eui_components` controls. Confirmed edits become one Host Project Command. Validate
 with `cargo test --locked -p ui_editor_frontend` and the
 Cell Editor integration tests. The app's UI ProjectController adapter is still pending
 Shell slimming in M5; this crate must not grow a second author document or undo history.
 `inspector_schema` now projects basic widget, parent, multi-selection, parent Slot,
-Anchor preset and size-unit rows with stable keys and editor kinds. The current
-retained Inspector leaf consumes those values unchanged; its visible rows are not
-yet rewritten as declarative controls.
+Anchor preset and size-unit rows with stable keys and editor kinds. The fixed
+Inspector background remains a retained leaf to preserve the current Workbench
+appearance; editable fields are separate declarative controls in a scroll container.
 The live [`ui/document.eui.xml`](ui/document.eui.xml) declares the three-layer
 document/AnchorPanel shell. The current canvas stays a typed leaf; the toolbar
 declares its six actions as separate `UiAuthorTool` children under a small

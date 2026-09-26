@@ -1,0 +1,4 @@
+<SizeBox height="26" padding="0"><AnchorPanel>
+  <Label id="ui-row-label" class="ui-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
+  <AlignmentStrip id="ui-row-alignment" axis="horizontal" slot-x="point(1, -152px)" slot-y="point(0, 0px)" slot-width="144px" slot-height="24px"/>
+</AnchorPanel></SizeBox>

@@ -1,1 +1,6 @@
-              <Tab key="ui" title="UI 属性"><UiAuthorInspector id="ui-author-inspector"/></Tab>
+<Tab key="ui" title="UI 属性"><AnchorPanel>
+  <UiAuthorInspector id="ui-author-inspector" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 0, 0)"/>
+  <ScrollView id="ui-inspector-scroll" class="ui-inspector-scroll" padding="0" horizontal-scroll="false" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 36px, 0)">
+    <VBox id="ui-inspector-rows" padding="0" spacing="0"/>
+  </ScrollView>
+</AnchorPanel></Tab>

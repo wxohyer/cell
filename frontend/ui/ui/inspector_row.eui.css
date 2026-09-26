@@ -1,0 +1,9 @@
+.ui-inspector-label { font-size: 12; color: #bbc2ce; padding: 0; }
+.ui-inspector-text {
+  min-height: 24; padding: 3 5; font-size: 12; background: #232933;
+  border-color: #3c4656; border-width: 1; corner-radius: 2; color: #cdd6e2;
+}
+.ui-inspector-field { background: #232933; border-color: #3c4656; border-width: 1; corner-radius: 2; }
+.ui-inspector-checkbox { width: 18; height: 18; padding: 0; }
+.ui-inspector-choice { min-height: 24; font-size: 12; background: #232933; border-color: #3c4656; color: #cdd6e2; }
+.ui-inspector-toggle { min-height: 24; font-size: 12; padding: 0 8; background: #00000000; border-color: none; color: #bbc2ce; }

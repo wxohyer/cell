@@ -86,6 +86,93 @@ fn open(app: &mut CellEditor, asset: db::AssetId) {
 }
 
 #[test]
+fn declared_ui_inspector_title_commits_once_and_survives_save_reopen() {
+    let (temp, mut editor, asset) = fixture(ProjectAssetTemplate::Ui);
+    let outcome = editor.project_controller.ui_create_widget("Label", None);
+    settle(&mut editor, Some(outcome));
+    let selected = editor
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .values()
+        .find(|node| node.tag == "Label")
+        .unwrap()
+        .id;
+    let outcome = editor.project_controller.ui_select_node(selected);
+    settle(&mut editor, Some(outcome));
+    assert!(
+        editor
+            .author_views
+            .begin_rename(editor.declarative.runtime_mut().scene_mut())
+    );
+    let frame = editor.update(&Default::default(), SIZE);
+    editor.process_frame(frame, SIZE);
+    let title = editor
+        .declarative
+        .runtime()
+        .scene()
+        .focused_widget()
+        .unwrap();
+    assert!(
+        editor
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(title, |widget| { widget.as_any().is::<eui::TextInput>() })
+            .unwrap()
+    );
+    let before = editor
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document_revision;
+    let mut frame = eui::UiFrame::default();
+    frame.actions.push(
+        eui::UiAction::new(title, eui::UiActionKind::Submitted)
+            .with_value(eui::UiActionValue::Text("Inspector Renamed Label".into())),
+    );
+    editor.process_frame(frame, SIZE);
+    settle(&mut editor, None);
+    let snapshot = editor.project_controller.ui_snapshot().unwrap();
+    assert_eq!(snapshot.document_revision, before + 1);
+    assert_eq!(
+        snapshot.document.as_ref().unwrap().nodes[&selected].name,
+        "Inspector Renamed Label"
+    );
+    let outcome = editor.project_controller.ui_save();
+    settle(&mut editor, Some(outcome));
+    drop(editor);
+
+    let mut reopened = app(&temp);
+    let outcome = reopened
+        .project_controller
+        .open_project(ProjectSelection::NativePath(
+            temp.path()
+                .join("hierarchy.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut reopened, Some(outcome));
+    open(&mut reopened, asset);
+    assert_eq!(
+        reopened
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes[&selected]
+            .name,
+        "Inspector Renamed Label"
+    );
+}
+
+#[test]
 fn label_font_command_reuses_the_real_workbench_preview() {
     let (_temp, mut app, _asset) = fixture(ProjectAssetTemplate::Ui);
     let outcome = app.project_controller.ui_create_widget("Label", None);

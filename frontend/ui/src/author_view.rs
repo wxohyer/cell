@@ -5,7 +5,7 @@ use widget_palette::UiWidgetPalette;
 
 use crate::author_preview::{LayoutPreview, PreviewGeneration};
 use crate::author_toolbar::{AuthorToolButton, AuthorToolbar};
-use crate::inspector_schema::project_inspector_fields;
+use crate::inspector_schema::{UiInspectorFieldSpec, project_inspector_fields};
 use cell_icons::{IconRef, builtin};
 use editor_ui_shared::input_intent as editor_input;
 use eui::layout::LayoutSupport;
@@ -13,17 +13,17 @@ use eui::{
     DeclarativeError, EventContext, Renderer, StrokeStyle, UiEvent, UiEventKind, UiEventPhase,
     UiFocusEventKind, Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
-use eui_components::{AlignmentAxis, AlignmentChoice, AlignmentStrip, AnchorPresetPicker};
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 #[cfg(test)]
 use ui_editor::layout_document::{StoredAlign, StoredDockRegion, StoredDockSize};
+#[cfg(test)]
+use ui_editor::slot_inspector::slot_field_specs;
 use ui_editor::{
     UiNodeId,
     layout_document::{
         LayoutBudget, LayoutDocument, StoredAnchorAxis, StoredItemLayout, StoredLength, StoredSlot,
     },
-    slot_inspector::slot_field_specs,
 };
 
 #[allow(dead_code)]
@@ -177,6 +177,7 @@ pub(super) struct State {
     palette: Vec<String>,
     epoch: u64,
     view_ids: Vec<WidgetId>,
+    inspector_title_widget: Option<WidgetId>,
     preview_pointer: Option<eui::PointerState>,
     preview_modifiers: eui::UiModifiers,
     preview_focused: bool,
@@ -187,6 +188,26 @@ pub(super) struct State {
     canvas_bounds: Rect,
     font: eui::SharedFontAtlas,
     images: eui::SharedImageAtlas,
+}
+
+#[derive(Clone)]
+pub struct UiInspectorSnapshot {
+    pub root: UiNodeId,
+    pub revision: u64,
+    pub selected: UiNodeId,
+    pub selected_nodes: Vec<UiNodeId>,
+    pub fields: Vec<UiInspectorFieldSpec>,
+    pub geometry: Option<PreviewGeneration>,
+    pub editable: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiInspectorLease {
+    pub revision: u64,
+    pub selected: UiNodeId,
+    pub selected_nodes: Vec<UiNodeId>,
+    pub geometry: Option<PreviewGeneration>,
 }
 impl State {
     pub(super) fn toolbar_epoch(&self) -> u64 {
@@ -271,6 +292,7 @@ impl UiAuthorViews {
                 palette,
                 epoch: 1,
                 view_ids: vec![],
+                inspector_title_widget: None,
                 preview_pointer: None,
                 preview_modifiers: eui::UiModifiers::default(),
                 preview_focused: false,
@@ -292,6 +314,134 @@ impl UiAuthorViews {
         self.state.borrow().mode == UiAuthorMode::Design
     }
 
+    pub fn inspector_snapshot(&self) -> Option<UiInspectorSnapshot> {
+        let s = self.state.borrow();
+        let document = s.document.as_ref()?;
+        let selected = s.selected?;
+        document.nodes.get(&selected)?;
+        Some(UiInspectorSnapshot {
+            root: document.root,
+            revision: s.revision,
+            selected,
+            selected_nodes: s.selected_nodes.clone(),
+            fields: project_inspector_fields(
+                document,
+                s.selected,
+                &s.selected_nodes,
+                s.preset_keep_rect,
+            ),
+            geometry: s
+                .preview
+                .as_ref()
+                .and_then(|preview| preview.geometry())
+                .map(|g| g.generation),
+            editable: s.mode == UiAuthorMode::Design && !s.read_only && !s.busy,
+            error: s.host_error.as_ref().or(s.error.as_ref()).cloned(),
+        })
+    }
+
+    pub fn set_inspector_title_widget(&self, id: Option<WidgetId>) {
+        self.state.borrow_mut().inspector_title_widget = id;
+    }
+
+    pub fn submit_inspector_field(
+        &self,
+        lease: UiInspectorLease,
+        field_key: &str,
+        value: &str,
+    ) -> Result<bool, String> {
+        let mut s = self.state.borrow_mut();
+        if s.revision != lease.revision
+            || s.selected != Some(lease.selected)
+            || s.selected_nodes != lease.selected_nodes
+            || s.mode != UiAuthorMode::Design
+            || s.read_only
+            || s.busy
+            || s.document.as_ref().is_none_or(|document| {
+                !project_inspector_fields(
+                    document,
+                    s.selected,
+                    &s.selected_nodes,
+                    s.preset_keep_rect,
+                )
+                .iter()
+                .any(|field| field.key == field_key)
+            })
+        {
+            return Ok(false);
+        }
+        let action = match field_key {
+            "anchor.preset_mode" => {
+                s.preset_keep_rect = !s.preset_keep_rect;
+                s.epoch = s.epoch.wrapping_add(1);
+                return Ok(true);
+            }
+            "widget.parent" => Some(reparent_command(&s, value)?),
+            "anchor.preset" | "slot.width_unit" | "slot.height_unit" => {
+                let label = match field_key {
+                    "anchor.preset" => "锚点预设",
+                    "slot.width_unit" => "宽度单位",
+                    _ => "高度单位",
+                };
+                let edits = lower_layout_tool(&s, label, value, lease.geometry)?;
+                Some(UiAuthorAction::SetSlots {
+                    edits,
+                    revision: s.revision,
+                    generation: lease.geometry,
+                })
+            }
+            "widget.name"
+            | "widget.text"
+            | "widget.visible"
+            | "container.cell_size"
+            | "container.columns" => {
+                let label = match field_key {
+                    "widget.name" => "名称",
+                    "widget.text" => "文本",
+                    "widget.visible" => "可见",
+                    "container.cell_size" => "单元尺寸",
+                    _ => "容器列数",
+                };
+                let (property, value) = property_edit(label, value)
+                    .ok_or_else(|| "字段格式无效；原值未变".to_owned())?;
+                Some(UiAuthorAction::SetProperty {
+                    node: lease.selected,
+                    revision: s.revision,
+                    property,
+                    value,
+                })
+            }
+            key if key.starts_with("slot.") => {
+                let slot_key = key.strip_prefix("slot.").unwrap();
+                let doc = s.document.as_ref().ok_or("未打开 UI 文档")?;
+                let edits = s
+                    .selected_nodes
+                    .iter()
+                    .map(|node| {
+                        let slot = doc.layout(*node)?;
+                        Some((
+                            *node,
+                            ui_editor::slot_inspector::parse_slot_field(*slot, slot_key, value)?,
+                        ))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .filter(|edits| !edits.is_empty())
+                    .ok_or_else(|| "字段格式或布局数值无效；所有选中项均保持原值".to_owned())?;
+                Some(UiAuthorAction::SetSlots {
+                    edits,
+                    revision: s.revision,
+                    generation: None,
+                })
+            }
+            _ => return Ok(false),
+        };
+        if let Some(action) = action {
+            s.actions.push(action);
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        Ok(true)
+    }
+
     pub fn canvas_widget_id(&self, scene: &eui::UiScene) -> Option<WidgetId> {
         self.state.borrow().view_ids.iter().copied().find(|id| {
             scene
@@ -307,20 +457,27 @@ impl UiAuthorViews {
 
     /// Active transient author interactions take precedence over idle selection commands.
     pub fn has_active_edit(&self, scene: &eui::UiScene) -> bool {
+        if scene.focused_widget().is_some_and(|id| {
+            scene
+                .with_widget(id, |widget| widget.as_any().is::<eui::TextInput>())
+                .unwrap_or(false)
+        }) {
+            return true;
+        }
         self.state.borrow().view_ids.iter().any(|id| {
             scene
                 .with_widget(*id, |widget| {
                     widget
                         .as_any()
                         .downcast_ref::<AuthorView>()
-                        .is_some_and(|view| view.field.is_some() || view.drag.is_some())
+                        .is_some_and(|view| view.drag.is_some())
                 })
                 .unwrap_or(false)
         })
     }
 
     pub fn begin_rename(&self, scene: &mut eui::UiScene) -> bool {
-        let ids = {
+        let declared_title = {
             let state = self.state.borrow();
             if state.mode != UiAuthorMode::Design
                 || state.read_only
@@ -329,30 +486,23 @@ impl UiAuthorViews {
             {
                 return false;
             }
-            state.view_ids.clone()
+            state.inspector_title_widget
         };
-        for id in ids {
-            let focus = scene
+        if let Some(id) = declared_title
+            && scene
                 .with_widget_mut_preserving_structure(id, |widget| {
-                    let view = widget.as_any_mut().downcast_mut::<AuthorView>()?;
-                    if !matches!(view.kind, Kind::Inspector) {
+                    let input = widget.as_any_mut().downcast_mut::<eui::TextInput>()?;
+                    if input.bounds().width() <= 0. || input.bounds().height() <= 0. {
                         return None;
                     }
-                    let shared = view.state.clone();
-                    let mut state = shared.borrow_mut();
-                    let row = inspector_fields(&state)
-                        .iter()
-                        .position(|(name, _)| name == "名称")?;
-                    view.reveal_row(row);
-                    view.activate_field(&mut state, row);
-                    view.local_dirty = true;
-                    view.field.as_ref().map(|_| view.field_input.id())
+                    input.select_all();
+                    Some(())
                 })
-                .flatten();
-            if let Some(focus) = focus {
-                scene.request_focus(focus);
-                return true;
-            }
+                .flatten()
+                .is_some()
+        {
+            scene.request_focus(id);
+            return true;
         }
         false
     }
@@ -434,12 +584,10 @@ impl UiAuthorViews {
                     if matches!(view.kind, Kind::Canvas) || Rc::ptr_eq(&view.state, &self.state) {
                         return false;
                     }
-                    let focus_owner = focused == Some(view.field_input.id())
-                        || view
-                            .palette_controls
-                            .as_ref()
-                            .is_some_and(|palette| focused == Some(palette.input_id()));
-                    view.cancel_field();
+                    let focus_owner = view
+                        .palette_controls
+                        .as_ref()
+                        .is_some_and(|palette| focused == Some(palette.input_id()));
                     view.state.borrow_mut().view_ids.retain(|entry| entry != id);
                     let bounds = view.bounds;
                     let mut replacement = AuthorView::new(view.kind, self.state.clone());
@@ -649,6 +797,9 @@ impl UiAuthorViews {
         }
         s.document = document;
         s.revision = revision;
+        if s.document.is_none() {
+            s.inspector_title_widget = None;
+        }
         if s.selected.is_some_and(|id| {
             !s.document
                 .as_ref()
@@ -710,6 +861,7 @@ impl UiAuthorViews {
         if s.selected != primary || s.selected_nodes != nodes {
             s.selected = primary;
             s.selected_nodes = nodes;
+            s.inspector_title_widget = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
     }
@@ -734,11 +886,7 @@ impl UiAuthorViews {
         let ids = self.state.borrow().view_ids.clone();
         for id in ids {
             if scene.with_widget(id, |w| w.is_dirty()).unwrap_or(false) {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    if let Some(view) = widget.as_any_mut().downcast_mut::<AuthorView>() {
-                        view.cancel_stale_field();
-                    }
-                });
+                scene.with_widget_mut_preserving_structure(id, |_| {});
             }
         }
     }
@@ -862,16 +1010,10 @@ struct AuthorView {
     kind: Kind,
     state: Rc<RefCell<State>>,
     drag: Option<Drag>,
-    field: Option<String>,
-    field_input: eui::TextInput,
     palette_controls: Option<UiWidgetPalette>,
     scroll: f32,
     keyboard_row: usize,
     keyboard_revision: Option<u64>,
-    field_lease: Option<(UiNodeId, u64)>,
-    field_geometry: Option<PreviewGeneration>,
-    field_selection: Vec<UiNodeId>,
-    preset_popup: Option<(usize, u64, Vec<UiNodeId>)>,
     transient: Option<LayoutPreview>,
     transient_revision: Option<u64>,
     painted_epoch: u64,
@@ -1034,25 +1176,14 @@ impl AuthorView {
     fn new(kind: Kind, state: Rc<RefCell<State>>) -> Self {
         let id = WidgetId::new_v4();
         state.borrow_mut().view_ids.push(id);
-        let mut field_input = eui::TextInput::new();
-        field_input.set_enabled(false);
-        field_input.style_mut().min_size = Vec2::new(20., 24.);
-        field_input.style_mut().padding = Vec2::new(4.0, 2.0);
-        field_input.style_mut().font_size = 13.0;
         Self {
             id,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             kind,
             state: state.clone(),
             drag: None,
-            field: None,
-            field_input,
             palette_controls: matches!(kind, Kind::Palette)
                 .then(|| UiWidgetPalette::new(state.clone())),
-            field_lease: None,
-            field_geometry: None,
-            field_selection: vec![],
-            preset_popup: None,
             transient: None,
             transient_revision: None,
             painted_epoch: 0,
@@ -1060,70 +1191,6 @@ impl AuthorView {
             scroll: 0.,
             keyboard_row: 0,
             keyboard_revision: None,
-        }
-    }
-    fn begin_field(&mut self, s: &mut State, row: usize, ctx: &mut EventContext<'_>) {
-        self.activate_field(s, row);
-        ctx.request_layout();
-        if self.field.is_some() {
-            ctx.request_focus_for(self.field_input.id());
-        }
-    }
-    fn preset_popup_bounds(&self, row: usize) -> Rect {
-        let y = self.bounds.min.y + 42. + row as f32 * 26. - self.scroll;
-        let source = Rect::from_min_max(
-            Vec2::new(self.bounds.min.x + 4., y - 3.),
-            Vec2::new(self.bounds.max.x - 4., y + 22.),
-        );
-        AnchorPresetPicker::bounds(source, self.bounds)
-    }
-    fn activate_field(&mut self, s: &mut State, row: usize) {
-        self.keyboard_row = row;
-        self.field = inspector_fields(s)
-            .get(row as usize)
-            .cloned()
-            .map(|(k, _)| k);
-        if self.field.as_ref().is_some_and(|key| key == "预设模式") {
-            s.preset_keep_rect = !s.preset_keep_rect;
-            self.field = None;
-            s.epoch = s.epoch.wrapping_add(1);
-        }
-        if self.field.as_ref().is_some_and(|key| {
-            matches!(key.as_str(), "布局工具" | "移入规则") || key.starts_with("Slot（")
-        }) {
-            self.field = None;
-        }
-        self.field_lease = s.selected.map(|id| (id, s.revision));
-        self.field_geometry = s
-            .preview
-            .as_ref()
-            .and_then(|p| p.geometry())
-            .map(|g| g.generation);
-        self.field_selection = s.selected_nodes.clone();
-        if let Some(key) = &self.field {
-            let value = inspector_fields(s)
-                .into_iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v)
-                .unwrap_or_default();
-            self.field_input.update_interaction(eui::EventState {
-                focus: self.field_input.is_focused(),
-                text_edit: Some(eui::TextEditState {
-                    preedit: Some(String::new()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            });
-            self.field_input.set_text(value);
-            self.field_input.select_all();
-            self.field_input.set_enabled(true);
-            let y = self.bounds.min.y + 39. + row as f32 * 26. - self.scroll;
-            self.field_input.layout(
-                Vec2::new(self.bounds.min.x + 102., y),
-                Vec2::new((self.bounds.size().x - 110.).max(0.), 24.),
-            );
-        } else {
-            self.field_input.set_enabled(false);
         }
     }
     fn reveal_row(&mut self, row: usize) {
@@ -1136,48 +1203,6 @@ impl AuthorView {
             self.scroll = top + 26. - available;
         }
         self.local_dirty = true;
-    }
-    fn cancel_field(&mut self) {
-        self.keyboard_revision = None;
-        self.field = None;
-        self.field_lease = None;
-        self.field_input
-            .update_interaction(eui::EventState::default());
-        self.field_input.set_enabled(false);
-        self.field_input.set_text("");
-        self.field_input.layout(self.bounds.min, Vec2::ZERO);
-        self.local_dirty = true;
-    }
-    fn cancel_stale_field(&mut self) {
-        let stale = {
-            let s = self.state.borrow();
-            self.field_lease.is_some_and(|(node, rev)| {
-                s.selected != Some(node)
-                    || s.revision != rev
-                    || s.selected_nodes != self.field_selection
-                    || s.read_only
-                    || s.busy
-            })
-        };
-        if stale {
-            self.cancel_field();
-        }
-    }
-    fn arrange_field(&mut self) {
-        let row = self.field.as_ref().and_then(|key| {
-            inspector_fields(&self.state.borrow())
-                .iter()
-                .position(|(k, _)| k == key)
-        });
-        if let Some(row) = row {
-            let y = self.bounds.min.y + 39. + row as f32 * 26. - self.scroll;
-            let origin = Vec2::new(self.bounds.min.x + 102., y);
-            let size = Vec2::new((self.bounds.size().x - 110.).max(0.), 24.);
-            self.field_input
-                .arrange_in_slot(Rect::from_min_max(origin, origin + size));
-        } else {
-            self.field_input.layout(self.bounds.min, Vec2::ZERO);
-        }
     }
     fn rows(&self, s: &State) -> Vec<(String, Option<UiNodeId>)> {
         let mut rows = vec![];
@@ -1907,56 +1932,7 @@ fn item_mut(slot: &mut StoredSlot) -> Option<&mut StoredItemLayout> {
         | StoredSlot::Dock { item, .. } => Some(item),
     }
 }
-fn alignment_axis(key: &str) -> Option<AlignmentAxis> {
-    match key {
-        "水平对齐" => Some(AlignmentAxis::Horizontal),
-        "垂直对齐" => Some(AlignmentAxis::Vertical),
-        "交叉对齐" => Some(AlignmentAxis::Cross),
-        _ => None,
-    }
-}
-fn choose_alignment(s: &mut State, key: &str, choice: AlignmentChoice) -> bool {
-    if s.read_only || s.busy || s.selected_nodes.is_empty() {
-        return false;
-    }
-    let Some(document) = s.document.as_ref() else {
-        return false;
-    };
-    let edits: Vec<_> = s
-        .selected_nodes
-        .iter()
-        .filter_map(|id| {
-            document
-                .layout(*id)
-                .copied()
-                .and_then(|slot| edit_field(slot, key, choice.name()))
-                .map(|slot| (*id, slot))
-        })
-        .collect();
-    if edits.len() != s.selected_nodes.len()
-        || edits
-            .iter()
-            .all(|(id, slot)| document.layout(*id) == Some(slot))
-    {
-        return false;
-    }
-    if edits.len() == 1 {
-        let (node, slot) = edits[0];
-        s.actions.push(UiAuthorAction::SetSlot {
-            node,
-            revision: s.revision,
-            generation: None,
-            slot,
-        });
-    } else {
-        s.actions.push(UiAuthorAction::SetSlots {
-            edits,
-            revision: s.revision,
-            generation: None,
-        });
-    }
-    true
-}
+#[cfg(test)]
 fn edit_field(slot: StoredSlot, label: &str, value: &str) -> Option<StoredSlot> {
     let field = slot_field_specs(slot)
         .into_iter()
@@ -2003,8 +1979,6 @@ impl Widget for AuthorView {
         if let Some(palette) = &mut self.palette_controls {
             palette.arrange_in_slot(rect);
         }
-        self.cancel_stale_field();
-        self.arrange_field();
         if matches!(self.kind, Kind::Canvas) {
             let mut state = self.state.borrow_mut();
             state.canvas_origin = rect.min;
@@ -2015,16 +1989,10 @@ impl Widget for AuthorView {
         if let Some(palette) = &self.palette_controls {
             visitor(palette);
         }
-        if matches!(self.kind, Kind::Inspector) {
-            visitor(&self.field_input);
-        }
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         if let Some(palette) = &mut self.palette_controls {
             visitor(palette);
-        }
-        if matches!(self.kind, Kind::Inspector) {
-            visitor(&mut self.field_input);
         }
     }
     fn hit_test_children_clip(&self) -> Option<Rect> {
@@ -2096,36 +2064,7 @@ impl Widget for AuthorView {
                     )
                 })
                 .collect(),
-            Kind::Inspector => s
-                .document
-                .as_ref()
-                .map(|document| {
-                    project_inspector_fields(
-                        document,
-                        s.selected,
-                        &s.selected_nodes,
-                        s.preset_keep_rect,
-                    )
-                })
-                .unwrap_or_default()
-                .into_iter()
-                .enumerate()
-                .map(|(index, field)| {
-                    (
-                        format!(
-                            "field:{:?}:{:?}:{:?}:{}",
-                            s.document.as_ref().map(|doc| doc.root),
-                            s.selected,
-                            s.selected_nodes,
-                            field.key
-                        ),
-                        field.label,
-                        Some(field.value),
-                        index == self.keyboard_row,
-                        eui::SemanticsRole::ListItem,
-                    )
-                })
-                .collect(),
+            Kind::Inspector => Vec::new(),
             Kind::Canvas => Vec::new(),
         };
         let node_rows = rows.len();
@@ -2194,7 +2133,6 @@ impl Widget for AuthorView {
         ) {
             return None;
         }
-        self.cancel_stale_field();
         let index = self
             .semantics_children()
             .iter()
@@ -2220,7 +2158,6 @@ impl Widget for AuthorView {
                     s.actions.push(command);
                 }
             }
-            Kind::Inspector if !s.read_only && !s.busy => self.activate_field(&mut s, index),
             _ => return None,
         }
         s.epoch = s.epoch.wrapping_add(1);
@@ -2232,7 +2169,7 @@ impl Widget for AuthorView {
         })
     }
     fn semantics_focus_target(&self) -> Option<WidgetId> {
-        matches!(self.kind, Kind::Inspector).then_some(self.field_input.id())
+        None
     }
     fn is_focusable(&self) -> bool {
         true
@@ -2407,62 +2344,7 @@ impl Widget for AuthorView {
                 }
             }
             Kind::Inspector => {
-                let rows = inspector_fields(&s);
-                if !rows.is_empty() {
-                    for (i, (key, value)) in rows.iter().enumerate() {
-                        let editing = self.field.as_ref() == Some(key);
-                        let text = if key == "锚点预设" && !editing {
-                            "锚点预设   点击选择 ▾".to_owned()
-                        } else if editing {
-                            key.clone()
-                        } else if alignment_axis(key).is_some() {
-                            key.clone()
-                        } else {
-                            format!("{key}   {value}")
-                        };
-                        draw_row(r, i, &text, editing || i == self.keyboard_row);
-                        if !editing {
-                            if let Some(axis) = alignment_axis(key) {
-                                let y = self.bounds.min.y + 42. + i as f32 * 26. - self.scroll;
-                                let row = Rect::from_min_max(
-                                    Vec2::new(self.bounds.min.x + 4., y - 3.),
-                                    Vec2::new(self.bounds.max.x - 4., y + 22.),
-                                );
-                                AlignmentStrip {
-                                    axis,
-                                    selected: AlignmentChoice::parse(value),
-                                    enabled: !s.read_only && !s.busy,
-                                }
-                                .paint(r, AlignmentStrip::bounds(row));
-                            }
-                        }
-                        if editing {
-                            r.push_clip(Rect::from_min_max(
-                                Vec2::new(self.bounds.min.x, self.bounds.min.y + 36.),
-                                self.bounds.max,
-                            ));
-                            r.render_widget(&self.field_input);
-                            r.pop_clip();
-                        }
-                    }
-                    draw_row(
-                        r,
-                        rows.len() + 1,
-                        if s.read_only {
-                            "只读"
-                        } else {
-                            "点击字段输入 · Enter 提交 · Esc 取消"
-                        },
-                        false,
-                    );
-                    if let Some((row, revision, selection)) = &self.preset_popup
-                        && *revision == s.revision
-                        && *selection == s.selected_nodes
-                        && rows.get(*row).is_some_and(|(key, _)| key == "锚点预设")
-                    {
-                        AnchorPresetPicker::paint(r, self.preset_popup_bounds(*row));
-                    }
-                } else {
+                if inspector_fields(&s).is_empty() {
                     draw_row(r, 0, "请选择控件", false);
                 }
             }
@@ -2564,7 +2446,6 @@ impl Widget for AuthorView {
             )
         };
         let local_before = (
-            self.field.clone(),
             self.scroll,
             self.drag
                 .as_ref()
@@ -2581,7 +2462,6 @@ impl Widget for AuthorView {
             s.error.clone(),
         );
         let local_after = (
-            self.field.clone(),
             self.scroll,
             self.drag
                 .as_ref()
@@ -2603,44 +2483,7 @@ impl AuthorView {
         if ctx.current_target() != self.id {
             return;
         }
-        self.cancel_stale_field();
-        let child_target = ctx.target() == self.field_input.id();
-        if child_target {
-            if ctx.phase() == UiEventPhase::Bubble
-                && let Some(wheel) = editor_input::wheel(event)
-            {
-                self.scroll = (self.scroll - wheel.delta.y).max(0.0);
-                self.arrange_field();
-                ctx.request_layout();
-                ctx.stop_propagation();
-                return;
-            }
-            if ctx.phase() == UiEventPhase::Bubble
-                && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == UiFocusEventKind::Out)
-            {
-                self.cancel_field();
-                ctx.request_layout();
-                return;
-            }
-            if ctx.phase() != UiEventPhase::Capture {
-                return;
-            }
-            if self.field.is_none() {
-                ctx.stop_propagation();
-                return;
-            }
-            let configured_key = {
-                let state = self.state.borrow();
-                key_action(&state, event, UiAuthorKeyAction::Confirm)
-                    || key_action(&state, event, UiAuthorKeyAction::Cancel)
-            };
-            if !configured_key {
-                return;
-            }
-            ctx.stop_propagation();
-            ctx.request_focus_for(self.id);
-            ctx.request_layout();
-        } else if ctx.phase() != UiEventPhase::Target {
+        if ctx.phase() != UiEventPhase::Target {
             return;
         }
         let shared = self.state.clone();
@@ -2738,30 +2581,22 @@ impl AuthorView {
             return;
         }
 
-        if self.field_lease.is_some_and(|(node, rev)| {
-            s.selected != Some(node)
-                || s.revision != rev
-                || s.selected_nodes != self.field_selection
-        }) {
-            self.cancel_field();
-        }
         if self.drag.as_ref().is_some_and(|d| !Self::valid_drag(&s, d)) {
             self.drag = None;
             self.clear_transient();
         }
         if key_action(&s, event, UiAuthorKeyAction::Cancel)
-            || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out && self.field.is_none())
+            || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out)
         {
             self.drag = None;
             self.clear_transient();
-            self.cancel_field();
             ctx.release_pointer();
 
             return;
         }
         if editor_input::is_key_event(event) {
             let key_modifiers = editor_input::key_modifiers(event).unwrap_or_default();
-            if self.field.is_none() && !matches!(self.kind, Kind::Canvas) {
+            if !matches!(self.kind, Kind::Canvas) {
                 let count = match self.kind {
                     Kind::Hierarchy => self.rows(&s).len() + 3,
                     Kind::Palette => s.palette.len(),
@@ -2822,23 +2657,9 @@ impl AuthorView {
                     ctx.stop_propagation();
                     return;
                 }
-                if key_action(&s, event, UiAuthorKeyAction::Confirm)
-                    && matches!(self.kind, Kind::Inspector)
-                    && count > 0
-                    && self.keyboard_revision == Some(s.revision)
-                    && !s.read_only
-                    && !s.busy
-                {
-                    let row = self.keyboard_row.min(count - 1);
-                    self.reveal_row(row);
-                    self.begin_field(&mut s, row, ctx);
-                    ctx.stop_propagation();
-                    return;
-                }
             }
             if key_action(&s, event, UiAuthorKeyAction::Delete)
                 && !s.input_actions.author_shortcuts_managed
-                && self.field.is_none()
                 && !s.read_only
                 && !s.busy
             {
@@ -2847,63 +2668,6 @@ impl AuthorView {
                     let nodes = s.selected_nodes.clone();
                     s.actions
                         .push(UiAuthorAction::DeleteMany { nodes, revision });
-                }
-            }
-            if key_action(&s, event, UiAuthorKeyAction::Confirm) && !s.read_only && !s.busy {
-                if let Some(key) = self.field.take() {
-                    let value = self.field_input.text().to_owned();
-                    self.field_input
-                        .update_interaction(eui::EventState::default());
-                    self.field_input.set_enabled(false);
-                    if key == "父容器" {
-                        match reparent_command(&s, &value) {
-                            Ok(action) => s.actions.push(action),
-                            Err(error) => s.error = Some(error),
-                        }
-                    } else if matches!(key.as_str(), "锚点预设" | "宽度单位" | "高度单位")
-                    {
-                        self.drag = None;
-                        self.clear_transient();
-                        match lower_layout_tool(&s, &key, &value, self.field_geometry) {
-                            Ok(edits) => {
-                                let revision = s.revision;
-                                s.actions.push(UiAuthorAction::SetSlots {
-                                    edits,
-                                    revision,
-                                    generation: self.field_geometry,
-                                });
-                            }
-                            Err(error) => s.error = Some(error),
-                        }
-                    } else if let (Some((property, value)), Some(node)) =
-                        (property_edit(&key, &value), s.selected)
-                    {
-                        let revision = s.revision;
-                        s.actions.push(UiAuthorAction::SetProperty {
-                            node,
-                            revision,
-                            property,
-                            value,
-                        });
-                    } else if let Some(document) = &s.document {
-                        let edits = s
-                            .selected_nodes
-                            .iter()
-                            .map(|node| {
-                                Some((*node, edit_field(*document.layout(*node)?, &key, &value)?))
-                            })
-                            .collect::<Option<Vec<_>>>();
-                        if let Some(edits) = edits.filter(|edits| !edits.is_empty()) {
-                            let revision = s.revision;
-                            s.actions.push(UiAuthorAction::SetSlots {
-                                edits,
-                                revision,
-                                generation: None,
-                            });
-                        } else {
-                            s.error = Some("字段格式或布局数值无效；所有选中项均保持原值".into());
-                        }
-                    }
                 }
             }
         }
@@ -2919,9 +2683,6 @@ impl AuthorView {
                 }
                 _ => {
                     self.scroll = (self.scroll - wheel.delta.y).max(0.);
-                    if self.field.is_some() {
-                        ctx.request_layout();
-                    }
                 }
             }
 
@@ -2938,32 +2699,6 @@ impl AuthorView {
         }
         if pointer.phase == editor_input::PointerPhase::Begin {
             ctx.request_focus();
-            if matches!(self.kind, Kind::Inspector) {
-                if let Some((popup_row, revision, selection)) = self.preset_popup.take() {
-                    if revision == s.revision && selection == s.selected_nodes {
-                        let bounds = self.preset_popup_bounds(popup_row);
-                        if let Some(preset) = AnchorPresetPicker::hit(bounds, pointer.position) {
-                            let lease = s
-                                .preview
-                                .as_ref()
-                                .and_then(|p| p.geometry())
-                                .map(|g| g.generation);
-                            let revision = s.revision;
-                            match lower_layout_tool(&s, "锚点预设", preset, lease) {
-                                Ok(edits) => s.actions.push(UiAuthorAction::SetSlots {
-                                    edits,
-                                    revision,
-                                    generation: lease,
-                                }),
-                                Err(error) => s.error = Some(error),
-                            }
-                            s.epoch = s.epoch.wrapping_add(1);
-                            ctx.stop_propagation();
-                            return;
-                        }
-                    }
-                }
-            }
             let local = pointer.position - self.bounds.min;
             let row = ((local.y - 42. + self.scroll) / 26.).floor() as isize;
             match self.kind {
@@ -2993,48 +2728,7 @@ impl AuthorView {
                         }
                     }
                 }
-                Kind::Inspector => {
-                    if !s.read_only && !s.busy && row >= 0 {
-                        let index = row as usize;
-                        if inspector_fields(&s)
-                            .get(index)
-                            .is_some_and(|(key, _)| key == "锚点预设")
-                        {
-                            self.keyboard_row = index;
-                            self.keyboard_revision = Some(s.revision);
-                            self.preset_popup = Some((index, s.revision, s.selected_nodes.clone()));
-                            s.epoch = s.epoch.wrapping_add(1);
-                            ctx.stop_propagation();
-                            return;
-                        }
-                        if let Some((key, value)) = inspector_fields(&s).get(index)
-                            && let Some(axis) = alignment_axis(key)
-                        {
-                            let y = self.bounds.min.y + 42. + index as f32 * 26. - self.scroll;
-                            let row_rect = Rect::from_min_max(
-                                Vec2::new(self.bounds.min.x + 4., y - 3.),
-                                Vec2::new(self.bounds.max.x - 4., y + 22.),
-                            );
-                            let picker = AlignmentStrip {
-                                axis,
-                                selected: AlignmentChoice::parse(value),
-                                enabled: true,
-                            };
-                            if let Some(choice) =
-                                picker.hit(AlignmentStrip::bounds(row_rect), pointer.position)
-                            {
-                                self.keyboard_row = index;
-                                self.keyboard_revision = Some(s.revision);
-                                if choose_alignment(&mut s, key, choice) {
-                                    s.epoch = s.epoch.wrapping_add(1);
-                                }
-                                ctx.stop_propagation();
-                                return;
-                            }
-                        }
-                        self.begin_field(&mut s, row as usize, ctx);
-                    }
-                }
+                Kind::Inspector => {}
                 Kind::Canvas => {
                     if s.mode == UiAuthorMode::Design {
                         let point = self.point(pointer.position, &s);
@@ -3307,26 +3001,6 @@ mod tests {
     }
 
     #[test]
-    fn ui_basics_rename_api_uses_real_field_and_respects_preview_readonly() {
-        let (views, mut scene, _) = inspector_fixture();
-        assert!(views.is_design_mode());
-        assert!(!views.has_active_edit(&scene));
-        assert!(views.begin_rename(&mut scene));
-        assert!(views.has_active_edit(&scene));
-        scene.update(Vec2::new(360., 600.), Default::default());
-        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        assert_eq!(view.field.as_deref(), Some("名称"));
-        assert_eq!(scene.focused_widget(), Some(view.field_input.id()));
-        views.set_read_only(true);
-        assert!(!views.begin_rename(&mut scene));
-        views.set_read_only(false);
-        views.state.borrow_mut().mode = UiAuthorMode::Preview;
-        assert!(!views.is_design_mode());
-        assert!(!views.begin_rename(&mut scene));
-        assert!(views.drain_actions().is_empty());
-    }
-
-    #[test]
     fn author_hierarchy_semantics_selects_stable_identity_and_rejects_removed_rows() {
         let (views, _, node) = canvas_fixture();
         let mut view = AuthorView::new(Kind::Hierarchy, views.state.clone());
@@ -3358,144 +3032,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inspector_semantics_keep_field_identity_across_value_revision_only() {
-        let (views, scene, _) = inspector_fixture();
-        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        let title = view
-            .semantics_children()
-            .into_iter()
-            .find(|row| row.semantics.label.as_deref() == Some("名称"))
-            .unwrap()
-            .id;
-        views.state.borrow_mut().revision += 1;
-        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        assert_eq!(
-            view.semantics_children()
-                .into_iter()
-                .find(|row| row.semantics.label.as_deref() == Some("名称"))
-                .unwrap()
-                .id,
-            title,
-        );
-        views.set_selection(None);
-        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        assert!(view.semantics_children().iter().all(|row| row.id != title));
-    }
-    #[test]
-    fn inspector_keyboard_enters_real_input_and_readonly_blocks_entry() {
-        let (views, mut scene, _) = inspector_fixture();
-        scene.update(
-            Vec2::new(360., 600.),
-            pointer(Vec2::new(20., 12.), true, false),
-        );
-        scene.update(
-            Vec2::new(360., 600.),
-            pointer(Vec2::new(20., 12.), false, true),
-        );
-        let key = |scene: &mut eui::UiScene, key| {
-            scene.update_with_event(
-                Vec2::new(360., 600.),
-                Default::default(),
-                UiEventKind::Key(eui::UiKeyEvent {
-                    key,
-                    repeat_count: 1,
-                    modifiers: Default::default(),
-                }),
-            );
-        };
-        key(&mut scene, UiKey::Home);
-        key(&mut scene, UiKey::Enter);
-        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        assert!(view.field.is_some());
-        assert_eq!(scene.focused_widget(), Some(view.field_input.id()));
-        assert_eq!(
-            view.field.as_deref(),
-            Some(inspector_fields(&views.state.borrow())[0].0.as_str())
-        );
-        key(&mut scene, UiKey::Escape);
-        assert!(views.drain_actions().is_empty());
-        views.state.borrow_mut().read_only = true;
-        key(&mut scene, UiKey::Enter);
-        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        assert!(view.field.is_none());
-        assert!(
-            view.semantics_children()
-                .iter()
-                .all(|node| !node.enabled && node.semantics.read_only)
-        );
-    }
-    #[test]
-    fn inspector_ax_activation_keeps_same_field_across_revision_and_rejects_readonly() {
-        let (views, scene, _) = inspector_fixture();
-        let mut runtime = eui::UiRuntime::new(scene);
-        let field_id = |runtime: &eui::UiRuntime| {
-            runtime
-                .scene()
-                .semantics_tree()
-                .unwrap()
-                .children
-                .into_iter()
-                .find(|n| n.semantics.label.as_deref() == Some("名称"))
-                .unwrap()
-                .id
-        };
-        let target = field_id(&runtime);
-        runtime.perform_semantics_action(eui::SemanticsActionRequest {
-            target,
-            action: eui::SemanticsAction::Activate,
-        });
-        runtime.update(Vec2::new(360., 600.));
-        let view = runtime
-            .scene()
-            .root()
-            .as_any()
-            .downcast_ref::<AuthorView>()
-            .unwrap();
-        assert_eq!(view.field.as_deref(), Some("名称"));
-        assert_eq!(
-            runtime.scene().focused_widget(),
-            Some(view.field_input.id())
-        );
-        let doc = views.state.borrow().document.clone();
-        views.set_document(doc, 44);
-        views.invalidate_changed_views(runtime.scene_mut());
-        runtime.perform_semantics_action(eui::SemanticsActionRequest {
-            target,
-            action: eui::SemanticsAction::Activate,
-        });
-        runtime.update(Vec2::new(360., 600.));
-        assert_eq!(
-            runtime
-                .scene()
-                .root()
-                .as_any()
-                .downcast_ref::<AuthorView>()
-                .unwrap()
-                .field
-                .as_deref(),
-            Some("名称"),
-        );
-        let target = field_id(&runtime);
-        views.set_read_only(true);
-        views.invalidate_changed_views(runtime.scene_mut());
-        runtime.perform_semantics_action(eui::SemanticsActionRequest {
-            target,
-            action: eui::SemanticsAction::Focus,
-        });
-        runtime.update(Vec2::new(360., 600.));
-        assert!(
-            runtime
-                .scene()
-                .root()
-                .as_any()
-                .downcast_ref::<AuthorView>()
-                .unwrap()
-                .field
-                .is_none()
-        );
-        assert!(views.drain_actions().is_empty());
-    }
     #[test]
     fn hierarchy_visible_clone_command_works_by_keyboard_and_accessibility_once() {
         let (views, _, node) = canvas_fixture();
@@ -3732,315 +3268,7 @@ mod tests {
         views.merge_platform_frame(&mut frame);
         assert_eq!(frame.ime_position, Some(Vec2::new(51., 19.) + local * 1.75));
     }
-    fn inspector_fixture() -> (UiAuthorViews, eui::UiScene, UiNodeId) {
-        let (views, _, node) = canvas_fixture();
-        views.set_selection(Some(node));
-        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Inspector, views.state.clone()));
-        scene.update(Vec2::new(360., 600.), eui::UiInput::default());
-        (views, scene, node)
-    }
-    #[test]
-    fn overlay_alignment_strip_emits_one_revision_bound_slot_intent_without_editing_author() {
-        use ui_editor::layout_document::{ChildLink, UiLayoutNode};
-        let views = UiAuthorViews::new();
-        let mut doc = LayoutDocument::new("测试", UiLayoutNode::new("OverlayPanel"));
-        let button = UiLayoutNode::new("Button");
-        let node = button.id;
-        doc.nodes
-            .get_mut(&doc.root)
-            .unwrap()
-            .children
-            .push(ChildLink {
-                child: node,
-                slot: StoredSlot::Overlay {
-                    item: StoredItemLayout::default(),
-                    horizontal: StoredAlign::Start,
-                    vertical: StoredAlign::Start,
-                },
-            });
-        doc.nodes.insert(node, button);
-        views.set_document(Some(Arc::new(doc)), 7);
-        views.set_selection(Some(node));
-        let fields = inspector_fields(&views.state.borrow());
-        assert!(fields.iter().any(|(key, _)| key == "Slot（OverlayPanel）"));
-        let row = fields
-            .iter()
-            .position(|(key, _)| key == "水平对齐")
-            .unwrap();
-        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Inspector, views.state.clone()));
-        scene.update(Vec2::new(360., 600.), eui::UiInput::default());
-        let x = 204. + 2. * 36. + 18.; // End segment in the 144 px value strip.
-        let y = 42. + row as f32 * 26. + 9.;
-        scene.update(Vec2::new(360., 600.), pointer(Vec2::new(x, y), true, false));
-        scene.update(Vec2::new(360., 600.), pointer(Vec2::new(x, y), false, true));
-        assert_eq!(
-            views
-                .state
-                .borrow()
-                .document
-                .as_ref()
-                .unwrap()
-                .layout(node)
-                .unwrap(),
-            &StoredSlot::Overlay {
-                item: StoredItemLayout::default(),
-                horizontal: StoredAlign::Start,
-                vertical: StoredAlign::Start,
-            }
-        );
-        assert!(
-            matches!(views.drain_actions().as_slice(),[UiAuthorAction::SetSlot {node: actual,revision:7,slot:StoredSlot::Overlay{horizontal:StoredAlign::End,vertical:StoredAlign::Start,..},..}] if *actual == node)
-        );
-        let root = views.state.borrow().document.as_ref().unwrap().root;
-        views.set_selection(Some(root));
-        assert!(
-            !inspector_fields(&views.state.borrow())
-                .iter()
-                .any(|(key, _)| key.starts_with("Slot（"))
-        );
-    }
-    fn begin_field(views: &UiAuthorViews, scene: &mut eui::UiScene, key: &str) {
-        let row = inspector_fields(&views.state.borrow())
-            .iter()
-            .position(|(k, _)| k == key)
-            .unwrap();
-        let pos = Vec2::new(20., 46. + row as f32 * 26.);
-        scene.update(Vec2::new(360., 600.), pointer(pos, true, false));
-        scene.update(Vec2::new(360., 600.), pointer(pos, false, true));
-        let child = scene
-            .root()
-            .as_any()
-            .downcast_ref::<AuthorView>()
-            .unwrap()
-            .field_input
-            .id();
-        assert_eq!(scene.focused_widget(), Some(child));
-    }
-    fn field_text(scene: &eui::UiScene) -> String {
-        scene
-            .root()
-            .as_any()
-            .downcast_ref::<AuthorView>()
-            .unwrap()
-            .field_input
-            .text()
-            .to_owned()
-    }
-    fn command(scene: &mut eui::UiScene, command: eui::UiCommand) -> eui::UiFrame {
-        scene.update_with_event(
-            Vec2::new(360., 600.),
-            eui::UiInput::default(),
-            UiEventKind::Command(eui::UiCommandEvent {
-                command,
-                text: None,
-            }),
-        )
-    }
-    #[test]
-    fn inspector_editor_fills_the_value_column_and_wheel_over_it_scrolls_the_row() {
-        let (views, mut scene, _) = inspector_fixture();
-        begin_field(&views, &mut scene, "名称");
-        let before = scene
-            .root()
-            .as_any()
-            .downcast_ref::<AuthorView>()
-            .unwrap()
-            .field_input
-            .bounds();
-        assert_eq!(before.width(), 250.0);
-        assert_eq!(before.height(), 24.0);
-        scene.update(
-            Vec2::new(360.0, 600.0),
-            eui::UiInput {
-                pointer: Some(eui::PointerState {
-                    position: before.min + Vec2::new(10.0, 10.0),
-                    pressed: false,
-                    released: false,
-                }),
-                scroll_delta: Vec2::new(0.0, -26.0),
-                ..Default::default()
-            },
-        );
-        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
-        assert_eq!(view.scroll, 26.0);
-        assert_eq!(view.field_input.bounds().min.y, before.min.y - 26.0);
-        assert!(view.field.is_some());
-        assert!(views.drain_actions().is_empty());
-    }
 
-    #[test]
-    fn inspector_real_text_input_clipboard_and_exactly_once_commit() {
-        let (views, mut scene, node) = inspector_fixture();
-        begin_field(&views, &mut scene, "名称");
-        scene.update(
-            Vec2::new(360., 600.),
-            eui::UiInput {
-                text_edit: Some(eui::TextEditState {
-                    insert: Some("Hello 世界".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        );
-        command(&mut scene, eui::UiCommand::SelectAll);
-        let copy = command(&mut scene, eui::UiCommand::Copy);
-        assert_eq!(copy.clipboard_requests.len(), 1);
-        scene.complete_clipboard(
-            copy.clipboard_requests[0].completion(Err(eui::ClipboardFailure::Unavailable)),
-        );
-        let cut = command(&mut scene, eui::UiCommand::Cut);
-        assert_eq!(cut.clipboard_requests.len(), 1);
-        assert_eq!(field_text(&scene), "Hello 世界");
-        scene.complete_clipboard(
-            cut.clipboard_requests[0].completion(Err(eui::ClipboardFailure::Unavailable)),
-        );
-        scene.update(Vec2::new(360., 600.), eui::UiInput::default());
-        assert_eq!(field_text(&scene), "Hello 世界");
-        scene.update(
-            Vec2::new(360., 600.),
-            eui::UiInput {
-                text_edit: Some(eui::TextEditState {
-                    submit: true,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        );
-        let actions = views.drain_actions();
-        assert!(
-            matches!(actions.as_slice(), [UiAuthorAction::SetProperty { node: n, property, value: cell_semantics::SemanticValue::Text(value), .. }] if *n == node && property == "name" && value == "Hello 世界"),
-            "{actions:?}"
-        );
-        scene.update(
-            Vec2::new(360., 600.),
-            eui::UiInput {
-                activate: true,
-                ..Default::default()
-            },
-        );
-        assert!(views.drain_actions().is_empty());
-    }
-    #[test]
-    fn inspector_paste_rejects_same_text_new_field_and_revision_change() {
-        let (views, mut scene, _) = inspector_fixture();
-        begin_field(&views, &mut scene, "名称");
-        let request = command(&mut scene, eui::UiCommand::Paste)
-            .clipboard_requests
-            .remove(0);
-        let old_text = field_text(&scene);
-        begin_field(&views, &mut scene, "名称");
-        assert_eq!(field_text(&scene), old_text);
-        scene.complete_clipboard(request.completion(Ok(Some("stale".into()))));
-        let frame = scene.update(Vec2::new(360., 600.), eui::UiInput::default());
-        assert_eq!(field_text(&scene), old_text);
-        assert!(
-            frame
-                .clipboard_reports
-                .iter()
-                .any(|r| matches!(r.status, eui::ClipboardStatus::Rejected(_)))
-        );
-        let request = command(&mut scene, eui::UiCommand::Paste)
-            .clipboard_requests
-            .remove(0);
-        let doc = views.state.borrow().document.clone();
-        views.set_document(doc, 8);
-        views.invalidate_changed_views(&mut scene);
-        scene.complete_clipboard(request.completion(Ok(Some("stale".into()))));
-        scene.update(
-            Vec2::new(360., 600.),
-            eui::UiInput {
-                text_edit: Some(eui::TextEditState {
-                    submit: true,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        );
-        assert!(views.drain_actions().is_empty());
-        assert!(
-            scene
-                .root()
-                .as_any()
-                .downcast_ref::<AuthorView>()
-                .unwrap()
-                .field
-                .is_none()
-        );
-    }
-    #[test]
-    fn inspector_escape_focus_loss_and_idle_reuse_leave_no_draft_or_commit() {
-        let (views, mut scene, _) = inspector_fixture();
-        let size = Vec2::new(360., 600.);
-        for escape in [true, false] {
-            begin_field(&views, &mut scene, "名称");
-            scene.update(
-                size,
-                eui::UiInput {
-                    text_edit: Some(eui::TextEditState {
-                        insert: Some("很长的字段内容".repeat(200)),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-            );
-            scene.update_with_event(
-                size,
-                eui::UiInput::default(),
-                UiEventKind::Ime(eui::UiImeEvent {
-                    preedit: "候选".into(),
-                    cursor: Some((0, 6)),
-                }),
-            );
-            let field = &scene
-                .root()
-                .as_any()
-                .downcast_ref::<AuthorView>()
-                .unwrap()
-                .field_input;
-            assert!(!field.is_multiline());
-            assert!(field.bounds().max.x <= size.x);
-            scene.update(
-                size,
-                eui::UiInput {
-                    cancel: escape,
-                    window_focused: (!escape).then_some(false),
-                    ..Default::default()
-                },
-            );
-            assert!(
-                scene
-                    .root()
-                    .as_any()
-                    .downcast_ref::<AuthorView>()
-                    .unwrap()
-                    .field
-                    .is_none()
-            );
-            assert!(
-                scene
-                    .root()
-                    .as_any()
-                    .downcast_ref::<AuthorView>()
-                    .unwrap()
-                    .field_input
-                    .preedit()
-                    .is_empty()
-            );
-            assert!(views.drain_actions().is_empty());
-            scene.update(
-                size,
-                eui::UiInput {
-                    window_focused: Some(true),
-                    delta_seconds: 1.,
-                    ..Default::default()
-                },
-            );
-            scene.update(size, eui::UiInput::default());
-            let idle = scene.update(size, eui::UiInput::default());
-            assert!(!idle.mesh_changed);
-            assert_eq!(idle.timings.tree_nodes_visited, 0);
-        }
-    }
     #[test]
     fn preview_design_mode_invalidates_pending_completion_and_discards_user_actions() {
         let (views, mut scene, node) = text_preview_fixture();
@@ -4482,8 +3710,6 @@ mod tests {
         );
         let mut inspector = AuthorView::new(Kind::Inspector, views.state.clone());
         let id = inspector.id;
-        let old_input = inspector.field_input.id();
-        inspector.field = Some("old draft".into());
         inspector.keyboard_revision = Some(views.state.borrow().revision);
         let mut scene = eui::UiScene::new(inspector);
         let (next, _, _) = canvas_fixture();
@@ -4500,9 +3726,7 @@ mod tests {
             .with_widget(id, |widget| {
                 let view = widget.as_any().downcast_ref::<AuthorView>().unwrap();
                 assert!(Rc::ptr_eq(&view.state, &next.state));
-                assert!(view.field.is_none());
                 assert!(view.keyboard_revision.is_none());
-                assert_ne!(view.field_input.id(), old_input);
             })
             .unwrap();
         assert!(!views.state.borrow().view_ids.contains(&id));
@@ -4651,46 +3875,6 @@ mod tests {
         s.read_only = true;
         let lease = s.preview.as_ref().unwrap().geometry().unwrap().generation;
         assert!(lower_layout_tool(&s, "宽度单位", "Auto", Some(lease)).is_err());
-    }
-    #[test]
-    fn anchor_popup_click_emits_one_revision_bound_command_without_mutating_document() {
-        let (views, _, id) = canvas_fixture();
-        views.set_selection(Some(id));
-        let original = views.state.borrow().document.clone().unwrap();
-        let revision = views.state.borrow().revision;
-        let row = inspector_fields(&views.state.borrow())
-            .iter()
-            .position(|(key, _)| key == "锚点预设")
-            .unwrap();
-        let size = Vec2::new(360., 1000.);
-        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Inspector, views.state.clone()));
-        scene.update(size, eui::UiInput::default());
-        let y = 42. + row as f32 * 26. + 9.;
-        scene.update(size, pointer(Vec2::new(24., y), true, false));
-        scene.update(size, pointer(Vec2::new(24., y), false, true));
-        let popup = scene
-            .root()
-            .as_any()
-            .downcast_ref::<AuthorView>()
-            .unwrap()
-            .preset_popup_bounds(row);
-        let target = popup.min + Vec2::new(4. + 59. + 20., 4. + 27. + 12.);
-        scene.update(size, pointer(target, true, false));
-        scene.update(size, pointer(target, false, true));
-        let actions = views.drain_actions();
-        assert!(
-            matches!(
-                actions.as_slice(),
-                [UiAuthorAction::SetSlots { edits, revision: actual, generation: Some(_) }]
-                    if edits.len() == 1 && edits[0].0 == id && *actual == revision
-            ),
-            "{actions:?}, error={:?}",
-            views.state.borrow().error
-        );
-        assert!(Arc::ptr_eq(
-            &original,
-            views.state.borrow().document.as_ref().unwrap()
-        ));
     }
     #[test]
     fn multi_selection_field_edit_preserves_distinct_values_and_group_move_offsets_parent_once() {
@@ -5102,97 +4286,6 @@ mod tests {
         (doc, ids)
     }
 
-    fn submit_field_text(scene: &mut eui::UiScene, text: &str) {
-        scene.update(
-            Vec2::new(360., 600.),
-            eui::UiInput {
-                text_edit: Some(eui::TextEditState {
-                    insert: Some(text.into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        );
-        scene.update(
-            Vec2::new(360., 600.),
-            eui::UiInput {
-                text_edit: Some(eui::TextEditState {
-                    submit: true,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        );
-    }
-
-    #[test]
-    fn grid_multiselection_text_input_emits_one_atomic_batch_preserving_each_slot() {
-        let (doc, ids) = remaining_grid_document();
-        let views = UiAuthorViews::new();
-        views.set_document(Some(Arc::new(doc.clone())), 12);
-        views.set_selections(Some(ids[0]), ids.clone());
-        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Inspector, views.state.clone()));
-        scene.update(Vec2::new(360., 600.), eui::UiInput::default());
-        views.drain_actions();
-        begin_field(&views, &mut scene, "宽度");
-        submit_field_text(&mut scene, "60px");
-        let actions = views.drain_actions();
-        let [
-            UiAuthorAction::SetSlots {
-                edits,
-                revision: 12,
-                generation: None,
-            },
-        ] = actions.as_slice()
-        else {
-            panic!("{actions:?}")
-        };
-        assert_eq!(edits.len(), 2);
-        for (id, slot) in edits {
-            assert_eq!(
-                *slot,
-                edit_field(*doc.layout(*id).unwrap(), "宽度", "60px").unwrap()
-            );
-        }
-        begin_field(&views, &mut scene, "宽度");
-        submit_field_text(&mut scene, "NaN");
-        assert!(views.drain_actions().is_empty());
-        for id in ids {
-            assert_eq!(
-                views.state.borrow().document.as_ref().unwrap().layout(id),
-                doc.layout(id)
-            );
-        }
-    }
-
-    #[test]
-    fn grid_container_properties_use_existing_attribute_transaction_and_validate() {
-        let (doc, _) = remaining_grid_document();
-        let root = doc.root;
-        let views = UiAuthorViews::new();
-        views.set_document(Some(Arc::new(doc)), 13);
-        views.set_selection(Some(root));
-        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Inspector, views.state.clone()));
-        scene.update(Vec2::new(360., 600.), eui::UiInput::default());
-        views.drain_actions();
-        begin_field(&views, &mut scene, "单元尺寸");
-        submit_field_text(&mut scene, "140 75");
-        assert!(
-            matches!(views.drain_actions().as_slice(), [UiAuthorAction::SetProperty { node, property, value: cell_semantics::SemanticValue::Text(value), revision: 13 }] if *node == root && property == "attribute.cell-size" && value == "140 75")
-        );
-        assert_eq!(
-            property_edit("单元尺寸", "Auto"),
-            Some((
-                "attribute.cell-size".into(),
-                cell_semantics::SemanticValue::Null
-            ))
-        );
-        assert!(property_edit("单元尺寸", "NaN 4").is_none());
-        assert!(property_edit("单元尺寸", "100").is_none());
-        assert!(property_edit("容器列数", "65536").is_some());
-        assert!(property_edit("容器列数", "65537").is_none());
-        assert!(property_edit("容器列数", "0").is_none());
-    }
     #[test]
     fn grid_conversion_uses_cell_basis_and_rejects_auto_and_old_viewport() {
         let (doc, ids) = remaining_grid_document();

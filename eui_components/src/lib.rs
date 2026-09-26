@@ -31,7 +31,7 @@ pub use activity_bar::{
     ActivityBadge, ActivityBar, ActivityBarState, ActivityBarStyle, ActivityBarStylePatch,
     ActivityGroup, ActivityIcon, ActivityItem, ActivityTarget,
 };
-pub use anchor_preset_picker::AnchorPresetPicker;
+pub use anchor_preset_picker::{AnchorPresetPicker, AnchorPresetPickerWidget};
 pub use command_input::{CommandInput, CommandSuggestion};
 pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
 pub use declarative::register_declarative_factories;
@@ -46,7 +46,9 @@ pub use floating_tool_panel::{
 pub use image_viewport::{
     ImageViewport, ImageViewportAction, ImageViewportGestureAction, ViewportIntent,
 };
-pub use inspector_alignment::{AlignmentAxis, AlignmentChoice, AlignmentStrip};
+pub use inspector_alignment::{
+    AlignmentAxis, AlignmentChoice, AlignmentStrip, AlignmentStripWidget,
+};
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
     ProjectBrowser, ProjectBrowserAction, ProjectBrowserDropTarget, ProjectBrowserDropTargetError,

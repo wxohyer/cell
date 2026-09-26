@@ -98,6 +98,7 @@ struct EditorInputState {
 pub struct CellEditor {
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
+    ui_inspector_rows: ui_editor_frontend::inspector_rows::UiInspectorRows,
     blueprint_views: crate::blueprint_surface::BlueprintViews,
     blueprint_inspector_rows: blueprint_editor_frontend::inspector_rows::BlueprintInspectorRows,
     hierarchy_views: crate::hierarchy_views::HierarchyViews,
@@ -156,6 +157,7 @@ impl CellEditor {
     pub fn set_theme(&mut self, theme: eui::Theme) -> Result<(), eui::DeclarativeError> {
         let mut mounted_rows = self.scene_ui.material_binding_outputs_mut();
         mounted_rows.extend(self.blueprint_inspector_rows.outputs_mut());
+        mounted_rows.extend(self.ui_inspector_rows.outputs_mut());
         self.editor_documents
             .set_theme(&mut self.declarative, theme, &mut mounted_rows)
     }
@@ -301,6 +303,9 @@ impl CellEditor {
                 declarative.output(),
             )
             .expect("Cell Editor Blueprint Inspector rows");
+        let ui_inspector_rows =
+            ui_editor_frontend::inspector_rows::UiInspectorRows::new(declarative.output())
+                .expect("Cell Editor UI Inspector rows");
         let mut editor_documents = crate::editor_documents::EditorDocuments::new(
             declarative
                 .output()
@@ -311,6 +316,7 @@ impl CellEditor {
         let mut app = Self {
             declarative,
             author_views,
+            ui_inspector_rows,
             blueprint_views,
             blueprint_inspector_rows,
             hierarchy_views,
@@ -1143,6 +1149,13 @@ impl CellEditor {
             views.rebind_sidebars(self.declarative.runtime_mut().scene_mut(), &ids);
             self.author_views = views;
         }
+        let ui_owner = self
+            .project_controller
+            .current_project_id()
+            .zip(self.project_controller.active_ui_asset());
+        self.ui_inspector_rows
+            .sync(&mut self.declarative, &self.author_views, ui_owner)
+            .expect("UI Inspector rows must reconcile");
         if let Some(views) = self.editor_documents.active_blueprint_views() {
             let ids: Vec<_> = ["blueprint-hierarchy", "blueprint-inspector"]
                 .into_iter()
@@ -3032,7 +3045,17 @@ impl EuiApplication for CellEditor {
             self.apply_project_outcome(outcome);
             changed = true;
         }
+        let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if self.ui_inspector_rows.handle_action(
+                action,
+                &self.author_views,
+                &mut self.declarative,
+            ) {
+                ui_inspector_changed = true;
+                changed = true;
+                continue;
+            }
             if self.blueprint_inspector_rows.handle_action(
                 action,
                 &self.blueprint_views,
@@ -3368,6 +3391,16 @@ impl EuiApplication for CellEditor {
                     changed |= self.reset_global_activity();
                 }
             }
+        }
+        if ui_inspector_changed {
+            changed |= self.process_author_actions();
+            let ui_owner = self
+                .project_controller
+                .current_project_id()
+                .zip(self.project_controller.active_ui_asset());
+            self.ui_inspector_rows
+                .sync(&mut self.declarative, &self.author_views, ui_owner)
+                .expect("UI Inspector action rows must reconcile");
         }
         for edit in self.blueprint_views.take_edit_actions() {
             self.apply_blueprint_action(edit);

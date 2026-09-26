@@ -5,13 +5,13 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug executable 'cell_editor'",
+            "name": "Debug executable 'cell_editor_desktop'",
             "type": "lldb",
             "request": "launch",
             "cargo": {
                 "args": [
                     "run",
-                    "--bin=cell_editor",
+                    "--bin=cell_editor_desktop",
                     "--package=cell_editor"
                 ]
             },

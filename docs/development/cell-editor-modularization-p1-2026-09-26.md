@@ -42,3 +42,20 @@ Scene 首个生产模板不改变作品状态、Author Command、Tab/分屏或 G
 `scene_editor_frontend` 23 项通过、1 项显式忽略；`cell_editor` 场景回归 49 项与
 文档 Tab/分屏 13 项通过。wasm 目标编译通过。真实 Native/Web 输入及三域
 长尾响应仍按 P9 门禁验收；离屏图不代替真实窗口。
+
+## P1c Scene 三层文档模板
+
+[`frontend/scene/ui/document.eui.xml`](../../frontend/scene/ui/document.eui.xml)
+现声明 `ViewportTools` 的 Content、ToolLayer `AnchorPanel` 和主浮动工具区。
+`SceneViewport` 与 `SceneToolbar` 是接入实际外部图像和已解析工具栏的专用叶；
+每次打开 Scene 生成独立图像/WidgetId，Host 保留文档和工具栏的模板命令元数据。
+变换条、导航和显示设置仍用同一个 `ViewportTools` 上的现有锚定接口追加，
+它们的进一步声明及模块生命周期/Inspector provider 留后续纵切。
+
+当前源码的完整 Scene Metal 截图夹具通过 GPU validation。P0/P1c 同一像素
+对照：主工具栏 98,550 像素、显示设置条 9,735 像素和整个视口矩形
+621,256 像素均零差异。`scene_editor_frontend` 23 项通过、1 项显式忽略；
+`cell_editor` Scene 49 项及原文档 Tab/分屏 13 项通过，wasm 目标编译通过。
+新增双 Scene Tab 主题切换回归通过：两个文档保留各自工具 ID、声明式时间标签颜色
+和正确的导入命令路由。真实窗口输入与长尾性能仍未在此切片验证；离屏图只证明
+静态渲染和现有夹具下的绘制。

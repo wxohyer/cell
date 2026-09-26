@@ -64,6 +64,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
         let id = WidgetId::new_v4();
         let mut documents = EditorDocuments::new(id);
         let mut preview = ScenePreview::default();
+        let scene_parts = scene_editor_frontend::scene_document_view::SceneViewParts::new();
         preview.set_animation_clip(Some(clip_version));
         preview.play_animation();
         documents.records.insert(
@@ -86,9 +87,8 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                         playback_loop: id,
                     },
                     commands: vec![],
-                    toolbar_template:
-                        scene_editor_frontend::scene_document_view::SceneViewParts::new()
-                            .toolbar_template,
+                    document_template: scene_parts.document_template,
+                    toolbar_template: scene_parts.toolbar_template,
                     display_controls: scene_display::DisplayControls::new().1,
                     toolbar: id,
                     preview,

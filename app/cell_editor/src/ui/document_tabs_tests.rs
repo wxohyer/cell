@@ -110,6 +110,72 @@ fn headers(app: &CellEditor) -> Vec<(String, String, String)> {
         })
         .unwrap()
 }
+
+#[test]
+fn scene_templates_follow_theme_across_open_tabs_without_changing_widget_ids() {
+    let mut fixture = Fixture::new();
+    fixture.select(EditorKind::Scene);
+    let first_asset = fixture.document(EditorKind::Scene).0;
+    let first = fixture.app.editor_documents.active_scene_ids().unwrap();
+    let outcome = fixture
+        .app
+        .project_controller
+        .create_asset(None, ProjectAssetTemplate::Scene);
+    settle(&mut fixture.app, Some(outcome));
+    let second_asset = fixture
+        .app
+        .project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(id, _, kind)| *kind == EditorKind::Scene && *id != first_asset)
+        .unwrap()
+        .0;
+    let project = fixture.app.project_controller.current_project_id().unwrap();
+    let outcome = fixture
+        .app
+        .project_controller
+        .open_document(project, second_asset);
+    settle(&mut fixture.app, Some(outcome));
+    let second = fixture.app.editor_documents.active_scene_ids().unwrap();
+    assert_ne!(first.tools, second.tools);
+
+    fixture.app.set_theme(eui::Theme::light()).unwrap();
+    assert_eq!(
+        fixture
+            .app
+            .editor_documents
+            .active_scene_ids()
+            .unwrap()
+            .tools,
+        second.tools
+    );
+    for id in [first.time_label, second.time_label] {
+        assert_eq!(
+            fixture
+                .app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::Label>()
+                        .unwrap()
+                        .style()
+                        .text_color
+                }),
+            Some(math::Color32::white())
+        );
+    }
+    assert_eq!(
+        fixture.app.editor_documents.command_for(&UiAction::new(
+            second.import_button,
+            UiActionKind::Activated
+        )),
+        Some((second_asset, "scene-import"))
+    );
+}
 fn hierarchy(app: &CellEditor) -> String {
     app.declarative
         .runtime()

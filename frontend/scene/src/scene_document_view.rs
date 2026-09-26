@@ -1,9 +1,13 @@
 //! Retained Scene document toolbar and anchored view presentation, without author ownership.
 use cell_graphics::paint_image::ExternalImageId;
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
-use eui::{Theme, Widget, WidgetFactoryRegistry, WidgetId, WidgetRef};
+use eui::{
+    Theme, Widget, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
+    WidgetLayoutCapability, WidgetLayoutDescriptor, WidgetRef,
+};
 use eui_components::ImageViewport;
 use math::Vec2;
+use std::{cell::RefCell, rc::Rc};
 
 use crate::scene_display;
 
@@ -19,6 +23,9 @@ thread_local! {
             .expect("Scene toolbar factories");
         factories
     };
+    static DOCUMENT_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
+        "scene", "document", 1, include_str!("../ui/document.eui.xml"), "",
+    ).expect("valid Scene document template");
 }
 
 fn toolbar_template(theme: &Theme) -> TemplateInstance {
@@ -48,6 +55,7 @@ pub struct SceneCanvasIds {
 pub struct SceneViewParts {
     pub root: WidgetRef,
     pub image: ExternalImageId,
+    pub document_template: TemplateInstance,
     pub toolbar_template: TemplateInstance,
     pub ids: SceneCanvasIds,
     pub commands: Vec<(WidgetId, &'static str)>,
@@ -62,8 +70,6 @@ impl SceneViewParts {
 
     pub fn new_with_theme(theme: &Theme) -> Self {
         let image = ExternalImageId::new();
-        let mut viewport = ImageViewport::new(image);
-        viewport.set_emit_gestures(true);
         let mut toolbar_template = toolbar_template(theme);
         let mut commands = Vec::new();
         for command in [
@@ -98,12 +104,58 @@ impl SceneViewParts {
         let time_label_id = toolbar_template.id("scene-time-label").unwrap();
         let playback_speed = toolbar_template.id("scene-playback-speed").unwrap();
         let playback_loop = toolbar_template.id("scene-playback-loop").unwrap();
-        let viewport_id = viewport.id();
         let toolbar = eui_components::EditToolbar::new(toolbar_template.take_root());
         let toolbar_id = toolbar.id();
-        let mut tools = eui_components::ViewportTools::new(Box::new(viewport), Box::new(toolbar))
-            .expect("valid scene tools");
-        let transform_tools = crate::scene_tools::add_strips(&mut tools, &mut commands);
+        let toolbar_widget: Rc<RefCell<Option<WidgetRef>>> =
+            Rc::new(RefCell::new(Some(Box::new(toolbar))));
+        let mut factories = WidgetFactoryRegistry::new();
+        eui_components::register_declarative_factories(&mut factories)
+            .expect("Scene document factories");
+        let viewport_descriptor = WidgetDescriptor::custom("SceneViewport");
+        factories
+            .register_composite_descriptor(viewport_descriptor, move |_, _, _| {
+                let mut viewport = ImageViewport::new(image);
+                viewport.set_emit_gestures(true);
+                Ok(Box::new(viewport))
+            })
+            .expect("Scene viewport factory");
+        let mut toolbar_descriptor = WidgetDescriptor::custom("SceneToolbar");
+        toolbar_descriptor.child_policy = WidgetChildPolicy::None;
+        factories
+            .register_composite_descriptor(toolbar_descriptor, move |_, _, _| {
+                toolbar_widget
+                    .borrow_mut()
+                    .take()
+                    .ok_or_else(|| eui::DeclarativeError::Build {
+                        tag: "SceneToolbar".into(),
+                        message: "toolbar was built more than once".into(),
+                    })
+            })
+            .expect("Scene toolbar factory");
+        for tag in ["SceneViewport", "SceneToolbar"] {
+            factories
+                .register_layout_descriptor(
+                    tag,
+                    WidgetLayoutDescriptor {
+                        capability: WidgetLayoutCapability::Slot,
+                        participation: Some(eui::LayoutParticipation::Flow),
+                        ..Default::default()
+                    },
+                )
+                .expect("Scene document leaf layout");
+        }
+        let mut document_template = DOCUMENT_TEMPLATE.with(|template| {
+            template
+                .instantiate(&factories, theme)
+                .expect("Scene document build")
+        });
+        let viewport_id = document_template.id("scene-viewport").unwrap();
+        let mut root = document_template.take_root();
+        let tools = root
+            .as_any_mut()
+            .downcast_mut::<eui_components::ViewportTools>()
+            .expect("Scene document ViewportTools");
+        let transform_tools = crate::scene_tools::add_strips(tools, &mut commands);
         let navigation = eui_components::ViewNavigation::new(crate::scene_tools::navigation_model(
             &render::three_d::OrbitCamera::default(),
         ));
@@ -142,8 +194,9 @@ impl SceneViewParts {
             playback_loop,
         };
         Self {
-            root: Box::new(tools),
+            root,
             image,
+            document_template,
             toolbar_template,
             ids,
             commands,

@@ -151,6 +151,12 @@ pub struct CellEditor {
 }
 
 impl CellEditor {
+    /// Change the Workbench theme together with every mounted frontend template.
+    pub fn set_theme(&mut self, theme: eui::Theme) -> Result<(), eui::DeclarativeError> {
+        self.editor_documents
+            .set_theme(&mut self.declarative, theme)
+    }
+
     pub fn new() -> Self {
         Self::new_with_platform(PlatformCapabilities::current())
     }

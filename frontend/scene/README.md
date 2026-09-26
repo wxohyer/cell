@@ -12,6 +12,10 @@ and the Cell Editor integration/visual tests.
 The live Scene main toolbar is declared in [`ui/toolbar.eui.xml`](ui/toolbar.eui.xml)
 with its [`CSS`](ui/toolbar.eui.css). Its parsed template is reused per UI thread,
 while each open document keeps its own widget IDs and command metadata.
+[`ui/document.eui.xml`](ui/document.eui.xml) declares the live ViewportTools
+content and AnchorPanel tool layer. Scene viewport/GPU image identity and toolbar
+are typed leaves; transform, navigation and display tools still enter the same
+tool layer through its existing anchored-tool API.
 The Scene Inspector's declarative Transform and material layout lives in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml) with its
 [`CSS`](ui/inspector.eui.css); the app injects its field values and

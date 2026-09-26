@@ -36,6 +36,7 @@ enum Surface {
         image: ExternalImageId,
         ids: SceneCanvasIds,
         commands: Vec<(WidgetId, &'static str)>,
+        document_template: editor_ui_shared::TemplateInstance,
         toolbar_template: editor_ui_shared::TemplateInstance,
         toolbar: WidgetId,
         preview: ScenePreview,
@@ -61,6 +62,27 @@ pub struct EditorDocuments {
     effect_bindings: Option<crate::effect_binding_dialog::EffectBindingDialog>,
 }
 impl EditorDocuments {
+    /// Rebind every declarative document mounted in the Workbench's UiScene.
+    pub fn set_theme(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        theme: eui::Theme,
+    ) -> Result<(), eui::DeclarativeError> {
+        let mut mounted = Vec::new();
+        for record in self.records.values_mut() {
+            if let Surface::Scene {
+                document_template,
+                toolbar_template,
+                ..
+            } = &mut record.surface
+            {
+                mounted.push(document_template.output_mut());
+                mounted.push(toolbar_template.output_mut());
+            }
+        }
+        ui.set_theme_with_mounted_outputs(theme, &mut mounted)
+    }
+
     pub fn new(tabs: WidgetId) -> Self {
         Self {
             tabs,
@@ -208,6 +230,7 @@ impl EditorDocuments {
                             image,
                             ids,
                             commands,
+                            document_template,
                             toolbar_template,
                             toolbar,
                             display_controls,
@@ -220,6 +243,7 @@ impl EditorDocuments {
                                 image,
                                 ids,
                                 commands,
+                                document_template,
                                 toolbar_template,
                                 toolbar,
                                 preview: ScenePreview::default(),

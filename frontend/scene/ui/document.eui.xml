@@ -1,0 +1,10 @@
+<ViewportTools id="scene-tools">
+  <Content><SceneViewport id="scene-viewport"/></Content>
+  <ToolLayer>
+    <AnchorPanel id="scene-tool-layer">
+      <FloatingToolPanel id="scene-main-tools" slot-x="point(0, 12px)" slot-y="point(0, 12px)">
+        <SceneToolbar id="scene-toolbar-host"/>
+      </FloatingToolPanel>
+    </AnchorPanel>
+  </ToolLayer>
+</ViewportTools>

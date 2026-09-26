@@ -30,6 +30,8 @@ Center 固定剩余区域，持久参数为 size=0、min=0、max=None、resizabl
 `ui.layout_set`、`ui.widget_delete` 的目标及语义参数；Host 继续补请求 ID、
 当前作者修订和权限上下文，并经同一个 ProjectSession 提交。规划不持有
 Widget、Session 或第二份作者文档。其它 UI 命令尚待沿此边界逐步迁入。
+同一规划入口也负责复制集合的根过滤、层级重排与重设父级的完整身份和
+顺序参数；这些操作不再由 app 拼接语义参数。
 
 批量 `ui.layout_set` 的 `ui.edits` 与单项 `ui.slot` 互斥，批量删除使用 `ui.nodes`。
 所有目标必须属于同一文档并带当前 revision，一次批量修改只生成一条历史；失败保留原字节。

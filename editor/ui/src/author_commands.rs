@@ -35,6 +35,86 @@ fn name(value: &str) -> SemanticName {
 }
 
 impl UiAuthorCommandPlan {
+    pub fn duplicate_nodes(
+        asset: Option<AssetId>,
+        root: Option<NodeId>,
+        nodes: Vec<NodeId>,
+    ) -> Result<Self, UiAuthorPlanError> {
+        let nodes = nodes
+            .into_iter()
+            .filter(|node| Some(*node) != root)
+            .collect::<Vec<_>>();
+        let target = nodes.first().copied().ok_or_else(|| {
+            UiAuthorPlanError::new(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请选择可复制的非根 UI 节点",
+            )
+        })?;
+        let asset = asset.ok_or_else(|| {
+            UiAuthorPlanError::new(ProjectSessionErrorCode::InvalidTarget, "未打开 UI 资源")
+        })?;
+        let values = nodes
+            .into_iter()
+            .map(|node| SemanticValue::Reference(Box::new(widget_ref(asset, node))))
+            .collect();
+        Ok(Self {
+            asset,
+            target,
+            operation: "ui.widget_duplicate",
+            arguments: BTreeMap::from([(name("ui.nodes"), SemanticValue::List(values))]),
+        })
+    }
+
+    pub fn reorder(
+        asset: Option<AssetId>,
+        node: NodeId,
+        index: usize,
+    ) -> Result<Self, UiAuthorPlanError> {
+        let index = i64::try_from(index).map_err(|_| {
+            UiAuthorPlanError::new(ProjectSessionErrorCode::InvalidRequest, "UI 顺序超出范围")
+        })?;
+        let asset = asset.ok_or_else(|| {
+            UiAuthorPlanError::new(ProjectSessionErrorCode::InvalidTarget, "未打开 UI 资源")
+        })?;
+        Ok(Self {
+            asset,
+            target: node,
+            operation: "ui.widget_reorder",
+            arguments: BTreeMap::from([(name("ui.index"), SemanticValue::Integer(index))]),
+        })
+    }
+
+    pub fn reparent(
+        asset: Option<AssetId>,
+        node: NodeId,
+        parent: NodeId,
+        index: usize,
+        reset_layout: bool,
+    ) -> Result<Self, UiAuthorPlanError> {
+        let asset = asset.ok_or_else(|| {
+            UiAuthorPlanError::new(ProjectSessionErrorCode::InvalidTarget, "未打开 UI 资源")
+        })?;
+        let index = i64::try_from(index).map_err(|_| {
+            UiAuthorPlanError::new(ProjectSessionErrorCode::InvalidRequest, "UI 顺序超出范围")
+        })?;
+        Ok(Self {
+            asset,
+            target: node,
+            operation: "ui.widget_reparent",
+            arguments: BTreeMap::from([
+                (
+                    name("ui.parent"),
+                    SemanticValue::Reference(Box::new(widget_ref(asset, parent))),
+                ),
+                (name("ui.index"), SemanticValue::Integer(index)),
+                (
+                    name("ui.layout_policy"),
+                    SemanticValue::Text(if reset_layout { "reset" } else { "preserve" }.into()),
+                ),
+            ]),
+        })
+    }
+
     pub fn layout_set(
         asset: Option<AssetId>,
         edits: Vec<(NodeId, StoredSlot)>,
@@ -157,6 +237,42 @@ mod tests {
         }
         assert!(matches!(
             UiAuthorCommandPlan::layout_set(Some(asset), vec![(first, slot), (second, invalid)]),
+            Err(UiAuthorPlanError {
+                code: ProjectSessionErrorCode::InvalidRequest,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn hierarchy_plans_bind_parent_and_duplicates_to_one_asset() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let asset: AssetId = ids.generate();
+        let root: NodeId = ids.generate();
+        let child: NodeId = ids.generate();
+        let parent: NodeId = ids.generate();
+        let duplicate =
+            UiAuthorCommandPlan::duplicate_nodes(Some(asset), Some(root), vec![root, child])
+                .unwrap();
+        assert_eq!(duplicate.target, child);
+        assert_eq!(
+            duplicate.arguments[&name("ui.nodes")],
+            SemanticValue::List(vec![SemanticValue::Reference(Box::new(widget_ref(
+                asset, child
+            )))])
+        );
+        let reparent = UiAuthorCommandPlan::reparent(Some(asset), child, parent, 2, true).unwrap();
+        assert_eq!(reparent.operation, "ui.widget_reparent");
+        assert_eq!(
+            reparent.arguments[&name("ui.parent")],
+            SemanticValue::Reference(Box::new(widget_ref(asset, parent)))
+        );
+        assert_eq!(
+            reparent.arguments[&name("ui.layout_policy")],
+            SemanticValue::Text("reset".into())
+        );
+        assert!(matches!(
+            UiAuthorCommandPlan::reorder(Some(asset), child, usize::MAX),
             Err(UiAuthorPlanError {
                 code: ProjectSessionErrorCode::InvalidRequest,
                 ..

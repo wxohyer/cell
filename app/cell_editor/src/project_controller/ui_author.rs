@@ -329,22 +329,11 @@ impl ProjectController {
             .ui_snapshot()
             .and_then(|s| s.document.as_ref())
             .map(|d| d.root);
-        let nodes: Vec<_> = nodes.into_iter().filter(|id| Some(*id) != root).collect();
-        let Some(target) = nodes.first().copied() else {
-            return scene_controller_error(
-                ProjectSessionErrorCode::InvalidTarget,
-                "请选择可复制的非根 UI 节点",
-            );
-        };
-        let values = nodes
-            .into_iter()
-            .filter_map(|node| self.ui_node_reference(node))
-            .collect();
-        let result = self.ui_action(
-            "ui.widget_duplicate",
-            Some(target),
-            BTreeMap::from([(name("ui.nodes"), SemanticValue::List(values))]),
-        );
+        let result = self.ui_apply_plan(UiAuthorCommandPlan::duplicate_nodes(
+            self.active_ui_asset(),
+            root,
+            nodes,
+        ));
         if result.error_code.is_none() {
             self.ui_author.select_created = self
                 .ui_author
@@ -372,17 +361,11 @@ impl ProjectController {
         )
     }
     pub fn ui_reorder_node(&mut self, node: UiNodeId, index: usize) -> ProjectControllerOutcome {
-        let Ok(index) = i64::try_from(index) else {
-            return scene_controller_error(
-                ProjectSessionErrorCode::InvalidRequest,
-                "UI 顺序超出范围",
-            );
-        };
-        self.ui_action(
-            "ui.widget_reorder",
-            Some(node),
-            BTreeMap::from([(name("ui.index"), SemanticValue::Integer(index))]),
-        )
+        self.ui_apply_plan(UiAuthorCommandPlan::reorder(
+            self.active_ui_asset(),
+            node,
+            index,
+        ))
     }
     pub fn ui_reparent_node(
         &mut self,
@@ -391,30 +374,13 @@ impl ProjectController {
         index: usize,
         reset_layout: bool,
     ) -> ProjectControllerOutcome {
-        let Some(parent) = self.ui_node_reference(parent) else {
-            return scene_controller_error(
-                ProjectSessionErrorCode::InvalidTarget,
-                "未打开 UI 资源",
-            );
-        };
-        let Ok(index) = i64::try_from(index) else {
-            return scene_controller_error(
-                ProjectSessionErrorCode::InvalidRequest,
-                "UI 顺序超出范围",
-            );
-        };
-        self.ui_action(
-            "ui.widget_reparent",
-            Some(node),
-            BTreeMap::from([
-                (name("ui.parent"), parent),
-                (name("ui.index"), SemanticValue::Integer(index)),
-                (
-                    name("ui.layout_policy"),
-                    SemanticValue::Text(if reset_layout { "reset" } else { "preserve" }.into()),
-                ),
-            ]),
-        )
+        self.ui_apply_plan(UiAuthorCommandPlan::reparent(
+            self.active_ui_asset(),
+            node,
+            parent,
+            index,
+            reset_layout,
+        ))
     }
     pub fn ui_delete_selected(&mut self) -> ProjectControllerOutcome {
         self.ui_delete_nodes(self.ui_selected_nodes().to_vec())

@@ -35,6 +35,10 @@ project or switched-model completion cannot replace current preview data.
 `material_request` applies the same exact-result rule to the material plus its
 optional preview-model version, while preserving its existing terminal-error
 behavior. Both use `preview_read` for normalized read failures.
+`image_request` owns Image/Texture visible and pinned interest, the bounded CPU
+raster cache, full-preview demotion, and transient retry state. The Host still
+reads the authorized exact resource version and checks late read receipts before
+installing disposable pixels.
 `PreviewDocument` is the registered lifecycle facade for the generic Image/Asset view
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.

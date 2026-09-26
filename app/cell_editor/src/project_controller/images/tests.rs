@@ -1,5 +1,6 @@
 use super::super::tests::{controller_fixture, create_asset_for_test, drain_scene_tasks};
 use super::*;
+use asset_preview::image_request::CACHE_BYTES;
 use cell_project::{
     ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionExternalPort,
     ProjectSessionFuture, ProjectSessionQueryPort,
@@ -79,7 +80,7 @@ fn only_visible_or_active_images_are_read_and_navigation_does_not_change_authori
     assert!(opened.error_code.is_none());
     wait_image(&mut controller, assets[2]);
     assert_eq!(controller.image_authority_for_test(), before);
-    assert!(controller.images.cache_bytes() <= CACHE_BYTES);
+    assert!(controller.images.view.cache_bytes() <= CACHE_BYTES);
 }
 
 #[test]
@@ -324,7 +325,7 @@ fn blocked_image_retry_keeps_cache_and_does_not_query_during_model_read() {
     controller.set_visible_images(&[image]);
     wait_image(&mut controller, image);
     let scope = controller.images.scope;
-    let cached = controller.images.cache.len();
+    let cached = controller.images.view.cache_len();
     let gate = Arc::new(ReadGate::default());
     controller.session = Some(Arc::new(GatedReadPort {
         inner: controller.session.clone().unwrap(),
@@ -347,7 +348,7 @@ fn blocked_image_retry_keeps_cache_and_does_not_query_during_model_read() {
     }
     assert_eq!(gate.metadata_reads.load(Ordering::Acquire), queries);
     assert_eq!(controller.images.scope, scope);
-    assert_eq!(controller.images.cache.len(), cached);
+    assert_eq!(controller.images.view.cache_len(), cached);
     assert!(controller.images.scope_error.is_some());
     assert!(controller.images.retry_pending);
     gate.release.store(true, Ordering::Release);
@@ -385,7 +386,7 @@ fn completion_from_an_old_project_is_consumed_and_the_new_queue_resumes() {
     controller.set_visible_images(&[new_asset]);
     wait_image(&mut controller, new_asset);
     assert!(controller.image_preview(old_asset).is_none());
-    assert_eq!(controller.images.cache.len(), 1);
+    assert_eq!(controller.images.view.cache_len(), 1);
     assert_eq!(
         controller.images.scope.unwrap().project,
         controller.current_project_id().unwrap()
@@ -413,7 +414,13 @@ fn a_late_read_from_an_older_project_revision_is_not_cached_and_retries_current_
     wait_image(&mut controller, asset);
     assert!(controller.image_authority_for_test().0 > before);
     assert_eq!(
-        controller.images.cache[&asset].key.scope.revision,
+        controller
+            .images
+            .view
+            .cached_key(asset)
+            .unwrap()
+            .scope
+            .revision,
         controller.image_authority_for_test().0
     );
     assert!(
@@ -440,8 +447,8 @@ fn hidden_image_cancels_at_read_gate_without_poisoning_retry() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
-    assert!(controller.images.failures.is_empty());
-    assert!(controller.images.retries.is_empty());
+    assert!(controller.images.view.failures_empty());
+    assert!(controller.images.view.retries_empty());
     assert_eq!(gate.reads.load(Ordering::Acquire), 1);
     controller.set_visible_images(&[asset]);
     wait_image(&mut controller, asset);

@@ -10,6 +10,7 @@ pub mod effect_document;
 pub mod effect_preview;
 pub mod image_decode;
 pub mod image_preview;
+pub mod image_request;
 pub mod image_view_input;
 pub mod image_view_state;
 pub mod material_data;

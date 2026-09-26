@@ -4,23 +4,12 @@ use super::*;
 use crate::image_decode::{
     MAX_DECODED_BYTES, MAX_SOURCE_BYTES, decode_image_preview, preview_from_owned_rgba,
 };
+use asset_preview::image_request::{ImagePreviewInterest, ImageRequestKey, ImageScope};
 use cell_project::ProjectRevision;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
-
-const CACHE_BYTES: usize = 128 * 1024 * 1024;
-const CACHE_ENTRIES: usize = 256;
-const VISIBLE_INTEREST_LIMIT: usize = 192;
-const TRANSIENT_RETRIES: u8 = 3;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ImageScope {
-    project: ProjectId,
-    revision: ProjectRevision,
-    generation: u64,
-}
 
 #[derive(Clone)]
 struct ImageResource {
@@ -29,20 +18,6 @@ struct ImageResource {
     name: String,
     cell_texture: bool,
     blobs: Vec<db::BlobReference>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ImageRequestKey {
-    scope: ImageScope,
-    asset: AssetId,
-    revision: AssetRevisionId,
-    full: bool,
-}
-
-struct CachedImage {
-    key: ImageRequestKey,
-    preview: ImagePreview,
-    touched: u64,
 }
 
 struct ImageTaskEvent {
@@ -57,14 +32,9 @@ pub(super) struct ImageControllerState {
     scope: Option<ImageScope>,
     generation: u64,
     resources: BTreeMap<AssetId, ImageResource>,
-    cache: BTreeMap<AssetId, CachedImage>,
-    failures: BTreeMap<AssetId, (AssetRevisionId, String)>,
-    retries: BTreeMap<AssetId, u8>,
-    visible: Vec<AssetId>,
-    pinned: BTreeSet<AssetId>,
+    view: ImagePreviewInterest,
     retry_pending: bool,
     scope_error: Option<String>,
-    tick: u64,
 }
 
 impl Default for ImageControllerState {
@@ -76,14 +46,9 @@ impl Default for ImageControllerState {
             scope: None,
             generation: 0,
             resources: BTreeMap::new(),
-            cache: BTreeMap::new(),
-            failures: BTreeMap::new(),
-            retries: BTreeMap::new(),
-            visible: Vec::new(),
-            pinned: BTreeSet::new(),
+            view: ImagePreviewInterest::default(),
             retry_pending: false,
             scope_error: None,
-            tick: 0,
         }
     }
 }
@@ -113,8 +78,7 @@ impl ImageControllerState {
     }
 
     pub(super) fn clear_failures(&mut self) {
-        self.failures.clear();
-        self.retries.clear();
+        self.view.clear_failures();
         self.scope_error = None;
     }
 
@@ -128,53 +92,13 @@ impl ImageControllerState {
             .expect("image generation exhausted");
         self.scope = None;
         self.resources.clear();
-        self.cache.clear();
-        self.failures.clear();
-        self.retries.clear();
-        self.visible.clear();
-        self.pinned.clear();
+        self.view.reset();
         self.retry_pending = false;
         self.scope_error = None;
     }
 
-    fn cache_bytes(&self) -> usize {
-        self.cache
-            .values()
-            .map(|entry| {
-                entry.preview.thumbnail.pixels.len()
-                    + if Arc::ptr_eq(
-                        &entry.preview.thumbnail.pixels,
-                        &entry.preview.preview.pixels,
-                    ) {
-                        0
-                    } else {
-                        entry.preview.preview.pixels.len()
-                    }
-            })
-            .sum()
-    }
-
     fn trim(&mut self, active: Option<AssetId>) {
-        // A directory only needs small thumbnails. Retaining every source's full display raster
-        // would thrash forever when the visible directory exceeds the CPU cache budget.
-        for (asset, cached) in &mut self.cache {
-            if Some(*asset) != active && cached.key.full {
-                cached.key.full = false;
-                cached.preview.preview = cached.preview.thumbnail.clone();
-            }
-        }
-        while self.cache.len() > CACHE_ENTRIES || self.cache_bytes() > CACHE_BYTES {
-            let victim = self
-                .cache
-                .iter()
-                .filter(|(asset, _)| Some(**asset) != active)
-                .min_by_key(|(asset, cached)| (self.visible.contains(asset), cached.touched))
-                .map(|(asset, _)| *asset);
-            let Some(victim) = victim else {
-                break;
-            };
-            self.cache.remove(&victim);
-        }
+        self.view.trim(active);
     }
 }
 
@@ -191,18 +115,18 @@ impl ProjectController {
     }
 
     pub fn image_document_is_pinned(&self, asset: AssetId) -> bool {
-        self.images.pinned.contains(&asset)
+        self.images.view.is_pinned(asset)
     }
     pub(super) fn pin_image_document(&mut self, asset: AssetId) {
-        self.images.pinned.insert(asset);
+        self.images.view.pin(asset);
     }
     pub(super) fn forget_image_document(&mut self, asset: AssetId) {
-        self.images.pinned.remove(&asset);
+        self.images.view.unpin(asset);
         if self
             .images
             .pending
             .as_ref()
-            .is_some_and(|p| p.asset == asset && (p.full || !self.images.visible.contains(&asset)))
+            .is_some_and(|p| p.asset == asset && (p.full || !self.images.view.is_visible(asset)))
         {
             self.images.read.cancel();
         }
@@ -254,56 +178,39 @@ impl ProjectController {
     /// Only these visible assets and the active image are scheduled; other author records are
     /// never decoded merely because they occur somewhere in the project's full catalog.
     pub fn set_visible_images(&mut self, assets: &[AssetId]) -> bool {
-        let mut seen = BTreeSet::new();
-        let visible: Vec<_> = assets
-            .iter()
-            .copied()
-            .filter(|asset| seen.insert(*asset))
-            .take(VISIBLE_INTEREST_LIMIT)
-            .collect();
-        if self.images.visible == visible {
+        if !self.images.view.set_visible(assets) {
             return false;
         }
-        self.images.visible = visible;
         if self.images.pending.as_ref().is_some_and(|p| {
-            !self.images.visible.contains(&p.asset)
-                && !self.images.pinned.contains(&p.asset)
+            !self.images.view.is_visible(p.asset)
+                && !self.images.view.is_pinned(p.asset)
                 && self.active_document != Some((p.asset, EditorKind::Asset))
         }) {
             self.images.read.cancel();
-        }
-        self.images.tick = self.images.tick.wrapping_add(1);
-        for asset in &self.images.visible {
-            if let Some(cached) = self.images.cache.get_mut(asset) {
-                cached.touched = self.images.tick;
-            }
         }
         self.refresh_image_cache();
         true
     }
 
     pub fn image_preview(&self, asset: AssetId) -> Option<&ImagePreview> {
-        let cached = self.images.cache.get(&asset)?;
-        (Some(cached.key.scope) == self.images.scope
-            && Some(cached.key.scope.revision) == self.document_revision)
-            .then_some(&cached.preview)
+        self.images
+            .view
+            .preview(asset, self.images.scope, self.document_revision)
     }
 
     pub fn image_previews(&self) -> Vec<(AssetId, ImagePreview)> {
         self.images
-            .cache
-            .keys()
-            .filter_map(|asset| self.image_preview(*asset).map(|p| (*asset, p.clone())))
+            .view
+            .cached_assets()
+            .filter_map(|asset| self.image_preview(asset).map(|p| (asset, p.clone())))
             .collect()
     }
 
     pub fn image_preview_error(&self, asset: AssetId) -> Option<&str> {
-        self.images.scope_error.as_deref().or_else(|| {
-            self.images
-                .failures
-                .get(&asset)
-                .map(|(_, text)| text.as_str())
-        })
+        self.images
+            .scope_error
+            .as_deref()
+            .or_else(|| self.images.view.failure(asset))
     }
 
     pub(super) fn refresh_image_cache(&mut self) {
@@ -326,7 +233,7 @@ impl ProjectController {
         let snapshot = match session.current_explorer_snapshot() {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                self.images.cache.clear();
+                self.images.view.clear_cache();
                 self.images.scope = None;
                 self.images.scope_error = Some(format!(
                     "当前项目无法读取图片：{}",
@@ -342,7 +249,7 @@ impl ProjectController {
             generation: self.images.generation,
         };
         if snapshot.project_id != scope.project {
-            self.images.cache.clear();
+            self.images.view.clear_cache();
             self.images.scope = None;
             self.images.scope_error = Some("图片查询返回了其他项目的快照".into());
             return;
@@ -351,9 +258,8 @@ impl ProjectController {
         if changed {
             // Project revision also bounds the permission/read context. No decoded pixels from
             // an earlier authorization context remain visible while it is being revalidated.
-            self.images.cache.clear();
-            self.images.failures.clear();
-            self.images.retries.clear();
+            self.images.view.clear_cache();
+            self.images.view.clear_failures();
             self.images.resources.clear();
             self.images.scope = Some(scope);
             self.images.retry_pending = false;
@@ -370,7 +276,7 @@ impl ProjectController {
         let catalog = match session.current_catalog() {
             Ok(catalog) => catalog,
             Err(error) => {
-                self.images.cache.clear();
+                self.images.view.clear_cache();
                 self.images.resources.clear();
                 self.images.scope_error =
                     Some(format!("图片目录不可用：{}", error.provider_message()));
@@ -410,18 +316,9 @@ impl ProjectController {
                 ))
             })
             .collect();
-        self.images.cache.retain(|asset, cached| {
-            self.images
-                .resources
-                .get(asset)
-                .is_some_and(|r| r.revision == cached.key.revision)
-        });
-        self.images.failures.retain(|asset, (revision, _)| {
-            self.images
-                .resources
-                .get(asset)
-                .is_some_and(|r| r.revision == *revision)
-        });
+        self.images
+            .view
+            .retain_versions(|asset| self.images.resources.get(&asset).map(|r| r.revision));
         let active = self
             .active_document
             .and_then(|(id, kind)| (kind == EditorKind::Asset).then_some(id));
@@ -448,17 +345,11 @@ impl ProjectController {
             .and_then(|(id, kind)| (kind == EditorKind::Asset).then_some(id));
         let candidate = active
             .into_iter()
-            .chain(self.images.visible.iter().copied())
+            .chain(self.images.view.visible().iter().copied())
             .find_map(|asset| {
                 let resource = self.images.resources.get(&asset)?;
                 let full = active == Some(asset);
-                if self
-                    .images
-                    .cache
-                    .get(&asset)
-                    .is_some_and(|entry| !full || entry.key.full)
-                    || self.images.failures.contains_key(&asset)
-                {
+                if !self.images.view.needs_read(asset, full) {
                     return None;
                 }
                 Some((
@@ -498,9 +389,10 @@ impl ProjectController {
             Err(error) => {
                 self.images.pending = None;
                 self.images.read.finish();
-                self.images.failures.insert(
+                self.images.view.fail(
                     key.asset,
-                    (key.revision, format!("图片读取任务未启动：{error}")),
+                    key.revision,
+                    format!("图片读取任务未启动：{error}"),
                 );
                 self.images.retry_pending = true;
             }
@@ -529,22 +421,7 @@ impl ProjectController {
                             .is_some_and(|r| r.revision == event.key.revision);
                     if current {
                         match event.result {
-                            Ok(mut preview) => {
-                                if !event.key.full {
-                                    preview.preview = preview.thumbnail.clone();
-                                }
-                                self.images.tick = self.images.tick.wrapping_add(1);
-                                self.images.cache.insert(
-                                    event.key.asset,
-                                    CachedImage {
-                                        key: event.key.clone(),
-                                        preview,
-                                        touched: self.images.tick,
-                                    },
-                                );
-                                self.images.failures.remove(&event.key.asset);
-                                self.images.retries.remove(&event.key.asset);
-                            }
+                            Ok(preview) => self.images.view.install(event.key.clone(), preview),
                             Err(error) if error.code() == ProjectSessionErrorCode::Cancelled => {}
                             Err(error)
                                 if matches!(
@@ -553,23 +430,13 @@ impl ProjectController {
                                         | ProjectSessionErrorCode::RevisionConflict
                                 ) =>
                             {
-                                let attempts =
-                                    self.images.retries.entry(event.key.asset).or_default();
-                                *attempts = attempts.saturating_add(1);
-                                if *attempts >= TRANSIENT_RETRIES {
-                                    self.images.failures.insert(
-                                        event.key.asset,
-                                        (
-                                            event.key.revision,
-                                            "图片读取暂时不可用，请刷新项目后重试".into(),
-                                        ),
-                                    );
-                                }
+                                self.images.view.transient_failure(&event.key);
                             }
                             Err(error) => {
-                                self.images.failures.insert(
+                                self.images.view.fail(
                                     event.key.asset,
-                                    (event.key.revision, error.provider_message().into()),
+                                    event.key.revision,
+                                    error.provider_message().into(),
                                 );
                             }
                         }
@@ -577,9 +444,10 @@ impl ProjectController {
                 }
                 Err(error) => {
                     if let Some(key) = pending.filter(|key| Some(key.scope) == self.images.scope) {
-                        self.images.failures.insert(
+                        self.images.view.fail(
                             key.asset,
-                            (key.revision, format!("图片读取任务失败：{error}")),
+                            key.revision,
+                            format!("图片读取任务失败：{error}"),
                         );
                     }
                 }
@@ -609,7 +477,7 @@ impl ProjectController {
             return;
         };
         let Ok(snapshot) = session.current_explorer_snapshot() else {
-            self.images.cache.clear();
+            self.images.view.clear_cache();
             self.images.scope = None;
             return;
         };

@@ -423,3 +423,10 @@ P6a 的磁盘缩略图探测身份归到 `asset_preview::ThumbnailCoordinator`�
 旧探测身份，迟到旧回执不能标记新来源。Host 仍负责 ProjectSession 授权、
 存储读取与后台任务。前端 2 项探测/重置测试、应用缩略图 14 项及 wasm
 编译通过；磁盘 LRU、故障计数与 Web CPU Worker 仍属后续门禁。
+
+P6a 图片预览策略切片把可见/置顶兴趣、128 MiB CPU 像素预算、隐藏图片
+完整预览降级、版本失效和临时读取重试从 Host 收到 `asset_preview::image_request`。
+Host 保留 Catalog/Blob 授权读取、取消、后台任务及完成时的项目/版本复核；
+切项目和后到回执不再依赖 Host 维护第二套展示缓存规则。前端测试覆盖去重
+与上限、完整预览降级、版本更换、重试上限与成功清理；应用图片队列 9 项
+及原生/wasm 编译通过。真实 Web 大图片、跨场景内存压力和解码 Worker 仍待验收。

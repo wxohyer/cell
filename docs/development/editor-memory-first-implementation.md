@@ -9,7 +9,7 @@
 | D0 决策/契约 | 已提交 | 明确内存接受与耐久 Applied 不同；现行路径仍生效。 |
 | D1 ProjectSession 内存事务首切片 | 已实现核心试验入口，未接 GUI | 仅 `ApplySemanticAction`、Undo/Redo；会话 EditSeq 与独立回执，零正式写入、同会话读取、旧耐久入口拒绝混用。合成领域基准已测，真实编辑器回显尚未测。 |
 | D2 保存/恢复 | Save All、恢复帧、分段 flush、候选发现/隔离恢复、纯调度器及 Native/Web 会话端口已实现（feature 门控），自动调度与 UI 选择未开始 | 多次内存编辑经一次完整校验与 Head 发布。恢复分段按连续序号发现，验证基线 Head、权限与领域正文，在隔离候选上重放；损坏帧和外改均不安装。Native/Web 高层端口共享命令身份与结果语义，Remote 默认 Unsupported。确认时只保留共享作者正文；恢复批次可冻结后锁外编码、写入，再确认前缀。Save 仍独占 Session，Web CPU 编码尚无 Worker，不能启用产品默认路径。 |
-| D3 三领域接入 | 三领域 Adapter 的无窗口联验及 Blueprint 测试模式 GUI 纵切已实现；生产默认路径未切 | `memory-authoring-test` 下 Blueprint Controller/Inspector 经 `AcceptedInSession`、精确 EditCursor、会话作者映像、Undo/Redo、显式 Save All 和关闭重开；UI/Scene GUI 与跨领域统一结果消费仍待完成。 |
+| D3 三领域接入 | 三领域 Adapter 的无窗口联验及 Blueprint/UI 测试模式 GUI 纵切已实现；生产默认路径未切 | `memory-authoring-test` 下 Blueprint/UI Controller 与 Inspector 经 `AcceptedInSession`、精确 EditCursor、会话作者映像、Undo/Redo、显式 Save All 和关闭重开；Scene GUI、跨领域统一结果消费与生产接入仍待完成。 |
 | D4 Native/Web/Remote 验收 | 未开始 | Web Worker、真实浏览器、异常退出与大工程基准待实施。 |
 
 D1 新入口 `ProjectResourceSession::accept_in_session` 暂由 `cell_project` 的
@@ -81,6 +81,15 @@ Blueprint 的 D3 实验纵切现从实际 GUI 标题字段进入同一 Controlle
 开关只在测试代码可用。它未覆盖 UI/Scene GUI、跨领域 Tab 下的统一内存
 会话、自动恢复调度、保存期间继续编辑或 Web DedicatedWorker，不满足 D3/D4
 整体退出条件。
+
+UI 的 D3 测试纵切复用相同的会话接受与作者映像合同：实际 Inspector 名称
+字段通过 Host Project Command 提交，父容器 Slot 修改、撤销重做、复制后
+新节点选择和显式保存重开均走同一 Session。旧 UI 作者文档没有物化在
+会话中时，读取路径保留已发布正文的授权回退；已有会话正文绝不回读旧
+Head 覆盖。测试 feature 的 UI 开关也仅供测试。无窗口 Controller 已验证
+先编辑 Blueprint、再切 UI 编辑，最后一次 Save All 能同时保存两域并分别
+重开；这不覆盖并发编辑、Scene 混合编辑或迟到回执。Scene GUI、恢复和
+保存并行仍未接入，不能把 Blueprint/UI 实验模式开放给用户。
 
 `session_autosave.rs` 只根据宿主提供的单调时间、已确认序号和交互状态返回“应冻结至哪个序号”；
 它不拥有作者正文、不自行写磁盘，也不会在当前单槽 ProjectTaskHost 中阻塞输入。下一阶段

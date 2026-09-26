@@ -1920,6 +1920,10 @@ impl ProjectController {
         {
             return self.save_blueprint_session_edits("保存项目");
         }
+        #[cfg(feature = "memory-authoring-test")]
+        if self.ui_author.session_edits && self.active_ui_asset().is_some() {
+            return self.save_ui_session_edits("保存项目");
+        }
         self.execute(
             ProjectCommand::CreateCheckpoint {
                 message: "Cell Editor manual save".into(),
@@ -2287,6 +2291,13 @@ impl ProjectController {
             && matches!(command, ProjectCommand::Undo | ProjectCommand::Redo)
         {
             return self.execute_blueprint_session_edit(command, label);
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if self.ui_author.session_edits
+            && self.active_ui_asset().is_some()
+            && matches!(command, ProjectCommand::Undo | ProjectCommand::Redo)
+        {
+            return self.execute_ui_session_edit(command, label);
         }
         let Some(session) = self.session.clone() else {
             return outcome("未打开可写项目");
@@ -4397,6 +4408,373 @@ mod tests {
                 .unwrap()
                 .layout(child),
             Some(&slot)
+        );
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn ui_controller_session_edits_reproject_undo_and_save_once() {
+        use cell_semantics::SemanticValue;
+
+        let (temporary, mut controller) = controller_fixture("MemoryUiGui");
+        let asset: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        let project = controller.current_project_id().unwrap();
+        controller.enable_ui_session_edits_for_test();
+        let opened = controller.open_document(project, asset);
+        assert!(
+            drain_scene_tasks(&mut controller, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let baseline = controller.ui_snapshot().unwrap().project_revision;
+        assert!(controller.ui_snapshot().unwrap().edit_cursor.is_some());
+        let root = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .root;
+        let created = controller.ui_create_widget("Button", Some(root));
+        assert!(
+            drain_scene_tasks(&mut controller, created)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let child = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes
+            .values()
+            .find(|node| node.tag == "Button")
+            .unwrap()
+            .id;
+        let selected = controller.ui_select_node(child);
+        assert!(selected.error_code.is_none());
+        let edited =
+            controller.ui_set_property("name", SemanticValue::Text("Session Button".into()));
+        assert!(
+            drain_scene_tasks(&mut controller, edited)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let snapshot = controller.ui_snapshot().unwrap();
+        assert_eq!(
+            snapshot.document.as_ref().unwrap().nodes[&child].name,
+            "Session Button"
+        );
+        assert_eq!(snapshot.project_revision, baseline);
+        assert_eq!(snapshot.edit_cursor.unwrap().seq, 2);
+        assert_eq!(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation,
+            baseline.value()
+        );
+        let undone = controller.execute(
+            ProjectCommand::Undo,
+            "撤销 UI 会话编辑",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, undone)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_ne!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&child]
+                .name,
+            "Session Button"
+        );
+        let redone = controller.execute(
+            ProjectCommand::Redo,
+            "重做 UI 会话编辑",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, redone)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&child]
+                .name,
+            "Session Button"
+        );
+        let slot = *controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .layout(child)
+            .unwrap();
+        let wider =
+            ui_editor::slot_inspector::parse_slot_field(slot, "item.width", "120px").unwrap();
+        let resized = controller.ui_set_layout(wider);
+        assert!(
+            drain_scene_tasks(&mut controller, resized)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .layout(child),
+            Some(&wider)
+        );
+        let saved = controller.save_project();
+        assert!(
+            drain_scene_tasks(&mut controller, saved)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        drop(controller);
+
+        let mut reopened = ProjectController::new();
+        let path = temporary.path().join("MemoryUiGui.cell");
+        let opened = reopened.open_project(ProjectSelection::NativePath(
+            path.to_string_lossy().into_owned(),
+        ));
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let opened = reopened.open_document(project, asset);
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            reopened
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&child]
+                .name,
+            "Session Button"
+        );
+        assert_eq!(
+            reopened
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .layout(child),
+            Some(&wider)
+        );
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn ui_session_duplicate_keeps_created_selection() {
+        let (_temporary, mut controller) = controller_fixture("MemoryUiDuplicate");
+        let asset: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        let project = controller.current_project_id().unwrap();
+        controller.enable_ui_session_edits_for_test();
+        let opened = controller.open_document(project, asset);
+        drain_scene_tasks(&mut controller, opened);
+        let root = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .root;
+        let created = controller.ui_create_widget("Button", Some(root));
+        drain_scene_tasks(&mut controller, created);
+        let original = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes
+            .values()
+            .find(|node| node.tag == "Button")
+            .unwrap()
+            .id;
+        let selected = controller.ui_select_node(original);
+        assert!(selected.error_code.is_none());
+        let duplicated = controller.ui_duplicate_nodes(vec![original]);
+        assert!(
+            drain_scene_tasks(&mut controller, duplicated)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let selected = controller.ui_selected_node().unwrap();
+        assert_ne!(selected, original);
+        assert!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes
+                .contains_key(&selected)
+        );
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn blueprint_and_ui_session_edits_share_one_save_all_without_cross_tab_loss() {
+        use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+        use cell_semantics::SemanticValue;
+
+        let (temporary, mut controller) = controller_fixture("MemoryMixedEditors");
+        let blueprint: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
+                .parse()
+                .unwrap();
+        let ui: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        let project = controller.current_project_id().unwrap();
+        controller.enable_blueprint_session_edits_for_test();
+        controller.enable_ui_session_edits_for_test();
+        let opened = controller.open_document(project, blueprint);
+        assert!(
+            drain_scene_tasks(&mut controller, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let created = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::Create {
+                template: blueprint_editor::NodeTemplate::Text,
+                position: math::Vec2::ZERO,
+            },
+        });
+        assert!(
+            drain_scene_tasks(&mut controller, created)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let node = controller.blueprint_snapshot().unwrap().document.nodes[0].id;
+        let edited = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::SetProperty {
+                node,
+                name: "blueprint.title".into(),
+                value: SemanticValue::Text("Shared save BP".into()),
+            },
+        });
+        assert!(
+            drain_scene_tasks(&mut controller, edited)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let published = controller.blueprint_snapshot().unwrap().project_revision;
+
+        let opened = controller.open_document(project, ui);
+        assert!(
+            drain_scene_tasks(&mut controller, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let root = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .root;
+        let edited = controller.ui_select_node(root);
+        assert!(edited.error_code.is_none());
+        let edited =
+            controller.ui_set_property("name", SemanticValue::Text("Shared save UI".into()));
+        assert!(
+            drain_scene_tasks(&mut controller, edited)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            controller.ui_snapshot().unwrap().project_revision,
+            published
+        );
+        let saved = controller.save_project();
+        assert!(
+            drain_scene_tasks(&mut controller, saved)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        drop(controller);
+
+        let mut reopened = ProjectController::new();
+        let path = temporary.path().join("MemoryMixedEditors.cell");
+        let opened = reopened.open_project(ProjectSelection::NativePath(
+            path.to_string_lossy().into_owned(),
+        ));
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let opened = reopened.open_document(project, blueprint);
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            reopened
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .title,
+            "Shared save BP"
+        );
+        let opened = reopened.open_document(project, ui);
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            reopened
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&root]
+                .name,
+            "Shared save UI"
         );
     }
 

@@ -5,7 +5,7 @@ use cell_project::{ProjectAuthorDocumentRequest, ProjectRevision};
 use cell_semantics::{
     SemanticActionRequest, SemanticName, SemanticPath, SemanticRef, SemanticValue,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use ui_editor::{
     UiNodeId,
     author_commands::{UiAuthorCommandPlan, UiAuthorPlanError},
@@ -25,6 +25,8 @@ pub struct UiAuthorSnapshot {
     pub document: Option<LayoutDocument>,
     pub dirty: bool,
     pub migration_required: bool,
+    #[cfg(feature = "memory-authoring-test")]
+    pub edit_cursor: Option<cell_project::ProjectEditCursor>,
 }
 #[derive(Default)]
 pub(super) struct UiControllerState {
@@ -38,6 +40,8 @@ pub(super) struct UiControllerState {
     pending: Option<UiRequestKey>,
     select_created: Option<UiCreatedSelection>,
     font_receipt: Option<UiFontReceipt>,
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) session_edits: bool,
 }
 struct UiCreatedSelection {
     key: UiRequestKey,
@@ -59,12 +63,104 @@ pub(super) enum UiTaskEvent {
         label: String,
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
     },
+    #[cfg(feature = "memory-authoring-test")]
+    SessionEdited {
+        key: UiRequestKey,
+        label: String,
+        result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
+        delivery: Option<Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>>,
+    },
+    #[cfg(feature = "memory-authoring-test")]
+    SessionSaved {
+        key: UiRequestKey,
+        label: String,
+        result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
+    },
 }
 fn name(value: &str) -> SemanticName {
     SemanticName::new(value).expect("static UI semantic name")
 }
 fn failure(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSessionPortError {
     ProjectSessionPortError::new(code, "UI author", message)
+}
+
+fn decode_ui_author_snapshot(
+    project: ProjectId,
+    asset: AssetId,
+    project_revision: ProjectRevision,
+    document: cell_project::ProjectWorkingCopy,
+    #[cfg(feature = "memory-authoring-test")] edit_cursor: Option<cell_project::ProjectEditCursor>,
+) -> Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError> {
+    if document.domain != "cell.ui" {
+        return Err(failure(
+            ProjectSessionErrorCode::InvalidTarget,
+            "UI 作者文档领域不一致",
+        ));
+    }
+    let adapter = ui_editor::UiProjectAdapter::new();
+    let schema: serde_json::Value = serde_json::from_slice(&document.bytes)
+        .map_err(|error| failure(ProjectSessionErrorCode::InvalidRequest, error.to_string()))?;
+    let legacy = schema["schema_version"].as_u64() == Some(2);
+    let layout =
+        if legacy {
+            adapter.decode(&document.bytes).map_err(|error| {
+                failure(ProjectSessionErrorCode::InvalidRequest, error.to_string())
+            })?;
+            None
+        } else {
+            Some(adapter.decode_layout(&document.bytes).map_err(|error| {
+                failure(ProjectSessionErrorCode::InvalidRequest, error.to_string())
+            })?)
+        };
+    Ok(Arc::new(UiAuthorSnapshot {
+        project,
+        asset,
+        project_revision,
+        document_revision: document.revision,
+        document: layout,
+        dirty: document.dirty,
+        migration_required: legacy,
+        #[cfg(feature = "memory-authoring-test")]
+        edit_cursor,
+    }))
+}
+
+fn added_ui_nodes(changes: &[cell_project::ProjectChange], asset: AssetId) -> BTreeSet<UiNodeId> {
+    let mut added = BTreeSet::new();
+    for change in changes {
+        let cell_project::ProjectChange::Semantic {
+            asset: changed_asset,
+            diff,
+            ..
+        } = change
+        else {
+            continue;
+        };
+        if *changed_asset != asset {
+            continue;
+        }
+        for change in &diff.changes {
+            let cell_semantics::SemanticChange::NodeAdded { node } = change else {
+                continue;
+            };
+            let cell_semantics::SemanticIdentity::DocumentPath { document, path } =
+                &node.reference.identity
+            else {
+                continue;
+            };
+            if node.reference.kind.as_str() == "ui.widget"
+                && *document == asset.into_raw()
+                && let Some(id) = path
+                    .as_str()
+                    .strip_prefix("ui/widget/")
+                    .and_then(|id| id.parse::<UiNodeId>().ok())
+                && path.as_str() == format!("ui/widget/{id}")
+            {
+                added.insert(id);
+            }
+        }
+    }
+    added
 }
 #[cfg(test)]
 impl UiControllerState {
@@ -73,6 +169,11 @@ impl UiControllerState {
     }
 }
 impl ProjectController {
+    #[cfg(all(feature = "memory-authoring-test", test))]
+    pub fn enable_ui_session_edits_for_test(&mut self) {
+        self.ui_author.session_edits = true;
+        self.invalidate_ui_snapshot();
+    }
     pub fn ui_editor_active(&self) -> bool {
         self.active_editor == EditorKind::Ui
     }
@@ -597,6 +698,19 @@ impl ProjectController {
         command: ProjectCommand,
         label: &str,
     ) -> ProjectControllerOutcome {
+        #[cfg(feature = "memory-authoring-test")]
+        if self.ui_author.session_edits {
+            return match command {
+                ProjectCommand::ApplySemanticAction { .. } => {
+                    self.execute_ui_session_edit(command, label)
+                }
+                ProjectCommand::CommitWorkingCopy { .. } => self.save_ui_session_edits(label),
+                _ => scene_controller_error(
+                    ProjectSessionErrorCode::Unsupported,
+                    "会话模式暂不支持此 UI 命令",
+                ),
+            };
+        }
         if self.has_pending_operation() {
             return scene_controller_error(
                 ProjectSessionErrorCode::Busy,
@@ -662,6 +776,154 @@ impl ProjectController {
         }
         result
     }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn execute_ui_session_edit(
+        &mut self,
+        command: ProjectCommand,
+        label: &str,
+    ) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候",
+            );
+        }
+        if !self.can_modify_project() {
+            return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
+        }
+        let snapshot = match self.current_ui_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(outcome) => return outcome,
+        };
+        let Some(cursor) = snapshot.edit_cursor else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "UI 会话快照缺少冻结编辑序列，请重读",
+            );
+        };
+        let revision = snapshot.project_revision;
+        let key = self.ui_request_key().expect("validated UI target");
+        let generation = self.ui_author.generation.clone();
+        let session = self.session.as_ref().unwrap().clone();
+        let label = label.to_owned();
+        self.ui_author.pending = Some(key);
+        self.ui_author.error = Some(format!("{label}…"));
+        let outcome = self.dispatch_task(
+            move || async move {
+                let result = if generation.load(Ordering::Acquire) != key.generation {
+                    Err(failure(
+                        ProjectSessionErrorCode::Cancelled,
+                        "UI 资源已切换，未发出的编辑已取消",
+                    ))
+                } else {
+                    session
+                        .accept_session_edit(
+                            cell_id::SystemIdGenerator.generate(),
+                            command,
+                            label.clone(),
+                            revision,
+                            cursor,
+                        )
+                        .await
+                };
+                let delivery = match &result {
+                    Ok(accepted)
+                        if accepted.status
+                            == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
+                    {
+                        Some(
+                            session
+                                .session_author_image(
+                                    key.project,
+                                    key.asset,
+                                    revision,
+                                    accepted.to,
+                                    LayoutBudget::default().max_bytes as u64,
+                                )
+                                .and_then(|image| {
+                                    if image.project != key.project
+                                        || image.asset != key.asset
+                                        || image.published_revision != revision
+                                        || image.cursor != accepted.to
+                                    {
+                                        return Err(failure(
+                                            ProjectSessionErrorCode::InvalidTarget,
+                                            "UI 会话作者映像身份不一致",
+                                        ));
+                                    }
+                                    decode_ui_author_snapshot(
+                                        key.project,
+                                        key.asset,
+                                        revision,
+                                        image.document,
+                                        Some(accepted.to),
+                                    )
+                                }),
+                        )
+                    }
+                    _ => None,
+                };
+                ProjectTaskEvent::Ui(UiTaskEvent::SessionEdited {
+                    key,
+                    label,
+                    result,
+                    delivery,
+                })
+            },
+            "正在接受 UI 编辑…".into(),
+        );
+        if outcome.error_code.is_some() {
+            self.ui_author.pending = None;
+            self.ui_author.error = Some(outcome.status.clone());
+        }
+        outcome
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn save_ui_session_edits(&mut self, label: &str) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候",
+            );
+        }
+        let snapshot = match self.current_ui_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(outcome) => return outcome,
+        };
+        let Some(cursor) = snapshot.edit_cursor else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "UI 会话快照缺少冻结编辑序列，请重读",
+            );
+        };
+        let revision = snapshot.project_revision;
+        let key = self.ui_request_key().expect("validated UI target");
+        let session = self.session.as_ref().unwrap().clone();
+        let label = label.to_owned();
+        self.ui_author.pending = Some(key);
+        self.ui_author.error = Some(format!("{label}…"));
+        let outcome = self.dispatch_task(
+            move || async move {
+                let result = session
+                    .save_all_session_edits(
+                        cell_id::SystemIdGenerator.generate(),
+                        label.clone(),
+                        revision,
+                        cursor,
+                    )
+                    .await;
+                ProjectTaskEvent::Ui(UiTaskEvent::SessionSaved { key, label, result })
+            },
+            "正在保存 UI 会话…".into(),
+        );
+        if outcome.error_code.is_some() {
+            self.ui_author.pending = None;
+            self.ui_author.error = Some(outcome.status.clone());
+        }
+        outcome
+    }
     fn ui_request_key(&self) -> Option<UiRequestKey> {
         Some(UiRequestKey {
             project: self.session.as_ref()?.manifest().project_id,
@@ -671,8 +933,12 @@ impl ProjectController {
     }
     pub(super) fn reset_ui_state(&mut self) {
         self.ui_author.generation.fetch_add(1, Ordering::AcqRel);
+        #[cfg(feature = "memory-authoring-test")]
+        let session_edits = self.ui_author.session_edits;
         self.ui_author = UiControllerState {
             generation: self.ui_author.generation.clone(),
+            #[cfg(feature = "memory-authoring-test")]
+            session_edits,
             ..Default::default()
         };
     }
@@ -701,6 +967,8 @@ impl ProjectController {
         self.ui_author.refresh_requested = false;
         let key = self.ui_request_key()?;
         let session = self.session.as_ref()?.clone();
+        #[cfg(feature = "memory-authoring-test")]
+        let session_edits = self.ui_author.session_edits;
         let current = match session.current_explorer_snapshot() {
             Ok(s) => s,
             Err(e) => {
@@ -731,6 +999,44 @@ impl ProjectController {
             move || async move {
                 let result = async {
                     let revision = ProjectRevision::new(current.generation);
+                    #[cfg(feature = "memory-authoring-test")]
+                    let cursor = if session_edits {
+                        Some(session.edit_cursor()?)
+                    } else {
+                        None
+                    };
+                    #[cfg(feature = "memory-authoring-test")]
+                    if let Some(cursor) = cursor {
+                        match session.session_author_image(
+                            key.project,
+                            key.asset,
+                            revision,
+                            cursor,
+                            LayoutBudget::default().max_bytes as u64,
+                        ) {
+                            Ok(image) => {
+                                if image.project != key.project
+                                    || image.asset != key.asset
+                                    || image.published_revision != revision
+                                    || image.cursor != cursor
+                                {
+                                    return Err(failure(
+                                        ProjectSessionErrorCode::InvalidTarget,
+                                        "UI 会话作者映像身份不一致",
+                                    ));
+                                }
+                                return decode_ui_author_snapshot(
+                                    key.project,
+                                    key.asset,
+                                    revision,
+                                    image.document,
+                                    Some(cursor),
+                                );
+                            }
+                            Err(error) if error.code() == ProjectSessionErrorCode::Unsupported => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
                     let author = session
                         .read_author_document(
                             ProjectAuthorDocumentRequest {
@@ -745,38 +1051,29 @@ impl ProjectController {
                     if author.project != key.project
                         || author.asset != key.asset
                         || author.project_revision != revision
-                        || author.document.domain != "cell.ui"
                     {
                         return Err(failure(
                             ProjectSessionErrorCode::InvalidTarget,
                             "UI 快照身份不一致",
                         ));
                     }
-                    let adapter = ui_editor::UiProjectAdapter::new();
-                    let schema: serde_json::Value = serde_json::from_slice(&author.document.bytes)
-                        .map_err(|e| {
-                            failure(ProjectSessionErrorCode::InvalidRequest, e.to_string())
-                        })?;
-                    let legacy = schema["schema_version"].as_u64() == Some(2);
-                    let document = if legacy {
-                        adapter.decode(&author.document.bytes).map_err(|e| {
-                            failure(ProjectSessionErrorCode::InvalidRequest, e.to_string())
-                        })?;
-                        None
-                    } else {
-                        Some(adapter.decode_layout(&author.document.bytes).map_err(|e| {
-                            failure(ProjectSessionErrorCode::InvalidRequest, e.to_string())
-                        })?)
-                    };
-                    Ok(Arc::new(UiAuthorSnapshot {
-                        project: key.project,
-                        asset: key.asset,
-                        project_revision: revision,
-                        document_revision: author.document.revision,
-                        document,
-                        dirty: author.document.dirty,
-                        migration_required: legacy,
-                    }))
+                    #[cfg(feature = "memory-authoring-test")]
+                    if let Some(cursor) = cursor {
+                        if session.edit_cursor()? != cursor {
+                            return Err(failure(
+                                ProjectSessionErrorCode::RevisionConflict,
+                                "UI 读取期间会话编辑序列已变化",
+                            ));
+                        }
+                    }
+                    decode_ui_author_snapshot(
+                        key.project,
+                        key.asset,
+                        revision,
+                        author.document,
+                        #[cfg(feature = "memory-authoring-test")]
+                        cursor,
+                    )
                 }
                 .await;
                 ProjectTaskEvent::Ui(UiTaskEvent::Loaded { key, result })
@@ -868,6 +1165,106 @@ impl ProjectController {
                     }
                 }
             }
+            #[cfg(feature = "memory-authoring-test")]
+            UiTaskEvent::SessionEdited {
+                key,
+                label,
+                result,
+                delivery,
+            } => {
+                if self.ui_author.pending == Some(key) {
+                    self.ui_author.pending = None;
+                }
+                let current = self.ui_request_key() == Some(key);
+                let accepted = match result {
+                    Ok(result)
+                        if result.status
+                            == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
+                    {
+                        result
+                    }
+                    Ok(result) => {
+                        self.ui_author.select_created = None;
+                        self.ui_author.refresh_requested = current;
+                        return scene_controller_error(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            format!("{label} 未被项目会话接受：{:?}", result.status),
+                        );
+                    }
+                    Err(error) => {
+                        self.ui_author.select_created = None;
+                        self.ui_author.refresh_requested = current;
+                        return scene_port_outcome(error);
+                    }
+                };
+                if self.current_project_id() != Some(key.project) {
+                    return outcome("原项目 UI 编辑已被会话接受");
+                }
+                self.model.can_undo = accepted.history.can_undo;
+                self.model.can_redo = accepted.history.can_redo;
+                if let Some(item) = self
+                    .model
+                    .items
+                    .iter_mut()
+                    .find(|item| item.key == key.asset.to_string())
+                {
+                    item.state = eui_components::ProjectExplorerItemState::Dirty;
+                }
+                if !current {
+                    return outcome("UI 编辑已接受；切回时重新投影");
+                }
+                if self
+                    .ui_author
+                    .select_created
+                    .as_ref()
+                    .is_some_and(|selection| selection.key == key)
+                {
+                    self.ui_author.select_created = Some(UiCreatedSelection {
+                        key,
+                        applied: Some((
+                            accepted.published_revision,
+                            added_ui_nodes(&accepted.changes, key.asset),
+                        )),
+                    });
+                }
+                return match delivery {
+                    Some(Ok(snapshot)) if snapshot.edit_cursor == Some(accepted.to) => {
+                        self.ui_author.font_receipt = None;
+                        self.ui_author.error = None;
+                        self.ui_author.refresh_requested = false;
+                        self.apply_ui_event(UiTaskEvent::Loaded {
+                            key,
+                            result: Ok(snapshot),
+                        });
+                        ProjectControllerOutcome {
+                            status: format!("{label} · 会话编辑 {}", accepted.to.seq),
+                            model_changed: true,
+                            ..ProjectControllerOutcome::default()
+                        }
+                    }
+                    _ => {
+                        self.ui_author.error = Some("UI 已接受，回显等待重新读取".into());
+                        self.ui_author.refresh_requested = true;
+                        outcome("UI 已接受，回显等待重新读取")
+                    }
+                };
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            UiTaskEvent::SessionSaved { key, label, result } => {
+                if self.ui_author.pending == Some(key) {
+                    self.ui_author.pending = None;
+                }
+                return match result {
+                    Ok(saved) if self.current_project_id() == Some(key.project) => self
+                        .apply_task_event(ProjectTaskEvent::CommandCompleted {
+                            result: saved.command,
+                            label,
+                            effects: CommandCompletionEffects::default(),
+                        }),
+                    Ok(_) => outcome("原项目 UI 会话保存已完成"),
+                    Err(error) => scene_port_outcome(error),
+                };
+            }
             UiTaskEvent::Edited { key, label, result } => {
                 if self.ui_author.pending == Some(key) {
                     self.ui_author.pending = None;
@@ -884,40 +1281,7 @@ impl ProjectController {
                             if current
                                 && result.status == cell_project::ProjectCommandStatus::Applied =>
                         {
-                            let mut added = std::collections::BTreeSet::new();
-                            for change in &result.diff.changes {
-                                let cell_project::ProjectChange::Semantic { asset, diff, .. } =
-                                    change
-                                else {
-                                    continue;
-                                };
-                                if *asset != key.asset {
-                                    continue;
-                                }
-                                for change in &diff.changes {
-                                    let cell_semantics::SemanticChange::NodeAdded { node } = change
-                                    else {
-                                        continue;
-                                    };
-                                    let cell_semantics::SemanticIdentity::DocumentPath {
-                                        document,
-                                        path,
-                                    } = &node.reference.identity
-                                    else {
-                                        continue;
-                                    };
-                                    if node.reference.kind.as_str() == "ui.widget"
-                                        && *document == key.asset.into_raw()
-                                        && let Some(id) = path
-                                            .as_str()
-                                            .strip_prefix("ui/widget/")
-                                            .and_then(|id| id.parse::<UiNodeId>().ok())
-                                        && path.as_str() == format!("ui/widget/{id}")
-                                    {
-                                        added.insert(id);
-                                    }
-                                }
-                            }
+                            let added = added_ui_nodes(&result.diff.changes, key.asset);
                             Some(UiCreatedSelection {
                                 key,
                                 applied: Some((result.revision, added)),

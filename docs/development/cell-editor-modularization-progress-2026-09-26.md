@@ -313,6 +313,14 @@ P8b 的第一个 GUI 纵切在 `memory-authoring-test` 下使 Blueprint 标量�
 经过项目会话内存接受、授权作者映像回显、Undo/Redo、显式 Save All 与保存
 重开。GUI Inspector 标题测试及 Controller 冲突测试验证正式 Head 在编辑
 期间不前进、过期 EditCursor 不覆盖先前已接受的修改。默认产品仍保持现行
-耐久路径；UI/Scene GUI、跨域会话、保存冻结并行编辑、恢复调度和 Web Worker
+耐久路径；Scene GUI、保存冻结并行编辑、恢复调度和 Web Worker
 尚未接通，本切片不关闭 P8b。`memory-authoring-test` 整包库 281 项通过/
 20 项忽略，Web target 编译、文档与依赖检查通过；未做真实窗口或性能门禁。
+
+P8b 的 UI 测试纵切将 UI Inspector 字段、父 Slot、Undo/Redo、复制选择与
+显式 Save All 连到同一 `AcceptedInSession` 回执和 EditCursor。无窗口
+Controller 回归覆盖先编辑 Blueprint、切到 UI 再编辑，最后一次 Save All
+同时发布两域并分别重开。默认 UI 仍用耐久路径；Scene GUI、保存并行编辑、
+恢复与真实 Web 验收未完成，这项提交只降低 D3 风险。
+`memory-authoring-test` 整包库 285 项通过/20 项忽略，默认构建及 feature 的
+wasm 目标编译、文档/依赖检查通过；真实窗口、保存中继续编辑和长尾延迟未验证。

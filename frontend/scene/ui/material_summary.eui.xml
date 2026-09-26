@@ -1,4 +1,0 @@
-<VBox spacing="8" padding="0">
-  <Label id="scene-material-inherited" class="ce-material-note" text=""/>
-  <Label id="scene-material-effective" class="ce-material-note" text=""/>
-</VBox>

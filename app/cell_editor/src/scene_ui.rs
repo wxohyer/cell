@@ -7,7 +7,7 @@ use eui::{
 use scene_editor::SceneResourceSnapshot;
 use scene_editor_frontend::{
     inspector_material::{
-        MaterialActionGate, MaterialDecision, MaterialEditState, MaterialSummaryRows,
+        MaterialActionGate, MaterialBindingRows, MaterialDecision, MaterialEditState,
         MaterialTextStatus, MaterialTextSummary, MaterialWidgetIds, sync_widgets,
     },
     inspector_transform::{
@@ -24,7 +24,7 @@ pub struct SceneUi {
     pub hierarchy: WidgetId,
     widgets: SceneInspectorWidgets,
     material_ids: MaterialWidgetIds,
-    material_summaries: MaterialSummaryRows,
+    material_binding_rows: MaterialBindingRows,
     material: MaterialEditState,
     mesh_summary_cache: scene_editor_frontend::inspector::MeshSummaryCache,
     transform: TransformEditState,
@@ -46,7 +46,7 @@ impl SceneUi {
             hierarchy: id("scene-hierarchy")?,
             widgets: SceneInspectorWidgets::new(output)?,
             material_ids: MaterialWidgetIds::new(output)?,
-            material_summaries: MaterialSummaryRows::new(output)?,
+            material_binding_rows: MaterialBindingRows::new(output)?,
             material: MaterialEditState::default(),
             mesh_summary_cache: Default::default(),
             transform: TransformEditState::default(),
@@ -61,13 +61,27 @@ impl SceneUi {
         self.widgets.set_canvas_ids(ids);
     }
 
-    pub fn material_summary_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
-        self.material_summaries.outputs_mut()
+    pub fn material_binding_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
+        self.material_binding_rows.outputs_mut()
     }
 
     #[cfg(test)]
-    pub(crate) fn material_summary_label_ids(&mut self) -> Option<(WidgetId, WidgetId)> {
-        self.material_summaries.label_ids()
+    pub(crate) fn material_summary_label_ids(&self) -> Option<(WidgetId, WidgetId)> {
+        self.material_binding_rows.label_ids()
+    }
+    #[cfg(test)]
+    pub(crate) fn material_pin_status_id(&self) -> Option<WidgetId> {
+        self.material_binding_rows.pin_status_id()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn material_control_id(&self, name: &str) -> Option<WidgetId> {
+        let (material, pin) = self.material_binding_rows.control_ids()?;
+        match name {
+            "scene-material-select" => Some(material),
+            "scene-material-pin" => Some(pin),
+            _ => None,
+        }
     }
 
     pub fn sync(
@@ -203,8 +217,8 @@ impl SceneUi {
                 failure: failure.as_deref(),
             },
         );
-        self.material_summaries
-            .sync(ui, presented, &text)
+        self.material_binding_rows
+            .sync(ui, presented, changed, &text)
             .expect("mounted Scene material summary rows");
         sync_widgets(
             ui,
@@ -233,7 +247,8 @@ impl SceneUi {
         });
         let decision = self.material.action(
             action,
-            self.material_ids.action_ids(),
+            self.material_ids
+                .action_ids(self.material_binding_rows.control_ids()),
             MaterialActionGate {
                 version,
                 selected_entity: controller.scene_selected_entity(),

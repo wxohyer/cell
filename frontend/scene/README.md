@@ -50,12 +50,14 @@ The material Widget synchronization now lives in `inspector_material::sync_widge
 the app supplies authorized read/status values and retains the one command submitter.
 `MaterialWidgetIds` also owns the current declarative IDs for its Tab, slot,
 material, pin and upgrade controls.
-`MaterialSummaryRows` mounts the selected slot's read-only inherited/effective
-labels from [`ui/material_summary.eui.xml`](ui/material_summary.eui.xml) with
+`MaterialBindingRows` mounts the selected slot's material selector, pin control,
+status and inherited/effective labels from
+[`ui/material_binding.eui.xml`](ui/material_binding.eui.xml) with
 `KeyedFieldRows`. The key contains the full Scene material target and mounted
 sidebar identity; a value or revision update retains the widgets, while a slot,
-entity or project change retires the previous row. The editable Select and pin
-controls remain in the fixed Inspector template until the next P3 cutover.
+entity or project change retires the previous row. Within one Scene, keyboard
+focus follows the replacement selector after a target switch; the existing
+generation and gesture gate rejects a late input from the removed row.
 The Effect binding dialog's fixed header, field mount, status and buttons are
 declared in [`ui/effect_binding.eui.xml`](ui/effect_binding.eui.xml). The app
 still supplies disposable anchor/Clip draft rows, validates the frozen Scene

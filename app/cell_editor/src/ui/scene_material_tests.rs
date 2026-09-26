@@ -52,12 +52,19 @@ fn slots(app: &CellEditor, entity: SceneEntityId) -> Vec<SceneMaterialSlot> {
         .unwrap()
 }
 
+fn material_id(app: &CellEditor, name: &str) -> WidgetId {
+    app.scene_ui
+        .material_control_id(name)
+        .or_else(|| app.declarative.output().id(name))
+        .expect("mounted Scene material control")
+}
+
 fn select_action(
     app: &CellEditor,
     name: &str,
     pick: impl Fn(&eui::SelectOption) -> bool,
 ) -> UiAction {
-    let id = app.declarative.output().id(name).unwrap();
+    let id = material_id(app, name);
     let (index, key) = app
         .declarative
         .runtime()
@@ -97,7 +104,7 @@ fn enable_action(app: &CellEditor) -> UiAction {
 
 fn pin_action(app: &CellEditor, checked: bool) -> UiAction {
     UiAction::new(
-        app.declarative.output().id("scene-material-pin").unwrap(),
+        material_id(app, "scene-material-pin"),
         UiActionKind::ValueChanged,
     )
     .with_value(UiActionValue::Bool(checked))
@@ -127,9 +134,7 @@ fn material_controls_enabled(app: &CellEditor) -> (bool, bool, bool) {
         app.declarative
             .runtime()
             .scene()
-            .with_widget(app.declarative.output().id(name).unwrap(), |widget| {
-                widget.is_enabled()
-            })
+            .with_widget(material_id(app, name), |widget| widget.is_enabled())
             .unwrap()
     };
     (
@@ -173,6 +178,7 @@ fn prefab_inspector_mesh_summary_counts_projected_draws() {
 fn material_summary_row_keeps_identity_across_revision_and_theme_but_retires_on_slot_change() {
     let mut fixture = fixture("MaterialSummaryKeyedRows");
     let original = fixture.app.scene_ui.material_summary_label_ids().unwrap();
+    let original_control = material_select_id(&fixture.app);
     let original_text = fixture
         .app
         .declarative
@@ -194,11 +200,13 @@ fn material_summary_row_keeps_identity_across_revision_and_theme_but_retires_on_
         fixture.app.scene_ui.material_summary_label_ids(),
         Some(original)
     );
+    assert_eq!(material_select_id(&fixture.app), original_control);
     fixture.app.set_theme(eui::Theme::light()).unwrap();
     assert_eq!(
         fixture.app.scene_ui.material_summary_label_ids(),
         Some(original)
     );
+    assert_eq!(material_select_id(&fixture.app), original_control);
 
     let second_target = slots(&fixture.app, fixture.first)[1].target.selection_key();
     let switch_slot = select_action(&fixture.app, "scene-material-slot", |option| {
@@ -207,6 +215,7 @@ fn material_summary_row_keeps_identity_across_revision_and_theme_but_retires_on_
     submit(&mut fixture.app, switch_slot);
     let next = fixture.app.scene_ui.material_summary_label_ids().unwrap();
     assert_ne!(next, original);
+    assert_ne!(material_select_id(&fixture.app), original_control);
     assert!(
         fixture
             .app
@@ -214,6 +223,15 @@ fn material_summary_row_keeps_identity_across_revision_and_theme_but_retires_on_
             .runtime()
             .scene()
             .with_widget(original.0, |_| ())
+            .is_none()
+    );
+    assert!(
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(original_control, |_| ())
             .is_none()
     );
     assert!(selected_slot(&fixture.app).ends_with(&second_target));
@@ -313,8 +331,23 @@ fn material_inspector_migrates_explicitly_and_edits_inherit_clear_pin_with_histo
         })
     );
     assert!(
-        matches!(fixture.app.declarative.view_model().get("scene.material-pin-status"),
-        Some(UiValue::Text(value)) if value.contains("已固定版本"))
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(
+                fixture.app.scene_ui.material_pin_status_id().unwrap(),
+                |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::Label>()
+                        .unwrap()
+                        .text()
+                        .contains("已固定版本")
+                }
+            )
+            .unwrap()
     );
 
     let action = select_action(&fixture.app, "scene-material-select", |option| {
@@ -542,10 +575,7 @@ fn real_material_input(app: &mut CellEditor, input: &eui::UiInputFrame) -> (Vec<
 }
 
 fn material_select_id(app: &CellEditor) -> eui::WidgetId {
-    app.declarative
-        .output()
-        .id("scene-material-select")
-        .unwrap()
+    material_id(app, "scene-material-select")
 }
 
 fn read_material_select<T>(app: &CellEditor, read: impl FnOnce(&eui::Select) -> T) -> T {
@@ -807,9 +837,11 @@ fn material_inspector_rejects_invalidated_pointer_release_then_accepts_fresh_key
             .chain(slots(&fixture.app, fixture.second).iter())
             .all(|slot| slot.value == SceneMaterialValue::Inherit)
     );
+    let next_select_id = material_select_id(&fixture.app);
+    assert_ne!(next_select_id, select_id);
     assert_eq!(
         fixture.app.declarative.runtime().scene().focused_widget(),
-        Some(select_id)
+        Some(next_select_id)
     );
 
     // No fresh pointer press occurs from here. Space opens the still-focused control;

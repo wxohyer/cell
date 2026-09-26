@@ -21,37 +21,48 @@ use scene_editor::{SceneMaterialTarget, SceneMaterialValue};
 use crate::inspector_transform::SceneInspectorVersion;
 
 thread_local! {
-    static SUMMARY_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
-        "scene", "material-summary", 1,
-        include_str!("../ui/material_summary.eui.xml"),
+    static BINDING_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
+        "scene", "material-binding", 1,
+        include_str!("../ui/material_binding.eui.xml"),
         include_str!("../ui/inspector.eui.css"),
-    ).expect("valid Scene material summary template");
+    ).expect("valid Scene material binding template");
 }
 
-type SummaryTarget = (ProjectId, AssetId, SceneMaterialTarget);
+type BindingTarget = (ProjectId, AssetId, SceneMaterialTarget);
 
-/// One retained read-only row for the selected material slot. The key uses the
+/// One retained field group for the selected material slot. The key uses the
 /// complete author target; revisions and presentation generations remain edit
 /// leases and never cause a Widget rebuild.
-pub struct MaterialSummaryRows {
+pub struct MaterialBindingRows {
     container: WidgetId,
-    rows: KeyedFieldRows<SummaryTarget>,
-    selected: Option<FieldRowKey<SummaryTarget>>,
+    rows: KeyedFieldRows<BindingTarget>,
+    selected: Option<FieldRowKey<BindingTarget>>,
+    ids: Option<MaterialRowIds>,
 }
 
-impl MaterialSummaryRows {
+#[derive(Clone, Copy)]
+struct MaterialRowIds {
+    material: WidgetId,
+    pin: WidgetId,
+    pin_status: WidgetId,
+    inherited: WidgetId,
+    effective: WidgetId,
+}
+
+impl MaterialBindingRows {
     pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
         let container =
             output
-                .id("scene-material-summary-rows")
+                .id("scene-material-binding-rows")
                 .ok_or_else(|| DeclarativeError::Build {
-                    tag: "MaterialSummaryRows".into(),
-                    message: "missing material summary container".into(),
+                    tag: "MaterialBindingRows".into(),
+                    message: "missing material binding container".into(),
                 })?;
         Ok(Self {
             container,
             rows: KeyedFieldRows::new(container),
             selected: None,
+            ids: None,
         })
     }
 
@@ -59,18 +70,25 @@ impl MaterialSummaryRows {
         self.rows.outputs_mut()
     }
 
-    pub fn label_ids(&mut self) -> Option<(WidgetId, WidgetId)> {
-        let row = self.rows.row(self.selected.as_ref()?)?;
-        Some((
-            row.id("scene-material-inherited")?,
-            row.id("scene-material-effective")?,
-        ))
+    pub fn label_ids(&self) -> Option<(WidgetId, WidgetId)> {
+        let ids = self.ids?;
+        Some((ids.inherited, ids.effective))
+    }
+
+    pub fn pin_status_id(&self) -> Option<WidgetId> {
+        Some(self.ids?.pin_status)
+    }
+
+    pub fn control_ids(&self) -> Option<(WidgetId, WidgetId)> {
+        let ids = self.ids?;
+        Some((ids.material, ids.pin))
     }
 
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,
         presented: Option<&MaterialPresentation>,
+        changed: bool,
         text: &MaterialTextSummary,
     ) -> Result<(), DeclarativeError> {
         let desired = presented.and_then(|presentation| {
@@ -82,23 +100,97 @@ impl MaterialSummaryRows {
                         presentation.context.version.1,
                         slot.target.clone(),
                     )],
-                    "material.summary",
-                    "readonly-summary-v1",
+                    "material.binding",
+                    "material-binding-v1",
                 )
             })
         });
+        let handoff_focus =
+            self.selected
+                .as_ref()
+                .zip(desired.as_ref())
+                .is_some_and(|(before, after)| {
+                    before != after
+                        && before
+                            .targets
+                            .first()
+                            .zip(after.targets.first())
+                            .is_some_and(|(old, new)| old.0 == new.0 && old.1 == new.1)
+                        && self.ids.is_some_and(|ids| {
+                            ui.runtime().scene().focused_widget() == Some(ids.material)
+                        })
+                });
         let theme = ui.theme();
         self.rows.reconcile(
             ui.runtime_mut().scene_mut(),
             &desired.iter().cloned().collect::<Vec<_>>(),
             |_| {
                 let factories = eui::WidgetFactoryRegistry::new();
-                SUMMARY_TEMPLATE.with(|parsed| parsed.instantiate(&factories, &theme))
+                BINDING_TEMPLATE.with(|parsed| parsed.instantiate(&factories, &theme))
             },
         )?;
         self.selected = desired;
-        if let Some((inherited, effective)) = self.label_ids() {
-            for (id, value) in [(inherited, &text.inherited), (effective, &text.effective)] {
+        self.ids = self
+            .selected
+            .as_ref()
+            .and_then(|key| self.rows.row(key))
+            .and_then(|row| {
+                Some(MaterialRowIds {
+                    material: row.id("scene-material-select")?,
+                    pin: row.id("scene-material-pin")?,
+                    pin_status: row.id("scene-material-pin-status")?,
+                    inherited: row.id("scene-material-inherited")?,
+                    effective: row.id("scene-material-effective")?,
+                })
+            });
+        if handoff_focus && let Some(ids) = self.ids {
+            ui.runtime_mut().scene_mut().request_focus(ids.material);
+        }
+        if let Some(ids) = self.ids {
+            let (presentation, slot) = presented
+                .and_then(|presentation| presentation.selected().map(|slot| (presentation, slot)))
+                .expect("mounted material binding row has a selected slot");
+            let editing = presentation.context.enabled && !presentation.context.legacy;
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut(ids.material, |widget| {
+                    let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+                    if changed {
+                        select.set_enabled(false);
+                        let mut options = vec![
+                            eui::SelectOption::new(presentation.key("inherit"), "继承"),
+                            eui::SelectOption::new(presentation.key("none"), "无材质"),
+                        ];
+                        options.extend(presentation.context.options.iter().map(
+                            |(asset, name, _)| {
+                                eui::SelectOption::new(presentation.key(&asset.to_string()), name)
+                            },
+                        ));
+                        select.set_option_items(options);
+                    }
+                    let key = presentation.key(&match slot.value {
+                        SceneMaterialValue::Inherit => "inherit".into(),
+                        SceneMaterialValue::None => "none".into(),
+                        SceneMaterialValue::Material(reference) => reference.asset.to_string(),
+                    });
+                    select.set_value(Some(&key));
+                    select.set_enabled(editing);
+                });
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut(ids.pin, |widget| {
+                    let checkbox = widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
+                    if changed {
+                        checkbox.set_enabled(false);
+                    }
+                    checkbox.set_checked(matches!(slot.value, SceneMaterialValue::Material(reference) if reference.revision.is_some()));
+                    checkbox.set_enabled(editing && matches!(slot.value, SceneMaterialValue::Material(_)));
+                });
+            for (id, value) in [
+                (ids.pin_status, &text.pin),
+                (ids.inherited, &text.inherited),
+                (ids.effective, &text.effective),
+            ] {
                 ui.runtime_mut()
                     .scene_mut()
                     .with_widget_mut_preserving_structure(id, |widget| {
@@ -158,8 +250,8 @@ pub struct MaterialEditState {
 #[derive(Clone, Copy)]
 pub struct MaterialControlIds {
     pub slot: WidgetId,
-    pub material: WidgetId,
-    pub pin: WidgetId,
+    pub material: Option<WidgetId>,
+    pub pin: Option<WidgetId>,
     pub enable: WidgetId,
 }
 
@@ -204,8 +296,6 @@ pub struct MaterialTextStatus<'a> {
 pub struct MaterialWidgetIds {
     pub tabs: WidgetId,
     pub slot: WidgetId,
-    pub material: WidgetId,
-    pub pin: WidgetId,
     pub enable: WidgetId,
 }
 
@@ -220,17 +310,15 @@ impl MaterialWidgetIds {
         Ok(Self {
             tabs: id("scene-material-tabs")?,
             slot: id("scene-material-slot")?,
-            material: id("scene-material-select")?,
-            pin: id("scene-material-pin")?,
             enable: id("scene-material-enable")?,
         })
     }
 
-    pub fn action_ids(self) -> MaterialControlIds {
+    pub fn action_ids(self, dynamic: Option<(WidgetId, WidgetId)>) -> MaterialControlIds {
         MaterialControlIds {
             slot: self.slot,
-            material: self.material,
-            pin: self.pin,
+            material: dynamic.map(|ids| ids.0),
+            pin: dynamic.map(|ids| ids.1),
             enable: self.enable,
         }
     }
@@ -296,55 +384,6 @@ pub fn sync_widgets(
         });
     ui.runtime_mut()
         .scene_mut()
-        .with_widget_mut(ids.material, |widget| {
-            let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
-            if changed {
-                select.set_enabled(false);
-                let options = presented
-                    .map(|presentation| {
-                        let mut options = vec![
-                            eui::SelectOption::new(presentation.key("inherit"), "继承"),
-                            eui::SelectOption::new(presentation.key("none"), "无材质"),
-                        ];
-                        options.extend(presentation.context.options.iter().map(
-                            |(asset, name, _)| {
-                                eui::SelectOption::new(presentation.key(&asset.to_string()), name)
-                            },
-                        ));
-                        options
-                    })
-                    .unwrap_or_default();
-                select.set_option_items(options);
-            }
-            let key = presented.zip(slot).map(|(presentation, slot)| {
-                presentation.key(&match slot.value {
-                    SceneMaterialValue::Inherit => "inherit".into(),
-                    SceneMaterialValue::None => "none".into(),
-                    SceneMaterialValue::Material(reference) => reference.asset.to_string(),
-                })
-            });
-            select.set_value(key.as_deref());
-            select.set_enabled(editing);
-        });
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut(ids.pin, |widget| {
-            let checkbox = widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
-            if changed {
-                checkbox.set_enabled(false);
-            }
-            checkbox.set_checked(slot.is_some_and(|slot| {
-                matches!(slot.value, SceneMaterialValue::Material(reference) if reference.revision.is_some())
-            }));
-            checkbox.set_enabled(
-                editing
-                    && slot.is_some_and(|slot| {
-                        matches!(slot.value, SceneMaterialValue::Material(_))
-                    }),
-            );
-        });
-    ui.runtime_mut()
-        .scene_mut()
         .with_widget_mut(ids.enable, |widget| {
             let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
             if changed {
@@ -354,7 +393,6 @@ pub fn sync_widgets(
         });
     for (key, value) in [
         ("scene.material-state", text.state),
-        ("scene.material-pin-status", text.pin),
         ("scene.material-empty", text.empty),
     ] {
         ui.view_model_mut().insert(key.into(), UiValue::Text(value));
@@ -466,9 +504,9 @@ impl MaterialEditState {
         ids: MaterialControlIds,
         gate: MaterialActionGate,
     ) -> Option<MaterialDecision> {
-        let selection = [ids.slot, ids.material].contains(&action.source)
+        let selection = (action.source == ids.slot || ids.material == Some(action.source))
             && action.kind == UiActionKind::SelectionChanged;
-        let pin = action.source == ids.pin && action.kind == UiActionKind::ValueChanged;
+        let pin = ids.pin == Some(action.source) && action.kind == UiActionKind::ValueChanged;
         let enable = action.source == ids.enable && action.kind == UiActionKind::Activated;
         if !selection && !pin && !enable {
             return None;
@@ -918,20 +956,19 @@ mod tests {
         };
         let ids = MaterialControlIds {
             slot: WidgetId::new_v4(),
-            material: WidgetId::new_v4(),
-            pin: WidgetId::new_v4(),
+            material: Some(WidgetId::new_v4()),
+            pin: Some(WidgetId::new_v4()),
             enable: WidgetId::new_v4(),
         };
         let mut state = MaterialEditState::default();
         assert!(state.accept_context(Some(context.clone()), false));
         state.begin_frame(false, false, false, false, false);
         let key = state.frame().unwrap().key(&material.to_string());
-        let action = UiAction::new(ids.material, UiActionKind::SelectionChanged).with_value(
-            UiActionValue::Selection {
+        let action = UiAction::new(ids.material.unwrap(), UiActionKind::SelectionChanged)
+            .with_value(UiActionValue::Selection {
                 index: 0,
                 key: Some(UiSelectionKey::Text(key)),
-            },
-        );
+            });
         let gate = MaterialActionGate {
             version: Some(context.version),
             selected_entity: Some(entity),
@@ -961,6 +998,49 @@ mod tests {
             _ => panic!("expected exact material binding intent"),
         }
         assert!(state.frame().is_none());
+    }
+
+    #[test]
+    fn legacy_upgrade_remains_available_without_a_dynamic_material_row() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let project = ids.generate();
+        let scene = ids.generate();
+        let entity = ids.generate();
+        let context = MaterialContext {
+            version: (project, scene, ProjectRevision::new(3), 5),
+            entity: Some(entity),
+            slots: Arc::from([]),
+            selected: None,
+            options: Arc::from([]),
+            legacy: true,
+            enabled: true,
+        };
+        let controls = MaterialControlIds {
+            slot: WidgetId::new_v4(),
+            material: None,
+            pin: None,
+            enable: WidgetId::new_v4(),
+        };
+        let mut state = MaterialEditState::default();
+        state.accept_context(Some(context.clone()), false);
+        state.begin_frame(false, false, false, false, false);
+        assert!(matches!(
+            state.action(
+                &UiAction::new(controls.enable, UiActionKind::Activated),
+                controls,
+                MaterialActionGate {
+                    version: Some(context.version),
+                    selected_entity: context.entity,
+                    active_asset: Some(scene),
+                    editor_active: true,
+                    has_scene_error: false,
+                    edit_ready: true,
+                    preview_blocked: false,
+                    cancelled: false,
+                },
+            ),
+            Some(MaterialDecision::EnableBindings)
+        ));
     }
 
     #[test]

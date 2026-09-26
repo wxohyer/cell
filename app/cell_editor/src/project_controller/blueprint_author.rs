@@ -1,12 +1,11 @@
 //! Blueprint authoring uses ProjectSession transactions; the controller owns transient selection only.
 use super::*;
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
+use blueprint_editor::author_commands::blueprint_ref;
 use blueprint_editor::{BlueprintEditor, BlueprintProjectAdapter, NodeId};
 use cell_id::IdGeneratorExt;
 use cell_project::{ProjectAuthorDocumentRequest, ProjectRevision};
-use cell_semantics::{
-    SemanticActionRequest, SemanticChange, SemanticName, SemanticPath, SemanticRef, SemanticValue,
-};
+use cell_semantics::{SemanticActionRequest, SemanticChange, SemanticName, SemanticValue};
 use std::collections::BTreeMap;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
@@ -536,14 +535,6 @@ fn blueprint_failure(
 ) -> ProjectSessionPortError {
     ProjectSessionPortError::new(code, "Blueprint author", message)
 }
-fn blueprint_ref(asset: AssetId, kind: &str, path: String) -> SemanticRef {
-    SemanticRef::document_path(
-        blueprint_name(kind),
-        asset.into_raw(),
-        SemanticPath::new(path).expect("Blueprint identity path"),
-    )
-}
-
 /// Reconcile only a confirmed position change. All other project changes still
 /// use the authoritative full read. The Project result, not the GUI action, is
 /// the source of both the values and author/project revisions.
@@ -747,227 +738,13 @@ impl ProjectController {
                     .collect::<Vec<_>>(),
             )
         });
-        let node_ref = |node: NodeId| {
-            blueprint_ref(asset, "blueprint.node", format!("graph/main/node/{node}"))
-        };
-        let pin_ref = |node: NodeId, pin: blueprint_editor::BlueprintPinId| {
-            blueprint_ref(
-                asset,
-                "blueprint.pin",
-                format!("graph/main/node/{node}/pin/{pin}"),
-            )
-        };
-        let position_valid = |p: math::Vec2| {
-            p.x.is_finite()
-                && p.y.is_finite()
-                && p.x.abs() <= 10_000_000.
-                && p.y.abs() <= 10_000_000.
-        };
-        let mut arguments = BTreeMap::new();
-        let (target, operation, label) = match action.kind {
-            BlueprintEditKind::Create { template, position } => {
-                if !position_valid(position) || snapshot.document.nodes.len() >= 4096 {
-                    return scene_controller_error(
-                        ProjectSessionErrorCode::InvalidRequest,
-                        "节点位置无效或已超过节点预算",
-                    );
-                }
-                arguments.insert(
-                    blueprint_name("blueprint.node_kind"),
-                    SemanticValue::Text(
-                        blueprint_editor::BlueprintNodeRegistry::new()
-                            .definition(template)
-                            .kind
-                            .to_string(),
-                    ),
-                );
-                arguments.insert(
-                    blueprint_name("blueprint.position_x"),
-                    SemanticValue::Number(position.x as f64),
-                );
-                arguments.insert(
-                    blueprint_name("blueprint.position_y"),
-                    SemanticValue::Number(position.y as f64),
-                );
-                (
-                    blueprint_ref(asset, "blueprint.graph", "graph/main".into()),
-                    "blueprint.node_create",
-                    "创建蓝图节点",
-                )
-            }
-            BlueprintEditKind::Move { node, position } => {
-                if !position_valid(position) {
-                    return scene_controller_error(
-                        ProjectSessionErrorCode::InvalidRequest,
-                        "节点位置无效",
-                    );
-                }
-                arguments.insert(
-                    blueprint_name("blueprint.position_x"),
-                    SemanticValue::Number(position.x as f64),
-                );
-                arguments.insert(
-                    blueprint_name("blueprint.position_y"),
-                    SemanticValue::Number(position.y as f64),
-                );
-                (node_ref(node), "blueprint.node_move", "移动蓝图节点")
-            }
-            BlueprintEditKind::MoveMany { positions } => {
-                if positions.is_empty()
-                    || positions.len() > 4096
-                    || positions
-                        .iter()
-                        .any(|(_, position)| !position_valid(*position))
-                {
-                    return scene_controller_error(
-                        ProjectSessionErrorCode::InvalidRequest,
-                        "批量节点位置无效或超过节点预算",
-                    );
-                }
-                arguments.insert(
-                    blueprint_name("blueprint.nodes"),
-                    SemanticValue::List(
-                        positions
-                            .iter()
-                            .map(|(node, _)| SemanticValue::Reference(Box::new(node_ref(*node))))
-                            .collect(),
-                    ),
-                );
-                arguments.insert(
-                    blueprint_name("blueprint.positions"),
-                    SemanticValue::List(
-                        positions
-                            .iter()
-                            .map(|(_, p)| {
-                                SemanticValue::List(vec![
-                                    SemanticValue::Number(p.x as f64),
-                                    SemanticValue::Number(p.y as f64),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                );
-                (
-                    blueprint_ref(asset, "blueprint.graph", "graph/main".into()),
-                    "blueprint.nodes_move",
-                    "移动蓝图选择",
-                )
-            }
-            BlueprintEditKind::Clone { node, position } => {
-                if !position_valid(position) || snapshot.document.nodes.len() >= 4096 {
-                    return scene_controller_error(
-                        ProjectSessionErrorCode::InvalidRequest,
-                        "节点位置无效或已超过节点预算",
-                    );
-                }
-                arguments.insert(
-                    blueprint_name("blueprint.position_x"),
-                    SemanticValue::Number(position.x as f64),
-                );
-                arguments.insert(
-                    blueprint_name("blueprint.position_y"),
-                    SemanticValue::Number(position.y as f64),
-                );
-                (node_ref(node), "blueprint.node_clone", "复制蓝图节点")
-            }
-            BlueprintEditKind::Delete { node } => {
-                (node_ref(node), "blueprint.node_delete", "删除蓝图节点")
-            }
-            BlueprintEditKind::DeleteMany { nodes } => {
-                arguments.insert(
-                    blueprint_name("blueprint.nodes"),
-                    SemanticValue::List(
-                        nodes
-                            .into_iter()
-                            .map(|node| SemanticValue::Reference(Box::new(node_ref(node))))
-                            .collect(),
-                    ),
-                );
-                (
-                    blueprint_ref(asset, "blueprint.graph", "graph/main".into()),
-                    "blueprint.nodes_delete",
-                    "删除蓝图选择",
-                )
-            }
-            BlueprintEditKind::DuplicateMany { nodes, offset } => {
-                arguments.insert(
-                    blueprint_name("blueprint.nodes"),
-                    SemanticValue::List(
-                        nodes
-                            .into_iter()
-                            .map(|node| SemanticValue::Reference(Box::new(node_ref(node))))
-                            .collect(),
-                    ),
-                );
-                arguments.insert(
-                    blueprint_name("blueprint.offset_x"),
-                    SemanticValue::Number(offset.x as f64),
-                );
-                arguments.insert(
-                    blueprint_name("blueprint.offset_y"),
-                    SemanticValue::Number(offset.y as f64),
-                );
-                (
-                    blueprint_ref(asset, "blueprint.graph", "graph/main".into()),
-                    "blueprint.nodes_duplicate",
-                    "生成蓝图选择副本",
-                )
-            }
-            BlueprintEditKind::Paste { payload, offset } => {
-                arguments.insert(
-                    blueprint_name("blueprint.payload"),
-                    SemanticValue::Text(payload),
-                );
-                arguments.insert(
-                    blueprint_name("blueprint.offset_x"),
-                    SemanticValue::Number(offset.x as f64),
-                );
-                arguments.insert(
-                    blueprint_name("blueprint.offset_y"),
-                    SemanticValue::Number(offset.y as f64),
-                );
-                (
-                    blueprint_ref(asset, "blueprint.graph", "graph/main".into()),
-                    "blueprint.fragment_paste",
-                    "粘贴蓝图节点",
-                )
-            }
-            BlueprintEditKind::Connect {
-                from_node,
-                from_pin,
-                to_node,
-                to_pin,
-            } => {
-                if snapshot.document.connections.len() >= 16384 {
-                    return scene_controller_error(
-                        ProjectSessionErrorCode::InvalidRequest,
-                        "已超过蓝图连线预算",
-                    );
-                }
-                arguments.insert(
-                    blueprint_name("blueprint.target_pin"),
-                    SemanticValue::Reference(Box::new(pin_ref(to_node, to_pin))),
-                );
-                (
-                    pin_ref(from_node, from_pin),
-                    "blueprint.pin_connect",
-                    "连接蓝图引脚",
-                )
-            }
-            BlueprintEditKind::Disconnect { node, pin } => (
-                pin_ref(node, pin),
-                "blueprint.pin_disconnect",
-                "断开蓝图引脚",
-            ),
-            BlueprintEditKind::SetProperty { node, name, value } => {
-                arguments.insert(
-                    blueprint_name("blueprint.property_name"),
-                    SemanticValue::Text(name),
-                );
-                arguments.insert(blueprint_name("blueprint.property_value"), value);
-                (node_ref(node), "blueprint.property_set", "修改蓝图属性")
-            }
-            BlueprintEditKind::Save => {
+        let plan = match blueprint_editor::author_commands::BlueprintAuthorPlan::from_kind(
+            asset,
+            &snapshot.document,
+            action.kind,
+        ) {
+            Ok(Some(plan)) => plan,
+            Ok(None) => {
                 if !snapshot.dirty {
                     return outcome("蓝图已保存");
                 }
@@ -979,20 +756,21 @@ impl ProjectController {
                     "保存蓝图",
                 );
             }
+            Err(error) => return scene_controller_error(error.code, error.message),
         };
         let result = self.execute_blueprint_command(
             ProjectCommand::ApplySemanticAction {
                 asset,
                 request: SemanticActionRequest {
                     request_id: cell_id::SystemIdGenerator.generate(),
-                    target,
-                    operation: blueprint_name(operation),
-                    arguments,
+                    target: plan.target,
+                    operation: blueprint_name(plan.operation),
+                    arguments: plan.arguments,
                     expected_revision: Some(action.context.document_revision),
                     dry_run: false,
                 },
             },
-            label,
+            plan.label,
         );
         if result.error_code.is_none() && self.blueprint_author.pending_edit {
             self.blueprint_author.created_selection = created_selection;

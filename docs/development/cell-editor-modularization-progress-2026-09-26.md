@@ -11,7 +11,7 @@
 | P1 | `cf53be5b` 解析模板/实例主题与命令身份；`4228927e` Scene 主工具栏 XML；`4ca47b24` Scene 三层文档 XML | 注册工厂和 Inspector provider 的完整文档生命周期；其它固定模块逐域接入 |
 | P2 Scene | `a8a3cb89` 固定工具层 XML；`e21c1a22` 显示设置 XML；`cbfd5487` 至 `d79a5abb` 归位 Transform、材质、Mesh 与 Inspector；`816fafad`、`706bed5a` 归位层级；`8775c338` 特效绑定固定外壳；`a359963b` Scene 文档同步归位；本次补类型化单文档工厂、命令匹配及关闭 Draft 生命周期 | `SceneUi` 剩余授权适配、特效动态行、完整模块注册与 Inspector provider，更多文档交互逻辑仍在 Host |
 | P3 | `5bf3f884` 保留式 keyed 行增删/重排；`3b80c606` 接入 Scene 生产 Inspector 的当前材质槽只读摘要行；本次再将可编辑材质 Select、pin 和状态行放进同一 keyed 模板 | Blueprint/UI 动态字段、其它 Scene 字段、类型化字段 schema、IME 和多选租约 |
-| P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影 | 节点库/层级容器、节点族 Inspector 字段模板、领域命令规划和回执纵切 |
+| P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影；本次把节点/Pin/属性及批量编辑的完整语义请求规划归到 `editor/blueprint` | 节点库/层级容器、节点族 Inspector 字段模板、回执纵切及 Host 剩余行为归位 |
 | P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影；`7a9e108c` 批量 Slot 与删除规划；`b76a0d86` 复制/层级命令规划；本次将工具栏六按钮声明在 XML 并删旧整块 Toolbar 叶 | 组件库、层级容器与父 Slot Inspector 模板、布局小控件和其余命令纵切 |
 | 共用层级 | `69363714` 将共用 TreeView 输入/选择/重命名/拖放适配移至 `frontend/shared`，保留 app 装配别名 | app 中三域动作执行的余下分派逐域收口 |
 | P8a 精确失效 | `096b8305` 为单 Blueprint 属性 Diff 建立连续票据；`e97e8d42` 将通用命令失效推迟到实际 Applied/Conflict 回执；`5224e3fb` 让完整 SceneLoadPlan 衔接 Revision；`5719eb64` 保留无关 UI 作者视图；本次对称保留无关 Scene 修改后的 Blueprint 图视图 | 含依赖变化的命令、Undo/外改等精确失效仍待完成 |
@@ -52,6 +52,16 @@ P0 没有其展开态旧图，因此仅记录可视检查。
 后续 P5 子切片将复制、重排、重设父级的目标与语义参数下沉到同一无窗口
 规划器。`ui_editor` 规划测试和 `cell_editor` UI 作者结构、层级真实指针、
 剪贴板保存重开回归通过，wasm 检查通过；仍未替代原生/Web 手工验收。
+
+后续 P4 子切片将 app 中的 Blueprint `match BlueprintEditKind` 参数构造
+下沉到 `blueprint_editor::author_commands`，前端只重导同一类型化意图。
+无窗口规划测试和应用 Blueprint 作者控制器 14 项通过；完整节点交互、
+保存重开、Native/Web 与长尾性能在本切片提交前继续复验。
+`blueprint_editor` 核心及集成测试通过（库 28 项、其它测试组均通过），
+`blueprint_editor_frontend` 134 项通过/1 项忽略，应用 Blueprint 16 项通过，
+wasm 和 Metal GPU validation 通过。两次同夹具 Blueprint P0 对比均仅在
+视口 `(605,146)` 有 1 个像素差异，UI 与其它区域一致；未把这解释为性能
+或真实窗口输入验收。
 
 后续 P3 子切片开始在实际 Scene Inspector 使用 keyed 动态行：同材质槽跨作者
 Revision/主题切换保留 Label WidgetId，切槽和实体时卸载旧行。编辑用 Select、

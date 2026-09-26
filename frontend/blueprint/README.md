@@ -13,6 +13,9 @@ Workbench UiScene. The template declares the retained canvas leaf, three-layer
 tool structure, current toolbar buttons and status label, and keeps command metadata
 per document. The Shell passes read-only capability/status values and keeps the sole
 ProjectSession and author command path.
+`blueprint_actions` re-exports the core `BlueprintEditKind` intent; the semantic
+target/argument mapping now lives in `editor/blueprint::author_commands` rather
+than the application controller. Canvas/palette still own the interaction Draft.
 `hierarchy::roots` projects the author graph into stable keyed TreeNode rows for
 the shared hierarchy Widget without holding a second graph copy.
 The Workbench Inspector slot is declared in

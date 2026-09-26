@@ -6,6 +6,8 @@
 ## 职责
 
 - `BlueprintEditor` 及其节点、连接和画布状态；
+- `author_commands::BlueprintAuthorPlan` 对节点、Pin、批量移动与属性操作做无窗口
+  的语义请求规划；Host 仍提供冻结基线、命令 ID、权限和唯一 Session 提交；
 - Pin 方向、类型和连接校验；
 - 编辑器节点属性；
 - `compile_runtime_graph` 及编译错误；

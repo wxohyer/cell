@@ -1,0 +1,386 @@
+//! Pure Blueprint author command planning. No Widget, Session or storage state.
+use std::collections::BTreeMap;
+
+use cell_project::ProjectSessionErrorCode;
+use cell_semantics::{SemanticName, SemanticPath, SemanticRef, SemanticValue};
+use db::AssetId;
+use math::Vec2;
+
+use crate::{BlueprintEditor, BlueprintNodeRegistry, BlueprintPinId, NodeId, NodeTemplate};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum BlueprintEditKind {
+    Create {
+        template: NodeTemplate,
+        position: Vec2,
+    },
+    Move {
+        node: NodeId,
+        position: Vec2,
+    },
+    /// Absolute author positions, committed atomically for the frozen selection.
+    MoveMany {
+        positions: Vec<(NodeId, Vec2)>,
+    },
+    Clone {
+        node: NodeId,
+        position: Vec2,
+    },
+    Delete {
+        node: NodeId,
+    },
+    DeleteMany {
+        nodes: Vec<NodeId>,
+    },
+    DuplicateMany {
+        nodes: Vec<NodeId>,
+        offset: Vec2,
+    },
+    Paste {
+        payload: String,
+        offset: Vec2,
+    },
+    Connect {
+        from_node: NodeId,
+        from_pin: BlueprintPinId,
+        to_node: NodeId,
+        to_pin: BlueprintPinId,
+    },
+    Disconnect {
+        node: NodeId,
+        pin: BlueprintPinId,
+    },
+    SetProperty {
+        node: NodeId,
+        name: String,
+        value: SemanticValue,
+    },
+    Save,
+}
+
+pub struct BlueprintAuthorPlan {
+    pub target: SemanticRef,
+    pub operation: &'static str,
+    pub arguments: BTreeMap<SemanticName, SemanticValue>,
+    pub label: &'static str,
+}
+
+#[derive(Debug)]
+pub struct BlueprintPlanError {
+    pub code: ProjectSessionErrorCode,
+    pub message: &'static str,
+}
+
+fn invalid(message: &'static str) -> BlueprintPlanError {
+    BlueprintPlanError {
+        code: ProjectSessionErrorCode::InvalidRequest,
+        message,
+    }
+}
+
+fn name(value: &str) -> SemanticName {
+    SemanticName::new(value).expect("static Blueprint semantic name")
+}
+
+pub fn blueprint_ref(asset: AssetId, kind: &str, path: String) -> SemanticRef {
+    SemanticRef::document_path(
+        name(kind),
+        asset.into_raw(),
+        SemanticPath::new(path).expect("Blueprint identity path"),
+    )
+}
+
+fn position_valid(position: Vec2) -> bool {
+    position.x.is_finite()
+        && position.y.is_finite()
+        && position.x.abs() <= 10_000_000.
+        && position.y.abs() <= 10_000_000.
+}
+
+impl BlueprintAuthorPlan {
+    pub fn from_kind(
+        asset: AssetId,
+        document: &BlueprintEditor,
+        kind: BlueprintEditKind,
+    ) -> Result<Option<Self>, BlueprintPlanError> {
+        let node_ref = |node: NodeId| {
+            blueprint_ref(asset, "blueprint.node", format!("graph/main/node/{node}"))
+        };
+        let pin_ref = |node: NodeId, pin: BlueprintPinId| {
+            blueprint_ref(
+                asset,
+                "blueprint.pin",
+                format!("graph/main/node/{node}/pin/{pin}"),
+            )
+        };
+        let graph_ref = || blueprint_ref(asset, "blueprint.graph", "graph/main".into());
+        let mut arguments = BTreeMap::new();
+        let (target, operation, label) = match kind {
+            BlueprintEditKind::Create { template, position } => {
+                if !position_valid(position) || document.nodes.len() >= 4096 {
+                    return Err(invalid("节点位置无效或已超过节点预算"));
+                }
+                arguments.insert(
+                    name("blueprint.node_kind"),
+                    SemanticValue::Text(
+                        BlueprintNodeRegistry::new()
+                            .definition(template)
+                            .kind
+                            .to_string(),
+                    ),
+                );
+                arguments.insert(
+                    name("blueprint.position_x"),
+                    SemanticValue::Number(position.x as f64),
+                );
+                arguments.insert(
+                    name("blueprint.position_y"),
+                    SemanticValue::Number(position.y as f64),
+                );
+                (graph_ref(), "blueprint.node_create", "创建蓝图节点")
+            }
+            BlueprintEditKind::Move { node, position } => {
+                if !position_valid(position) {
+                    return Err(invalid("节点位置无效"));
+                }
+                arguments.insert(
+                    name("blueprint.position_x"),
+                    SemanticValue::Number(position.x as f64),
+                );
+                arguments.insert(
+                    name("blueprint.position_y"),
+                    SemanticValue::Number(position.y as f64),
+                );
+                (node_ref(node), "blueprint.node_move", "移动蓝图节点")
+            }
+            BlueprintEditKind::MoveMany { positions } => {
+                if positions.is_empty()
+                    || positions.len() > 4096
+                    || positions
+                        .iter()
+                        .any(|(_, position)| !position_valid(*position))
+                {
+                    return Err(invalid("批量节点位置无效或超过节点预算"));
+                }
+                arguments.insert(
+                    name("blueprint.nodes"),
+                    SemanticValue::List(
+                        positions
+                            .iter()
+                            .map(|(node, _)| SemanticValue::Reference(Box::new(node_ref(*node))))
+                            .collect(),
+                    ),
+                );
+                arguments.insert(
+                    name("blueprint.positions"),
+                    SemanticValue::List(
+                        positions
+                            .iter()
+                            .map(|(_, position)| {
+                                SemanticValue::List(vec![
+                                    SemanticValue::Number(position.x as f64),
+                                    SemanticValue::Number(position.y as f64),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                );
+                (graph_ref(), "blueprint.nodes_move", "移动蓝图选择")
+            }
+            BlueprintEditKind::Clone { node, position } => {
+                if !position_valid(position) || document.nodes.len() >= 4096 {
+                    return Err(invalid("节点位置无效或已超过节点预算"));
+                }
+                arguments.insert(
+                    name("blueprint.position_x"),
+                    SemanticValue::Number(position.x as f64),
+                );
+                arguments.insert(
+                    name("blueprint.position_y"),
+                    SemanticValue::Number(position.y as f64),
+                );
+                (node_ref(node), "blueprint.node_clone", "复制蓝图节点")
+            }
+            BlueprintEditKind::Delete { node } => {
+                (node_ref(node), "blueprint.node_delete", "删除蓝图节点")
+            }
+            BlueprintEditKind::DeleteMany { nodes } => {
+                arguments.insert(
+                    name("blueprint.nodes"),
+                    SemanticValue::List(
+                        nodes
+                            .into_iter()
+                            .map(|node| SemanticValue::Reference(Box::new(node_ref(node))))
+                            .collect(),
+                    ),
+                );
+                (graph_ref(), "blueprint.nodes_delete", "删除蓝图选择")
+            }
+            BlueprintEditKind::DuplicateMany { nodes, offset } => {
+                arguments.insert(
+                    name("blueprint.nodes"),
+                    SemanticValue::List(
+                        nodes
+                            .into_iter()
+                            .map(|node| SemanticValue::Reference(Box::new(node_ref(node))))
+                            .collect(),
+                    ),
+                );
+                arguments.insert(
+                    name("blueprint.offset_x"),
+                    SemanticValue::Number(offset.x as f64),
+                );
+                arguments.insert(
+                    name("blueprint.offset_y"),
+                    SemanticValue::Number(offset.y as f64),
+                );
+                (graph_ref(), "blueprint.nodes_duplicate", "生成蓝图选择副本")
+            }
+            BlueprintEditKind::Paste { payload, offset } => {
+                arguments.insert(name("blueprint.payload"), SemanticValue::Text(payload));
+                arguments.insert(
+                    name("blueprint.offset_x"),
+                    SemanticValue::Number(offset.x as f64),
+                );
+                arguments.insert(
+                    name("blueprint.offset_y"),
+                    SemanticValue::Number(offset.y as f64),
+                );
+                (graph_ref(), "blueprint.fragment_paste", "粘贴蓝图节点")
+            }
+            BlueprintEditKind::Connect {
+                from_node,
+                from_pin,
+                to_node,
+                to_pin,
+            } => {
+                if document.connections.len() >= 16384 {
+                    return Err(invalid("已超过蓝图连线预算"));
+                }
+                arguments.insert(
+                    name("blueprint.target_pin"),
+                    SemanticValue::Reference(Box::new(pin_ref(to_node, to_pin))),
+                );
+                (
+                    pin_ref(from_node, from_pin),
+                    "blueprint.pin_connect",
+                    "连接蓝图引脚",
+                )
+            }
+            BlueprintEditKind::Disconnect { node, pin } => (
+                pin_ref(node, pin),
+                "blueprint.pin_disconnect",
+                "断开蓝图引脚",
+            ),
+            BlueprintEditKind::SetProperty {
+                node,
+                name: property,
+                value,
+            } => {
+                arguments.insert(
+                    name("blueprint.property_name"),
+                    SemanticValue::Text(property),
+                );
+                arguments.insert(name("blueprint.property_value"), value);
+                (node_ref(node), "blueprint.property_set", "修改蓝图属性")
+            }
+            BlueprintEditKind::Save => return Ok(None),
+        };
+        Ok(Some(Self {
+            target,
+            operation,
+            arguments,
+            label,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::IdGeneratorExt;
+
+    #[test]
+    fn property_and_pin_plans_bind_complete_author_identity() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let asset: AssetId = ids.generate();
+        let node: NodeId = ids.generate();
+        let pin: BlueprintPinId = ids.generate();
+        let other_node: NodeId = ids.generate();
+        let other_pin: BlueprintPinId = ids.generate();
+        let document = BlueprintEditor::new();
+        let property = BlueprintAuthorPlan::from_kind(
+            asset,
+            &document,
+            BlueprintEditKind::SetProperty {
+                node,
+                name: "blueprint.enabled".into(),
+                value: SemanticValue::Bool(false),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            property.target,
+            blueprint_ref(asset, "blueprint.node", format!("graph/main/node/{node}"))
+        );
+        assert_eq!(
+            property.arguments[&name("blueprint.property_value")],
+            SemanticValue::Bool(false)
+        );
+        let connected = BlueprintAuthorPlan::from_kind(
+            asset,
+            &document,
+            BlueprintEditKind::Connect {
+                from_node: node,
+                from_pin: pin,
+                to_node: other_node,
+                to_pin: other_pin,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            connected.target,
+            blueprint_ref(
+                asset,
+                "blueprint.pin",
+                format!("graph/main/node/{node}/pin/{pin}")
+            )
+        );
+        assert_eq!(
+            connected.arguments[&name("blueprint.target_pin")],
+            SemanticValue::Reference(Box::new(blueprint_ref(
+                asset,
+                "blueprint.pin",
+                format!("graph/main/node/{other_node}/pin/{other_pin}")
+            )))
+        );
+    }
+
+    #[test]
+    fn invalid_position_never_produces_a_partial_command() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let asset: AssetId = ids.generate();
+        let node: NodeId = ids.generate();
+        let document = BlueprintEditor::new();
+        assert!(matches!(
+            BlueprintAuthorPlan::from_kind(
+                asset,
+                &document,
+                BlueprintEditKind::MoveMany {
+                    positions: vec![(node, Vec2::new(f32::NAN, 1.))]
+                }
+            ),
+            Err(BlueprintPlanError {
+                code: ProjectSessionErrorCode::InvalidRequest,
+                ..
+            })
+        ));
+        assert!(
+            BlueprintAuthorPlan::from_kind(asset, &document, BlueprintEditKind::Save)
+                .unwrap()
+                .is_none()
+        );
+    }
+}

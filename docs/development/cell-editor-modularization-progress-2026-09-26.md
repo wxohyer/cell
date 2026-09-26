@@ -334,3 +334,7 @@ P8b 的 Scene 标量纵切把实体名称、局部坐标和 TRS 的 Project Comm
 本切片 `scene_editor` 全包、应用默认 Scene 50 项、`memory-authoring-test`
 整包库 290 项通过/20 项忽略，feature wasm 编译与 Metal Scene GPU validation
 通过。真实 Native/Web 指针输入和长尾性能未由这些测试证明。
+
+随后将十二个内存会话专项回归从 `project_controller.rs` 移到独立测试模块，
+不改变产品代码和测试断言；主控制器文件由约 9000 行降到约 7600 行。
+这只是测试组织清理，Host 的会话/资源职责仍需继续拆分。

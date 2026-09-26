@@ -18,7 +18,7 @@ pub mod effect_acceptance;
 mod effect_binding_dialog;
 mod effect_file_picker;
 mod gltf_source;
-mod hierarchy_views;
+use editor_ui_shared::hierarchy_tree as hierarchy_views;
 #[cfg(all(feature = "image-browser-acceptance", not(target_arch = "wasm32")))]
 pub mod image_browser_acceptance;
 use asset_preview::image_decode;

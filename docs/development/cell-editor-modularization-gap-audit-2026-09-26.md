@@ -38,9 +38,9 @@
 - [SceneUi](../../app/cell_editor/src/scene_ui.rs) 仍解释 Transform、材质槽、字段 Draft、
   Inspector 回显与确认动作；[特效绑定对话框](../../app/cell_editor/src/effect_binding_dialog.rs)
   也包含 Scene 专属交互。它们属于 Scene 前端的展示/交互，Host 只提供授权快照与提交端口。
-- [HierarchyViews](../../app/cell_editor/src/hierarchy_views.rs) 和
-  [层级动作分发](../../app/cell_editor/src/ui/hierarchy.rs) 仍横跨三个领域。共用 TreeView/拖放
-  机制只放共享层，节点投影和操作映射归各前端。
+- 审查时 [HierarchyViews（现为共享 TreeView）](../../frontend/shared/src/hierarchy_tree.rs) 和
+  [层级动作分发](../../app/cell_editor/src/ui/hierarchy.rs) 横跨三个领域；前者已在后续
+  阶段迁入共享层，各域树投影与放置规划也已下沉，剩余动作装配仍待继续。
 - [EditorDocuments](../../app/cell_editor/src/editor_documents.rs) 的类型化文档路由可作为 Host
   保留；其中 Scene 手势、动画、预览帧和资源行为应通过窄文档生命周期/视图端口迁出。
   不为减少 `Surface` 枚举或行数而引入反射、复制状态或重建视图。

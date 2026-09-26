@@ -5,6 +5,7 @@
 
 pub mod field_rows;
 pub mod hierarchy_intent;
+pub mod hierarchy_tree;
 pub mod input_intent;
 
 use std::collections::BTreeMap;

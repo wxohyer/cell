@@ -1351,6 +1351,8 @@ dependencies = [
 name = "editor_ui_shared"
 version = "0.1.0"
 dependencies = [
+ "cell_id",
+ "cell_project",
  "db",
  "eui",
  "input",

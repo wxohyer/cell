@@ -15,3 +15,6 @@ must supply full target identities; author revisions and selection generations s
 in edit leases. Its infrastructure is not yet connected to production domain fields.
 `hierarchy_intent::HierarchyPlacement` is the shared tree drop position used by
 domain frontends without exposing a platform pointer event or Project controller.
+`hierarchy_tree` owns the reusable retained TreeView input/selection/rename/drop
+presentation and only emits identity-bound intents. Domain roots and drop planning
+stay in their three frontends; the Cell Editor Host retains the one command path.

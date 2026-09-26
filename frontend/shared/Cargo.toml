@@ -9,3 +9,7 @@ eui = { path = "../../eui" }
 math = { path = "../../math" }
 input = { path = "../../input" }
 db = { path = "../../db" }
+cell_project = { workspace = true }
+
+[dev-dependencies]
+cell_id = { workspace = true }

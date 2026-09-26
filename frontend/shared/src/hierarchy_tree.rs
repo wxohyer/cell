@@ -1,5 +1,5 @@
 //! Retained TreeView adapters. Domain mutations belong to ProjectSession controllers.
-use crate::editor_input;
+use crate::input_intent as editor_input;
 use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
 use eui::widgets::ScrollView;
@@ -28,7 +28,7 @@ pub struct HierarchyContext {
     pub project_revision: ProjectRevision,
     pub document_revision: u64,
 }
-pub use editor_ui_shared::hierarchy_intent::HierarchyPlacement;
+pub use crate::hierarchy_intent::HierarchyPlacement;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HierarchyCommand {
     Cut,

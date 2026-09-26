@@ -36,7 +36,7 @@
 
 1. **删除快捷键未覆盖实际入口。** [配置](../../app/cell_editor/input/cell_editor.input.ron)
    只含 Delete；[应用更新](../../app/cell_editor/src/ui.rs)中的 Scene 删除比较外层 composite
-   ID，实际焦点是 [Hierarchy](../../app/cell_editor/src/hierarchy_views.rs) 内部 TreeView。
+   ID，实际焦点是 [Hierarchy（现已迁至共享前端）](../../frontend/shared/src/hierarchy_tree.rs) 内部 TreeView。
    旧 Blueprint/UI 自绘 Hierarchy 的键盘分支已经不是正式左侧入口，不能作为已接通依据。
 2. **复制、剪切含义错误。** [共享层级处理器](../../app/cell_editor/src/ui/hierarchy.rs)把
    Blueprint/Scene Copy 路由到 Clone，Cut 路由到 Delete；UI 只保存当前源节点 ID，删除后

@@ -167,6 +167,8 @@ flowchart LR
     p23 -->|"normal"| p18
     p23 -->|"normal"| p20
     p23 -->|"normal"| p22
+    p24 -->|"dev"| p15
+    p24 -->|"normal"| p18
     p24 -->|"normal"| p22
     p24 -->|"normal"| p26
     p24 -->|"normal"| p33

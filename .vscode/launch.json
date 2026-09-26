@@ -5,6 +5,19 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Debug executable 'cell_editor'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "run",
+                    "--bin=cell_editor",
+                    "--package=cell_editor"
+                ]
+            },
+            "args": []
+        },
+        {
             "name": "Debug executable 'ui_showcase'",
             "type": "lldb",
             "request": "launch",
@@ -17,7 +30,6 @@
             },
             "args": []
         },
-        
         {
             "name": "Debug executable 'layout'",
             "type": "lldb",
@@ -31,7 +43,6 @@
             },
             "args": []
         },
-        
         {
             "name": "Debug executable 'main_frame'",
             "type": "lldb",

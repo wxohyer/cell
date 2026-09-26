@@ -2249,7 +2249,6 @@ impl ProjectController {
         let Some(session) = self.session.clone() else {
             return outcome("未打开可写项目");
         };
-        self.invalidate_scene_snapshot();
         let label = label.to_owned();
         let pending_label = label.clone();
         self.dispatch_task(
@@ -2776,7 +2775,15 @@ impl ProjectController {
                 effects,
             } => {
                 self.scene_import_cancel = None;
-                if !effects.preserve_ui_snapshot {
+                let retained_scene_stale = self
+                    .scene
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.project_revision != result.revision);
+                if (result.status == ProjectCommandStatus::Applied && !effects.preserve_ui_snapshot)
+                    || result.status == ProjectCommandStatus::Conflict
+                    || (result.status != ProjectCommandStatus::Applied && retained_scene_stale)
+                {
                     self.invalidate_scene_snapshot();
                 }
                 if result.status == ProjectCommandStatus::Applied {
@@ -4288,6 +4295,65 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn rejected_browser_command_keeps_scene_resident_until_an_applied_change() {
+        let (_dir, mut controller, scene, _) = scene_fixture("RejectedBrowserKeepsScene");
+        open_scene_for_test(&mut controller, scene);
+        let accepted = controller.scene.snapshot.as_ref().unwrap().clone();
+        let generation = controller.scene.generation.load(Ordering::Acquire);
+        let project = controller.current_project_id().unwrap();
+        let rejected = controller.execute(
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "../invalid".into(),
+            },
+            "无效目录",
+            CommandCompletionEffects::default(),
+        );
+        drain_scene_tasks(&mut controller, rejected);
+        assert!(Arc::ptr_eq(
+            &accepted,
+            controller.scene.snapshot.as_ref().unwrap()
+        ));
+        assert_eq!(
+            controller.scene.generation.load(Ordering::Acquire),
+            generation
+        );
+        assert!(!controller.scene.refresh_requested);
+        assert!(controller.scene.error.is_none());
+
+        let applied = controller.execute(
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Valid".into(),
+            },
+            "创建目录",
+            CommandCompletionEffects::default(),
+        );
+        drain_scene_tasks(&mut controller, applied);
+        if controller.scene.refresh_requested {
+            let refresh = controller.start_scene_refresh().unwrap_or_default();
+            drain_scene_tasks(&mut controller, refresh);
+        }
+        assert!(controller.scene.generation.load(Ordering::Acquire) > generation);
+        assert_eq!(
+            controller
+                .scene
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .project_revision
+                .value(),
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation
+        );
     }
 
     #[test]

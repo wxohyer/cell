@@ -8,6 +8,7 @@ default-run = "cell_editor_desktop"
 scene-demo = []
 three-d-acceptance = []
 image-browser-acceptance = []
+memory-authoring-test = ["cell_project/memory-first-authoring"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -3834,6 +3834,125 @@ mod tests {
         (temporary, controller)
     }
 
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn actual_blueprint_adapter_accepts_in_memory_then_saves_and_reopens() {
+        use blueprint_editor::{BlueprintProjectAdapter, author_commands::BlueprintAuthorPlan};
+        use cell_id::IdGeneratorExt;
+        use cell_project::ProjectSessionEditStatus;
+        use cell_semantics::{SemanticActionRequest, SemanticValue};
+
+        let (temporary, mut controller) = controller_fixture("MemoryBlueprintHost");
+        let asset: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
+                .parse()
+                .unwrap();
+        let project = controller.current_project_id().unwrap();
+        let opened = controller.open_document(project, asset);
+        drain_scene_tasks(&mut controller, opened);
+        let created =
+            controller.apply_blueprint_edit(crate::blueprint_actions::BlueprintEditAction {
+                context: controller.blueprint_edit_context().unwrap(),
+                kind: crate::blueprint_actions::BlueprintEditKind::Create {
+                    template: blueprint_editor::NodeTemplate::Text,
+                    position: math::Vec2::ZERO,
+                },
+            });
+        drain_scene_tasks(&mut controller, created);
+        let baseline = controller.blueprint_snapshot().unwrap().clone();
+        let node = baseline.document.nodes[0].id;
+        let session = controller.session.as_ref().unwrap().clone();
+        let cursor = session.edit_cursor().unwrap();
+        let plan = BlueprintAuthorPlan::from_kind(
+            asset,
+            &baseline.document,
+            crate::blueprint_actions::BlueprintEditKind::SetProperty {
+                node,
+                name: "blueprint.title".into(),
+                value: SemanticValue::Text("Accepted in session".into()),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let accepted = pollster::block_on(session.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: plan.target,
+                    operation: plan.operation.parse().unwrap(),
+                    arguments: plan.arguments,
+                    expected_revision: Some(baseline.document_revision),
+                    dry_run: false,
+                },
+            },
+            "Edit Blueprint in session".into(),
+            baseline.project_revision,
+            cursor,
+        ))
+        .unwrap();
+        assert_eq!(accepted.status, ProjectSessionEditStatus::AcceptedInSession);
+        assert_eq!(accepted.to.seq, cursor.seq + 1);
+        assert_eq!(
+            session.current_explorer_snapshot().unwrap().generation,
+            baseline.project_revision.value(),
+            "an accepted edit must not publish the project Head",
+        );
+        let image = session
+            .session_author_image(
+                project,
+                asset,
+                baseline.project_revision,
+                accepted.to,
+                8 * 1024 * 1024,
+            )
+            .unwrap();
+        let graph = BlueprintProjectAdapter::new()
+            .decode(&image.document.bytes)
+            .unwrap();
+        assert_eq!(graph.node(node).unwrap().title, "Accepted in session");
+
+        let saved = pollster::block_on(session.save_all_session_edits(
+            cell_id::SystemIdGenerator.generate(),
+            "Save Blueprint session".into(),
+            baseline.project_revision,
+            accepted.to,
+        ))
+        .unwrap();
+        assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+        assert_eq!(saved.saved_through, accepted.to);
+        drop(session);
+        drop(controller);
+
+        let mut reopened = ProjectController::new();
+        let root = temporary.path().join("MemoryBlueprintHost.cell");
+        let opened = reopened.open_project(ProjectSelection::NativePath(
+            root.to_string_lossy().into_owned(),
+        ));
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let opened = reopened.open_document(project, asset);
+        assert!(
+            drain_scene_tasks(&mut reopened, opened)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        assert_eq!(
+            reopened
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .title,
+            "Accepted in session"
+        );
+    }
+
     #[cfg(feature = "scene-demo")]
     #[test]
     fn demo_startup_adopts_saved_scene_without_replacing_an_open_project() {

@@ -351,6 +351,10 @@ cargo check -p cell_editor --target wasm32-unknown-unknown
 cd app/cell_editor && trunk serve
 ```
 
+`memory-authoring-test` 仅启用真实 Blueprint Adapter 的无窗口内存接受、
+Save All 与重开联验；编辑器生产 GUI 仍使用逐命令耐久发布。
+验证命令见[内存优先施工记录](../../docs/development/editor-memory-first-implementation.md)。
+
 Desktop 启动打开共用 `cell_project::DesktopProjectStartup`；`CELL_PROJECT_ACCESS` 仅接受
 `writable`（缺省）或 `read-only`。非法值（包括空值）显示错误并阻止启动打开，不会静默变成可写。
 该设置仅作用于启动时的 `CELL_PROJECT_PATH`，不改变之后的菜单打开或 Web 行为；写租约冲突不会

@@ -18,7 +18,7 @@
 | P6a 缩略图/预览策略 | `0de42d3a` 起将缩略图兴趣、内存策略与任务身份收成 `ThumbnailCoordinator`；`7b04874f` 将模型/高斯/预构件/特效预览需求归 `asset_preview`；本次接入材质及其可选模型需求 | Session 授权、任务调度、磁盘写与 Image 等其它预览读取策略仍待窄端口收口；实际 GPU 工作留 Host |
 | P6b | `82e05129` 同一共享缓存去重 Scene/模型预览的已验证高斯解码 | 中立资源图读取、原始来源读取去重与多场景压力 |
 | P7b | `83cfa01f` 热磁盘缩略图查找绕过生成空闲门槛，冷缺失仍延迟生成 | Web CPU Worker、派生缓存格式/LRU/退避及真实热命中耗时 |
-| P8b–P9 | 本轮未启动其完整实现 | 内存优先保存门禁、真实 Native/Web 与资源压力总验收 |
+| P8b–P9 | 本轮以测试 feature 验证实际 Blueprint Adapter 的内存接受→保存→重开协议 | 三编辑器生产接入、保存期间编辑、恢复/Worker 与真实 Native/Web、资源压力总验收 |
 
 本轮新代码的定向回归覆盖三个前端、应用 Scene 49 项、Blueprint 16 项、UI
 层级 6 项、文档 Tab/分屏 14 项，及各切片的 wasm 检查；Scene、Blueprint、UI
@@ -179,6 +179,12 @@ ProjectSession 回归覆盖 Blueprint 改名后 Undo 与 Scene 的完整 UNLIT�
 `cell_editor` 整包库 272 项通过/20 项忽略；追加的撤销后作者回显断言
 定向复验通过，wasm 编译和文档检查通过。真实 Native/Web 操作、长尾帧
 以及多消费者压力仍待 P9。
+
+P8b 首个跨层协议切片新增 `cell_editor` 的 `memory-authoring-test` feature，
+在真实 Host 注册的 Blueprint Adapter 上执行一次 `AcceptedInSession`，核对
+正式 Head 不变、会话作者图已更新，再显式 Save All、关闭并重开验证同一标题。
+该定向测试通过，默认产品路径未切换；[内存优先施工记录](editor-memory-first-implementation.md)
+列出 D3/D4 仍缺的 GUI 投影、UI/Scene、保存冻结并行编辑、Web Worker 与恢复门禁。
 
 P5 的 Slot schema 首切片将原 `author_view` 中的宽高、四边距、范围、Anchor
 点/拉伸、Overlay/Linear/Grid/Dock 对齐和 Dock 区域参数投影迁入

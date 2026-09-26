@@ -17,6 +17,7 @@ use eui::{
 };
 use math::Vec2;
 use scene_editor::{SceneEditTarget, SceneResourceSnapshot};
+use scene_editor_frontend::effect_binding_view::EffectBindingShell;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -84,6 +85,7 @@ pub(crate) struct EffectBindingDialog {
     targets: Vec<TargetChoice>,
     clocks: Vec<ClockChoice>,
     controls: Vec<(WidgetId, Control)>,
+    shell_template: Option<editor_ui_shared::TemplateInstance>,
 }
 impl EffectBindingDialog {
     pub fn new() -> (WidgetRef, Self) {
@@ -107,11 +109,17 @@ impl EffectBindingDialog {
                 targets: vec![],
                 clocks: vec![],
                 controls: vec![],
+                shell_template: None,
             },
         )
     }
     pub fn is_open(&self) -> bool {
         self.open
+    }
+    pub fn template_output_mut(&mut self) -> Option<&mut eui::BuildOutput> {
+        self.shell_template
+            .as_mut()
+            .map(|template| template.output_mut())
     }
     /// Keep the existing authorized preview reader alive while this dialog owns its request.
     pub fn wants_preview_read(&self) -> bool {
@@ -658,7 +666,6 @@ impl EffectBindingDialog {
         let mut controls = Vec::new();
         let mut body = eui::VBox::new();
         body.set_spacing(8.);
-        body.set_padding(Vec2::new(12., 10.));
         body.push(label("切换组件会放弃本弹窗中该组件尚未确认的草稿。"));
         let component_options = std::iter::once(("0".to_owned(), "新增特效组件".to_owned()))
             .chain(self.components.iter().enumerate().map(|(i, (_, binding))| {
@@ -836,53 +843,44 @@ impl EffectBindingDialog {
                 }
             }
         }
-        let mut scroll = eui::widgets::ScrollView::with_content(Box::new(body));
-        scroll.set_allow_horizontal_scroll(false);
-        let mut footer = eui::VBox::new();
-        footer.set_spacing(8.);
-        footer.set_padding(Vec2::new(12., 10.));
-        let status = label(wrap(&self.message));
-        self.status = Some(status.id());
-        footer.push(status);
-        let mut buttons = eui::HBox::new();
-        buttons.set_spacing(8.);
-        let confirm = crate::editor_toolbar::button("确认绑定", "cell/editor/binding-link");
-        self.confirm = Some(confirm.id());
-        controls.push((confirm.id(), Control::Confirm));
-        buttons.push(confirm);
-        let cancel = crate::editor_toolbar::button("取消", "cell/actions/close");
-        controls.push((cancel.id(), Control::Cancel));
-        buttons.push(cancel);
-        footer.push(buttons);
         let name = self
             .baseline
             .as_ref()
             .and_then(|b| b.snapshot.scene.entities.get(&b.entity))
             .map(|e| e.name.as_str())
             .unwrap_or("");
-        let mut header = eui::VBox::new();
-        header.set_padding(Vec2::new(12., 12.));
-        header.push(label(format!("特效绑定 · {name}")));
-        let mut dock = eui::DockPanel::new();
-        dock.set_center(scroll);
-        dock.set_top(eui::DockItem::new(header, eui::DockSize::Pixels(48.)));
-        dock.set_bottom(eui::DockItem::new(footer, eui::DockSize::Pixels(128.)));
-        let mut size = eui::SizeBox::new();
-        size.set_width(Some(620.));
-        size.set_height(Some(650.));
-        size.set_padding(Vec2::ZERO);
-        size.set_child(Box::new(dock));
-        let mut panel = eui::widgets::ScrollView::with_content(Box::new(size));
-        panel.set_allow_vertical_scroll(false);
-        panel.set_allow_horizontal_scroll(false);
-        panel.set_padding(Vec2::ZERO);
+        let shell = EffectBindingShell::build(&ui.theme())
+            .expect("validated Scene effect binding template");
+        self.status = Some(shell.status);
+        self.confirm = Some(shell.confirm);
+        controls.push((shell.confirm, Control::Confirm));
+        controls.push((shell.cancel, Control::Cancel));
         self.controls = controls;
+        self.shell_template = Some(shell.template);
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut(self.modal, |w| {
                 if let Some(modal) = w.as_any_mut().downcast_mut::<eui::Modal>() {
-                    modal.set_content(Box::new(panel));
+                    modal.set_content(shell.root);
                 }
+            });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(shell.fields, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::VBox>()
+                    .expect("effect binding field slot")
+                    .push(body);
+            });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(shell.title, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Label>()
+                    .expect("effect binding title")
+                    .set_text(format!("特效绑定 · {name}"));
             });
     }
 }

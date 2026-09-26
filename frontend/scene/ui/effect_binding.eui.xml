@@ -1,0 +1,25 @@
+<ScrollView padding="0" vertical-scroll="false" horizontal-scroll="false">
+  <SizeBox width="620" height="650" padding="0">
+    <DockPanel padding="0">
+      <Top size="48">
+        <VBox padding="12 12">
+          <Label id="effect-binding-title" text="特效绑定"/>
+        </VBox>
+      </Top>
+      <Center>
+        <ScrollView horizontal-scroll="false">
+          <VBox id="effect-binding-fields" padding="12 10" spacing="8"/>
+        </ScrollView>
+      </Center>
+      <Bottom size="128">
+        <VBox padding="12 10" spacing="8">
+          <Label id="effect-binding-status" text=""/>
+          <HBox spacing="8">
+            <EditToolbarButton id="effect-binding-confirm" text="确认绑定" icon-ref="cell/editor/binding-link" on-click="effect-binding-confirm"/>
+            <EditToolbarButton id="effect-binding-cancel" text="取消" icon-ref="cell/actions/close" on-click="effect-binding-cancel"/>
+          </HBox>
+        </VBox>
+      </Bottom>
+    </DockPanel>
+  </SizeBox>
+</ScrollView>

@@ -50,3 +50,8 @@ The material Widget synchronization now lives in `inspector_material::sync_widge
 the app supplies authorized read/status values and retains the one command submitter.
 `MaterialWidgetIds` also owns the current declarative IDs for its Tab, slot,
 material, pin and upgrade controls.
+The Effect binding dialog's fixed header, field mount, status and buttons are
+declared in [`ui/effect_binding.eui.xml`](ui/effect_binding.eui.xml). The app
+still supplies disposable anchor/Clip draft rows, validates the frozen Scene
+baseline and submits the existing one Project Command. Its mounted template
+participates in Workbench theme changes.

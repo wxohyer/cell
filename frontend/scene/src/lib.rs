@@ -2,6 +2,7 @@
 
 use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
 
+pub mod effect_binding_view;
 pub mod hierarchy;
 pub mod hierarchy_intent;
 pub mod inspector;

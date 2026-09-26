@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | P0 | `f77b4f5d` 更新当前目录导航，捕获 Blueprint/UI/Scene 当前 Metal 基线及环境/LFS 检查 | 真实 Native/Web 和完整输入、保存、长尾基线 |
 | P1 | `cf53be5b` 解析模板/实例主题与命令身份；`4228927e` Scene 主工具栏 XML；`4ca47b24` Scene 三层文档 XML | 注册工厂和 Inspector provider 的完整文档生命周期；其它固定模块逐域接入 |
-| P2 Scene | `a8a3cb89` 固定工具层 XML；`e21c1a22` 显示设置 XML；`cbfd5487` 至 `d79a5abb` 连续归位 Transform、材质、Mesh 与 Inspector 控件/动作；`816fafad`、`706bed5a` 归位层级拖放规划和树投影 | Scene `SceneUi` 剩余授权适配收口；特效绑定对话框；Hierarchy/Inspector 模块注册及完整生命周期 |
+| P2 Scene | `a8a3cb89` 固定工具层 XML；`e21c1a22` 显示设置 XML；`cbfd5487` 至 `d79a5abb` 连续归位 Transform、材质、Mesh 与 Inspector 控件/动作；`816fafad`、`706bed5a` 归位层级拖放规划和树投影；本次将特效绑定弹窗固定外壳移入 Scene XML，保留现有动态草稿与命令 | Scene `SceneUi` 剩余授权适配收口；特效绑定动态锚点/Clip 行；Hierarchy/Inspector 模块注册及完整生命周期 |
 | P3 | `5bf3f884` 保留式 keyed 行增删/重排，聚焦输入框光标、旧命令失效与失败原子性回归 | 接入真实 Scene/Blueprint/UI 动态字段；类型化字段 schema、IME 和多选租约 |
 | P4 Blueprint | `ca9166b3` 文档三层 XML/六按钮；`6837bf0e` 节点树投影 | 节点库/层级容器、节点族 Inspector 字段模板、领域命令规划和回执纵切 |
 | P5 UI | `13c80aaa` 文档三层 XML；`9a94554b` UI 放置规划；`07c831bd` 组件树投影 | 工具按钮、组件库、层级容器与父 Slot Inspector 模板、布局小控件和命令纵切 |
@@ -25,6 +25,13 @@ P0 没有其展开态旧图，因此仅记录可视检查。
 当前提交的整包库集成测试 `cargo test --locked -p cell_editor --lib --quiet`
 为 262 项通过、20 项显式忽略、零失败；[原始日志](evidence/cell-editor-modularization-progress-2026-09-26/cell-editor-lib.txt)
 可复核。它不替代最终 workspace/all-targets、真实浏览器与原生窗口验收。
+
+后续 P2 子切片把特效绑定弹窗的固定结构声明在 Scene 前端；组件/资源选择、
+数字草稿、锚点和 Clip 行仍由现有代码按授权快照生成。本次重新运行
+`cargo test --locked -p cell_editor --lib --quiet`：262 项通过、20 项忽略；
+`cargo check --locked -p cell_editor --target wasm32-unknown-unknown` 通过，
+`effect_bindings` 的五项定向测试通过（含草稿取消、一次事务与保存重开）。
+主题切换时保留弹窗按钮身份。真实 macOS/Web 视觉和交互仍未在本子切片复验。
 
 当前 `app/cell_editor/src` 为 71 个 Rust 文件、约 47,774 行（含大量集成测试），
 起点为 72 个文件、约 50,057 行。迁出共用层级测试也影响行数；真正的退出门禁

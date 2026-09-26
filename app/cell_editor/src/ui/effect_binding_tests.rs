@@ -450,6 +450,9 @@ fn effect_modal_is_global_and_real_scene_creation_and_open_do_not_panic() {
             && bounds.max.y <= SIZE.y
     );
     let cancel = modal_button(&fixture.app, "取消");
+    fixture.app.set_theme(eui::Theme::light()).unwrap();
+    assert_eq!(modal_button(&fixture.app, "取消"), cancel);
+    assert_eq!(author_state(&fixture.app), before);
     press(&mut fixture.app, cancel);
     assert!(!visible(&fixture.app));
     assert_eq!(author_state(&fixture.app), before);

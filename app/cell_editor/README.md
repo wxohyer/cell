@@ -5,6 +5,13 @@
 一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 迁移时复用的 v1 树组件，不能作为
 第二份项目视图或状态所有者。
 
+源码入口：`src/lib.rs` 装配模块与启动；`src/ui.rs` 连接 Workbench 与 Host；
+`src/editor_documents.rs` 管理文档 Tab；`src/project_controller/` 按项目能力拆分
+适配。三域视图与字段模板位于 `frontend/`，领域请求规则位于 `editor/`。
+控制器整合测试在 `src/project_controller/tests/`，Workbench 整合测试在
+`src/ui/tests.rs` 与同目录的专题测试文件中。测试入口不进入生产调用链。
+本轮收尾状态见[审查修复计划](../../docs/development/cell-editor-review-remediation-2026-09-27.md)。
+
 编辑器输入映射由 [`input/cell_editor.input.ron`](input/cell_editor.input.ron) 定义。桌面与 Web
 Host 在首帧前统一校验并加载该 RON；编辑器逻辑只读取 `InputFrame` 中的 Action，不在业务代码中
 重新声明平台键鼠映射。

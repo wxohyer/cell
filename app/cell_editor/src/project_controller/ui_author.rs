@@ -380,6 +380,7 @@ impl ProjectController {
         self.ui_author.selected_nodes = nodes;
         outcome("已更新 UI 选择")
     }
+    #[cfg(test)]
     fn ui_node_reference(&self, node: UiNodeId) -> Option<SemanticValue> {
         Some(SemanticValue::Reference(Box::new(
             SemanticRef::document_path(
@@ -523,7 +524,7 @@ impl ProjectController {
         }
         result
     }
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn ui_paste_node(
         &mut self,
         source: UiNodeId,

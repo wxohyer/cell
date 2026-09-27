@@ -13,7 +13,6 @@
 *.bak
 /math/assets/tests
 /graphics/assets/tests
-app/cell_ui_editor/generated/dashboard.eui.xml
 /exports/
 
 # Python validation scripts

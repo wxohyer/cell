@@ -12,7 +12,6 @@ mod command;
 mod editor_documents;
 mod editor_input;
 mod editor_registry;
-mod editor_toolbar;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
 use scene_editor_frontend::effect_binding_dialog;

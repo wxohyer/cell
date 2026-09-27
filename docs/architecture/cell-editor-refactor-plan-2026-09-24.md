@@ -42,7 +42,7 @@
 | --- | --- |
 | `blueprint_editor`、`ui_editor`、`scene_editor` 已拥有作者模型/Adapter；真正画布、Inspector、Palette、Gizmo、预览仍集中在 `app/cell_editor` | 核心保持无窗口；将完整前端功能连同 XML/CSS 和测试迁出，而非只移动辅助函数 |
 | [ViewportTools](../../eui_components/src/viewport_tools.rs) 已使用 `OverlayPanel` 加 Editor content 和 `AnchorPanel`；[声明式工厂](../../eui_components/src/declarative.rs) 当前仅支持单一 Content/Tools，额外固定工具由 Rust 添加 | 扩展已有工厂支持显式工具层/多锚定工具；不建立另一套平行三层容器 |
-| [EditorToolbar](../../app/cell_editor/src/editor_toolbar.rs) 是 app 私有通用包装；[EditorDocuments](../../app/cell_editor/src/editor_documents.rs) 逐个创建领域工具条 | 通用包装下沉 `eui_components::EditToolbar`，按钮与布局改由各前端声明式模板提供 |
+| 基线中的 EditorToolbar 是 app 私有通用包装（现已下沉到 [EditToolbar](../../eui_components/src/edit_toolbar.rs)，旧转发文件已删除）；[EditorDocuments](../../app/cell_editor/src/editor_documents.rs) 逐个创建领域工具条 | 通用包装下沉 `eui_components::EditToolbar`，按钮与布局改由各前端声明式模板提供 |
 | [BuildOutput](../../eui/src/declarative/builder.rs) 保留 ID/命令/绑定；根 DeclarativeUi 不自动接收动态子模板命令，主题 prepare/apply 当前为 crate 内部 API | 做一次共用模板实例挂载；EUI 仅补通用最小接入 API，保留焦点和 Widget 身份 |
 | [缩略图控制器](../../app/cell_editor/src/project_controller/asset_thumbnails.rs) 当前只有 16 MiB/128 项内存缓存；[请求键](../../frontend/asset_preview/src/asset_thumbnail.rs) 含全局 ProjectRevision，默认输出 192×192 | 新增派生文件缓存；分开内容键与授权/请求键，取消无关项目修订造成的整批失效 |
 | [ResourceCache](../../editor/resources/src/resource_cache.rs) 已供 Scene、Model、Material、Effect、缩略图共享，具有内容证明、single-flight、预算与取消；[AssetResourceSnapshot](../../editor/scene/src/asset_resource_snapshot.rs) 已解析精确依赖 | 提升到中立 `editor_resources`；复用一套读取/解码，不在每个前端复制 cache |

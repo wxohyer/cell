@@ -139,9 +139,9 @@ impl CellEditor {
         }
         let mut row = eui::WrapBox::new();
         row.set_spacing(Vec2::new(4., 0.));
-        let run = crate::editor_toolbar::button("运行", "cell/actions/play");
-        let pause = crate::editor_toolbar::button("暂停", "cell/actions/pause");
-        let stop = crate::editor_toolbar::button("终止", "cell/actions/stop");
+        let run = eui_components::edit_toolbar_button("运行", "cell/actions/play");
+        let pause = eui_components::edit_toolbar_button("暂停", "cell/actions/pause");
+        let stop = eui_components::edit_toolbar_button("终止", "cell/actions/stop");
         self.scene_run.buttons = Some([run.id(), pause.id(), stop.id()]);
         row.push(run);
         row.push(pause);

@@ -686,7 +686,7 @@ impl EditorDocuments {
             _ => None,
         }
     }
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn active_scene_viewport(&self) -> Option<WidgetId> {
         self.active_scene_ids().map(|ids| ids.viewport)
     }

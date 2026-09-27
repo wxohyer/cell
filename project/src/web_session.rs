@@ -735,6 +735,7 @@ impl WebProjectIndex {
 
 pub struct WebProjectSession {
     manifest: ProjectManifest,
+    #[cfg(feature = "memory-first-authoring")]
     database: String,
     principal: PrincipalContext,
     resource: crate::web_resource_cell::WebResourceCell,
@@ -804,6 +805,7 @@ impl WebProjectSession {
             .map_err(|error| WebProjectError::Browser(js_message(error)))?;
         Ok(Self {
             manifest,
+            #[cfg(feature = "memory-first-authoring")]
             database: project_database_name(project),
             principal,
             resource: crate::web_resource_cell::WebResourceCell::new(resource),
@@ -870,6 +872,7 @@ impl WebProjectSession {
             .map_err(|error| WebProjectError::Browser(js_message(error)))?;
         Ok(Self {
             manifest,
+            #[cfg(feature = "memory-first-authoring")]
             database: database.to_owned(),
             principal,
             resource: crate::web_resource_cell::WebResourceCell::new(resource),

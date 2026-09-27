@@ -485,19 +485,6 @@ impl CellEditor {
             .unwrap_or(false)
     }
 
-    fn title_bar_drag_region(&self, position: Vec2) -> bool {
-        self.declarative
-            .runtime()
-            .scene()
-            .with_widget(self.ids.workbench, |widget| {
-                widget
-                    .as_any()
-                    .downcast_ref::<Workbench>()
-                    .is_some_and(|workbench| workbench.is_title_bar_drag_region(position))
-            })
-            .unwrap_or(false)
-    }
-
     fn browser_actions(&mut self, action: &eui::UiAction) -> Vec<ProjectBrowserAction> {
         self.declarative
             .runtime_mut()
@@ -3429,11 +3416,25 @@ impl EuiApplication for CellEditor {
     }
 
     fn window_chrome_hit_test(&self, position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
-        if self.platform.supports_title_bar_overlay() && self.title_bar_drag_region(position) {
-            WindowChromeHitTest::DragRegion
-        } else {
-            WindowChromeHitTest::Client
+        if !self.platform.supports_title_bar_overlay() {
+            return WindowChromeHitTest::Client;
         }
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.workbench, |widget| {
+                let Some(workbench) = widget.as_any().downcast_ref::<Workbench>() else {
+                    return WindowChromeHitTest::Client;
+                };
+                if workbench.is_title_bar_interactive_region(position) {
+                    WindowChromeHitTest::InteractiveTitleBar
+                } else if workbench.is_title_bar_drag_region(position) {
+                    WindowChromeHitTest::DragRegion
+                } else {
+                    WindowChromeHitTest::Client
+                }
+            })
+            .unwrap_or(WindowChromeHitTest::Client)
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {

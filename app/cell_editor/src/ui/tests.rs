@@ -1,6 +1,6 @@
 //! Integration regressions for the production Host; no parallel author model.
 #[test]
-fn mac_title_bar_layout_controls_are_client_hits_not_window_drag_hits() {
+fn mac_title_bar_layout_controls_are_interactive_not_window_drag_hits() {
     use super::*;
     use eui_winit::PlatformKind;
 
@@ -13,15 +13,19 @@ fn mac_title_bar_layout_controls_are_client_hits_not_window_drag_hits() {
         .update(size, eui::UiInput::default());
 
     for position in [
-        Vec2::new(77.0, 17.0),
+        Vec2::new(86.0, 17.0),
         Vec2::new(1551.0, 17.0),
         Vec2::new(1579.0, 17.0),
     ] {
         assert_eq!(
             app.window_chrome_hit_test(position, size),
-            WindowChromeHitTest::Client,
+            WindowChromeHitTest::InteractiveTitleBar,
         );
     }
+    assert_eq!(
+        app.window_chrome_hit_test(Vec2::new(54.0, 17.0), size),
+        WindowChromeHitTest::Client,
+    );
     assert_eq!(
         app.window_chrome_hit_test(Vec2::new(1200.0, 17.0), size),
         WindowChromeHitTest::DragRegion,

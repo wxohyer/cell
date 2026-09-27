@@ -492,22 +492,22 @@ impl EuiApplication for WorkbenchDemo {
         if !self.platform.supports_title_bar_overlay() {
             return WindowChromeHitTest::Client;
         }
-        let drag_region = self
-            .declarative
+        self.declarative
             .runtime()
             .scene()
             .with_widget(self.ids.workbench, |widget| {
-                widget
-                    .as_any()
-                    .downcast_ref::<Workbench>()
-                    .is_some_and(|workbench| workbench.is_title_bar_drag_region(position))
+                let Some(workbench) = widget.as_any().downcast_ref::<Workbench>() else {
+                    return WindowChromeHitTest::Client;
+                };
+                if workbench.is_title_bar_interactive_region(position) {
+                    WindowChromeHitTest::InteractiveTitleBar
+                } else if workbench.is_title_bar_drag_region(position) {
+                    WindowChromeHitTest::DragRegion
+                } else {
+                    WindowChromeHitTest::Client
+                }
             })
-            .unwrap_or(false);
-        if drag_region {
-            WindowChromeHitTest::DragRegion
-        } else {
-            WindowChromeHitTest::Client
-        }
+            .unwrap_or(WindowChromeHitTest::Client)
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {

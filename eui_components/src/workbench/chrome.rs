@@ -83,6 +83,7 @@ impl Workbench {
                 control_hover_background: self.style.layout_control_hover_background,
                 control_icon: self.style.layout_control_icon,
                 leading_inset: self.style.title_bar_leading_inset,
+                activity_bar_width: self.style.activity_bar_width,
                 control_width: self.style.layout_control_width,
                 control_gap: self.style.layout_control_gap,
                 control_inset: self.style.layout_control_inset,

@@ -255,7 +255,8 @@ macOS 菜单使用系统全局菜单栏，应用只移除 TitleBar `LeadingSlot`
 Windows、Linux 和 Web 将同一命令菜单放进 Leading Slot。
 旧 `TitleBarMenu`、`CommandCenter` 和 `set_status_accessory` API 作为兼容适配层保留。
 
-标题栏左侧的按钮控制 Primary Side Bar；右侧两个按钮依次控制 Panel 和
+标题栏左侧的按钮控制 Primary Side Bar；macOS 上与系统红黄绿按钮保持相同的中心间距，
+其它平台与默认 48px Activity Bar 水平居中。右侧两个按钮依次控制 Panel 和
 Secondary Side Bar。图标采用
 Codex/Lucide 风格的圆角窗口轮廓：区域展开时显示完整分隔线，折叠时改为对应边缘上的短实线
 标记；Panel 移到 Left/Right 后图标方向会随位置同步变化。

@@ -956,6 +956,12 @@ impl Workbench {
         self.title_bar.is_drag_region(position)
     }
 
+    /// Interactive retained controls in an overlay title bar, excluding the
+    /// native window buttons and empty chrome.
+    pub fn is_title_bar_interactive_region(&self, position: Vec2) -> bool {
+        self.title_bar.is_interactive_region(position)
+    }
+
     fn children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if let Some(body) = &self.exclusive_body {
             visitor(&self.title_bar);

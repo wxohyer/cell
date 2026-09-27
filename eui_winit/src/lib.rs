@@ -6,6 +6,8 @@
 
 mod accessibility;
 mod clipboard;
+#[cfg(target_os = "macos")]
+mod macos_titlebar_zoom;
 mod platform;
 
 pub use platform::{
@@ -237,6 +239,9 @@ pub enum WindowChromeHitTest {
     /// The point belongs to normal application content.
     #[default]
     Client,
+    /// Retained content within a native overlay title bar. Native title-bar
+    /// double-click zoom must not run underneath these controls.
+    InteractiveTitleBar,
     /// The point belongs to non-interactive title-bar chrome.
     DragRegion,
 }
@@ -1810,6 +1815,8 @@ struct HostState<'a, U: EuiApplication> {
     resource_completion_wake_armed: Arc<AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
     overlay_title_bar: OverlayTitleBarInteraction,
+    #[cfg(target_os = "macos")]
+    title_bar_zoom_guard: Option<macos_titlebar_zoom::Registration>,
     clipboard: clipboard::HostClipboard,
     accessibility: accessibility::HostAccessibility,
 }
@@ -1833,6 +1840,15 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     ) -> Result<Self, (anyhow::Error, U)> {
         #[cfg(target_arch = "wasm32")]
         let _ = title_bar_style;
+        #[cfg(target_os = "macos")]
+        let title_bar_zoom_guard = if title_bar_style == WindowTitleBarStyle::Overlay {
+            match macos_titlebar_zoom::register(&window) {
+                Ok(registration) => Some(registration),
+                Err(error) => return Err((error, app)),
+            }
+        } else {
+            None
+        };
         let bootstrap = match initialize(Arc::clone(&window)).await {
             Ok(bootstrap) => bootstrap,
             Err(error) => return Err((error.into(), app)),
@@ -1955,6 +1971,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             resource_completion_wake_armed: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             overlay_title_bar: OverlayTitleBarInteraction::new(title_bar_style),
+            #[cfg(target_os = "macos")]
+            title_bar_zoom_guard,
             clipboard,
             accessibility,
         };
@@ -2008,8 +2026,16 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 let Some(position) = self.overlay_title_bar.cursor_position else {
                     return false;
                 };
-                let drag_region = self.app.window_chrome_hit_test(position, self.logical_size)
-                    == WindowChromeHitTest::DragRegion;
+                let hit = self.app.window_chrome_hit_test(position, self.logical_size);
+                let drag_region = hit == WindowChromeHitTest::DragRegion;
+                #[cfg(target_os = "macos")]
+                if let Some(guard) = &self.title_bar_zoom_guard {
+                    guard.note_click(
+                        position,
+                        hit == WindowChromeHitTest::InteractiveTitleBar,
+                        Instant::now(),
+                    );
+                }
                 match self
                     .overlay_title_bar
                     .register_click(position, Instant::now(), drag_region)

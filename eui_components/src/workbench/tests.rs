@@ -2581,7 +2581,7 @@ fn title_layout_controls_toggle_primary_panel_and_secondary_regions() {
     let mut workbench = workbench();
     workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
     let controls = workbench.title_bar.control_bounds();
-    assert_eq!(controls[0].min.x, 0.0);
+    assert_eq!(controls[0].min.x, 11.0);
     assert!(controls[1].min.x > 1100.0);
     assert!(controls[2].min.x > controls[1].max.x);
     let center = (workbench.title_bar.control_bounds()[0].min
@@ -2664,7 +2664,9 @@ fn title_bar_drag_region_excludes_command_center_and_layout_controls() {
         (workbench.title_bar.command_bounds().min + workbench.title_bar.command_bounds().max) * 0.5
     ));
     for bounds in workbench.title_bar.control_bounds() {
-        assert!(!workbench.is_title_bar_drag_region((bounds.min + bounds.max) * 0.5));
+        let center = (bounds.min + bounds.max) * 0.5;
+        assert!(workbench.is_title_bar_interactive_region(center));
+        assert!(!workbench.is_title_bar_drag_region(center));
     }
 }
 

@@ -25,6 +25,7 @@ pub struct WorkbenchTitleBarStyle {
     pub control_hover_background: Color32,
     pub control_icon: Color32,
     pub leading_inset: f32,
+    pub activity_bar_width: f32,
     pub control_width: f32,
     pub control_gap: f32,
     pub control_inset: f32,
@@ -42,6 +43,7 @@ impl WorkbenchTitleBarStyle {
             control_hover_background: theme.palette.elevated,
             control_icon: theme.palette.muted,
             leading_inset: 0.0,
+            activity_bar_width: 48.0,
             control_width: 26.0,
             control_gap: 2.0,
             control_inset: 6.0,
@@ -240,23 +242,28 @@ impl WorkbenchTitleBar {
     pub fn is_drag_region(&self, position: Vec2) -> bool {
         rect_contains(self.bounds, position)
             && position.x >= self.bounds.min.x + self.style.leading_inset.max(0.0)
-            && !rect_contains(self.command_bounds(), position)
-            && !self
-                .leading
-                .as_ref()
-                .is_some_and(|slot| rect_contains(slot.bounds(), position))
-            && !self
-                .center
-                .as_ref()
-                .is_some_and(|slot| rect_contains(slot.bounds(), position))
-            && !self
-                .trailing
-                .as_ref()
-                .is_some_and(|slot| rect_contains(slot.bounds(), position))
-            && !self
-                .control_bounds
-                .iter()
-                .any(|bounds| rect_contains(*bounds, position))
+            && !self.is_interactive_region(position)
+    }
+
+    pub(crate) fn is_interactive_region(&self, position: Vec2) -> bool {
+        rect_contains(self.bounds, position)
+            && (rect_contains(self.command_bounds(), position)
+                || self
+                    .leading
+                    .as_ref()
+                    .is_some_and(|slot| rect_contains(slot.bounds(), position))
+                || self
+                    .center
+                    .as_ref()
+                    .is_some_and(|slot| rect_contains(slot.bounds(), position))
+                || self
+                    .trailing
+                    .as_ref()
+                    .is_some_and(|slot| rect_contains(slot.bounds(), position))
+                || self
+                    .control_bounds
+                    .iter()
+                    .any(|bounds| rect_contains(*bounds, position)))
     }
 
     fn layout_slots(&mut self) {
@@ -267,13 +274,16 @@ impl WorkbenchTitleBar {
             let y = self.bounds.min.y + 5.0;
             let control_height = (height - 10.0).max(0.0);
             let right = self.bounds.max.x - 8.0;
+            let leading_inset = self.style.leading_inset.max(0.0);
+            let primary_x = if leading_inset > 0.0 {
+                // The native macOS buttons are spaced 23 logical pixels apart.
+                // Their last center is near x=62 at the standard 78px inset.
+                leading_inset - 5.0
+            } else {
+                (self.style.activity_bar_width.max(width) - width) * 0.5
+            };
             [
-                rect_xywh(
-                    self.bounds.min.x + (self.style.leading_inset.max(0.0) + 12.0 - width).max(0.0),
-                    y,
-                    width,
-                    control_height,
-                ),
+                rect_xywh(self.bounds.min.x + primary_x, y, width, control_height),
                 rect_xywh(right - width * 2.0 - gap, y, width, control_height),
                 rect_xywh(right - width, y, width, control_height),
             ]
@@ -892,8 +902,8 @@ mod tests {
         bar.set_leading(Some(Box::new(Label::new("menu"))));
         bar.layout(Vec2::ZERO, Vec2::new(1200.0, 35.0));
 
-        assert_eq!(bar.control_bounds()[0].min.x, 64.0);
-        assert_eq!(bar.leading().unwrap().bounds().min.x, 98.0);
+        assert_eq!(bar.control_bounds()[0].min.x, 73.0);
+        assert_eq!(bar.leading().unwrap().bounds().min.x, 107.0);
         assert!(bar.control_bounds()[1].min.x > 1100.0);
     }
 

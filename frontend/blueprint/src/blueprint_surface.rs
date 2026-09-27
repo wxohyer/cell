@@ -3148,20 +3148,6 @@ impl Widget for View {
         }
         if matches!(self.kind, Kind::Canvas) {
             if let Some(point) = s.disconnect_cursor {
-                // The cursor may cross text, Pins and bright wires. Give the
-                // disconnect glyph its own contrast field above the graph.
-                r.draw_circle(
-                    point,
-                    16.,
-                    Some(Color32::from_rgba_unmultiplied(65, 166, 245, 35)),
-                    None,
-                );
-                r.draw_circle(
-                    point,
-                    12.5,
-                    Some(Color32::from_rgba_unmultiplied(19, 27, 40, 245)),
-                    Some(stroke(Color32::from_rgb(145, 214, 255), 1.5)),
-                );
                 r.draw_icon(
                     &cell_icons::builtin::editor::PIN_DISCONNECT,
                     disconnect_icon_rect(point),

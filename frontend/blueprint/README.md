@@ -30,7 +30,7 @@ Select templates by project/asset/node/field/editor identity; an ordinary author
 revision changes values without rebuilding the widgets or overwriting an active
 input/IME buffer. The old Inspector field painting and click handler are removed.
 Canvas inline edits still use their existing Draft and the same command queue.
-Disconnect mode paints the registered icon over a high-contrast cursor badge so it
-remains visible above node text and colored wires. Compatible Pin wire fusion has
-a bright rim and bounded colored glow; its SDF geometry and GPU paint share the
-same radii, while hit testing and command submission remain independent.
+Disconnect mode paints only the registered icon on a transparent background.
+Compatible Pin wire fusion has a narrow bright rim and bounded colored glow;
+its SDF geometry and GPU paint share the same radii, while hit testing and
+command submission remain independent.

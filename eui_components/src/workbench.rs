@@ -1415,6 +1415,20 @@ impl Widget for Workbench {
         if let UiEventKind::Pointer(pointer) = &event.kind
             && pointer.button == PointerButton::Primary
         {
+            if ctx.phase() == UiEventPhase::Capture
+                && self.dragging_splitter.is_none()
+                && self.title_bar.has_hovered_control()
+                && matches!(
+                    pointer.kind,
+                    PointerEventKind::Move | PointerEventKind::Leave | PointerEventKind::Cancel
+                )
+                && let Some(interaction) =
+                    EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+            {
+                // A child can stop bubbling, so clear stale chrome hover before
+                // dispatching the move into the newly hovered child.
+                ctx.apply_widget_update(self.update_layout_controls(interaction));
+            }
             if ctx.phase() == UiEventPhase::Target {
                 match pointer.kind {
                     PointerEventKind::Down => ctx.capture_pointer(),
@@ -1429,15 +1443,21 @@ impl Widget for Workbench {
                         .control_bounds()
                         .iter()
                         .any(|bounds| rect_contains(*bounds, pointer.position));
-                    let update = if self.dragging_splitter.is_none()
-                        && (over_layout_control || self.title_bar.has_pressed_control())
-                    {
+                    let control_interaction = self.dragging_splitter.is_none()
+                        && (over_layout_control
+                            || self.title_bar.has_hovered_control()
+                            || self.title_bar.has_pressed_control());
+                    let update = if control_interaction {
                         ctx.apply_widget_update(self.update_splitters(interaction.clone()));
                         self.update_layout_controls(interaction)
                     } else {
                         self.update_splitters(interaction)
                     };
                     ctx.apply_widget_update(update);
+                    if control_interaction {
+                        ctx.stop_propagation();
+                        return;
+                    }
                 }
             } else if ctx.phase() == UiEventPhase::Bubble
                 && self.dragging_splitter.is_none()

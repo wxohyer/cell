@@ -2581,7 +2581,7 @@ fn title_layout_controls_toggle_primary_panel_and_secondary_regions() {
     let mut workbench = workbench();
     workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
     let controls = workbench.title_bar.control_bounds();
-    assert_eq!(controls[0].min.x, 12.0);
+    assert_eq!(controls[0].min.x, 0.0);
     assert!(controls[1].min.x > 1100.0);
     assert!(controls[2].min.x > controls[1].max.x);
     let center = (workbench.title_bar.control_bounds()[0].min
@@ -2663,10 +2663,9 @@ fn title_bar_drag_region_excludes_command_center_and_layout_controls() {
     assert!(!workbench.is_title_bar_drag_region(
         (workbench.title_bar.command_bounds().min + workbench.title_bar.command_bounds().max) * 0.5
     ));
-    assert!(!workbench.is_title_bar_drag_region(
-        (workbench.title_bar.control_bounds()[0].min + workbench.title_bar.control_bounds()[0].max)
-            * 0.5
-    ));
+    for bounds in workbench.title_bar.control_bounds() {
+        assert!(!workbench.is_title_bar_drag_region((bounds.min + bounds.max) * 0.5));
+    }
 }
 
 #[test]
@@ -2734,6 +2733,11 @@ fn scene_routes_title_layout_control_click_to_workbench_action() {
         },
     );
 
+    assert_eq!(
+        frame.actions.len(),
+        1,
+        "control click must not reach another command"
+    );
     assert!(frame.actions.iter().any(|action| {
         action.source == id
             && action.kind == UiActionKind::ViewChanged
@@ -2748,6 +2752,134 @@ fn scene_routes_title_layout_control_click_to_workbench_action() {
                 .layout_state()
                 .primary_side_bar_visible
         }),
+        Some(false)
+    );
+}
+
+#[test]
+fn scene_right_layout_controls_emit_only_their_own_actions() {
+    let mut workbench = workbench();
+    let mut menu = Menu::new();
+    menu.set_mode(MenuMode::Horizontal);
+    menu.set_selectable(false);
+    menu.push(MenuEntry::SubMenu(
+        NavigationSubMenu::new("file", "文件")
+            .with_children([MenuEntry::item("file.open", "打开")]),
+    ))
+    .unwrap();
+    workbench.set_title_bar_menu(Some(Box::new(menu)));
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+    let positions = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            [1, 2].map(|index| {
+                let bounds = workbench.title_bar.control_bounds()[index];
+                let position = (bounds.min + bounds.max) * 0.5;
+                assert!(!workbench.is_title_bar_drag_region(position));
+                position
+            })
+        })
+        .unwrap();
+
+    for (position, expected) in positions
+        .into_iter()
+        .zip(["panel:false", "secondary-side-bar:false"])
+    {
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(frame.actions.len(), 1);
+        assert_eq!(frame.actions[0].source, id);
+        assert_eq!(frame.actions[0].kind, UiActionKind::ViewChanged);
+        assert_eq!(frame.actions[0].value, UiActionValue::Text(expected.into()));
+    }
+}
+
+#[test]
+fn scene_clears_layout_control_hover_when_pointer_enters_title_menu() {
+    let mut menu = Menu::new();
+    menu.set_mode(MenuMode::Horizontal);
+    menu.set_selectable(false);
+    menu.push(MenuEntry::SubMenu(
+        NavigationSubMenu::new("file", "文件")
+            .with_children([MenuEntry::item("file.open", "打开")]),
+    ))
+    .unwrap();
+    let mut workbench = workbench();
+    workbench.set_title_bar_menu(Some(Box::new(menu)));
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+    let (right, menu) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let bounds = workbench.title_bar.control_bounds()[2];
+            let menu = workbench.title_bar_menu().unwrap().bounds();
+            ((bounds.min + bounds.max) * 0.5, (menu.min + menu.max) * 0.5)
+        })
+        .unwrap();
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: right,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(
+        scene.with_widget(id, |widget| widget
+            .as_any()
+            .downcast_ref::<Workbench>()
+            .unwrap()
+            .title_bar
+            .has_hovered_control()),
+        Some(true)
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: menu,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(
+        scene.with_widget(id, |widget| widget
+            .as_any()
+            .downcast_ref::<Workbench>()
+            .unwrap()
+            .title_bar
+            .has_hovered_control()),
         Some(false)
     );
 }

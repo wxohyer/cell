@@ -197,13 +197,24 @@ impl WorkbenchTitleBar {
         self.pressed_control.is_some()
     }
 
+    pub(crate) fn has_hovered_control(&self) -> bool {
+        self.hovered_control.is_some()
+    }
+
     pub(crate) fn update_controls(&mut self, interaction: &EventState) -> Option<usize> {
         if !self.controls_visible {
             self.hovered_control = None;
             self.pressed_control = None;
             return None;
         }
-        let pointer = interaction.pointer.as_ref()?;
+        let Some(pointer) = interaction.pointer.as_ref() else {
+            let hovered = self.hovered_control.take();
+            let pressed = self.pressed_control.take();
+            if hovered.is_some() || pressed.is_some() {
+                self.dirty = true;
+            }
+            return None;
+        };
         let hovered = self
             .control_bounds
             .iter()
@@ -258,7 +269,7 @@ impl WorkbenchTitleBar {
             let right = self.bounds.max.x - 8.0;
             [
                 rect_xywh(
-                    self.bounds.min.x + self.style.leading_inset.max(0.0) + 12.0,
+                    self.bounds.min.x + (self.style.leading_inset.max(0.0) + 12.0 - width).max(0.0),
                     y,
                     width,
                     control_height,
@@ -881,9 +892,30 @@ mod tests {
         bar.set_leading(Some(Box::new(Label::new("menu"))));
         bar.layout(Vec2::ZERO, Vec2::new(1200.0, 35.0));
 
-        assert_eq!(bar.control_bounds()[0].min.x, 90.0);
-        assert_eq!(bar.leading().unwrap().bounds().min.x, 124.0);
+        assert_eq!(bar.control_bounds()[0].min.x, 64.0);
+        assert_eq!(bar.leading().unwrap().bounds().min.x, 98.0);
         assert!(bar.control_bounds()[1].min.x > 1100.0);
+    }
+
+    #[test]
+    fn control_hover_and_press_clear_on_pointer_leave() {
+        let mut bar = WorkbenchTitleBar::new();
+        bar.layout(Vec2::ZERO, Vec2::new(1200.0, 35.0));
+        let right = (bar.control_bounds()[2].min + bar.control_bounds()[2].max) * 0.5;
+        bar.update_controls(&EventState {
+            pointer: Some(eui::PointerState {
+                position: right,
+                pressed: true,
+                released: false,
+            }),
+            ..EventState::default()
+        });
+        assert!(bar.has_hovered_control());
+        assert!(bar.has_pressed_control());
+
+        bar.update_controls(&EventState::default());
+        assert!(!bar.has_hovered_control());
+        assert!(!bar.has_pressed_control());
     }
 
     #[test]

@@ -6,13 +6,18 @@ const HEADER: usize = 4096;
 const SECTION_HEADER: usize = 1024;
 const MAX_SECTIONS: usize = 1024;
 
-pub(super) fn decode(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianCloud> {
+pub(super) fn declared_count(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<usize> {
     if bytes.len() < HEADER || bytes[2..4] != [0, 0] {
         return Err(bad("invalid KSplat 0.1 header"));
     }
-    let sections = u32_le(bytes, 4) as usize;
     let count = u32_le(bytes, 12) as usize;
     check_count(count, limits)?;
+    Ok(count)
+}
+
+pub(super) fn decode(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianCloud> {
+    let count = declared_count(bytes, limits)?;
+    let sections = u32_le(bytes, 4) as usize;
     if sections == 0 || sections > MAX_SECTIONS {
         return Err(bad("KSplat 0.1 requires 1..=1024 sections"));
     }
@@ -293,6 +298,11 @@ mod tests {
         for compression in 0..=2 {
             for degree in 0..=2 {
                 let bytes = fixture(compression, degree);
+                assert_eq!(
+                    gaussian_splat_capacity(&bytes, GaussianFormat::Ksplat, Default::default())
+                        .unwrap(),
+                    6
+                );
                 let cloud =
                     decode_gaussian(&bytes, GaussianFormat::Ksplat, Default::default()).unwrap();
                 assert_eq!(cloud.len(), 6);

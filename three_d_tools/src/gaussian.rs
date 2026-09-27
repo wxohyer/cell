@@ -53,6 +53,24 @@ fn bad(message: &'static str) -> GaussianDecodeError {
     GaussianDecodeError::Format(message)
 }
 
+/// Bounded allocation preflight using the same declared counts as the decoder.
+/// This validates the header/count budget, not the full payload or point values.
+/// The caller must still decode/validate and check actual retained capacity.
+pub fn gaussian_splat_capacity(
+    bytes: &[u8],
+    format: GaussianFormat,
+    limits: GaussianDecodeLimits,
+) -> Result<usize> {
+    if bytes.len() > limits.max_source_bytes.min(128 * 1024 * 1024) {
+        return Err(GaussianDecodeError::Budget);
+    }
+    match format {
+        GaussianFormat::Splat => splat_declared_count(bytes, limits),
+        GaussianFormat::Ply => Ok(header(bytes, limits)?.count),
+        GaussianFormat::Ksplat => ksplat_declared_count(bytes, limits),
+    }
+}
+
 pub fn decode_gaussian(
     bytes: &[u8],
     format: GaussianFormat,
@@ -85,12 +103,16 @@ fn empty_splat() -> GaussianSplat {
         sh: [[0.; 3]; 16],
     }
 }
-fn decode_splat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianCloud> {
+fn splat_declared_count(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<usize> {
     if bytes.len() % 32 != 0 {
         return Err(bad(".splat records must be exactly 32 bytes"));
     }
-    check_count(bytes.len() / 32, limits)?;
-    let mut splats = Vec::with_capacity(bytes.len() / 32);
+    let count = bytes.len() / 32;
+    check_count(count, limits)?;
+    Ok(count)
+}
+fn decode_splat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianCloud> {
+    let mut splats = Vec::with_capacity(splat_declared_count(bytes, limits)?);
     for row in bytes.chunks_exact(32) {
         let mut point = empty_splat();
         for axis in 0..3 {
@@ -112,9 +134,9 @@ const KSPLAT_HEADER_BYTES: usize = 1024;
 /// Legacy SplatBuffer 0.0 stores separate position, scale, RGBA and wxyz arrays.
 /// Compression 1 uses bucket-relative u16 positions and IEEE binary16 scales/rotations.
 /// Version 0.1 uses the separate, section-based decoder.
-fn decode_ksplat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianCloud> {
+fn ksplat_declared_count(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<usize> {
     if bytes.starts_with(&[0, 1]) {
-        return ksplat_v1::decode(bytes, limits);
+        return ksplat_v1::declared_count(bytes, limits);
     }
     if bytes.len() < KSPLAT_HEADER_BYTES {
         return Err(bad("KSplat requires a 1024-byte header"));
@@ -124,10 +146,17 @@ fn decode_ksplat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianC
             "supported KSplat versions: 0.0 (compression 0/1), 0.1 (compression 0/1/2)",
         ));
     }
-    let compressed = bytes[3] == 1;
     let count = u32_le(bytes, 4) as usize;
     // Validate declared allocation/iteration budgets even when every record is padding.
     check_count(count, limits)?;
+    Ok(count)
+}
+fn decode_ksplat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianCloud> {
+    if bytes.starts_with(&[0, 1]) {
+        return ksplat_v1::decode(bytes, limits);
+    }
+    let count = ksplat_declared_count(bytes, limits)?;
+    let compressed = bytes[3] == 1;
     let bucket_size = u32_le(bytes, 8) as usize;
     let bucket_count = u32_le(bytes, 12) as usize;
     let block_size = f32_le(bytes, 16);
@@ -543,6 +572,11 @@ mod tests {
         );
         for compressed in [false, true] {
             let bytes = legacy_ksplat(compressed);
+            assert_eq!(
+                gaussian_splat_capacity(&bytes, GaussianFormat::Ksplat, Default::default())
+                    .unwrap(),
+                4
+            );
             let cloud =
                 decode_gaussian(&bytes, GaussianFormat::Ksplat, Default::default()).unwrap();
             assert_eq!(cloud.len(), 3);
@@ -690,6 +724,17 @@ mod tests {
     #[test]
     fn ascii_binary_all_sh_degrees_match_and_rest_is_channel_major() {
         for (degree, rest) in [0, 9, 24, 45].into_iter().enumerate() {
+            for binary in [false, true] {
+                assert_eq!(
+                    gaussian_splat_capacity(
+                        &ply(binary, rest),
+                        GaussianFormat::Ply,
+                        Default::default()
+                    )
+                    .unwrap(),
+                    1
+                );
+            }
             let a = decode_gaussian(&ply(false, rest), GaussianFormat::Ply, Default::default())
                 .unwrap();
             let b =
@@ -702,6 +747,40 @@ mod tests {
                 assert_eq!(a.splats()[0].sh[1][1], (rest / 3) as f32 / 100.);
             }
         }
+    }
+    #[test]
+    fn allocation_preflight_rejects_unbounded_and_truncated_headers() {
+        for (bytes, format) in [
+            (vec![0; 32], GaussianFormat::Splat),
+            (ply(true, 0), GaussianFormat::Ply),
+            (legacy_ksplat(false), GaussianFormat::Ksplat),
+        ] {
+            assert!(
+                gaussian_splat_capacity(
+                    &bytes,
+                    format,
+                    GaussianDecodeLimits {
+                        max_splats: 0,
+                        ..Default::default()
+                    }
+                )
+                .is_err()
+            );
+            assert!(gaussian_splat_capacity(&bytes[..2], format, Default::default()).is_err());
+        }
+        assert!(
+            gaussian_splat_capacity(
+                b"ply\nformat ascii 1.0\nelement vertex 4294967295\nend_header\n",
+                GaussianFormat::Ply,
+                Default::default()
+            )
+            .is_err()
+        );
+        let mut header = legacy_ksplat(false);
+        header[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(
+            gaussian_splat_capacity(&header, GaussianFormat::Ksplat, Default::default()).is_err()
+        );
     }
     #[test]
     fn rejects_truncation_extra_data_count_budget_and_plain_point_cloud() {

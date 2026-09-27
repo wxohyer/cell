@@ -376,11 +376,14 @@ impl ResourceCache {
     /// Share one validated Gaussian decode across Scene and preview consumers.
     /// The caller must independently authorize the exact source role/revision;
     /// this proof only binds these bytes to the frozen content digest.
+    /// `splat_capacity` comes from the bounded source-header preflight; decoded
+    /// count and retained bytes are checked before entering the shared cache.
     pub async fn get_or_prepare_gaussian<P, F>(
         &self,
         bytes: Arc<[u8]>,
         proof: VerifiedBlob,
         format: GaussianSourceFormat,
+        splat_capacity: usize,
         caller: OperationContext,
         prepare: P,
     ) -> Result<Arc<GaussianCloud>, Error>
@@ -394,19 +397,17 @@ impl ResourceCache {
                 "Gaussian source proof or size mismatch",
             ));
         }
+        if splat_capacity == 0 || splat_capacity > MAX_GAUSSIANS {
+            return Err(budget_error());
+        }
         let source = proof.digest();
         let key = ResourceCacheKey {
             class: gaussian_class(format),
             digest: source,
         };
-        let budget_splats = if format == GaussianSourceFormat::Splat {
-            (bytes.len() / 32).min(MAX_GAUSSIANS)
-        } else {
-            MAX_GAUSSIANS
-        };
         let budget = ResourcePrepareBudget {
             // Includes a decoder Vec capacity rounded above the maximum valid splat count.
-            value_bytes: (budget_splats as u64)
+            value_bytes: (splat_capacity as u64)
                 .saturating_mul(std::mem::size_of::<cell_3d::gaussian::GaussianSplat>() as u64)
                 .saturating_mul(2)
                 .saturating_add(std::mem::size_of::<GaussianCloud>() as u64),
@@ -416,6 +417,9 @@ impl ResourceCache {
             .get_or_prepare(key, budget, caller, move |context| async move {
                 context.check(0).map_err(|_| cancelled())?;
                 let cloud = prepare(bytes, context.clone()).await?;
+                if cloud.len() > splat_capacity {
+                    return Err(budget_error());
+                }
                 context.check(0).map_err(|_| cancelled())?;
                 Ok(ResourceCacheValue::Gaussian(Arc::new(VerifiedGaussian {
                     source,
@@ -936,6 +940,7 @@ mod tests {
             bytes.clone(),
             proof.clone(),
             GaussianSourceFormat::Splat,
+            1,
             OperationContext::default(),
             |_, _| async { Ok(cloud()) },
         ))
@@ -944,6 +949,7 @@ mod tests {
             bytes.clone(),
             proof.clone(),
             GaussianSourceFormat::Splat,
+            1,
             OperationContext::default(),
             |_, _| async { panic!("a cache hit must not decode again") },
         ))
@@ -958,6 +964,7 @@ mod tests {
                 copied,
                 proof.clone(),
                 GaussianSourceFormat::Splat,
+                1,
                 OperationContext::default(),
                 |_, _| async { Ok(cloud()) },
             ))
@@ -970,11 +977,81 @@ mod tests {
                 bytes,
                 proof,
                 GaussianSourceFormat::Ply,
+                1,
                 OperationContext::default(),
                 |_, _| async { Err(error(Code::InvalidRequest, "different format")) },
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn tiny_non_splat_gaussian_fits_a_small_decoded_budget() {
+        for format in [GaussianSourceFormat::Ply, GaussianSourceFormat::Ksplat] {
+            let bytes: Arc<[u8]> = vec![1; 32].into();
+            let proof = VerifiedBlob::verify(&bytes, BlobId::for_bytes(&bytes)).unwrap();
+            let cache = ResourceCache::new(ResourceCacheLimits {
+                max_decoded_bytes: 2048,
+                max_total_bytes: 4096,
+                ..Default::default()
+            });
+            let result = pollster::block_on(cache.get_or_prepare_gaussian(
+                bytes,
+                proof,
+                format,
+                1,
+                OperationContext::default(),
+                |_, _| async {
+                    Ok(GaussianCloud::new(
+                        vec![cell_3d::gaussian::GaussianSplat {
+                            position: [0.; 3],
+                            scale: [1.; 3],
+                            rotation_wxyz: [1., 0., 0., 0.],
+                            opacity: 1.,
+                            sh: [[0.; 3]; 16],
+                        }],
+                        0,
+                    )
+                    .unwrap())
+                },
+            ));
+            assert!(
+                result.is_ok(),
+                "tiny {format:?} should fit its actual reservation: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn gaussian_producer_cannot_exceed_declared_point_capacity() {
+        let bytes: Arc<[u8]> = vec![1; 32].into();
+        let proof = VerifiedBlob::verify(&bytes, BlobId::for_bytes(&bytes)).unwrap();
+        let cache = ResourceCache::default();
+        let result = pollster::block_on(cache.get_or_prepare_gaussian(
+            bytes,
+            proof,
+            GaussianSourceFormat::Ply,
+            1,
+            OperationContext::default(),
+            |_, _| async {
+                Ok(GaussianCloud::new(
+                    vec![
+                        cell_3d::gaussian::GaussianSplat {
+                            position: [0.; 3],
+                            scale: [1.; 3],
+                            rotation_wxyz: [1., 0., 0., 0.],
+                            opacity: 1.,
+                            sh: [[0.; 3]; 16],
+                        };
+                        2
+                    ],
+                    0,
+                )
+                .unwrap())
+            },
+        ));
+        assert_eq!(result.unwrap_err().code(), Code::BudgetExceeded);
+        assert_eq!(cache.stats().decoded_bytes, 0);
     }
 
     fn raw_key(bytes: &[u8]) -> ResourceCacheKey {

@@ -536,11 +536,18 @@ async fn load_preview_with_cache(
                         editor_resources::resource_cache::GaussianSourceFormat::Ksplat
                     }
                 };
+                let splat_capacity = cell_3d_tools::gaussian::gaussian_splat_capacity(
+                    &bytes,
+                    format,
+                    Default::default(),
+                )
+                .map_err(|error| error.to_string())?;
                 cache
                     .get_or_prepare_gaussian(
                         bytes,
                         proof,
                         cache_format,
+                        splat_capacity,
                         context.clone(),
                         move |bytes, context| async move {
                             context.check(0).map_err(|cause| {

@@ -294,3 +294,50 @@ fn sdf_fusion_has_a_connected_smooth_min_neck_and_soft_edge() {
         at(60, 18)
     );
 }
+
+#[test]
+fn sdf_fusion_has_a_bright_rim_and_a_bounded_outer_glow() {
+    let ctx = pollster::block_on(context());
+    let font = FontAtlas::default_shared();
+    let images = UiTextureAtlas::default_shared();
+    let mut gpu = UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    gpu.update_viewport(&ctx, 128, 64);
+    gpu.update_font_atlas(&ctx, &font);
+    gpu.update_image_atlas(&ctx, &images);
+    let mesh = {
+        let mut font = font.borrow_mut();
+        let images = images.borrow();
+        let mut r = Renderer::new(&mut font, Some(&images));
+        r.draw_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(128., 64.)),
+            Some(Color32::from_rgb(8, 10, 16)),
+            None,
+        );
+        r.draw_sdf_fusion(
+            Vec2::new(48., 32.),
+            Vec2::new(72., 32.),
+            11.,
+            11.,
+            18.,
+            Color32::from_rgb(43, 140, 238),
+        );
+        r.into_mesh()
+    };
+    gpu.upload_mesh(&ctx, &mesh);
+    let image = pixels(&ctx, &gpu);
+    let red = |x: usize, y: usize| image[(y * 128 + x) * 4];
+    let center = red(60, 32);
+    let edge = (19..=26).map(|y| red(60, y)).max().unwrap();
+    assert!(
+        edge > center.saturating_add(30),
+        "rim must be brighter than the blue interior: center={center}, edge={edge}"
+    );
+    assert!(
+        red(60, 17) > red(60, 8),
+        "outer glow must remain visible beyond the SDF edge"
+    );
+    assert!(
+        red(60, 8) < 20,
+        "glow must fall back to the background within its bounds"
+    );
+}

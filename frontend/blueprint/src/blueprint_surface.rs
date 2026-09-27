@@ -35,6 +35,10 @@ use pointer_intents::{DeferredNodeDrag, Marquee};
 
 const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 
+fn disconnect_icon_rect(point: Vec2) -> Rect {
+    Rect::from_min_max(point - Vec2::splat(9.), point + Vec2::splat(9.))
+}
+
 #[derive(Default)]
 struct State {
     document: Option<Arc<BlueprintEditor>>,
@@ -2941,7 +2945,7 @@ impl Widget for View {
         if let Some(point) = self.state.borrow().disconnect_cursor {
             collector.request(
                 &cell_icons::builtin::editor::PIN_DISCONNECT,
-                Rect::from_min_max(point - Vec2::splat(10.), point + Vec2::splat(10.)),
+                disconnect_icon_rect(point),
             );
         }
         for (icon, rect, _) in self.icons(&self.state.borrow()) {
@@ -3144,9 +3148,23 @@ impl Widget for View {
         }
         if matches!(self.kind, Kind::Canvas) {
             if let Some(point) = s.disconnect_cursor {
+                // The cursor may cross text, Pins and bright wires. Give the
+                // disconnect glyph its own contrast field above the graph.
+                r.draw_circle(
+                    point,
+                    16.,
+                    Some(Color32::from_rgba_unmultiplied(65, 166, 245, 35)),
+                    None,
+                );
+                r.draw_circle(
+                    point,
+                    12.5,
+                    Some(Color32::from_rgba_unmultiplied(19, 27, 40, 245)),
+                    Some(stroke(Color32::from_rgb(145, 214, 255), 1.5)),
+                );
                 r.draw_icon(
                     &cell_icons::builtin::editor::PIN_DISCONNECT,
-                    Rect::from_min_max(point - Vec2::splat(10.), point + Vec2::splat(10.)),
+                    disconnect_icon_rect(point),
                     Color32::white(),
                 );
             }

@@ -1199,8 +1199,10 @@ impl<'a> Renderer<'a> {
         let source_radius = source_radius.max(0.0);
         let target_radius = target_radius.max(0.0);
         let softness = softness.clamp(0.1, 48.0);
+        let glow_extent = (source_radius.min(target_radius) * 0.7).clamp(2.0, 7.0);
         // Smooth union can expand each disc by up to k/4.
-        let feather = 2.0 + softness * 0.25;
+        // Leave room for the bright rim and the colored outer glow as well.
+        let feather = 2.0 + softness * 0.25 + glow_extent;
         let min = Vec2::new(
             (source.x - source_radius).min(target.x - target_radius) - feather,
             (source.y - source_radius).min(target.y - target_radius) - feather,

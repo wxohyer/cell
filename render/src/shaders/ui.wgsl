@@ -159,7 +159,14 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
 
     if (input.mode < -3.5) {
         let coverage = 1.0 - smoothstep(-fusion_aa, fusion_aa, fusion_distance);
-        return encode_output(vec4<f32>(input.color.rgb, input.color.a * coverage));
+        let radius = min(max(input.data.z, 0.0), max(input.data.w, 0.0));
+        let rim_width = clamp(radius * 0.32, 1.0, 2.0);
+        let glow_extent = clamp(radius * 0.7, 2.0, 7.0);
+        let rim = 1.0 - smoothstep(0.0, rim_width + fusion_aa, abs(fusion_distance));
+        let glow = (1.0 - smoothstep(0.0, glow_extent, fusion_distance)) * (1.0 - coverage);
+        let color = mix(input.color.rgb, vec3<f32>(1.0), rim * 0.62);
+        let alpha = input.color.a * max(coverage, max(rim * 0.72, glow * 0.25));
+        return encode_output(vec4<f32>(color, alpha));
     }
 
     if (input.mode < -0.5) {

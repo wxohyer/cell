@@ -58,7 +58,6 @@ impl Workbench {
             WorkbenchPanelPosition::Right => WorkbenchBarEdge::Right,
         };
         self.title_bar.set_presentation(
-            &self.chrome.application_name,
             &self.chrome.command_center_text,
             [
                 WorkbenchTitleBarControl {

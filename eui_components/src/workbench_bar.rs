@@ -62,7 +62,6 @@ pub struct WorkbenchTitleBar {
     leading: Option<WidgetRef>,
     center: Option<WidgetRef>,
     trailing: Option<WidgetRef>,
-    application_name: String,
     command_text: String,
     controls: [WorkbenchTitleBarControl; 3],
     controls_visible: bool,
@@ -89,7 +88,6 @@ impl WorkbenchTitleBar {
             leading: None,
             center: None,
             trailing: None,
-            application_name: "Cell Workbench".into(),
             command_text: "Search workspace and commands".into(),
             controls: [
                 WorkbenchTitleBarControl {
@@ -159,18 +157,14 @@ impl WorkbenchTitleBar {
 
     pub(crate) fn set_presentation(
         &mut self,
-        application_name: &str,
         command_text: &str,
         controls: [WorkbenchTitleBarControl; 3],
         controls_visible: bool,
         style: WorkbenchTitleBarStyle,
     ) {
-        let changed = self.application_name != application_name
-            || self.command_text != command_text
+        let changed = self.command_text != command_text
             || self.controls != controls
             || self.controls_visible != controls_visible;
-        self.application_name.clear();
-        self.application_name.push_str(application_name);
         self.command_text.clear();
         self.command_text.push_str(command_text);
         self.controls = controls;
@@ -263,7 +257,12 @@ impl WorkbenchTitleBar {
             let control_height = (height - 10.0).max(0.0);
             let right = self.bounds.max.x - 8.0;
             [
-                rect_xywh(right - width * 3.0 - gap * 2.0, y, width, control_height),
+                rect_xywh(
+                    self.bounds.min.x + self.style.leading_inset.max(0.0) + 12.0,
+                    y,
+                    width,
+                    control_height,
+                ),
                 rect_xywh(right - width * 2.0 - gap, y, width, control_height),
                 rect_xywh(right - width, y, width, control_height),
             ]
@@ -272,7 +271,7 @@ impl WorkbenchTitleBar {
         };
         let command = self.command_bounds();
         let controls_left = if self.controls_visible {
-            self.control_bounds[0].min.x - 8.0
+            self.control_bounds[1].min.x - 8.0
         } else {
             self.bounds.max.x - 8.0
         };
@@ -296,9 +295,11 @@ impl WorkbenchTitleBar {
             );
         }
         if let Some(leading) = &mut self.leading {
-            let application_width = self.application_name.chars().count() as f32 * 6.5;
-            let left =
-                self.bounds.min.x + self.style.leading_inset.max(0.0) + 22.0 + application_width;
+            let left = if self.controls_visible && height > 0.0 {
+                self.control_bounds[0].max.x + 8.0
+            } else {
+                self.bounds.min.x + self.style.leading_inset.max(0.0) + 12.0
+            };
             let right = if self.center.is_some() {
                 command.min.x - 8.0
             } else if let Some(trailing) = &self.trailing {
@@ -347,13 +348,6 @@ impl Widget for WorkbenchTitleBar {
         if self.bounds.height() <= 0.0 {
             return;
         }
-        renderer.draw_text(
-            self.bounds.min + Vec2::new(12.0 + self.style.leading_inset.max(0.0), 11.0),
-            &self.application_name,
-            self.style.muted,
-            10.5,
-            None,
-        );
         if self.center.is_none() {
             let command = self.command_bounds();
             renderer.draw_rounded_rect(
@@ -868,12 +862,28 @@ mod tests {
         let trailing = bar.trailing().unwrap().bounds();
         assert!(leading.max.x <= center.min.x);
         assert!(center.max.x <= trailing.min.x);
-        assert!(trailing.max.x <= bar.control_bounds()[0].min.x);
+        assert!(trailing.max.x <= bar.control_bounds()[1].min.x);
+        assert!(bar.control_bounds()[0].max.x < leading.min.x);
+        assert!(bar.control_bounds()[1].min.x > center.max.x);
         assert!(!bar.is_drag_region((leading.min + leading.max) * 0.5));
         assert!(!bar.is_drag_region((center.min + center.max) * 0.5));
         assert!(
             !bar.is_drag_region((bar.control_bounds()[0].min + bar.control_bounds()[0].max) * 0.5)
         );
+    }
+
+    #[test]
+    fn primary_control_replaces_application_name_after_native_window_buttons() {
+        let mut bar = WorkbenchTitleBar::new();
+        let mut style = *bar.style();
+        style.leading_inset = 78.0;
+        bar.set_style(style);
+        bar.set_leading(Some(Box::new(Label::new("menu"))));
+        bar.layout(Vec2::ZERO, Vec2::new(1200.0, 35.0));
+
+        assert_eq!(bar.control_bounds()[0].min.x, 90.0);
+        assert_eq!(bar.leading().unwrap().bounds().min.x, 124.0);
+        assert!(bar.control_bounds()[1].min.x > 1100.0);
     }
 
     #[test]

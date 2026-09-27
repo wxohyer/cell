@@ -97,6 +97,7 @@ impl Default for WorkbenchLayoutState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkbenchChrome {
+    /// Compatibility metadata; the title bar no longer paints the application name.
     pub application_name: String,
     pub command_center_text: String,
     pub status_left: String,

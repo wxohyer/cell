@@ -84,6 +84,71 @@ fn only_visible_or_active_images_are_read_and_navigation_does_not_change_authori
 }
 
 #[test]
+fn unrelated_verified_blueprint_edit_preserves_image_pixels() {
+    use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+    let (_dir, mut controller) = controller_fixture("ImageAuthorBridge");
+    let blueprint: AssetId =
+        create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
+            .parse()
+            .unwrap();
+    let project = controller.current_project_id().unwrap();
+    let opened = controller.open_document(project, blueprint);
+    assert!(
+        drain_scene_tasks(&mut controller, opened)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    let created = controller.apply_blueprint_edit(BlueprintEditAction {
+        context: controller.blueprint_edit_context().unwrap(),
+        kind: BlueprintEditKind::Create {
+            template: blueprint_editor::NodeTemplate::Float,
+            position: math::Vec2::new(30., 40.),
+        },
+    });
+    assert!(
+        drain_scene_tasks(&mut controller, created)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    let node = controller.blueprint_snapshot().unwrap().document.nodes[0].id;
+    let image = import(&mut controller, &["Unchanged.png"])[0];
+    controller.set_visible_images(&[image]);
+    wait_image(&mut controller, image);
+    let pixels = controller
+        .image_preview(image)
+        .unwrap()
+        .thumbnail
+        .pixels
+        .clone();
+    let project = controller.current_project_id().unwrap();
+    let opened = controller.open_document(project, blueprint);
+    assert!(
+        drain_scene_tasks(&mut controller, opened)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    let edited = controller.apply_blueprint_edit(BlueprintEditAction {
+        context: controller.blueprint_edit_context().unwrap(),
+        kind: BlueprintEditKind::SetProperty {
+            node,
+            name: "blueprint.value".into(),
+            value: cell_semantics::SemanticValue::Number(42.),
+        },
+    });
+    assert!(
+        drain_scene_tasks(&mut controller, edited)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    controller.refresh_image_cache();
+    let after = controller
+        .image_preview(image)
+        .expect("verified unrelated edit retains the image");
+    assert!(Arc::ptr_eq(&pixels, &after.thumbnail.pixels));
+    assert!(!controller.images.read_in_flight());
+}
+
+#[test]
 fn over_budget_image_has_a_failure_state_and_does_not_starve_the_next_visible_image() {
     let (_dir, mut controller) = controller_fixture("RejectedImageQueue");
     let assets = import(&mut controller, &["too-large.png", "valid.png"]);

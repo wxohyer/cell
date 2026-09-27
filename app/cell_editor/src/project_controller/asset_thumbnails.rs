@@ -275,19 +275,23 @@ impl ProjectController {
             .coordinator
             .visible()
             .iter()
+            .copied()
+            .chain(self.asset_thumbnails.coordinator.cached_assets())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
             .filter_map(|asset| {
-                let record = catalog.assets.get(asset)?;
-                if record.id != *asset
+                let record = catalog.assets.get(&asset)?;
+                if record.id != asset
                     || !matches!(record.kind, AssetKind::Model | AssetKind::Material)
                 {
                     return None;
                 }
                 let revision = record.current_revision?;
-                if catalog.revisions.get(&revision)?.asset_id != *asset {
+                if catalog.revisions.get(&revision)?.asset_id != asset {
                     return None;
                 }
                 Some((
-                    *asset,
+                    asset,
                     ThumbnailResource {
                         revision,
                         kind: record.kind.clone(),
@@ -1498,6 +1502,62 @@ mod tests {
                 .as_deref(),
             Some("缩略图派生缓存不可用")
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hidden_thumbnail_returns_from_memory_without_another_disk_or_gpu_job() {
+        let (_dir, mut controller) = controller_fixture("RetainedHiddenThumbnail");
+        let imported = controller.scene_import_glb(
+            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+            "Retained.glb".into(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, imported)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let assets = controller
+            .current_catalog()
+            .unwrap()
+            .assets
+            .values()
+            .filter(|record| matches!(record.kind, AssetKind::Model | AssetKind::Material))
+            .map(|record| record.id)
+            .take(2)
+            .collect::<Vec<_>>();
+        assert_eq!(assets.len(), 2);
+        controller.set_visible_asset_thumbnails(&assets[..1]);
+        let key = controller
+            .asset_thumbnails
+            .coordinator
+            .next_candidate()
+            .unwrap()
+            .0;
+        controller
+            .asset_thumbnails
+            .coordinator
+            .jobs_mut()
+            .begin_gpu(key.clone(), BTreeMap::new());
+        let pixels = raster();
+        assert!(controller.accept_asset_thumbnail_result(ThumbnailResult {
+            key,
+            result: Ok(pixels.clone())
+        }));
+        controller.set_visible_asset_thumbnails(&assets[1..]);
+        assert!(
+            controller
+                .asset_thumbnails
+                .coordinator
+                .cache_contains(assets[0]),
+            "invisible is not unauthorized; eviction must follow the cache budget"
+        );
+        controller.set_visible_asset_thumbnails(&assets[..1]);
+        let visible = controller.asset_thumbnail_previews();
+        assert_eq!(visible.len(), 1);
+        assert!(Arc::ptr_eq(&visible[0].1.pixels, &pixels.pixels));
+        assert!(!controller.request_asset_thumbnail_cache_lookup());
+        assert!(!controller.request_idle_asset_thumbnail());
     }
 
     #[cfg(not(target_arch = "wasm32"))]

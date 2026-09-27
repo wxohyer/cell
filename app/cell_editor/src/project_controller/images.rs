@@ -255,10 +255,20 @@ impl ProjectController {
             return;
         }
         let changed = self.images.scope != Some(scope);
+        let bridge = self
+            .images
+            .scope
+            .filter(|old| old.project == scope.project && old.generation == scope.generation)
+            .and_then(|old| {
+                self.verified_changed_assets(scope.project, old.revision, scope.revision)
+                    .map(|assets| (old, assets))
+            });
         if changed {
-            // Project revision also bounds the permission/read context. No decoded pixels from
-            // an earlier authorization context remain visible while it is being revalidated.
-            self.images.view.clear_cache();
+            // Unknown changes may include permissions. Only a complete author-only
+            // bridge may retain pixels until the Catalog proof below is checked.
+            if bridge.is_none() {
+                self.images.view.clear_cache();
+            }
             self.images.view.clear_failures();
             self.images.resources.clear();
             self.images.scope = Some(scope);
@@ -283,6 +293,17 @@ impl ProjectController {
                 return;
             }
         };
+        if catalog.project_id != scope.project
+            || !session.current_explorer_snapshot().is_ok_and(|latest| {
+                latest.project_id == scope.project && latest.generation == scope.revision.value()
+            })
+        {
+            self.images.view.clear_cache();
+            self.images.resources.clear();
+            self.images.scope = None;
+            self.images.scope_error = Some("图片授权目录在刷新期间改变".into());
+            return;
+        }
         self.images.resources = catalog
             .assets
             .values()
@@ -290,6 +311,9 @@ impl ProjectController {
             .filter_map(|record| {
                 let revision = record.current_revision?;
                 let version = catalog.revisions.get(&revision)?;
+                if version.id != revision || version.asset_id != record.id {
+                    return None;
+                }
                 let name = record
                     .path
                     .as_str()
@@ -316,6 +340,26 @@ impl ProjectController {
                 ))
             })
             .collect();
+        if let Some((old, changed_assets)) = bridge {
+            let author_only = changed_assets.iter().all(|asset| {
+                catalog.assets.get(asset).is_some_and(|record| {
+                    record.id == *asset
+                        && (matches!(record.kind, AssetKind::Blueprint | AssetKind::Scene)
+                            || matches!(&record.kind, AssetKind::Custom(kind) if kind == "ui"))
+                })
+            });
+            let affected = super::scoped_invalidation::dependent_closure(
+                changed_assets,
+                &catalog.dependencies,
+            );
+            self.images
+                .view
+                .advance_verified_scope(old, scope, |asset| {
+                    (author_only && !affected.contains(&asset))
+                        .then(|| self.images.resources.get(&asset).map(|r| r.revision))
+                        .flatten()
+                });
+        }
         self.images
             .view
             .retain_versions(|asset| self.images.resources.get(&asset).map(|r| r.revision));

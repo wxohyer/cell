@@ -46,6 +46,10 @@ impl ThumbnailMemoryPolicy {
         self.cache.get(&asset)
     }
 
+    pub fn assets(&self) -> impl Iterator<Item = AssetId> + '_ {
+        self.cache.keys().copied()
+    }
+
     pub fn contains(&self, asset: AssetId) -> bool {
         self.cache.contains_key(&asset)
     }

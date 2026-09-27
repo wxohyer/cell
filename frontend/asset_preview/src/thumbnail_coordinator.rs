@@ -123,6 +123,12 @@ impl ThumbnailCoordinator {
         self.memory.len()
     }
 
+    /// Bounded retained pixels need reauthorization even when temporarily hidden.
+    /// They do not create generation interest or request new source payloads.
+    pub fn cached_assets(&self) -> impl Iterator<Item = AssetId> + '_ {
+        self.memory.assets()
+    }
+
     pub fn cache_bytes(&self) -> usize {
         self.memory.bytes()
     }

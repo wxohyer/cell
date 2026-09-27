@@ -42,6 +42,10 @@ behavior. Both use `preview_read` for normalized read failures.
 raster cache, full-preview demotion, and transient retry state. The Host still
 reads the authorized exact resource version and checks late read receipts before
 installing disposable pixels.
+Image pixels survive a complete, verified unrelated-author revision bridge only
+after Catalog and dependency checks; unknown changes retain the full reread path.
+Thumbnail reauthorization includes both visible interests and bounded resident
+entries, so temporarily hidden pixels remain eligible for LRU reuse.
 `PreviewDocument` is the registered lifecycle facade for the generic Image/Asset view
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.

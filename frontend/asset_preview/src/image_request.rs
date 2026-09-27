@@ -140,6 +140,26 @@ impl ImagePreviewInterest {
         self.retries.retain(|asset, _| current(*asset).is_some());
     }
 
+    /// The Host has proved a complete unrelated-author revision bridge and
+    /// rechecked the Catalog. Only previously authorized, unchanged pixels move
+    /// to that scope; this method grants no new source-read authority.
+    pub fn advance_verified_scope(
+        &mut self,
+        from: ImageScope,
+        to: ImageScope,
+        unchanged: impl Fn(AssetId) -> Option<AssetRevisionId>,
+    ) {
+        self.cache.retain(|asset, entry| {
+            from.project == to.project
+                && from.generation == to.generation
+                && entry.key.scope == from
+                && unchanged(*asset) == Some(entry.key.revision)
+        });
+        for cached in self.cache.values_mut() {
+            cached.key.scope = to;
+        }
+    }
+
     pub fn needs_read(&self, asset: AssetId, full: bool) -> bool {
         !self
             .cache

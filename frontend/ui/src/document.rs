@@ -2,7 +2,9 @@
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{SharedFontAtlas, SharedImageAtlas, Theme, WidgetFactoryRegistry, WidgetRef};
 
-use crate::UiAuthorViews;
+use crate::{UiAuthorViews, UiFontReceipt};
+use std::sync::Arc;
+use ui_editor::layout_document::LayoutDocument;
 
 thread_local! {
     static DOCUMENT_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
@@ -15,6 +17,7 @@ thread_local! {
 pub struct UiDocument {
     pub views: UiAuthorViews,
     template: TemplateInstance,
+    author_revision: Option<u64>,
 }
 
 impl UiDocument {
@@ -38,11 +41,51 @@ impl UiDocument {
         });
         let root = template.take_root();
         assert!(root.as_any().is::<eui_components::ViewportTools>());
-        (root, Self { views, template })
+        (
+            root,
+            Self {
+                views,
+                template,
+                author_revision: None,
+            },
+        )
+    }
+
+    /// The Host supplies an authorized body and an identity-checked receipt.
+    /// Sidebar rebinding and tab activation never install a second author body.
+    pub fn sync_author(
+        &mut self,
+        document: Option<&LayoutDocument>,
+        revision: u64,
+        font_receipt: Option<&UiFontReceipt>,
+    ) {
+        if self.author_revision == Some(revision) {
+            return;
+        }
+        let patched = font_receipt.is_some_and(|receipt| {
+            self.author_revision == Some(receipt.before_revision)
+                && revision == receipt.after_revision
+                && self.views.apply_font_receipt(receipt)
+        });
+        if !patched {
+            self.views
+                .set_document(document.cloned().map(Arc::new), revision);
+        }
+        self.author_revision = Some(revision);
     }
 
     pub fn template_output_mut(&mut self) -> &mut eui::BuildOutput {
         self.template.output_mut()
+    }
+}
+
+impl Drop for UiDocument {
+    fn drop(&mut self) {
+        // Sidebar handles may outlive the tab, but must not keep its preview or
+        // unsent actions alive after the owning document is removed.
+        self.views.set_document(None, 0);
+        self.views.set_read_only(true);
+        self.views.drain_actions();
     }
 }
 

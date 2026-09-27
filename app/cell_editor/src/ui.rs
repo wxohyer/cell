@@ -107,7 +107,6 @@ pub struct CellEditor {
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,
     blueprint_run: crate::blueprint_runtime::BlueprintRunState,
     blueprint_view_key: Option<(db::ProjectId, db::AssetId)>,
-    author_view_key: Option<(db::ProjectId, db::AssetId, u64)>,
     ids: CellEditorIds,
     platform: PlatformCapabilities,
     project_controller: ProjectController,
@@ -354,7 +353,6 @@ impl CellEditor {
             blueprint_palette,
             blueprint_run: crate::blueprint_runtime::BlueprintRunState::default(),
             blueprint_view_key: None,
-            author_view_key: None,
             ids,
             platform,
             project_controller,
@@ -782,16 +780,6 @@ impl CellEditor {
         let active = self.project_controller.ui_editor_active()
             && self.project_controller.active_document().is_some();
         if !active {
-            if self.author_view_key.is_some_and(|(project, asset, _)| {
-                self.project_controller.current_project_id() != Some(project)
-                    || self
-                        .project_controller
-                        .document_catalog()
-                        .is_ok_and(|items| !items.iter().any(|(id, _, _)| *id == asset))
-            }) {
-                self.author_views.set_document(None, 0);
-                self.author_view_key = None;
-            }
             self.author_views.set_read_only(true);
             return;
         }
@@ -837,28 +825,6 @@ impl CellEditor {
 
         let snapshot: Option<&crate::project_controller::UiAuthorSnapshot> =
             self.project_controller.ui_snapshot();
-        let key = snapshot.map(|s| (s.project, s.asset, s.document_revision));
-        if key.is_some() && key != self.author_view_key {
-            let patched = self
-                .project_controller
-                .ui_font_receipt()
-                .is_some_and(|receipt| {
-                    self.author_view_key
-                        == Some((receipt.project, receipt.asset, receipt.before_revision))
-                        && key == Some((receipt.project, receipt.asset, receipt.after_revision))
-                        && snapshot.is_some_and(|s| s.project_revision == receipt.project_revision)
-                        && self.author_views.apply_font_receipt(receipt)
-                });
-            self.author_view_key = key;
-            if !patched {
-                self.author_views.set_document(
-                    snapshot
-                        .and_then(|s| s.document.clone())
-                        .map(std::sync::Arc::new),
-                    snapshot.map_or(0, |s| s.document_revision),
-                );
-            }
-        }
         let writable = self.project_controller.can_modify_project()
             && !self.project_controller.has_pending_operation();
         let save_enabled = writable && snapshot.is_some_and(|s| s.dirty && !s.migration_required);

@@ -36,10 +36,7 @@ pub use scene_editor_frontend::scene_document_view::SceneCanvasIds;
 enum Surface {
     Preview(asset_preview::document::PreviewDocument),
     Scene(SceneDocumentView),
-    Ui {
-        document: ui_editor_frontend::document::UiDocument,
-        revision: Option<u64>,
-    },
+    Ui(ui_editor_frontend::document::UiDocument),
     Blueprint(blueprint_editor_frontend::document::BlueprintDocument),
 }
 pub struct EditorDocuments {
@@ -67,7 +64,7 @@ impl EditorDocuments {
             match &mut record.surface {
                 Surface::Scene(document) => mounted.extend(document.template_outputs_mut()),
                 Surface::Blueprint(document) => mounted.push(document.template_output_mut()),
-                Surface::Ui { document, .. } => mounted.push(document.template_output_mut()),
+                Surface::Ui(document) => mounted.push(document.template_output_mut()),
                 Surface::Preview(_) => {}
             }
         }
@@ -238,13 +235,7 @@ impl EditorDocuments {
                                 ui.runtime().scene().font_atlas(),
                                 ui.runtime().scene().image_atlas(),
                             );
-                        (
-                            content,
-                            Surface::Ui {
-                                document,
-                                revision: None,
-                            },
-                        )
+                        (content, Surface::Ui(document))
                     }
                     EditorKind::Blueprint => {
                         let (content, document) =
@@ -429,8 +420,8 @@ impl EditorDocuments {
                         },
                     );
                 }
-                Surface::Ui { document, revision } => {
-                    let views = &document.views;
+                Surface::Ui(document) => {
+                    let views = document.views.clone();
                     views.set_read_only(!writable || Some(key) != active_key.as_ref());
                     views.set_busy(busy);
                     if Some(key) == active_key.as_ref() {
@@ -438,23 +429,16 @@ impl EditorDocuments {
                             .ui_snapshot()
                             .filter(|s| s.project == project && s.asset == record.asset)
                         {
-                            if *revision != Some(snapshot.document_revision) {
-                                let patched = controller.ui_font_receipt().is_some_and(|receipt| {
-                                    receipt.project == project
-                                        && receipt.asset == record.asset
-                                        && *revision == Some(receipt.before_revision)
-                                        && snapshot.document_revision == receipt.after_revision
-                                        && snapshot.project_revision == receipt.project_revision
-                                        && views.apply_font_receipt(receipt)
-                                });
-                                if !patched {
-                                    views.set_document(
-                                        snapshot.document.clone().map(Arc::new),
-                                        snapshot.document_revision,
-                                    );
-                                }
-                                *revision = Some(snapshot.document_revision);
-                            }
+                            let font_receipt = controller.ui_font_receipt().filter(|receipt| {
+                                receipt.project == project
+                                    && receipt.asset == record.asset
+                                    && snapshot.project_revision == receipt.project_revision
+                            });
+                            document.sync_author(
+                                snapshot.document.as_ref(),
+                                snapshot.document_revision,
+                                font_receipt,
+                            );
                             views.set_selections(
                                 controller.ui_selected_node(),
                                 controller.ui_selected_nodes().to_vec(),
@@ -589,7 +573,7 @@ impl EditorDocuments {
 
     pub fn active_ui_views(&self) -> Option<UiAuthorViews> {
         match &self.records.get(self.active.as_ref()?)?.surface {
-            Surface::Ui { document, .. } => Some(document.views.clone()),
+            Surface::Ui(document) => Some(document.views.clone()),
             _ => None,
         }
     }
@@ -1060,7 +1044,7 @@ impl EditorDocuments {
                     preview.interaction.reject_submission()
                 }
                 Surface::Blueprint(document) => document.views.reject_submitted_move(),
-                Surface::Ui { .. } | Surface::Preview(_) => {}
+                Surface::Ui(_) | Surface::Preview(_) => {}
             }
         }
     }

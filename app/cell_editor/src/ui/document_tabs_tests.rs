@@ -667,7 +667,11 @@ fn ui_split_retains_independent_author_state_across_activation() {
     assert_content_target(&fixture.app, &second_key, second);
     assert_eq!(content_id(&fixture.app, &first_key), first_root);
     assert_eq!(content_id(&fixture.app, &second_key), second_root);
-    tab_action(&mut fixture.app, first_key, UiActionKind::SelectionChanged);
+    tab_action(
+        &mut fixture.app,
+        first_key.clone(),
+        UiActionKind::SelectionChanged,
+    );
     assert_eq!(
         fixture.app.project_controller.active_document(),
         Some((first, EditorKind::Ui))
@@ -684,6 +688,73 @@ fn ui_split_retains_independent_author_state_across_activation() {
     assert_ne!(
         first_views.geometry_generation(),
         second_views.geometry_generation()
+    );
+    assert!(
+        first_generation.same_instance(first_views.geometry_generation().unwrap()),
+        "returning to an unchanged UI document must retain its preview instance"
+    );
+    tab_action(&mut fixture.app, first_key, UiActionKind::CloseRequested);
+    assert!(
+        first_views.geometry_generation().is_none(),
+        "closing the document must release the preview even through retained sidebar handles"
+    );
+}
+
+#[test]
+fn ui_author_receipt_is_installed_once_before_sidebar_refresh() {
+    let mut fixture = Fixture::new();
+    fixture.select(EditorKind::Ui);
+    let root = fixture
+        .app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .root;
+    let selection = fixture.app.project_controller.ui_select_node(root);
+    settle(&mut fixture.app, Some(selection));
+    let views = fixture.app.editor_documents.active_ui_views().unwrap();
+    let before = views.geometry_generation().unwrap();
+    let edit = fixture.app.project_controller.ui_set_property(
+        "name",
+        cell_semantics::SemanticValue::Text("Single install".into()),
+    );
+    assert!(edit.error_code.is_none());
+    while fixture.app.project_controller.has_pending_operation() {
+        let receipt = fixture
+            .app
+            .project_controller
+            .complete_pending_for_test(ProjectControllerOutcome::default());
+        assert!(receipt.error_code.is_none(), "{receipt:?}");
+    }
+    fixture.app.editor_documents.sync(
+        &mut fixture.app.declarative,
+        &mut fixture.app.project_controller,
+        false,
+    );
+    let installed = views.geometry_generation().unwrap();
+    assert!(!before.same_instance(installed));
+    fixture.app.refresh_scene_ui();
+    assert!(
+        installed.same_instance(views.geometry_generation().unwrap()),
+        "the global sidebar refresh must not install the same author body again"
+    );
+    let saved = fixture.app.project_controller.ui_save();
+    settle(&mut fixture.app, Some(saved));
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes[&root]
+            .name,
+        "Single install"
     );
 }
 

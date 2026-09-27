@@ -25,6 +25,9 @@ responsive layout widget. These retain the current 450×36 and compact geometry,
 press-time action, icon/text/selection treatment and per-document IDs. The old
 monolithic `AuthorView` Toolbar branch has been removed; the bounded layout and
 button presentation now live in `author_toolbar` rather than the author canvas.
+`document::UiDocument` owns the applied author revision and is the sole installer
+of its preview body/font patch. Sidebar rebinding and tab activation reuse that
+preview; dropping the document releases it even if sidebar handles remain.
 `hierarchy_intent` plans UI tree drops from the immutable LayoutDocument and
 returns a typed reorder/reparent request for the Host's one Project Command.
 `hierarchy::roots` projects the author widget graph into stable keyed TreeNodes

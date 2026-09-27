@@ -86,7 +86,7 @@ fn open(app: &mut CellEditor, asset: db::AssetId) {
 }
 
 #[test]
-fn declared_ui_inspector_title_commits_once_and_survives_save_reopen() {
+fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
     let (temp, mut editor, asset) = fixture(ProjectAssetTemplate::Ui);
     let outcome = editor.project_controller.ui_create_widget("Label", None);
     settle(&mut editor, Some(outcome));
@@ -160,7 +160,7 @@ fn declared_ui_inspector_title_commits_once_and_survives_save_reopen() {
                     widget
                         .as_any()
                         .downcast_ref::<eui::Label>()
-                        .is_some_and(|label| label.text() == "左 Left")
+                        .is_some_and(|label| label.text() == "左")
                 })
                 .filter(|matches| *matches)
                 .map(|_| input)
@@ -210,6 +210,59 @@ fn declared_ui_inspector_title_commits_once_and_survives_save_reopen() {
             .margin[0],
         12.5
     );
+    let summary = editor
+        .ui_inspector_rows
+        .outputs_mut()
+        .into_iter()
+        .find_map(|row| {
+            row.id("ui-margin-summary-row")?;
+            row.id("ui-row-text")
+        })
+        .unwrap();
+    let margin = |editor: &CellEditor| {
+        editor
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .layout(selected)
+            .unwrap()
+            .item()
+            .unwrap()
+            .margin
+    };
+    for (offset, value, expected) in [(3, "8", [8.; 4]), (4, "4,8,12,16", [4., 8., 12., 16.])] {
+        let mut frame = eui::UiFrame::default();
+        frame.actions.push(
+            eui::UiAction::new(summary, eui::UiActionKind::Submitted)
+                .with_value(eui::UiActionValue::Text(value.into())),
+        );
+        editor.process_frame(frame, SIZE);
+        settle(&mut editor, None);
+        assert_eq!(margin(&editor), expected);
+        assert_eq!(
+            editor
+                .project_controller
+                .ui_snapshot()
+                .unwrap()
+                .document_revision,
+            before + offset
+        );
+    }
+    editor.handle_browser_action(ProjectBrowserAction::Explorer {
+        source_id: "project".into(),
+        action: ProjectExplorerAction::Undo,
+    });
+    settle(&mut editor, None);
+    assert_eq!(margin(&editor), [8.; 4]);
+    editor.handle_browser_action(ProjectBrowserAction::Explorer {
+        source_id: "project".into(),
+        action: ProjectExplorerAction::Redo,
+    });
+    settle(&mut editor, None);
+    assert_eq!(margin(&editor), [4., 8., 12., 16.]);
     let outcome = editor.project_controller.ui_save();
     settle(&mut editor, Some(outcome));
     drop(editor);
@@ -249,8 +302,8 @@ fn declared_ui_inspector_title_commits_once_and_survives_save_reopen() {
             .unwrap()
             .item()
             .unwrap()
-            .margin[0],
-        12.5
+            .margin,
+        [4., 8., 12., 16.]
     );
 }
 

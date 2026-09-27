@@ -87,6 +87,10 @@ scene.set_icon_resources(resources);
 动态 `Icon` 绑定使用 `bind-property="icon-ref"`；空字符串清空，非法 key 返回绑定错误并
 保留原值。TreeNode 支持 `icon-ref` 和 `expanded-icon-ref`，TabPage、MenuItem、SubMenu 和 CollapseItem 支持 `icon-ref`。
 Menu 的水平、垂直和弹出条目共用准备管线；Collapse 标题图标独立于程序绘制的展开箭头。
+Collapse 的展开箭头采用居中的 90° 折线。`CollapseItem` 保留单子节点正文语法，
+也支持 `HeaderExtra` 与 `Content` 两个单子节点包装器：前者的 `start` 为必填的
+左侧预留宽度，`end` 为可选的右侧预留宽度。标题附加控件折叠后仍参与输入和绘制，
+点击它不会触发折叠；它与 `extra` 文本互斥。
 
 Tree 的展开指示器和节点类型图标使用独立槽位；没有展开图标时沿用普通图标。
 Tab 页签切换、隐藏与移动保留图标和内容状态。`eui_components` 的 ActivityBar、SideBar、

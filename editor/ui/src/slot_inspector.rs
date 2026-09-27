@@ -15,6 +15,7 @@ pub enum SlotFieldEditorKind {
     Alignment,
     DockRegion,
     DockSize,
+    Insets,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,6 +75,12 @@ pub fn slot_field_specs(slot: StoredSlot) -> Vec<SlotFieldSpec> {
     let mut out = vec![
         row("item.width", "宽度", length(item.width), Editor::Length),
         row("item.height", "高度", length(item.height), Editor::Length),
+        row(
+            "item.margin",
+            "边距",
+            format_margin(item.margin),
+            Editor::Insets,
+        ),
     ];
     for (index, (key, label)) in [
         ("left", "左边距"),
@@ -294,6 +301,38 @@ pub fn slot_field_specs(slot: StoredSlot) -> Vec<SlotFieldSpec> {
     out
 }
 
+/// Aggregate Slot margin uses the same left, top, right, bottom order as its
+/// individual fields. A single value sets all four sides atomically.
+fn format_margin(values: [f32; 4]) -> String {
+    if values.iter().all(|value| *value == values[0]) {
+        values[0].to_string()
+    } else {
+        values
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+fn parse_margin(value: &str) -> Option<[f32; 4]> {
+    let values = value
+        .split(',')
+        .take(5)
+        .map(|part| {
+            part.trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|value| value.is_finite())
+        })
+        .collect::<Option<Vec<_>>>()?;
+    match values.as_slice() {
+        [value] => Some([*value; 4]),
+        [left, top, right, bottom] => Some([*left, *top, *right, *bottom]),
+        _ => None,
+    }
+}
+
 fn parse_length(value: &str) -> Option<StoredLength> {
     let value = value.trim();
     if value.eq_ignore_ascii_case("auto") {
@@ -340,6 +379,7 @@ pub fn parse_slot_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<
     match key {
         "item.width" => item.width = parse_length(value)?,
         "item.height" => item.height = parse_length(value)?,
+        "item.margin" => item.margin = parse_margin(value)?,
         "item.margin.left" => item.margin[0] = number()?,
         "item.margin.top" => item.margin[1] = number()?,
         "item.margin.right" => item.margin[2] = number()?,
@@ -486,6 +526,48 @@ pub fn parse_slot_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn aggregate_margin_accepts_one_or_four_finite_values_atomically() {
+        use super::*;
+        let original = StoredSlot::from(eui::layout::OverlaySlot::default());
+        let uniform = parse_slot_field(original, "item.margin", "8").unwrap();
+        assert_eq!(uniform.item().unwrap().margin, [8.; 4]);
+        assert_eq!(
+            slot_field_specs(uniform)
+                .into_iter()
+                .find(|field| field.key == "item.margin")
+                .unwrap()
+                .value,
+            "8"
+        );
+        let split = parse_slot_field(uniform, "item.margin", "1, 2.5, 3, 4").unwrap();
+        assert_eq!(split.item().unwrap().margin, [1., 2.5, 3., 4.]);
+        assert_eq!(
+            slot_field_specs(split)
+                .into_iter()
+                .find(|field| field.key == "item.margin")
+                .unwrap()
+                .value,
+            "1, 2.5, 3, 4"
+        );
+        for invalid in [
+            "",
+            "1,2",
+            "1,2,3",
+            "1,2,3,4,5",
+            "NaN",
+            "1,2,inf,4",
+            "1,,3,4",
+        ] {
+            assert_eq!(
+                parse_slot_field(split, "item.margin", invalid),
+                None,
+                "{invalid}"
+            );
+        }
+        assert_eq!(split.item().unwrap().margin, [1., 2.5, 3., 4.]);
+    }
+
     use super::*;
     use std::collections::BTreeSet;
 

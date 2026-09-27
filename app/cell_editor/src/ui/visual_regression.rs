@@ -698,6 +698,22 @@ fn capture_full_cell_editor_blueprint_gpu() {
         app.inspector_owner = InspectorOwner::Editor;
         app.refresh_scene_ui();
         capture(&mut app, &ctx, &adapter_info, "/tmp/cell-editor-ui-inspector-m6", "M6 UI editor with one selected Button and its real Slot Inspector, using the current running Workbench as visual baseline.", false).await;
+        let summary = app
+            .ui_inspector_rows
+            .outputs_mut()
+            .into_iter()
+            .find_map(|row| {
+                row.id("ui-margin-summary-row")?;
+                row.id("ui-row-text")
+            })
+            .unwrap();
+        let mut frame = eui::UiFrame::default();
+        frame.actions.push(
+            eui::UiAction::new(summary, eui::UiActionKind::Submitted)
+                .with_value(eui::UiActionValue::Text("8,12,8,12".into())),
+        );
+        app.process_frame(frame, SIZE);
+        settle(&mut app, None);
         let padding = app.declarative.output().id("ui-padding-group").unwrap();
         app.declarative
             .runtime_mut()
@@ -794,6 +810,14 @@ fn capture_full_cell_editor_blueprint_gpu() {
             &input.next_frame_with_delta(None, 0.),
         )
         .await;
+        if std::env::var_os("CELL_KEEP_UI_INSPECTOR_FIXTURE").is_some() {
+            let outcome = app.project_controller.ui_save();
+            settle(&mut app, Some(outcome));
+            eprintln!(
+                "Retained UI Inspector fixture: {}",
+                _temporary.keep().display()
+            );
+        }
     });
 }
 

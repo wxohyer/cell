@@ -920,7 +920,15 @@ impl Widget for TextInput {
 
     fn arrange_in_slot(&mut self, rect: Rect) {
         let previous_field = self.field_bounds;
-        self.set_layout_rect(rect, (rect.height() - self.error_height()).max(0.0));
+        // Compact Inspector/header slots must remain editable after validation fails.
+        // Preserve the field when there is no room for a separate error line; the
+        // error border and accessibility description still convey the failure.
+        let error_height = if rect.height() >= self.style.min_size.y + self.error_height() {
+            self.error_height()
+        } else {
+            0.0
+        };
+        self.set_layout_rect(rect, (rect.height() - error_height).max(0.0));
         // A caret produced for the previous field must not survive a layout change
         // until render refreshes its scrolled text geometry.
         if self.field_bounds != previous_field {
@@ -1145,7 +1153,9 @@ impl Widget for TextInput {
         }
         renderer.pop_clip();
 
-        if let Some(error) = self.error.as_deref() {
+        if let Some(error) = self.error.as_deref()
+            && self.bounds.max.y - self.field_bounds.max.y >= self.error_height()
+        {
             renderer.draw_text(
                 Vec2::new(
                     self.field_bounds.min.x,
@@ -1435,6 +1445,19 @@ mod tests {
         assert!(text_origin.y > old_text_origin.y + slot.min.y);
         assert_eq!(input.preferred_size(), preferred);
         assert_eq!(input.layout_support(), crate::layout::LayoutSupport::Slot);
+    }
+
+    #[test]
+    fn compact_error_slot_preserves_the_editable_field() {
+        let mut input = TextInput::new();
+        input.set_error("Expected one or four numbers");
+        let slot = Rect::from_min_max(Vec2::ZERO, Vec2::new(180., 24.));
+        input.arrange_in_slot(slot);
+        assert_eq!(input.field_bounds, slot);
+        assert_eq!(
+            input.semantics().description.as_deref(),
+            Some("Expected one or four numbers")
+        );
     }
 
     #[test]

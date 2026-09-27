@@ -4,13 +4,16 @@
     <VBox padding="0" spacing="4">
       <VBox id="ui-inspector-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
       <Visibility id="ui-slot-visible" state="collapsed" slot-cross-align="stretch">
-        <Collapse id="ui-slot-group" class="ui-inspector-group" bordered="false" size="small">
+        <Collapse id="ui-slot-group" class="ui-inspector-group" bordered="false" size="medium">
           <CollapseItem key="slot" label="Slot" expanded="true">
             <VBox padding="0" spacing="0">
               <Visibility id="ui-padding-visible" state="collapsed" slot-cross-align="stretch">
-                <Collapse id="ui-padding-group" class="ui-inspector-group ui-inspector-subgroup" bordered="false" size="small">
-                  <CollapseItem key="padding" label="Padding · 边距" expanded="false">
-                    <VBox id="ui-inspector-padding-rows" padding="0" spacing="0"/>
+                <Collapse id="ui-padding-group" class="ui-inspector-group ui-inspector-subgroup" bordered="false" size="medium">
+                  <CollapseItem key="padding" label="边距" expanded="false">
+                    <HeaderExtra start="104" end="8">
+                      <VBox id="ui-inspector-margin-summary" padding="0" spacing="0"/>
+                    </HeaderExtra>
+                    <Content><VBox id="ui-inspector-padding-rows" padding="0" spacing="0"/></Content>
                   </CollapseItem>
                 </Collapse>
               </Visibility>

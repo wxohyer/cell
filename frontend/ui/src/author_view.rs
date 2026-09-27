@@ -199,6 +199,8 @@ pub struct UiInspectorSnapshot {
     pub fields: Vec<UiInspectorFieldSpec>,
     pub geometry: Option<PreviewGeneration>,
     pub editable: bool,
+    /// A host command is still awaiting its result; status text is not a failure receipt.
+    pub busy: bool,
     pub error: Option<String>,
 }
 
@@ -336,6 +338,7 @@ impl UiAuthorViews {
                 .and_then(|preview| preview.geometry())
                 .map(|g| g.generation),
             editable: s.mode == UiAuthorMode::Design && !s.read_only && !s.busy,
+            busy: s.busy,
             error: s.host_error.as_ref().or(s.error.as_ref()).cloned(),
         })
     }

@@ -18,8 +18,13 @@ Shell slimming in M5; this crate must not grow a second author document or undo 
 Anchor preset and size-unit rows with stable keys and editor kinds. The fixed
 Inspector background remains a retained leaf to preserve the current Workbench
 appearance; editable fields are separate declarative controls in a scroll container.
-Slot fields are mounted in a declarative `Collapse`, with a nested Padding group
+Slot fields are mounted in a declarative `Collapse`, with a nested 边距 group
 for the existing four `item.margin` values (the equivalent of parent Slot padding).
+Its editable header displays one number for equal sides, or comma-separated
+left, top, right, bottom values. Confirming one finite number sets all four sides;
+confirming four finite numbers sets each side in one existing Slot command.
+The header remains editable when folded. Overlay slots place horizontal and vertical
+alignment immediately after the margin group; both use shared guide-and-bar icons.
 Folding is presentation-only and keeps field IDs, values and command leases; root
 widgets have no Slot group. The anchor picker shows the current preset icon and
 opens a three-column, four-row vector-icon grid. Custom anchors and mixed selections

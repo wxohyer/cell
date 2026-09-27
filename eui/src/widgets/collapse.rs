@@ -80,6 +80,9 @@ pub struct CollapseItem {
     key: String,
     label: String,
     extra: Option<String>,
+    header_extra: Option<WidgetRef>,
+    header_extra_start: f32,
+    header_extra_end: f32,
     icon: Option<Arc<SvgIcon>>,
     icon_ref: Option<IconRef>,
     icon_mode: CollapseIconMode,
@@ -114,6 +117,9 @@ impl CollapseItem {
             key: key.into(),
             label: label.into(),
             extra: None,
+            header_extra: None,
+            header_extra_start: 0.0,
+            header_extra_end: 0.0,
             icon: None,
             icon_ref: None,
             icon_mode: CollapseIconMode::Fill,
@@ -148,7 +154,17 @@ impl CollapseItem {
     }
 
     pub fn set_extra(&mut self, extra: impl Into<String>) {
+        self.header_extra = None;
         self.extra = Some(extra.into());
+    }
+
+    /// Interactive header content remains mounted and focusable while the body
+    /// is folded. Start/end reserve horizontal space for the disclosure label.
+    pub fn set_header_extra(&mut self, content: WidgetRef, start: f32, end: f32) {
+        self.extra = None;
+        self.header_extra = Some(content);
+        self.header_extra_start = start.max(0.0);
+        self.header_extra_end = end.max(0.0);
     }
 
     pub fn clear_extra(&mut self) {
@@ -640,7 +656,14 @@ impl Collapse {
                 .map(|text| estimate_text_size(text, self.style.extra_font_size).x + 12.0)
                 .unwrap_or(0.0);
             let body = item.content.preferred_size().x + self.body_padding().x * 2.0;
-            width.max((padding + arrow + icon + label + extra).max(body))
+            let header_extra = item.header_extra.as_ref().map_or(0.0, |widget| {
+                item.header_extra_start + widget.preferred_size().x + item.header_extra_end
+            });
+            width.max(
+                (padding + arrow + icon + label + extra)
+                    .max(body)
+                    .max(header_extra),
+            )
         })
     }
 
@@ -686,6 +709,15 @@ impl Collapse {
                     ),
                 )
             });
+            if let Some(extra) = &mut item.header_extra {
+                let x = origin.x + item.header_extra_start.min(width);
+                let right = (origin.x + width - item.header_extra_end).max(x);
+                let height = extra.preferred_size().y.min(header_height).max(0.0);
+                let y = cursor_y + (header_height - height) * 0.5;
+                let rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(right, y + height));
+                extra.arrange_in_slot(rect);
+                item.extra_bounds = Some(rect);
+            }
             let icon_x = origin.x
                 + self.style.header_padding.x
                 + self.style.arrow_size
@@ -910,6 +942,9 @@ impl Widget for Collapse {
                     Some(bounds.width()),
                 );
             }
+            if let Some(extra) = &item.header_extra {
+                renderer.render_widget(extra.as_ref());
+            }
 
             if self.focus_visible && self.hovered.or(Some(0)) == Some(index) {
                 let inset = 2.0;
@@ -973,10 +1008,12 @@ impl Widget for Collapse {
 
     fn is_dirty(&self) -> bool {
         self.dirty
-            || self
-                .items
-                .iter()
-                .any(|item| item.motion.value() > 0.0 && item.content.is_dirty())
+            || self.items.iter().any(|item| {
+                item.header_extra
+                    .as_ref()
+                    .is_some_and(|extra| extra.is_dirty())
+                    || (item.motion.value() > 0.0 && item.content.is_dirty())
+            })
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -993,6 +1030,9 @@ impl Widget for Collapse {
         self.dirty = false;
         self.layout_dirty = false;
         for item in &mut self.items {
+            if let Some(extra) = &mut item.header_extra {
+                extra.mark_clean();
+            }
             if item.motion.value() > 0.0 {
                 item.content.mark_clean();
             }
@@ -1001,6 +1041,9 @@ impl Widget for Collapse {
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         for item in &self.items {
+            if let Some(extra) = &item.header_extra {
+                visitor(extra.as_ref());
+            }
             if item.motion.value() > 0.0 {
                 visitor(item.content.as_ref());
             }
@@ -1009,6 +1052,9 @@ impl Widget for Collapse {
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         for item in &mut self.items {
+            if let Some(extra) = &mut item.header_extra {
+                visitor(extra.as_mut());
+            }
             if item.motion.value() > 0.0 {
                 visitor(item.content.as_mut());
             }
@@ -1017,12 +1063,18 @@ impl Widget for Collapse {
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         for item in &self.items {
+            if let Some(extra) = &item.header_extra {
+                visitor(extra.as_ref());
+            }
             visitor(item.content.as_ref());
         }
     }
 
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         for item in &mut self.items {
+            if let Some(extra) = &mut item.header_extra {
+                visitor(extra.as_mut());
+            }
             visitor(item.content.as_mut());
         }
     }
@@ -1062,13 +1114,17 @@ fn arrow_points(bounds: Rect, progress: f32) -> [Vec2; 3] {
     let angle = std::f32::consts::FRAC_PI_2 * progress.clamp(0.0, 1.0);
     let direction = Vec2::new(angle.cos(), angle.sin());
     let perpendicular = Vec2::new(-direction.y, direction.x);
-    // A chevron has two tail endpoints and one tip. Moving the construction
-    // one third of a logical pixel toward its tip centers the visible stroke
-    // mass on the header line through the full expand animation.
-    let center = raw_center + direction * (1.0 / 3.0);
-    let tip = center + direction * 3.0;
-    let tail = center - direction * 2.0;
-    [tail - perpendicular * 3.0, tip, tail + perpendicular * 3.0]
+    // A balanced 90-degree chevron: half-span equals depth.
+    // Keep its centroid on the header center throughout the rotation.
+    let half_span = bounds.width().min(bounds.height()) / 3.0;
+    let depth = half_span;
+    let tip = raw_center + direction * (depth * 2.0 / 3.0);
+    let tail = raw_center - direction * (depth / 3.0);
+    [
+        tail - perpendicular * half_span,
+        tip,
+        tail + perpendicular * half_span,
+    ]
 }
 
 fn draw_arrow(renderer: &mut Renderer<'_>, bounds: Rect, progress: f32, color: Color32) {
@@ -1414,6 +1470,10 @@ mod tests {
             let ink_center = points.iter().fold(Vec2::ZERO, |sum, point| sum + *point) / 3.0;
             assert!((ink_center.x - center.x).abs() < 0.001, "{progress}");
             assert!((ink_center.y - center.y).abs() < 0.001, "{progress}");
+            let a = points[0] - points[1];
+            let b = points[2] - points[1];
+            let cosine = (a.x * b.x + a.y * b.y) / (a.length() * b.length());
+            assert!(cosine.abs() < 0.001, "arrow tip must be 90 degrees");
         }
     }
 

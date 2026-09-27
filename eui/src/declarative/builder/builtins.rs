@@ -2310,9 +2310,69 @@ impl Builder<'_> {
                 .attribute("label")
                 .or_else(|| child.attribute("title"))
                 .ok_or_else(|| build_error(child, "CollapseItem requires a label"))?;
-            let content = self.build_element(only_child(child)?)?;
+            let (content_element, header_extra) = if child
+                .children
+                .iter()
+                .any(|element| element.tag == "HeaderExtra")
+            {
+                if child.children.len() != 2
+                    || child
+                        .children
+                        .iter()
+                        .filter(|element| element.tag == "HeaderExtra")
+                        .count()
+                        != 1
+                    || child
+                        .children
+                        .iter()
+                        .filter(|element| element.tag == "Content")
+                        .count()
+                        != 1
+                {
+                    return Err(build_error(
+                        child,
+                        "CollapseItem with HeaderExtra requires exactly one HeaderExtra and one Content",
+                    ));
+                }
+                let header = child
+                    .children
+                    .iter()
+                    .find(|element| element.tag == "HeaderExtra")
+                    .unwrap();
+                let content = child
+                    .children
+                    .iter()
+                    .find(|element| element.tag == "Content")
+                    .unwrap();
+                (only_child(content)?, Some(header))
+            } else {
+                (only_child(child)?, None)
+            };
+            let content = self.build_element(content_element)?;
             let mut item = CollapseItem::with_widget(key, label, content)
                 .with_expanded(bool_attribute(child, "expanded")?.unwrap_or(false));
+            if let Some(header) = header_extra {
+                if child.attribute("extra").is_some() {
+                    return Err(build_error(
+                        child,
+                        "CollapseItem extra text and HeaderExtra are mutually exclusive",
+                    ));
+                }
+                let start = float_attribute(header, "start")?.ok_or_else(|| {
+                    build_error(
+                        header,
+                        "HeaderExtra requires start to reserve the disclosure label",
+                    )
+                })?;
+                let end = float_attribute(header, "end")?.unwrap_or(0.0);
+                if start < 0.0 || end < 0.0 {
+                    return Err(build_error(
+                        header,
+                        "HeaderExtra start/end must be nonnegative",
+                    ));
+                }
+                item.set_header_extra(self.build_element(only_child(header)?)?, start, end);
+            }
             if let Some(extra) = child.attribute("extra") {
                 item.set_extra(extra);
             }

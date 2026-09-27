@@ -151,14 +151,21 @@ pub fn project_inspector_fields(
             true
         });
     }
+    if matches!(slot, StoredSlot::Overlay { .. }) {
+        slot_fields.sort_by_key(|field| match field.key.as_str() {
+            "overlay.horizontal" => 0,
+            "overlay.vertical" => 1,
+            _ => 2,
+        });
+    }
     rows.extend(slot_fields.into_iter().map(|spec| {
         field(
             format!("slot.{}", spec.key),
             match spec.key.as_str() {
-                "item.margin.left" => "左 Left".into(),
-                "item.margin.top" => "上 Top".into(),
-                "item.margin.right" => "右 Right".into(),
-                "item.margin.bottom" => "下 Bottom".into(),
+                "item.margin.left" => "左".into(),
+                "item.margin.top" => "上".into(),
+                "item.margin.right" => "右".into(),
+                "item.margin.bottom" => "下".into(),
                 _ => spec.label,
             },
             spec.value,
@@ -170,6 +177,7 @@ pub fn project_inspector_fields(
                 SlotFieldEditorKind::Alignment => Editor::Alignment,
                 SlotFieldEditorKind::DockRegion => Editor::DockRegion,
                 SlotFieldEditorKind::DockSize => Editor::DockSize,
+                SlotFieldEditorKind::Insets => Editor::Text,
             },
         )
     }));

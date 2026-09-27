@@ -402,6 +402,10 @@ cargo test -p cell_eui_console
 
 ## ViewGrid 快照恢复
 
+Inspector 的 `AlignmentStripWidget` 使用虚线参考线与条形矢量图标表示起始、居中、
+末端及拉伸；水平与垂直共用几何及选择协议，支持主题、禁用和键盘焦点反馈。
+
+
 `WorkbenchViewGrid::try_restore(&state)` 返回 `Result<(), ViewGridRestoreError>`。
 恢复前验证布局叶子、分组、View 唯一归属、活动项、固定/预览项、Split in Group 与比例。
 快照必须包含当前全部 View 且各出现一次；应用应先准备缺失资源的占位 View。

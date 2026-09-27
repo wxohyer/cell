@@ -20,6 +20,7 @@ use crate::{
 thread_local! {
     static TEXT: ParsedTemplate = parsed("text", include_str!("../ui/inspector_text_row.eui.xml"));
     static PADDING: ParsedTemplate = parsed("padding", include_str!("../ui/inspector_padding_row.eui.xml"));
+    static MARGIN_SUMMARY: ParsedTemplate = parsed("margin-summary", include_str!("../ui/inspector_margin_summary.eui.xml"));
     static BOOLEAN: ParsedTemplate = parsed("boolean", include_str!("../ui/inspector_boolean_row.eui.xml"));
     static CHOICE: ParsedTemplate = parsed("choice", include_str!("../ui/inspector_choice_row.eui.xml"));
     static ALIGNMENT: ParsedTemplate = parsed("alignment", include_str!("../ui/inspector_alignment_row.eui.xml"));
@@ -54,7 +55,7 @@ pub struct UiInspectorRows {
     padding_visible: WidgetId,
     current: Vec<FieldRowKey<Target>>,
     draft_leases: BTreeMap<FieldRowKey<Target>, UiInspectorLease>,
-    submitted: Option<(FieldRowKey<Target>, u64)>,
+    submitted: Option<(FieldRowKey<Target>, u64, Option<String>)>,
 }
 
 impl UiInspectorRows {
@@ -72,6 +73,7 @@ impl UiInspectorRows {
                 container,
                 id("ui-inspector-slot-rows")?,
                 id("ui-inspector-padding-rows")?,
+                id("ui-inspector-margin-summary")?,
             ),
             slot_group: id("ui-slot-group")?,
             padding_group: id("ui-padding-group")?,
@@ -129,6 +131,9 @@ impl UiInspectorRows {
                     "anchor-v1" => ANCHOR.with(|row| row.instantiate(&factories, &theme)),
                     "toggle-v1" => TOGGLE.with(|row| row.instantiate(&factories, &theme)),
                     "label-v1" => LABEL.with(|row| row.instantiate(&factories, &theme)),
+                    _ if key.field == "slot.item.margin" => {
+                        MARGIN_SUMMARY.with(|row| row.instantiate(&factories, &theme))
+                    }
                     _ if key.field.starts_with("slot.item.margin.") => {
                         PADDING.with(|row| row.instantiate(&factories, &theme))
                     }
@@ -141,7 +146,7 @@ impl UiInspectorRows {
         if self
             .submitted
             .as_ref()
-            .is_some_and(|(key, _)| !self.current.contains(key))
+            .is_some_and(|(key, _, _)| !self.current.contains(key))
         {
             self.submitted = None;
         }
@@ -193,26 +198,6 @@ impl UiInspectorRows {
                     }
                 });
         }
-        let padding_summary = fields
-            .iter()
-            .filter(|field| field.key.starts_with("slot.item.margin."))
-            .map(|field| field.value.as_str())
-            .collect::<Vec<_>>()
-            .join(" / ");
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.padding_group, |widget| {
-                let group = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
-                if group
-                    .item("padding")
-                    .is_some_and(|item| item.extra() != Some(padding_summary.as_str()))
-                {
-                    group
-                        .item_mut("padding")
-                        .unwrap()
-                        .set_extra(padding_summary);
-                }
-            });
         if let Some((_, snapshot)) = snapshot {
             for (key, spec) in self.current.iter().zip(
                 snapshot
@@ -306,17 +291,22 @@ impl UiInspectorRows {
                         // Escape, lost window focus and an unfinished IME composition do not
                         // produce a Submitted action. Their transient text must not survive
                         // a later row reconciliation as if it were an accepted edit.
-                        if !focused && self.submitted.as_ref().is_none_or(|(item, _)| item != key) {
+                        let pending = self
+                            .submitted
+                            .as_ref()
+                            .is_some_and(|(item, _, _)| item == key);
+                        if !focused && !pending {
                             self.draft_leases.remove(key);
                         }
-                        let settled =
-                            self.submitted
-                                .as_ref()
-                                .is_some_and(|(submitted, revision)| {
-                                    submitted == key
-                                        && (snapshot.revision != *revision
-                                            || snapshot.error.is_some())
-                                });
+                        let settled = self.submitted.as_ref().is_some_and(
+                            |(submitted, revision, baseline_error)| {
+                                submitted == key
+                                    && (snapshot.revision != *revision
+                                        || (!snapshot.busy
+                                            && snapshot.error.is_some()
+                                            && snapshot.error != *baseline_error))
+                            },
+                        );
                         ui.runtime_mut()
                             .scene_mut()
                             .with_widget_mut_preserving_structure(id, |widget| {
@@ -331,10 +321,13 @@ impl UiInspectorRows {
                                 };
                                 input.set_placeholder(if spec.value == "多个值" {
                                     "多个值"
+                                } else if spec.key == "slot.item.margin" {
+                                    "单值或左,上,右,下"
                                 } else {
                                     ""
                                 });
-                                if ((!focused && !self.draft_leases.contains_key(key)) || settled)
+                                if ((!focused && !self.draft_leases.contains_key(key) && !pending)
+                                    || settled)
                                     && input.text() != display
                                 {
                                     input.set_text(display);
@@ -416,6 +409,13 @@ impl UiInspectorRows {
             (UiActionKind::Activated, _) if key.variant == "toggle-v1" => String::new(),
             _ => return false,
         };
+        // Enter followed by blur must not submit the already confirmed value again.
+        // Besides redundant history, that would put the host into Busy just as the
+        // user clicks the next Inspector control.
+        if action.kind == UiActionKind::Submitted && value.trim() == spec.value.trim() {
+            self.draft_leases.remove(&key);
+            return true;
+        }
         let frozen = if action.kind == UiActionKind::Submitted {
             self.draft_leases
                 .remove(&key)
@@ -425,7 +425,7 @@ impl UiInspectorRows {
         };
         match views.submit_inspector_field(frozen, &spec.key, &value) {
             Ok(true) if action.kind == UiActionKind::Submitted => {
-                self.submitted = Some((key, snapshot.revision));
+                self.submitted = Some((key, snapshot.revision, snapshot.error.clone()));
             }
             Ok(false) | Err(_) if action.kind == UiActionKind::Submitted => {
                 let error = if views
@@ -433,6 +433,8 @@ impl UiInspectorRows {
                     .is_some_and(|current| current.revision != snapshot.revision)
                 {
                     "编辑基线已变化，请重新确认".to_owned()
+                } else if spec.key == "slot.item.margin" {
+                    "请输入一个数或左、上、右、下四个逗号分隔的数；原值未变".to_owned()
                 } else {
                     "字段格式或目标无效；原值未变".to_owned()
                 };
@@ -875,6 +877,177 @@ mod tests {
             matches!(actions.as_slice(), [crate::author_view::UiAuthorAction::SetProperty {
             node: target, revision: 7, property, value: cell_semantics::SemanticValue::Text(value)
         }] if *target == node && property == "name" && value == &format!("{initial}世界"))
+        );
+    }
+
+    #[test]
+    fn unchanged_margin_submission_does_not_start_another_command() {
+        let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+        let input = control(&mut rows, "slot.item.margin", "ui-row-text");
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("0".into())),
+            &views,
+            &mut ui,
+        );
+        assert!(views.drain_actions().is_empty());
+        assert!(rows.submitted.is_none());
+    }
+
+    #[test]
+    fn pending_margin_text_waits_for_author_receipt_despite_an_existing_warning() {
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        views.set_error(Some("Existing preview warning".into()));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let input = control(&mut rows, "slot.item.margin", "ui-row-text");
+        ui.runtime_mut().scene_mut().request_focus(input);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(360., 600.), Default::default());
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(input, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap()
+                    .set_text("4")
+            });
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("4".into())),
+            &views,
+            &mut ui,
+        );
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(
+            ui.runtime().scene().with_widget(input, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .to_owned()),
+            Some("4".into())
+        );
+        views.set_busy(true);
+        views.set_error(Some("编辑 UI…".into()));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(
+            ui.runtime().scene().with_widget(input, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .to_owned()),
+            Some("4".into())
+        );
+        assert!(
+            rows.submitted.is_some(),
+            "progress is not a completion receipt"
+        );
+        views.set_busy(false);
+        views.set_error(None);
+        let actions = views.drain_actions();
+        let [crate::author_view::UiAuthorAction::SetSlots { edits, .. }] = actions.as_slice()
+        else {
+            panic!("expected aggregate intent")
+        };
+        let mut next = (*document).clone();
+        next.nodes.get_mut(&next.root).unwrap().children[0].slot = edits[0].1;
+        views.set_document(Some(Arc::new(next)), 8);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(
+            ui.runtime().scene().with_widget(input, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .to_owned()),
+            Some("4".into())
+        );
+        assert!(rows.submitted.is_none());
+    }
+
+    #[test]
+    fn margin_header_edits_while_folded_without_toggling_and_uses_one_slot_intent() {
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "slot.item.margin", "ui-row-text");
+        let bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(input, |widget| widget.bounds())
+            .unwrap();
+        let position = (bounds.min + bounds.max) * 0.5;
+        for pressed in [true, false] {
+            ui.runtime_mut().scene_mut().update(
+                math::Vec2::new(360., 600.),
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position,
+                        pressed,
+                        released: !pressed,
+                    }),
+                    pointer_pressed: pressed,
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(input));
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(rows.padding_group, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::Collapse>()
+                    .unwrap()
+                    .item("padding")
+                    .unwrap()
+                    .is_expanded()),
+            Some(false)
+        );
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("1,2,3,4".into())),
+            &views,
+            &mut ui,
+        );
+        assert!(views.drain_actions().is_empty());
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("1,2,3,4".into())),
+            &views,
+            &mut ui,
+        );
+        let actions = views.drain_actions();
+        let [
+            crate::author_view::UiAuthorAction::SetSlots {
+                edits, revision: 7, ..
+            },
+        ] = actions.as_slice()
+        else {
+            panic!("expected one aggregate Slot intent")
+        };
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].1.item().unwrap().margin, [1., 2., 3., 4.]);
+        assert_eq!(
+            document.layout(node).unwrap().item().unwrap().margin,
+            [0.; 4]
+        );
+        let mut next = (*document).clone();
+        next.nodes.get_mut(&next.root).unwrap().children[0].slot = edits[0].1;
+        views.set_document(Some(Arc::new(next)), 8);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(control(&mut rows, "slot.item.margin", "ui-row-text"), input);
+        assert_eq!(
+            ui.runtime().scene().with_widget(input, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .to_owned()),
+            Some("1, 2, 3, 4".into())
         );
     }
 

@@ -1,5 +1,32 @@
 //! Integration regressions for the production Host; no parallel author model.
 #[test]
+fn inspector_pages_fill_secondary_sidebar_without_outer_gutter() {
+    use super::*;
+    use eui::Widget;
+
+    let mut app = CellEditor::new();
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(1600.0, 1000.0), eui::UiInput::default());
+    let id = app
+        .declarative
+        .output()
+        .id("scene-properties-tabs")
+        .unwrap();
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |widget| {
+            let tabs = widget.as_any().downcast_ref::<eui::TabView>().unwrap();
+            assert_eq!(tabs.style().outer_padding, Vec2::ZERO);
+            assert_eq!(tabs.style().content_padding, Vec2::ZERO);
+            assert_eq!(tabs.content_bounds(), tabs.bounds());
+        })
+        .unwrap();
+}
+
+#[test]
 fn model_import_completion_keeps_an_accessible_message_after_bindings() {
     use super::*;
     let mut app = CellEditor::new();

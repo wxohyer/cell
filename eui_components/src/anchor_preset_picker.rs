@@ -4,7 +4,7 @@ use eui::{
     PointerEventKind, Renderer, StrokeStyle, UiActionKind, UiActionValue, UiEvent, UiEventKind,
     UiEventPhase, UiKey, Widget, WidgetId, WidgetUpdate,
 };
-use math::{Color32, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 
 pub struct AnchorPresetPicker;
 
@@ -23,63 +23,185 @@ impl AnchorPresetPicker {
         "纵拉伸",
         "全拉伸",
     ];
-    pub const WIDTH: f32 = 244.;
-    pub const HEIGHT: f32 = 88.;
+    pub const COLUMNS: usize = 3;
+    pub const ROWS: usize = 4;
+    pub const WIDTH: f32 = 206.;
+    pub const HEIGHT: f32 = 216.;
 
     pub fn bounds(row: Rect, viewport: Rect) -> Rect {
-        let width = Self::WIDTH.min((viewport.width() - 8.).max(80.));
-        let x = (row.max.x - width - 4.).max(viewport.min.x + 4.);
-        let y = (row.max.y + 2.)
-            .min(viewport.max.y - Self::HEIGHT - 4.)
-            .max(viewport.min.y + 4.);
-        Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + width, y + Self::HEIGHT))
+        let width = Self::WIDTH.min((viewport.width() - 8.).max(0.));
+        let height = Self::HEIGHT.min((viewport.height() - 8.).max(0.));
+        let x = (row.max.x - width)
+            .min(viewport.max.x - width - 4.)
+            .max(viewport.min.x + 4.);
+        let y = if row.max.y + height + 6. <= viewport.max.y {
+            row.max.y + 2.
+        } else {
+            row.min.y - height - 2.
+        }
+        .min(viewport.max.y - height - 4.)
+        .max(viewport.min.y + 4.);
+        Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + width, y + height))
+    }
+
+    fn cell(bounds: Rect, index: usize) -> Rect {
+        let pitch = Vec2::new(
+            (bounds.width() - 8.) / Self::COLUMNS as f32,
+            (bounds.height() - 8.) / Self::ROWS as f32,
+        );
+        let min = bounds.min
+            + Vec2::splat(6.)
+            + Vec2::new(
+                (index % Self::COLUMNS) as f32 * pitch.x,
+                (index / Self::COLUMNS) as f32 * pitch.y,
+            );
+        Rect::from_min_max(min, min + pitch - Vec2::splat(4.))
     }
 
     pub fn hit(bounds: Rect, point: Vec2) -> Option<&'static str> {
-        if point.x < bounds.min.x
-            || point.x >= bounds.max.x
-            || point.y < bounds.min.y
-            || point.y >= bounds.max.y
-        {
+        if bounds.width() <= 8. || bounds.height() <= 8. {
             return None;
         }
-        let column =
-            ((point.x - bounds.min.x - 4.) / ((bounds.width() - 8.) / 4.)).floor() as isize;
-        let row = ((point.y - bounds.min.y - 4.) / 27.).floor() as isize;
-        if !(0..4).contains(&column) || !(0..3).contains(&row) {
-            return None;
-        }
-        Self::NAMES.get(row as usize * 4 + column as usize).copied()
+        (0..Self::NAMES.len())
+            .find(|index| contains(Self::cell(bounds, *index), point))
+            .map(|index| Self::NAMES[index])
     }
 
     pub fn paint(renderer: &mut Renderer, bounds: Rect) {
-        renderer.draw_rect(
+        Self::paint_state(renderer, bounds, None, None, &eui::Theme::dark());
+    }
+
+    fn paint_state(
+        renderer: &mut Renderer,
+        bounds: Rect,
+        selected: Option<usize>,
+        highlighted: Option<usize>,
+        theme: &eui::Theme,
+    ) {
+        let colors = theme.palette;
+        renderer.draw_rounded_rect(
             bounds,
-            Some(Color32::from_rgb(28, 37, 47)),
-            Some(StrokeStyle::new(Color32::from_rgb(90, 113, 132), 1.)),
+            CornerRadii::same(4.),
+            Some(colors.surface),
+            Some(StrokeStyle::new(colors.border, 1.)),
         );
-        let width = (bounds.width() - 8.) / 4.;
         for (index, label) in Self::NAMES.iter().enumerate() {
-            let x = bounds.min.x + 4. + (index % 4) as f32 * width;
-            let y = bounds.min.y + 4. + (index / 4) as f32 * 27.;
-            let cell = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + width - 3., y + 24.));
-            renderer.draw_rect(
+            let cell = Self::cell(bounds, index);
+            renderer.draw_rounded_rect(
                 cell,
-                Some(Color32::from_rgb(45, 59, 73)),
-                Some(StrokeStyle::new(Color32::from_rgb(69, 84, 99), 1.)),
+                CornerRadii::same(3.),
+                Some(if highlighted == Some(index) {
+                    colors.elevated
+                } else {
+                    colors.field
+                }),
+                Some(StrokeStyle::new(
+                    if selected == Some(index) {
+                        colors.accent
+                    } else {
+                        colors.border
+                    },
+                    1.,
+                )),
+            );
+            let min = Vec2::new((cell.min.x + cell.max.x) * 0.5 - 10., cell.min.y + 5.);
+            paint_preset_icon(
+                renderer,
+                Rect::from_min_max(min, min + Vec2::splat(20.)),
+                Some(index),
+                colors.muted,
+                colors.accent,
             );
             renderer.draw_text(
-                cell.min + Vec2::new(5., 4.),
+                Vec2::new(
+                    (cell.min.x + cell.max.x) * 0.5 - label.chars().count() as f32 * 5.,
+                    cell.max.y - 15.,
+                ),
                 label,
-                Color32::from_rgb(207, 221, 232),
-                11.,
+                colors.text,
+                10.,
                 None,
             );
         }
     }
 }
 
-/// A retained trigger with a detached 4×3 popup, usable inside a keyed
+fn draw_line(renderer: &mut Renderer, a: Vec2, b: Vec2, stroke: StrokeStyle) {
+    renderer.draw_polyline_aa(&[a, b], stroke);
+}
+
+/// The same vector glyph is used in the selected-value trigger and grid cells.
+fn paint_preset_icon(
+    renderer: &mut Renderer,
+    bounds: Rect,
+    preset: Option<usize>,
+    frame: Color32,
+    accent: Color32,
+) {
+    renderer.draw_rect(bounds, None, Some(StrokeStyle::new(frame, 1.)));
+    let center = (bounds.min + bounds.max) * 0.5;
+    let inset = 3.;
+    match preset {
+        Some(index @ 0..=8) => {
+            let at = Vec2::new(
+                bounds.min.x + inset + (bounds.width() - inset * 2.) * (index % 3) as f32 * 0.5,
+                bounds.min.y + inset + (bounds.height() - inset * 2.) * (index / 3) as f32 * 0.5,
+            );
+            draw_line(
+                renderer,
+                Vec2::new(at.x, bounds.min.y),
+                Vec2::new(at.x, bounds.max.y),
+                StrokeStyle::new(frame, 0.6),
+            );
+            draw_line(
+                renderer,
+                Vec2::new(bounds.min.x, at.y),
+                Vec2::new(bounds.max.x, at.y),
+                StrokeStyle::new(frame, 0.6),
+            );
+            renderer.draw_rect(
+                Rect::from_min_max(at - Vec2::splat(2.5), at + Vec2::splat(2.5)),
+                Some(accent),
+                None,
+            );
+        }
+        Some(index @ 9..=11) => {
+            let size = match index {
+                9 => Vec2::new(bounds.width() - 6., 5.),
+                10 => Vec2::new(5., bounds.height() - 6.),
+                _ => bounds.size() - Vec2::splat(6.),
+            };
+            renderer.draw_rect(
+                Rect::from_min_max(center - size * 0.5, center + size * 0.5),
+                None,
+                Some(StrokeStyle::new(accent, 1.5)),
+            );
+            if index != 10 {
+                for x in [bounds.min.x, bounds.max.x] {
+                    draw_line(
+                        renderer,
+                        Vec2::new(x, center.y - 3.),
+                        Vec2::new(x, center.y + 3.),
+                        StrokeStyle::new(accent, 2.),
+                    );
+                }
+            }
+            if index != 9 {
+                for y in [bounds.min.y, bounds.max.y] {
+                    draw_line(
+                        renderer,
+                        Vec2::new(center.x - 3., y),
+                        Vec2::new(center.x + 3., y),
+                        StrokeStyle::new(accent, 2.),
+                    );
+                }
+            }
+        }
+        _ => renderer.draw_circle(center, 2., Some(frame), None),
+    }
+}
+
+/// A retained trigger with a detached three-column, four-row icon popup, usable inside a keyed
 /// declarative Inspector row without changing surrounding row layout.
 pub struct AnchorPresetPickerWidget {
     id: WidgetId,
@@ -89,6 +211,9 @@ pub struct AnchorPresetPickerWidget {
     enabled: bool,
     pressed: bool,
     highlighted: usize,
+    value: String,
+    hovered: bool,
+    theme: eui::Theme,
     dirty: bool,
 }
 
@@ -107,6 +232,9 @@ impl AnchorPresetPickerWidget {
             enabled: true,
             pressed: false,
             highlighted: 0,
+            value: "自定义".into(),
+            hovered: false,
+            theme: eui::Theme::dark(),
             dirty: true,
         }
     }
@@ -115,6 +243,8 @@ impl AnchorPresetPickerWidget {
             self.enabled = enabled;
             if !enabled {
                 self.open = false;
+                self.pressed = false;
+                self.hovered = false;
             }
             self.dirty = true;
         }
@@ -122,9 +252,28 @@ impl AnchorPresetPickerWidget {
     pub fn is_open(&self) -> bool {
         self.open
     }
+    pub fn set_value(&mut self, value: &str) {
+        if self.value != value {
+            self.value = value.to_owned();
+            self.highlighted = self.selected_index().unwrap_or(0);
+            self.set_open(false);
+            self.dirty = true;
+        }
+    }
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+    fn selected_index(&self) -> Option<usize> {
+        AnchorPresetPicker::NAMES
+            .iter()
+            .position(|name| *name == self.value)
+    }
     fn set_open(&mut self, open: bool) {
         if self.open != open {
             self.open = open;
+            if open {
+                self.highlighted = self.selected_index().unwrap_or(0);
+            }
             self.dirty = true;
         }
     }
@@ -140,7 +289,7 @@ impl Widget for AnchorPresetPickerWidget {
         self.bounds
     }
     fn preferred_size(&self) -> Vec2 {
-        Vec2::new(244., 26.)
+        Vec2::new(164., 30.)
     }
     fn layout_support(&self) -> eui::layout::LayoutSupport {
         eui::layout::LayoutSupport::Slot
@@ -164,7 +313,10 @@ impl Widget for AnchorPresetPickerWidget {
         eui::WidgetSemantics {
             role: eui::SemanticsRole::Button,
             label: Some("锚点预设".into()),
-            description: Some("选择九点或拉伸锚点预设".into()),
+            description: Some(format!(
+                "当前：{}；三列四行，九点或拉伸锚点预设",
+                self.value
+            )),
             expanded: Some(self.open),
             read_only: !self.enabled,
             ..Default::default()
@@ -177,6 +329,30 @@ impl Widget for AnchorPresetPickerWidget {
         match &event.kind {
             UiEventKind::Pointer(pointer) if pointer.button == PointerButton::Primary => {
                 match pointer.kind {
+                    PointerEventKind::Move | PointerEventKind::Enter => {
+                        let hovered = contains(self.bounds, pointer.position);
+                        if hovered != self.hovered {
+                            self.hovered = hovered;
+                            self.dirty = true;
+                        }
+                        if self.open
+                            && let Some(name) =
+                                AnchorPresetPicker::hit(self.popup, pointer.position)
+                        {
+                            let index = AnchorPresetPicker::NAMES
+                                .iter()
+                                .position(|value| *value == name)
+                                .unwrap();
+                            if self.highlighted != index {
+                                self.highlighted = index;
+                                self.dirty = true;
+                            }
+                        }
+                    }
+                    PointerEventKind::Leave => {
+                        self.hovered = false;
+                        self.dirty = true;
+                    }
                     PointerEventKind::Down => {
                         self.pressed = contains(self.bounds, pointer.position)
                             || (self.open && contains(self.popup, pointer.position));
@@ -211,7 +387,6 @@ impl Widget for AnchorPresetPickerWidget {
                         self.pressed = false;
                         ctx.release_pointer();
                     }
-                    _ => {}
                 }
             }
             UiEventKind::Key(key) if ctx.is_focused() => match key.key {
@@ -224,18 +399,37 @@ impl Widget for AnchorPresetPickerWidget {
                     );
                 }
                 UiKey::ArrowLeft if self.open => {
-                    self.highlighted = self.highlighted.saturating_sub(1)
+                    if self.highlighted % AnchorPresetPicker::COLUMNS > 0 {
+                        self.highlighted -= 1;
+                    }
                 }
-                UiKey::ArrowRight if self.open => self.highlighted = (self.highlighted + 1).min(11),
+                UiKey::ArrowRight if self.open => {
+                    if self.highlighted % AnchorPresetPicker::COLUMNS + 1
+                        < AnchorPresetPicker::COLUMNS
+                    {
+                        self.highlighted += 1;
+                    }
+                }
                 UiKey::ArrowUp if self.open => {
-                    self.highlighted = self.highlighted.saturating_sub(4)
+                    if self.highlighted >= AnchorPresetPicker::COLUMNS {
+                        self.highlighted -= AnchorPresetPicker::COLUMNS;
+                    }
                 }
-                UiKey::ArrowDown if self.open => self.highlighted = (self.highlighted + 4).min(11),
+                UiKey::ArrowDown if self.open => {
+                    if self.highlighted + AnchorPresetPicker::COLUMNS
+                        < AnchorPresetPicker::NAMES.len()
+                    {
+                        self.highlighted += AnchorPresetPicker::COLUMNS;
+                    }
+                }
                 UiKey::Escape if self.open => self.set_open(false),
                 _ => return,
             },
-            _ => {}
+            _ => return,
         }
+        self.dirty = true;
+        ctx.request_paint();
+        ctx.stop_propagation();
     }
     fn prepare_overlay(&mut self, viewport: Rect) {
         let next = AnchorPresetPicker::bounds(self.bounds, viewport);
@@ -248,6 +442,9 @@ impl Widget for AnchorPresetPickerWidget {
         self.open
             .then(|| OverlayDescriptor::popup(OverlayKind::CustomPopup, self.popup))
     }
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        true
+    }
     fn dismiss_overlay(&mut self, _reason: OverlayDismissReason) -> Option<WidgetUpdate> {
         if !self.open {
             return None;
@@ -256,17 +453,73 @@ impl Widget for AnchorPresetPickerWidget {
         Some(WidgetUpdate::default())
     }
     fn render(&self, renderer: &mut Renderer) {
+        let colors = self.theme.palette;
+        renderer.draw_rounded_rect(
+            self.bounds,
+            CornerRadii::same(3.),
+            Some(if self.hovered || self.open {
+                colors.elevated
+            } else {
+                colors.field
+            }),
+            Some(StrokeStyle::new(
+                if self.open {
+                    colors.accent
+                } else {
+                    colors.border
+                },
+                1.,
+            )),
+        );
+        let min = self.bounds.min + Vec2::new(8., (self.bounds.height() - 18.) * 0.5);
+        paint_preset_icon(
+            renderer,
+            Rect::from_min_max(min, min + Vec2::splat(18.)),
+            self.selected_index(),
+            colors.muted,
+            if self.enabled {
+                colors.accent
+            } else {
+                colors.muted
+            },
+        );
         renderer.draw_text(
-            self.bounds.min + Vec2::new(0., 5.),
-            "锚点预设   点击选择 ▾",
-            Color32::from_rgb(187, 194, 206),
+            self.bounds.min + Vec2::new(34., (self.bounds.height() - 14.) * 0.5),
+            &self.value,
+            if self.enabled {
+                colors.text
+            } else {
+                colors.muted
+            },
             12.,
-            None,
+            Some((self.bounds.width() - 54.).max(0.)),
+        );
+        let center = Vec2::new(
+            self.bounds.max.x - 12.,
+            (self.bounds.min.y + self.bounds.max.y) * 0.5,
+        );
+        draw_line(
+            renderer,
+            center + Vec2::new(-3., -1.5),
+            center + Vec2::new(0., 1.5),
+            StrokeStyle::new(colors.muted, 1.),
+        );
+        draw_line(
+            renderer,
+            center + Vec2::new(0., 1.5),
+            center + Vec2::new(3., -1.5),
+            StrokeStyle::new(colors.muted, 1.),
         );
     }
     fn render_overlay(&self, renderer: &mut Renderer) {
         if self.open {
-            AnchorPresetPicker::paint(renderer, self.popup);
+            AnchorPresetPicker::paint_state(
+                renderer,
+                self.popup,
+                self.selected_index(),
+                Some(self.highlighted),
+                &self.theme,
+            );
         }
     }
     fn is_dirty(&self) -> bool {
@@ -274,6 +527,10 @@ impl Widget for AnchorPresetPickerWidget {
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
+    }
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.theme = theme.clone();
+        self.dirty = true;
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -288,17 +545,129 @@ mod tests {
     use super::*;
     use eui::{PointerState, UiInput, UiScene};
     #[test]
+    fn scrolled_picker_popup_keeps_screen_bounds_and_routes_last_cell() {
+        let picker = AnchorPresetPickerWidget::new();
+        let id = picker.id();
+        let mut column = eui::VBox::new();
+        column.set_padding(Vec2::ZERO);
+        column.set_spacing(0.);
+        let mut spacer = eui::SizeBox::new();
+        spacer.set_height(Some(200.));
+        column.add_child(Box::new(spacer));
+        let mut row = eui::SizeBox::new();
+        row.set_height(Some(30.));
+        row.set_width(Some(244.));
+        row.set_padding(Vec2::ZERO);
+        row.set_child(Box::new(picker));
+        column.add_child(Box::new(row));
+        let mut spacer = eui::SizeBox::new();
+        spacer.set_height(Some(400.));
+        column.add_child(Box::new(spacer));
+        let mut scroll = eui::widgets::ScrollView::new();
+        let scroll_id = scroll.id();
+        scroll.set_padding(Vec2::ZERO);
+        scroll.set_content(Box::new(column));
+        let mut scene = UiScene::new(scroll);
+        let size = Vec2::new(320., 300.);
+        scene.update(size, UiInput::default());
+        scene.with_widget_mut(scroll_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::widgets::ScrollView>()
+                .unwrap()
+                .set_scroll_offset(Vec2::new(0., 180.))
+        });
+        scene.update(size, UiInput::default());
+        let translation = scene
+            .with_widget(scroll_id, |widget| widget.children_translation())
+            .unwrap();
+        let trigger = scene.with_widget(id, |widget| widget.bounds()).unwrap();
+        let click = |scene: &mut UiScene, position| {
+            scene.update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position,
+                        pressed: true,
+                        released: false,
+                    }),
+                    pointer_pressed: true,
+                    ..Default::default()
+                },
+            );
+            scene.update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position,
+                        pressed: false,
+                        released: true,
+                    }),
+                    ..Default::default()
+                },
+            )
+        };
+        click(&mut scene, (trigger.min + trigger.max) * 0.5 + translation);
+        let popup = scene
+            .with_widget(id, |widget| widget.overlay_descriptor().unwrap().bounds)
+            .unwrap();
+        assert!(popup.min.y + translation.y >= 0.);
+        assert!(popup.max.y + translation.y <= size.y);
+        assert_eq!(popup.height(), AnchorPresetPicker::HEIGHT);
+        let cell = AnchorPresetPicker::cell(popup, 11);
+        let frame = click(&mut scene, (cell.min + cell.max) * 0.5 + translation);
+        assert!(
+            matches!(frame.actions.as_slice(), [action] if action.value == UiActionValue::Text("全拉伸".into()))
+        );
+    }
+
+    #[test]
+    fn keyboard_navigation_starts_at_current_preset_and_steps_by_three_columns() {
+        let mut picker = AnchorPresetPickerWidget::new();
+        picker.set_value("居中");
+        let id = picker.id();
+        let mut scene = UiScene::new(picker);
+        let size = Vec2::new(300., 300.);
+        scene.request_focus(id);
+        scene.update(size, UiInput::default());
+        let press = |scene: &mut UiScene, key| {
+            scene.update_with_event(
+                size,
+                Default::default(),
+                UiEventKind::Key(eui::UiKeyEvent {
+                    key,
+                    repeat_count: 1,
+                    modifiers: Default::default(),
+                }),
+            )
+        };
+        press(&mut scene, UiKey::Enter);
+        press(&mut scene, UiKey::ArrowDown);
+        let frame = press(&mut scene, UiKey::Enter);
+        assert!(
+            matches!(frame.actions.as_slice(), [action] if action.value == UiActionValue::Text("下中".into()))
+        );
+        // Selection is controlled by the author's projection, not optimistic local history.
+        assert_eq!(
+            scene.with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<AnchorPresetPickerWidget>()
+                .unwrap()
+                .value()
+                .to_owned()),
+            Some("居中".into())
+        );
+    }
+
+    #[test]
     fn all_presets_have_separate_targets_and_popup_stays_in_viewport() {
         let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::new(300., 400.));
         let row = Rect::from_min_max(Vec2::new(0., 370.), Vec2::new(300., 396.));
         let bounds = AnchorPresetPicker::bounds(row, viewport);
         assert!(bounds.min.y >= viewport.min.y && bounds.max.y <= viewport.max.y);
         for (index, name) in AnchorPresetPicker::NAMES.iter().enumerate() {
-            let point = bounds.min
-                + Vec2::new(
-                    4. + (index % 4) as f32 * 59. + 20.,
-                    4. + (index / 4) as f32 * 27. + 12.,
-                );
+            let cell = AnchorPresetPicker::cell(bounds, index);
+            let point = (cell.min + cell.max) * 0.5;
             assert_eq!(AnchorPresetPicker::hit(bounds, point), Some(*name));
         }
         let narrow = AnchorPresetPicker::bounds(
@@ -306,11 +675,9 @@ mod tests {
             Rect::from_min_max(Vec2::ZERO, Vec2::new(180., 400.)),
         );
         assert!(narrow.max.x <= 180.);
+        let last = AnchorPresetPicker::cell(narrow, 11);
         assert_eq!(
-            AnchorPresetPicker::hit(
-                narrow,
-                narrow.min + Vec2::new(4. + 3.5 * 41., 4. + 2.5 * 27.)
-            ),
+            AnchorPresetPicker::hit(narrow, (last.min + last.max) * 0.5),
             Some("全拉伸")
         );
     }
@@ -370,6 +737,10 @@ mod tests {
                     .popup
             })
             .unwrap();
+        assert!(
+            popup.height() > 100.,
+            "popup must escape its 26px trigger row"
+        );
         let frame = click(&mut scene, popup.min + Vec2::new(30., 18.));
         assert!(matches!(frame.actions.as_slice(), [action]
             if action.kind == UiActionKind::SelectionChanged

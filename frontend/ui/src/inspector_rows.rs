@@ -2,10 +2,7 @@
 use std::collections::BTreeMap;
 
 use db::{AssetId, ProjectId};
-use editor_ui_shared::{
-    ParsedTemplate,
-    field_rows::{FieldRowKey, KeyedFieldRows},
-};
+use editor_ui_shared::{ParsedTemplate, field_rows::FieldRowKey};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, WidgetId,
@@ -22,6 +19,7 @@ use crate::{
 
 thread_local! {
     static TEXT: ParsedTemplate = parsed("text", include_str!("../ui/inspector_text_row.eui.xml"));
+    static PADDING: ParsedTemplate = parsed("padding", include_str!("../ui/inspector_padding_row.eui.xml"));
     static BOOLEAN: ParsedTemplate = parsed("boolean", include_str!("../ui/inspector_boolean_row.eui.xml"));
     static CHOICE: ParsedTemplate = parsed("choice", include_str!("../ui/inspector_choice_row.eui.xml"));
     static ALIGNMENT: ParsedTemplate = parsed("alignment", include_str!("../ui/inspector_alignment_row.eui.xml"));
@@ -43,9 +41,17 @@ fn parsed(name: &'static str, xml: &'static str) -> ParsedTemplate {
 
 type Target = (ProjectId, AssetId, UiNodeId);
 
+#[path = "inspector_groups.rs"]
+mod groups;
+use groups::InspectorRowGroups;
+
 pub struct UiInspectorRows {
     container: WidgetId,
-    rows: KeyedFieldRows<Target>,
+    rows: InspectorRowGroups,
+    slot_group: WidgetId,
+    padding_group: WidgetId,
+    slot_visible: WidgetId,
+    padding_visible: WidgetId,
     current: Vec<FieldRowKey<Target>>,
     draft_leases: BTreeMap<FieldRowKey<Target>, UiInspectorLease>,
     submitted: Option<(FieldRowKey<Target>, u64)>,
@@ -53,15 +59,24 @@ pub struct UiInspectorRows {
 
 impl UiInspectorRows {
     pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
-        let container = output
-            .id("ui-inspector-rows")
-            .ok_or_else(|| DeclarativeError::Build {
+        let id = |name: &str| {
+            output.id(name).ok_or_else(|| DeclarativeError::Build {
                 tag: "UiInspectorRows".into(),
-                message: "missing declared UI Inspector row container".into(),
-            })?;
+                message: format!("missing declared UI Inspector element: {name}"),
+            })
+        };
+        let container = id("ui-inspector-rows")?;
         Ok(Self {
             container,
-            rows: KeyedFieldRows::new_stretched(container),
+            rows: InspectorRowGroups::new(
+                container,
+                id("ui-inspector-slot-rows")?,
+                id("ui-inspector-padding-rows")?,
+            ),
+            slot_group: id("ui-slot-group")?,
+            padding_group: id("ui-padding-group")?,
+            slot_visible: id("ui-slot-visible")?,
+            padding_visible: id("ui-padding-visible")?,
             current: Vec::new(),
             draft_leases: BTreeMap::new(),
             submitted: None,
@@ -86,6 +101,7 @@ impl UiInspectorRows {
                 snapshot
                     .fields
                     .iter()
+                    .filter(|field| field.key != "slot.section")
                     .map(|field| {
                         let targets = if snapshot.selected_nodes.is_empty() {
                             vec![snapshot.selected]
@@ -113,6 +129,9 @@ impl UiInspectorRows {
                     "anchor-v1" => ANCHOR.with(|row| row.instantiate(&factories, &theme)),
                     "toggle-v1" => TOGGLE.with(|row| row.instantiate(&factories, &theme)),
                     "label-v1" => LABEL.with(|row| row.instantiate(&factories, &theme)),
+                    _ if key.field.starts_with("slot.item.margin.") => {
+                        PADDING.with(|row| row.instantiate(&factories, &theme))
+                    }
                     _ => TEXT.with(|row| row.instantiate(&factories, &theme)),
                 }
             })?;
@@ -127,8 +146,80 @@ impl UiInspectorRows {
             self.submitted = None;
         }
         views.set_inspector_title_widget(None);
+        let fields = snapshot
+            .as_ref()
+            .map(|(_, snapshot)| snapshot.fields.as_slice())
+            .unwrap_or(&[]);
+        let heading = fields.iter().find(|field| field.key == "slot.section");
+        for (id, visible) in [
+            (self.slot_visible, heading.is_some()),
+            (
+                self.padding_visible,
+                fields
+                    .iter()
+                    .any(|field| field.key.starts_with("slot.item.margin.")),
+            ),
+        ] {
+            let visibility = if visible {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Collapsed
+            };
+            if ui
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| widget.visibility())
+                != Some(visibility)
+            {
+                ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Visibility>()
+                        .unwrap()
+                        .set_visibility(visibility);
+                });
+            }
+        }
+        if let Some(heading) = heading {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.slot_group, |widget| {
+                    let group = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
+                    if group
+                        .item("slot")
+                        .is_some_and(|item| item.label() != heading.label)
+                    {
+                        group.item_mut("slot").unwrap().set_label(&heading.label);
+                    }
+                });
+        }
+        let padding_summary = fields
+            .iter()
+            .filter(|field| field.key.starts_with("slot.item.margin."))
+            .map(|field| field.value.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.padding_group, |widget| {
+                let group = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
+                if group
+                    .item("padding")
+                    .is_some_and(|item| item.extra() != Some(padding_summary.as_str()))
+                {
+                    group
+                        .item_mut("padding")
+                        .unwrap()
+                        .set_extra(padding_summary);
+                }
+            });
         if let Some((_, snapshot)) = snapshot {
-            for (key, spec) in self.current.iter().zip(&snapshot.fields) {
+            for (key, spec) in self.current.iter().zip(
+                snapshot
+                    .fields
+                    .iter()
+                    .filter(|field| field.key != "slot.section"),
+            ) {
                 let row = self.rows.row(key).expect("reconciled UI Inspector field");
                 let editing = snapshot.editable
                     && spec.editor != UiInspectorEditorKind::ReadOnly
@@ -192,11 +283,12 @@ impl UiInspectorRows {
                     "anchor-v1" => {
                         let id = row.id("ui-row-anchor").expect("anchor control");
                         ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                            widget
+                            let picker = widget
                                 .as_any_mut()
                                 .downcast_mut::<AnchorPresetPickerWidget>()
-                                .unwrap()
-                                .set_enabled(editing);
+                                .unwrap();
+                            picker.set_value(&spec.value);
+                            picker.set_enabled(editing);
                         });
                     }
                     "toggle-v1" => {
@@ -268,6 +360,9 @@ impl UiInspectorRows {
         views: &UiAuthorViews,
         ui: &mut DeclarativeUi,
     ) -> bool {
+        if action.source == self.slot_group || action.source == self.padding_group {
+            return true;
+        }
         let Some(key) = self.rows.owner_for_widget(action.source).cloned() else {
             return false;
         };
@@ -784,9 +879,83 @@ mod tests {
     }
 
     #[test]
+    fn folding_slot_and_padding_retains_inputs_and_does_not_edit_the_document() {
+        use eui::WidgetVisibility;
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "slot.item.margin.left", "ui-row-text");
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(rows.padding_group, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Collapse>()
+                    .unwrap()
+                    .set_expanded("padding", true);
+            });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(rows.slot_group, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Collapse>()
+                    .unwrap()
+                    .set_expanded("slot", false);
+            });
+        views.set_document(Some(document.clone()), 8);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(
+            control(&mut rows, "slot.item.margin.left", "ui-row-text"),
+            input
+        );
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(rows.slot_group, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::Collapse>()
+                    .unwrap()
+                    .item("slot")
+                    .unwrap()
+                    .is_expanded()),
+            Some(false)
+        );
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(rows.padding_group, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::Collapse>()
+                    .unwrap()
+                    .item("padding")
+                    .unwrap()
+                    .is_expanded()),
+            Some(true)
+        );
+        assert!(views.drain_actions().is_empty());
+        views.set_selection(Some(document.root));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(rows.slot_visible, |widget| widget.visibility()),
+            Some(WidgetVisibility::Collapsed)
+        );
+    }
+
+    #[test]
     fn mounted_anchor_preset_uses_geometry_lease_and_keeps_author_immutable() {
         let (views, mut ui, mut rows, document, node, _) = fixture("AnchorPanel");
         let picker = control(&mut rows, "anchor.preset", "ui-row-anchor");
+        assert_eq!(
+            ui.runtime().scene().with_widget(picker, |widget| widget
+                .as_any()
+                .downcast_ref::<AnchorPresetPickerWidget>()
+                .unwrap()
+                .value()
+                .to_owned()),
+            Some("左上".into())
+        );
         let before = *document.layout(node).unwrap();
         assert!(
             rows.handle_action(

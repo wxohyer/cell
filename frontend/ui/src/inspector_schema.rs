@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use ui_editor::{
     UiNodeId,
-    layout_document::{LayoutDocument, StoredSlot},
+    layout_document::{LayoutDocument, StoredAnchorAxis, StoredSlot},
     slot_inspector::{SlotFieldEditorKind, slot_field_specs},
 };
 
@@ -154,7 +154,13 @@ pub fn project_inspector_fields(
     rows.extend(slot_fields.into_iter().map(|spec| {
         field(
             format!("slot.{}", spec.key),
-            spec.label,
+            match spec.key.as_str() {
+                "item.margin.left" => "左 Left".into(),
+                "item.margin.top" => "上 Top".into(),
+                "item.margin.right" => "右 Right".into(),
+                "item.margin.bottom" => "下 Bottom".into(),
+                _ => spec.label,
+            },
             spec.value,
             match spec.editor {
                 SlotFieldEditorKind::ReadOnly => Editor::ReadOnly,
@@ -185,7 +191,15 @@ pub fn project_inspector_fields(
             field(
                 "anchor.preset",
                 "锚点预设",
-                "左上/上中/右上/左中/居中/右中/左下/下中/右下/横拉伸/纵拉伸/全拉伸",
+                if selected_nodes.iter().all(|id| {
+                    document
+                        .layout(*id)
+                        .is_some_and(|other| same_anchor_pattern(*other, slot))
+                }) {
+                    anchor_preset_name(slot)
+                } else {
+                    "多个值"
+                },
                 Editor::AnchorPreset,
             ),
         ]);
@@ -221,7 +235,66 @@ pub fn project_inspector_fields(
             ),
         ]);
     }
+    if let Some(section) = rows.iter().position(|field| field.key == "slot.section") {
+        for (offset, key) in ["anchor.preset", "anchor.preset_mode"]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(index) = rows.iter().position(|field| field.key == key) {
+                let field = rows.remove(index);
+                rows.insert(section + 1 + offset, field);
+            }
+        }
+    }
     rows
+}
+
+/// Identify anchors independently of offsets, size and pivot, which are separate fields.
+fn same_anchor_pattern(left: StoredSlot, right: StoredSlot) -> bool {
+    if anchor_preset_name(left) != anchor_preset_name(right) {
+        return false;
+    }
+    if anchor_preset_name(left) != "自定义" {
+        return true;
+    }
+    fn axis(axis: StoredAnchorAxis) -> (bool, f32, f32) {
+        match axis {
+            StoredAnchorAxis::Point { at, .. } => (false, at, at),
+            StoredAnchorAxis::Stretch { min, max, .. } => (true, min, max),
+        }
+    }
+    match (left, right) {
+        (StoredSlot::Anchor { x: lx, y: ly, .. }, StoredSlot::Anchor { x: rx, y: ry, .. }) => {
+            axis(lx) == axis(rx) && axis(ly) == axis(ry)
+        }
+        _ => false,
+    }
+}
+
+fn anchor_preset_name(slot: StoredSlot) -> &'static str {
+    fn axis(axis: StoredAnchorAxis) -> Option<usize> {
+        match axis {
+            StoredAnchorAxis::Point { at, .. } => [0.0_f32, 0.5, 1.0]
+                .iter()
+                .position(|value| (at - value).abs() < 0.00001),
+            StoredAnchorAxis::Stretch { min, max, .. }
+                if min.abs() < 0.00001 && (max - 1.0).abs() < 0.00001 =>
+            {
+                Some(3)
+            }
+            _ => None,
+        }
+    }
+    let StoredSlot::Anchor { x, y, .. } = slot else {
+        return "自定义";
+    };
+    match (axis(x), axis(y)) {
+        (Some(x @ 0..=2), Some(y @ 0..=2)) => eui_components::AnchorPresetPicker::NAMES[y * 3 + x],
+        (Some(3), Some(1)) => "横拉伸",
+        (Some(1), Some(3)) => "纵拉伸",
+        (Some(3), Some(3)) => "全拉伸",
+        _ => "自定义",
+    }
 }
 
 fn incoming(document: &LayoutDocument, selected: Option<UiNodeId>) -> Option<StoredSlot> {
@@ -238,6 +311,51 @@ fn incoming(document: &LayoutDocument, selected: Option<UiNodeId>) -> Option<Sto
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn selected_anchor_glyph_follows_anchor_values_including_custom_stretch() {
+        use super::*;
+        let mut slot = StoredSlot::from(eui::layout::AnchorSlot::default());
+        assert_eq!(anchor_preset_name(slot), "左上");
+        if let StoredSlot::Anchor { x, y, .. } = &mut slot {
+            *x = StoredAnchorAxis::Point {
+                at: 0.5,
+                offset: 20.,
+            };
+            *y = StoredAnchorAxis::Point {
+                at: 0.5,
+                offset: -30.,
+            };
+        }
+        assert_eq!(anchor_preset_name(slot), "居中");
+        if let StoredSlot::Anchor { x, .. } = &mut slot {
+            *x = StoredAnchorAxis::Stretch {
+                min: 0.,
+                max: 1.,
+                start_inset: 3.,
+                end_inset: 7.,
+            };
+        }
+        assert_eq!(anchor_preset_name(slot), "横拉伸");
+        if let StoredSlot::Anchor {
+            x: StoredAnchorAxis::Stretch { min, .. },
+            ..
+        } = &mut slot
+        {
+            *min = 0.2;
+        }
+        assert_eq!(anchor_preset_name(slot), "自定义");
+        let mut different = slot;
+        if let StoredSlot::Anchor {
+            x: StoredAnchorAxis::Stretch { min, .. },
+            ..
+        } = &mut different
+        {
+            *min = 0.3;
+        }
+        assert!(!same_anchor_pattern(slot, different));
+        assert!(same_anchor_pattern(slot, slot));
+    }
+
     use super::*;
     use ui_editor::layout_document::{ChildLink, StoredAlign, StoredItemLayout, UiLayoutNode};
 

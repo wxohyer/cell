@@ -18,6 +18,12 @@ Shell slimming in M5; this crate must not grow a second author document or undo 
 Anchor preset and size-unit rows with stable keys and editor kinds. The fixed
 Inspector background remains a retained leaf to preserve the current Workbench
 appearance; editable fields are separate declarative controls in a scroll container.
+Slot fields are mounted in a declarative `Collapse`, with a nested Padding group
+for the existing four `item.margin` values (the equivalent of parent Slot padding).
+Folding is presentation-only and keeps field IDs, values and command leases; root
+widgets have no Slot group. The anchor picker shows the current preset icon and
+opens a three-column, four-row vector-icon grid. Custom anchors and mixed selections
+are displayed explicitly; selecting a preset still submits one existing layout command.
 The live [`ui/document.eui.xml`](ui/document.eui.xml) declares the three-layer
 document/AnchorPanel shell. The current canvas stays a typed leaf; the toolbar
 declares its six actions as separate `UiAuthorTool` children under a small

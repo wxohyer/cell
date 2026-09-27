@@ -1,3 +1,4 @@
-<SizeBox height="26" padding="0"><AnchorPanel>
-  <AnchorPresetPicker id="ui-row-anchor" slot-x="stretch(0, 1, 12px, 8px)" slot-y="point(0, 0px)" slot-height="26px"/>
+<SizeBox height="36" padding="0"><AnchorPanel>
+  <Label id="ui-row-label" class="ui-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 9px)"/>
+  <AnchorPresetPicker id="ui-row-anchor" slot-x="stretch(0, 1, 104px, 8px)" slot-y="point(0, 2px)" slot-height="30px"/>
 </AnchorPanel></SizeBox>

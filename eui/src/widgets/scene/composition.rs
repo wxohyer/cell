@@ -36,11 +36,12 @@ pub(super) fn prepare_overlays(
         } else {
             inherited_viewport
         };
-        let owner_viewport = if kind == Some(OverlayKind::DragPreview) {
-            translated_rect(scene_viewport, -translation)
-        } else {
-            inherited_viewport
-        };
+        let owner_viewport =
+            if kind == Some(OverlayKind::DragPreview) || widget.overlay_escapes_parent_clip() {
+                translated_rect(scene_viewport, -translation)
+            } else {
+                inherited_viewport
+            };
         widget.prepare_overlay(owner_viewport);
 
         let children_translation = widget.children_translation();

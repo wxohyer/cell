@@ -1,0 +1,72 @@
+//! Presentation-only grouping; folding retains the field widgets and their IDs.
+use editor_ui_shared::{
+    TemplateInstance,
+    field_rows::{FieldRowKey, KeyedFieldRows},
+};
+use eui::{BuildOutput, DeclarativeError, UiScene, WidgetId};
+
+use super::Target;
+
+pub(super) struct InspectorRowGroups {
+    basic: KeyedFieldRows<Target>,
+    slot: KeyedFieldRows<Target>,
+    padding: KeyedFieldRows<Target>,
+}
+
+impl InspectorRowGroups {
+    pub fn new(basic: WidgetId, slot: WidgetId, padding: WidgetId) -> Self {
+        Self {
+            basic: KeyedFieldRows::new_stretched(basic),
+            slot: KeyedFieldRows::new_stretched(slot),
+            padding: KeyedFieldRows::new_stretched(padding),
+        }
+    }
+
+    pub fn row(&mut self, key: &FieldRowKey<Target>) -> Option<&mut TemplateInstance> {
+        if key.field.starts_with("slot.item.margin.") {
+            self.padding.row(key)
+        } else if key.field.starts_with("slot.") || key.field.starts_with("anchor.") {
+            self.slot.row(key)
+        } else {
+            self.basic.row(key)
+        }
+    }
+
+    pub fn owner_for_widget(&self, id: WidgetId) -> Option<&FieldRowKey<Target>> {
+        self.basic
+            .owner_for_widget(id)
+            .or_else(|| self.slot.owner_for_widget(id))
+            .or_else(|| self.padding.owner_for_widget(id))
+    }
+
+    pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
+        let mut outputs = self.basic.outputs_mut();
+        outputs.extend(self.slot.outputs_mut());
+        outputs.extend(self.padding.outputs_mut());
+        outputs
+    }
+
+    pub fn reconcile(
+        &mut self,
+        scene: &mut UiScene,
+        desired: &[FieldRowKey<Target>],
+        mut build: impl FnMut(&FieldRowKey<Target>) -> Result<TemplateInstance, DeclarativeError>,
+    ) -> Result<(), DeclarativeError> {
+        let mut basic = Vec::new();
+        let mut slot = Vec::new();
+        let mut padding = Vec::new();
+        for key in desired {
+            if key.field.starts_with("slot.item.margin.") {
+                padding.push(key.clone());
+            } else if key.field.starts_with("slot.") || key.field.starts_with("anchor.") {
+                slot.push(key.clone());
+            } else {
+                basic.push(key.clone());
+            }
+        }
+        self.basic.reconcile(scene, &basic, &mut build)?;
+        self.slot.reconcile(scene, &slot, &mut build)?;
+        self.padding.reconcile(scene, &padding, &mut build)?;
+        Ok(())
+    }
+}

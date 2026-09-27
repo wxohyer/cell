@@ -654,68 +654,8 @@ impl Collapse {
     }
 }
 
-impl Widget for Collapse {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        for item in &self.items {
-            if let (Some(icon), Some(bounds)) = (&item.icon_ref, item.icon_bounds) {
-                collector.request(icon, bounds);
-            }
-        }
-    }
-
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::Group,
-            expanded: Some(!self.active_keys().is_empty()),
-            ..WidgetSemantics::default()
-        }
-    }
-
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        WidgetUpdate {
-            layout_requested: self.advance_motion(delta_seconds, motion_theme),
-            ..WidgetUpdate::default()
-        }
-    }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        delta_seconds: f32,
-        motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = Collapse::update_interaction(self, interaction);
-        let layout_requested = self.advance_motion(delta_seconds, motion_theme);
-        let mut output = WidgetUpdate {
-            layout_requested,
-            ..WidgetUpdate::default()
-        };
-        if let Some(event) = event {
-            let kind = if event.expanded {
-                UiActionKind::Expanded
-            } else {
-                UiActionKind::Collapsed
-            };
-            output.actions.push(UiAction::new(self.id, kind).with_value(
-                UiActionValue::Expansion {
-                    key: event.key,
-                    active_keys: event.active_keys,
-                },
-            ));
-        }
-        output
-    }
-
-    fn preferred_size(&self) -> Vec2 {
-        Vec2::new(self.preferred_width(), self.preferred_height())
-    }
-
-    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let width = self.preferred_width().min(max_size.x.max(0.0));
+impl Collapse {
+    fn layout_content(&mut self, origin: Vec2, width: f32) {
         let header_height = self.header_height();
         let body_padding = self.body_padding();
         let mut cursor_y = origin.y;
@@ -791,6 +731,83 @@ impl Widget for Collapse {
             self.dirty = true;
         }
         self.layout_dirty = false;
+    }
+}
+
+impl Widget for Collapse {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        for item in &self.items {
+            if let (Some(icon), Some(bounds)) = (&item.icon_ref, item.icon_bounds) {
+                collector.request(icon, bounds);
+            }
+        }
+    }
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Group,
+            expanded: Some(!self.active_keys().is_empty()),
+            ..WidgetSemantics::default()
+        }
+    }
+
+    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        WidgetUpdate {
+            layout_requested: self.advance_motion(delta_seconds, motion_theme),
+            ..WidgetUpdate::default()
+        }
+    }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Collapse::update_interaction(self, interaction);
+        let layout_requested = self.advance_motion(delta_seconds, motion_theme);
+        let mut output = WidgetUpdate {
+            layout_requested,
+            ..WidgetUpdate::default()
+        };
+        if let Some(event) = event {
+            let kind = if event.expanded {
+                UiActionKind::Expanded
+            } else {
+                UiActionKind::Collapsed
+            };
+            output.actions.push(UiAction::new(self.id, kind).with_value(
+                UiActionValue::Expansion {
+                    key: event.key,
+                    active_keys: event.active_keys,
+                },
+            ));
+        }
+        output
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(self.preferred_width(), self.preferred_height())
+    }
+
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout_content(rect.min, rect.width().max(0.0));
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.layout_content(origin, self.preferred_width().min(max_size.x.max(0.0)));
     }
 
     fn bounds(&self) -> Rect {
@@ -1148,6 +1165,18 @@ mod tests {
     use crate::widgets::{Label, Panel, PointerState, UiInput, UiScene};
     use crate::{font::FontAtlas, renderer::Renderer};
     use cell_graphics::UiPrimitiveKind;
+
+    #[test]
+    fn stretched_slot_fills_width_without_changing_intrinsic_measurement() {
+        let mut collapse = Collapse::new();
+        collapse.add_item(item("slot", true)).unwrap();
+        let preferred = collapse.preferred_size();
+        let rect = Rect::from_min_max(Vec2::new(20., 30.), Vec2::new(420., 30. + preferred.y));
+        collapse.arrange_in_slot(rect);
+        assert_eq!(collapse.bounds(), rect);
+        assert_eq!(collapse.item("slot").unwrap().header_bounds.width(), 400.);
+        assert_eq!(collapse.preferred_size(), preferred);
+    }
 
     fn item(key: &str, expanded: bool) -> CollapseItem {
         let mut item = CollapseItem::new(key, format!("Panel {key}"), Label::new("content"));

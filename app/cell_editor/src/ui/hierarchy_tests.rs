@@ -143,6 +143,73 @@ fn declared_ui_inspector_title_commits_once_and_survives_save_reopen() {
         snapshot.document.as_ref().unwrap().nodes[&selected].name,
         "Inspector Renamed Label"
     );
+    let candidates = editor
+        .ui_inspector_rows
+        .outputs_mut()
+        .into_iter()
+        .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))
+        .collect::<Vec<_>>();
+    let padding = candidates
+        .into_iter()
+        .find_map(|(label, input)| {
+            editor
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(label, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::Label>()
+                        .is_some_and(|label| label.text() == "左 Left")
+                })
+                .filter(|matches| *matches)
+                .map(|_| input)
+        })
+        .expect("retained Padding left input");
+    let mut frame = eui::UiFrame::default();
+    frame.actions.push(
+        eui::UiAction::new(padding, eui::UiActionKind::ValueChanged)
+            .with_value(eui::UiActionValue::Text("12.5".into())),
+    );
+    editor.process_frame(frame, SIZE);
+    assert_eq!(
+        editor
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        before + 1
+    );
+    let mut frame = eui::UiFrame::default();
+    frame.actions.push(
+        eui::UiAction::new(padding, eui::UiActionKind::Submitted)
+            .with_value(eui::UiActionValue::Text("12.5".into())),
+    );
+    editor.process_frame(frame, SIZE);
+    settle(&mut editor, None);
+    assert_eq!(
+        editor
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        before + 2
+    );
+    assert_eq!(
+        editor
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .layout(selected)
+            .unwrap()
+            .item()
+            .unwrap()
+            .margin[0],
+        12.5
+    );
     let outcome = editor.project_controller.ui_save();
     settle(&mut editor, Some(outcome));
     drop(editor);
@@ -169,6 +236,21 @@ fn declared_ui_inspector_title_commits_once_and_survives_save_reopen() {
             .nodes[&selected]
             .name,
         "Inspector Renamed Label"
+    );
+    assert_eq!(
+        reopened
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .layout(selected)
+            .unwrap()
+            .item()
+            .unwrap()
+            .margin[0],
+        12.5
     );
 }
 

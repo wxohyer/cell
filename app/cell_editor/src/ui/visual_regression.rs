@@ -698,6 +698,102 @@ fn capture_full_cell_editor_blueprint_gpu() {
         app.inspector_owner = InspectorOwner::Editor;
         app.refresh_scene_ui();
         capture(&mut app, &ctx, &adapter_info, "/tmp/cell-editor-ui-inspector-m6", "M6 UI editor with one selected Button and its real Slot Inspector, using the current running Workbench as visual baseline.", false).await;
+        let padding = app.declarative.output().id("ui-padding-group").unwrap();
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(padding, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Collapse>()
+                    .unwrap()
+                    .set_expanded("padding", true);
+            });
+        let mut motion = input::UiInputCollector::default();
+        let frame = app.update(&motion.next_frame_with_delta(None, 0.3), SIZE);
+        app.process_frame(frame, SIZE);
+        capture(
+            &mut app,
+            &ctx,
+            &adapter_info,
+            "/tmp/cell-ui-slot-padding",
+            "Declarative Slot group with expanded nested Padding rows.",
+            false,
+        )
+        .await;
+        let outcome = app
+            .project_controller
+            .ui_create_widget("AnchorPanel", Some(root));
+        settle(&mut app, Some(outcome));
+        let anchor = app
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes
+            .values()
+            .find(|node| node.tag == "AnchorPanel")
+            .unwrap()
+            .id;
+        let outcome = app
+            .project_controller
+            .ui_create_widget("Button", Some(anchor));
+        settle(&mut app, Some(outcome));
+        let child = {
+            let doc = app
+                .project_controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap();
+            doc.nodes
+                .values()
+                .find(|node| node.tag == "Button" && doc.parent_of(node.id) == Some(anchor))
+                .unwrap()
+                .id
+        };
+        let outcome = app.project_controller.ui_select_node(child);
+        settle(&mut app, Some(outcome));
+        capture(
+            &mut app,
+            &ctx,
+            &adapter_info,
+            "/tmp/cell-ui-slot-anchor",
+            "Anchor preset trigger displays the selected preset icon.",
+            false,
+        )
+        .await;
+        let picker = app
+            .ui_inspector_rows
+            .outputs_mut()
+            .into_iter()
+            .find_map(|row| row.id("ui-row-anchor"))
+            .unwrap();
+        let bounds = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(picker, |widget| widget.bounds())
+            .unwrap();
+        let mut input = input::UiInputCollector::default();
+        input.pointer_moved((bounds.min + bounds.max) * 0.5);
+        input.primary_pressed();
+        let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+        app.process_frame(frame, SIZE);
+        input.primary_released();
+        capture_with_input(
+            &mut app,
+            &ctx,
+            &adapter_info,
+            "/tmp/cell-ui-anchor-presets",
+            "Routed pointer opens a detached three-column, four-row anchor preset icon grid.",
+            false,
+            &input.next_frame_with_delta(None, 0.),
+        )
+        .await;
     });
 }
 

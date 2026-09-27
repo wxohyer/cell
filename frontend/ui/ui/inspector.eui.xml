@@ -1,6 +1,24 @@
 <Tab key="ui" title="UI 属性"><AnchorPanel>
   <UiAuthorInspector id="ui-author-inspector" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 0, 0)"/>
   <ScrollView id="ui-inspector-scroll" class="ui-inspector-scroll" padding="0" horizontal-scroll="false" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 36px, 0)">
-    <VBox id="ui-inspector-rows" padding="0" spacing="0"/>
+    <VBox padding="0" spacing="4">
+      <VBox id="ui-inspector-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+      <Visibility id="ui-slot-visible" state="collapsed" slot-cross-align="stretch">
+        <Collapse id="ui-slot-group" class="ui-inspector-group" bordered="false" size="small">
+          <CollapseItem key="slot" label="Slot" expanded="true">
+            <VBox padding="0" spacing="0">
+              <Visibility id="ui-padding-visible" state="collapsed" slot-cross-align="stretch">
+                <Collapse id="ui-padding-group" class="ui-inspector-group ui-inspector-subgroup" bordered="false" size="small">
+                  <CollapseItem key="padding" label="Padding · 边距" expanded="false">
+                    <VBox id="ui-inspector-padding-rows" padding="0" spacing="0"/>
+                  </CollapseItem>
+                </Collapse>
+              </Visibility>
+              <VBox id="ui-inspector-slot-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+            </VBox>
+          </CollapseItem>
+        </Collapse>
+      </Visibility>
+    </VBox>
   </ScrollView>
 </AnchorPanel></Tab>

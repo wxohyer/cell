@@ -64,10 +64,11 @@ pub fn register_declarative_factories(
     )?;
     let mut anchor_descriptor = WidgetDescriptor::custom("AnchorPresetPicker");
     anchor_descriptor.child_policy = WidgetChildPolicy::None;
-    anchor_descriptor.properties = vec!["disabled".into()];
+    anchor_descriptor.properties = vec!["disabled".into(), "value".into()];
     anchor_descriptor.actions = vec![UiActionKind::SelectionChanged];
     registry.register_composite_descriptor(anchor_descriptor, |_, element, _| {
         let mut widget = crate::AnchorPresetPickerWidget::new();
+        widget.set_value(element.attribute("value").unwrap_or("自定义"));
         widget.set_enabled(match element.attribute("disabled") {
             None | Some("false") => true,
             Some("true") => false,

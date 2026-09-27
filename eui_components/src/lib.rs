@@ -35,7 +35,7 @@ pub use anchor_preset_picker::{AnchorPresetPicker, AnchorPresetPickerWidget};
 pub use command_input::{CommandInput, CommandSuggestion};
 pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
 pub use declarative::register_declarative_factories;
-pub use edit_toolbar::{EditToolbar, edit_toolbar_button};
+pub use edit_toolbar::{EditToolbar, edit_toolbar_button, edit_toolbar_button_with_icon_ref};
 pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
 };

@@ -135,7 +135,8 @@ impl SceneDocumentView {
                             && self
                                 .toolbar_template
                                 .command_for(*id)
-                                .is_none_or(|declared| declared == *command)
+                                .or_else(|| self.document_template.command_for(*id))
+                                .is_some_and(|declared| declared == *command)
                     })
                     .map(|(_, command)| *command)
             })
@@ -296,26 +297,8 @@ impl SceneViewParts {
             .expect("Scene toolbar factory");
         let strip_commands: Rc<RefCell<Vec<(WidgetId, &'static str)>>> =
             Rc::new(RefCell::new(Vec::new()));
-        let transform_commands = strip_commands.clone();
-        factories
-            .register_composite_descriptor(
-                WidgetDescriptor::custom("SceneTransformStrip"),
-                move |_, _, _| {
-                    let mut commands = transform_commands.borrow_mut();
-                    Ok(Box::new(crate::scene_tools::transform_strip(&mut commands)))
-                },
-            )
-            .expect("Scene transform strip factory");
-        let view_commands = strip_commands.clone();
-        factories
-            .register_composite_descriptor(
-                WidgetDescriptor::custom("SceneViewStrip"),
-                move |_, _, _| {
-                    let mut commands = view_commands.borrow_mut();
-                    Ok(Box::new(crate::scene_tools::view_strip(&mut commands)))
-                },
-            )
-            .expect("Scene view strip factory");
+        scene_tools::register_strip_factories(&mut factories, strip_commands.clone())
+            .expect("Scene strip factories");
         factories
             .register_composite_descriptor(
                 WidgetDescriptor::custom("SceneNavigation"),
@@ -347,8 +330,6 @@ impl SceneViewParts {
         for tag in [
             "SceneViewport",
             "SceneToolbar",
-            "SceneTransformStrip",
-            "SceneViewStrip",
             "SceneNavigation",
             "SceneDisplay",
         ] {
@@ -429,6 +410,16 @@ mod tests {
         assert_ne!(first.ids.viewport, second.ids.viewport);
         assert_ne!(first.toolbar, second.toolbar);
         assert_eq!(first.commands.len(), 28);
+        for command in [
+            "scene-tool-move",
+            "scene-tool-rotate",
+            "scene-view-pan",
+            "scene-view-grid",
+        ] {
+            let id = first.document_template.id(command).unwrap();
+            assert_eq!(first.document_template.command_for(id), Some(command));
+            assert!(first.commands.contains(&(id, command)));
+        }
         for id in first.ids.write_buttons {
             assert!(first.commands.iter().any(|(button, _)| *button == id));
             assert!(!second.commands.iter().any(|(button, _)| *button == id));

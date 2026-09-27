@@ -80,7 +80,8 @@ pub fn edit_toolbar_button(label: &str, icon: &'static str) -> eui::Button {
     edit_toolbar_button_with_icon_ref(label, eui::IconRef::from_static(icon))
 }
 
-pub(crate) fn edit_toolbar_button_with_icon_ref(label: &str, icon: eui::IconRef) -> eui::Button {
+/// The same compact button style with an already parsed declarative icon.
+pub fn edit_toolbar_button_with_icon_ref(label: &str, icon: eui::IconRef) -> eui::Button {
     let mut button = eui::Button::new(label).with_icon_ref(icon);
     let style = button.style_mut();
     style.font_size = 11.;

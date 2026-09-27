@@ -17,6 +17,9 @@ while each open document keeps its own widget IDs and command metadata.
 content and AnchorPanel tool layer. Scene viewport/GPU image identity and toolbar
 are typed leaves. The transform/view strips, navigation and display region have
 their current sizes, anchors and order declared in that one tool layer.
+The transform and view strips now declare each `SceneTool` button's title,
+icon, size and command in the same XML. Selection follows semantic command
+identity, so reordering the declarations does not select a different tool.
 `scene_document_view::sync_scene_document_view` now owns the retained Scene
 snapshot projection, Clip button label and transform-tool interaction lease.
 The Host supplies only the authorized frame and keeps ProjectSession/Tab routing;

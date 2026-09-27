@@ -5,8 +5,18 @@
       <FloatingToolPanel id="scene-main-tools" slot-x="point(0, 12px)" slot-y="point(0, 12px)">
         <SceneToolbar id="scene-toolbar-host"/>
       </FloatingToolPanel>
-      <SceneTransformStrip id="scene-transform-strip" slot-width="44px" slot-height="180px" slot-x="point(0, 12px)" slot-y="point(0, 64px)"/>
-      <SceneViewStrip id="scene-view-strip" slot-width="36px" slot-height="152px" slot-x="point(1, -14px)" slot-y="point(0, 144px)" slot-pivot-x="1"/>
+      <SceneTransformStrip id="scene-transform-strip" slot-width="44px" slot-height="180px" slot-x="point(0, 12px)" slot-y="point(0, 64px)">
+        <SceneTool id="scene-tool-move" text="平移" icon-ref="cell/editor/move" icon-size="26" on-click="scene-tool-move"/>
+        <SceneTool id="scene-tool-rotate" text="旋转" icon-ref="cell/editor/rotate" icon-size="26" on-click="scene-tool-rotate"/>
+        <SceneTool id="scene-tool-scale" text="缩放" icon-ref="cell/editor/scale" icon-size="26" on-click="scene-tool-scale"/>
+        <SceneTool id="scene-tool-universal" text="通用变换" icon-ref="cell/editor/transform" icon-size="26" on-click="scene-tool-universal"/>
+      </SceneTransformStrip>
+      <SceneViewStrip id="scene-view-strip" slot-width="36px" slot-height="152px" slot-x="point(1, -14px)" slot-y="point(0, 144px)" slot-pivot-x="1">
+        <SceneTool id="scene-view-zoom" text="缩放视图" icon-ref="cell/navigation/zoom-in" icon-size="20" on-click="scene-view-zoom"/>
+        <SceneTool id="scene-view-pan" text="平移视图" icon-ref="cell/editor/pan" icon-size="20" on-click="scene-view-pan"/>
+        <SceneTool id="scene-view-grid" text="显示网格" icon-ref="cell/navigation/layout-grid" icon-size="20" on-click="scene-view-grid"/>
+        <SceneTool id="scene-view-camera" text="相机视角" icon-ref="cell/resources/camera" icon-size="20" on-click="scene-view-camera"/>
+      </SceneViewStrip>
       <SceneNavigation id="scene-navigation" slot-width="104px" slot-height="104px" slot-x="point(1, -14px)" slot-y="point(0, 14px)" slot-pivot-x="1"/>
       <SceneDisplay id="scene-display" slot-width="296px" slot-height="auto" slot-x="point(1, -14px)" slot-y="point(0, 132px)" slot-pivot-x="1"/>
     </AnchorPanel>

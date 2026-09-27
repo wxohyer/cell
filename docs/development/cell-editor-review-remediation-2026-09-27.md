@@ -13,7 +13,7 @@
 | C3 资源失效 | 修 F5，区分可见生成兴趣与缓存再授权 | 已验证无关作者修改保留像素，未知变化重新读取；保留隐藏缩略图到预算逐出 | 图片像素 Arc 复用；缩略图 A→B→A 零重复生成；版本失效仍拒绝旧结果 | 代码/回归通过，压力验收归 C7 |
 | C4 高斯预算 | 复现 R1，再按受验证来源头建立预留 | 删除 PLY/KSPLAT 一律按最大点数预留 | 小模型在受压缓存仍可加载；恶意头/容量溢出拒绝；解码计费不放宽 | 代码/回归通过，真实压力验收归 C7 |
 | C5a 目录与代码清理 | 清理过渡入口，区分生产与测试 | 删除旧工具栏转发文件和旧忽略规则；仅测试方法加 cfg；内嵌测试归位；退役无入口构建目录 | 引用核对、测试条目保全、默认与 feature 平台编译 | 完成 |
-| C5b 声明式与 Host 收口 | 归位普通搜索/分组/按钮和剩余 Host 行为 | 继续删除替代实现，更新正式入口 | 生产挂载、完整交互及视觉对照 | 待实施 |
+| C5b 声明式与 Host 收口 | 归位普通搜索/分组/按钮和剩余 Host 行为 | 继续删除替代实现，更新正式入口 | 生产挂载、完整交互及视觉对照 | Scene 两条工具 strip 已迁，库/其余行为待实施 |
 | C6 保存与后台 | 继续 F3/F4：冻结/后缀重基/恢复，完整三域接入，Web Worker | 完成后删除实验双路径；禁止先打开不完整生产开关 | 保存中编辑不丢失、Undo/恢复/故障、租约与 Worker 回执；再切默认 | 待实施 |
 | C7 总验收 | 清理过渡实现并复核原方案剩余门槛 | 当前文档给出唯一入口，历史记录保留追溯 | workspace/all-targets、Native/Web、真实项目五组性能/资源压力对照 | 待实施 |
 
@@ -73,3 +73,19 @@ database 字段按 feature 编译，消除默认 Web 的无用字段警告。控
 清理后应用默认整包 283 项通过/21 项忽略（原 279 项加本轮四项实质回归），
 内存 feature 的 Session 作者整合 14 项通过；Native all-targets/all-features
 和默认/内存 feature wasm 检查通过且无新警告。未删除测试来降低入口行数。
+
+C5b 首切片：Scene 的两条工具 strip 中八个按钮的标题、图标、尺寸及
+命令移到 `document.eui.xml`，删除两套 Rust 按钮配置数组。按钮使用同一
+EUI 工具栏样式，选择按语义命令而非数组下标；新增逆序声明回归验证不选错
+工具，所有按钮进入文档模板的命令索引。Scene 前端 33 项通过/1 项忽略，
+公共组件库 241 项、实际 Host 工具点击回归和 wasm 检查通过。
+
+Metal 验证：沙箱内首次 GPU 检查返回 `NotFound / no_adapter_backends: METAL`；
+取得本地 GPU 运行权限后，Scene、Blueprint/UI、Effect 三项真实离屏检查均
+通过 GPU validation。C5b 与迁移前五张同夹具 Scene RGBA 比较：空场景全帧
+零差异，其余四张只有 Browser 自动导入目录名区域 `(461,879)-(514,889)`
+的 442 个像素不同；编辑内容、Inspector 和工具区均零差异。
+当前画面：[Scene 工具区](evidence/cell-editor-review-remediation-2026-09-27/scene-controls.png)、
+[UI Inspector](evidence/cell-editor-review-remediation-2026-09-27/ui-inspector.png)、
+[Effect 弹窗](evidence/cell-editor-review-remediation-2026-09-27/effect-dialog.png)。
+这些是实际 GPU 离屏画面，不等于真实窗口/浏览器指针、IME 与性能长尾验收。

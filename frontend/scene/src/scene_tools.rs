@@ -4,18 +4,33 @@ use eui::layout::{AnchorAxis, AnchorSlot, ItemLayout, LayoutLength, LayoutSize, 
 use eui::{
     Button, EventContext, HitTestBehavior, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
     OverlayPointerPolicy, Renderer, StrokeStyle, UiEvent, UiEventPhase, Widget, WidgetId,
-    WidgetSemantics, WidgetUpdate,
+    WidgetRef, WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
 struct ToolButton {
     button: Button,
-    label: &'static str,
+    label: String,
+    command: &'static str,
     icon: eui::IconRef,
     icon_size: f32,
     selected: bool,
 }
 impl ToolButton {
+    fn new(label: String, icon: eui::IconRef, command: &'static str, icon_size: f32) -> Self {
+        let mut button = eui_components::edit_toolbar_button_with_icon_ref("", icon.clone());
+        button.set_icon_ref(None);
+        button.set_enabled(false);
+        button.style_mut().padding = Vec2::splat(6.);
+        Self {
+            button,
+            label,
+            command,
+            icon,
+            icon_size,
+            selected: false,
+        }
+    }
     fn icon_rect(&self) -> Rect {
         Rect::from_center_size(
             (self.bounds().min + self.bounds().max) * 0.5,
@@ -81,7 +96,7 @@ impl Widget for ToolButton {
     }
     fn semantics(&self) -> WidgetSemantics {
         let mut semantics = self.button.semantics();
-        semantics.label = Some(self.label.into());
+        semantics.label = Some(self.label.clone());
         semantics.selected = Some(self.selected);
         semantics
     }
@@ -110,7 +125,7 @@ impl Widget for ToolButton {
 
 pub struct SceneToolStrip {
     id: WidgetId,
-    buttons: Vec<ToolButton>,
+    buttons: Vec<WidgetRef>,
     bounds: Rect,
     viewport: Rect,
     size: Vec2,
@@ -124,42 +139,27 @@ impl SceneToolStrip {
     pub fn set_transform_state(&mut self, enabled: bool, tool: crate::scene_gizmo::Tool) {
         use crate::scene_gizmo::Tool;
         let selected = match tool {
-            Tool::Move => 0,
-            Tool::Rotate => 1,
-            Tool::Scale => 2,
-            Tool::Universal => 3,
+            Tool::Move => "scene-tool-move",
+            Tool::Rotate => "scene-tool-rotate",
+            Tool::Scale => "scene-tool-scale",
+            Tool::Universal => "scene-tool-universal",
         };
-        for (i, button) in self.buttons.iter_mut().enumerate() {
-            if button.button.is_enabled() != enabled || button.selected != (i == selected) {
+        for widget in &mut self.buttons {
+            let button = widget
+                .as_any_mut()
+                .downcast_mut::<ToolButton>()
+                .expect("validated Scene tool");
+            if button.button.is_enabled() != enabled
+                || button.selected != (button.command == selected)
+            {
                 button.button.set_enabled(enabled);
-                button.selected = i == selected;
+                button.selected = button.command == selected;
                 self.dirty = true;
             }
         }
     }
 
-    fn new(
-        entries: &[(&'static str, &'static str, &'static str)],
-        size: Vec2,
-        commands: &mut Vec<(WidgetId, &'static str)>,
-    ) -> Self {
-        let buttons = entries
-            .iter()
-            .map(|&(label, icon, command)| {
-                let mut button = eui_components::edit_toolbar_button("", icon);
-                button.set_icon_ref(None);
-                button.set_enabled(false);
-                button.style_mut().padding = Vec2::splat(6.);
-                commands.push((button.id(), command));
-                ToolButton {
-                    button,
-                    selected: false,
-                    label,
-                    icon: eui::IconRef::from_static(icon),
-                    icon_size: if size.x > 40. { 26. } else { 20. },
-                }
-            })
-            .collect();
+    fn new(buttons: Vec<WidgetRef>, size: Vec2) -> Self {
         let palette = eui::Theme::default().palette;
         Self {
             id: WidgetId::new_v4(),
@@ -175,7 +175,11 @@ impl SceneToolStrip {
         }
     }
     fn tooltip(&self) -> Option<(Rect, String)> {
-        let button = self.buttons.get(self.hovered?)?;
+        let button = self
+            .buttons
+            .get(self.hovered?)?
+            .as_any()
+            .downcast_ref::<ToolButton>()?;
         let label = if button.is_enabled() {
             button.label.to_owned()
         } else {
@@ -284,7 +288,7 @@ impl Widget for SceneToolStrip {
             Some(StrokeStyle::new(self.border, 1.)),
         );
         for button in &self.buttons {
-            renderer.render_widget(button);
+            renderer.render_widget(button.as_ref());
         }
     }
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
@@ -327,16 +331,16 @@ impl Widget for SceneToolStrip {
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         for button in &self.buttons {
-            visitor(button);
+            visitor(button.as_ref());
         }
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         for button in &mut self.buttons {
-            visitor(button);
+            visitor(button.as_mut());
         }
     }
     fn is_dirty(&self) -> bool {
-        self.dirty || self.buttons.iter().any(Widget::is_dirty)
+        self.dirty || self.buttons.iter().any(|button| button.is_dirty())
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
@@ -373,30 +377,84 @@ pub fn fixed_slot(size: Vec2, right: bool, top: f32) -> AnchorSlot {
     }
 }
 
-pub fn transform_strip(commands: &mut Vec<(WidgetId, &'static str)>) -> SceneToolStrip {
-    SceneToolStrip::new(
-        &[
-            ("平移", "cell/editor/move", "scene-tool-move"),
-            ("旋转", "cell/editor/rotate", "scene-tool-rotate"),
-            ("缩放", "cell/editor/scale", "scene-tool-scale"),
-            ("通用变换", "cell/editor/transform", "scene-tool-universal"),
-        ],
-        Vec2::new(44., 180.),
-        commands,
-    )
-}
-
-pub fn view_strip(commands: &mut Vec<(WidgetId, &'static str)>) -> SceneToolStrip {
-    SceneToolStrip::new(
-        &[
-            ("缩放视图", "cell/navigation/zoom-in", "scene-view-zoom"),
-            ("平移视图", "cell/editor/pan", "scene-view-pan"),
-            ("显示网格", "cell/navigation/layout-grid", "scene-view-grid"),
-            ("相机视角", "cell/resources/camera", "scene-view-camera"),
-        ],
-        Vec2::new(36., 152.),
-        commands,
-    )
+pub(crate) fn register_strip_factories(
+    factories: &mut eui::WidgetFactoryRegistry,
+    commands: std::rc::Rc<std::cell::RefCell<Vec<(WidgetId, &'static str)>>>,
+) -> Result<(), eui::DeclarativeError> {
+    let invalid = |message: &str| eui::DeclarativeError::Build {
+        tag: "SceneTool".into(),
+        message: message.into(),
+    };
+    let mut descriptor = eui::WidgetDescriptor::custom("SceneTool");
+    descriptor.properties = ["text", "icon-ref", "icon-size"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    factories.register_composite_descriptor(descriptor, move |_, element, _| {
+        let label = element
+            .attribute("text")
+            .ok_or_else(|| invalid("missing text"))?;
+        let icon = element
+            .attribute("icon-ref")
+            .ok_or_else(|| invalid("missing icon-ref"))?;
+        let icon = eui::IconRef::parse(icon).map_err(|error| invalid(&error.to_string()))?;
+        let icon_size = element
+            .attribute("icon-size")
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|size| size.is_finite() && *size > 0. && *size <= 64.)
+            .ok_or_else(|| invalid("icon-size must be 0..64"))?;
+        let command = [
+            "scene-tool-move",
+            "scene-tool-rotate",
+            "scene-tool-scale",
+            "scene-tool-universal",
+            "scene-view-zoom",
+            "scene-view-pan",
+            "scene-view-grid",
+            "scene-view-camera",
+        ]
+        .into_iter()
+        .find(|command| Some(*command) == element.attribute("on-click"))
+        .ok_or_else(|| invalid("unknown Scene tool command"))?;
+        let button = ToolButton::new(label.into(), icon, command, icon_size);
+        commands.borrow_mut().push((button.id(), command));
+        Ok(Box::new(button))
+    })?;
+    for (tag, size) in [
+        ("SceneTransformStrip", Vec2::new(44., 180.)),
+        ("SceneViewStrip", Vec2::new(36., 152.)),
+    ] {
+        let mut descriptor = eui::WidgetDescriptor::custom(tag);
+        descriptor.child_policy = eui::WidgetChildPolicy::Multiple;
+        factories.register_composite_descriptor(descriptor, move |context, element, _| {
+            if element.children.is_empty()
+                || element.children.len() > 16
+                || element
+                    .children
+                    .iter()
+                    .any(|child| child.tag != "SceneTool")
+            {
+                return Err(invalid("strip requires 1..16 SceneTool children"));
+            }
+            let buttons = element
+                .children
+                .iter()
+                .map(|child| context.build_widget(child))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Box::new(SceneToolStrip::new(buttons, size)))
+        })?;
+    }
+    for tag in ["SceneTool", "SceneTransformStrip", "SceneViewStrip"] {
+        factories.register_layout_descriptor(
+            tag,
+            eui::WidgetLayoutDescriptor {
+                capability: eui::WidgetLayoutCapability::Slot,
+                participation: Some(eui::LayoutParticipation::Flow),
+                ..Default::default()
+            },
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -404,6 +462,41 @@ mod tests {
     use super::*;
     use eui::{PointerState, UiInput, UiScene};
     use eui_components::ImageViewportAction;
+    #[test]
+    fn declared_tool_order_does_not_change_semantic_selection_or_command_identity() {
+        let document = eui::UiDocument::parse(r#"<SceneTransformStrip>
+          <SceneTool id="rotate" text="Rotate first" icon-ref="cell/editor/rotate" icon-size="26" on-click="scene-tool-rotate"/>
+          <SceneTool id="move" text="Move second" icon-ref="cell/editor/move" icon-size="26" on-click="scene-tool-move"/>
+        </SceneTransformStrip>"#).unwrap();
+        let mut factories = eui::WidgetFactoryRegistry::new();
+        let commands = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        register_strip_factories(&mut factories, commands.clone()).unwrap();
+        let mut output = document
+            .build_with_theme(&eui::StyleSheet::default(), &factories, &eui::Theme::dark())
+            .unwrap();
+        let move_id = output.id("move").unwrap();
+        let rotate_id = output.id("rotate").unwrap();
+        assert_eq!(
+            output.commands().command_for(move_id),
+            Some("scene-tool-move")
+        );
+        let mut root = output.take_root();
+        root.as_any_mut()
+            .downcast_mut::<SceneToolStrip>()
+            .unwrap()
+            .set_transform_state(true, crate::scene_gizmo::Tool::Move);
+        let scene = UiScene::from_boxed(root);
+        assert_eq!(
+            scene.with_widget(move_id, |button| button.semantics().selected),
+            Some(Some(true))
+        );
+        assert_eq!(
+            scene.with_widget(rotate_id, |button| button.semantics().selected),
+            Some(Some(false))
+        );
+        assert_eq!(commands.borrow()[0], (rotate_id, "scene-tool-rotate"));
+    }
+
     #[test]
     fn disabled_scene_tool_has_label_tooltip_and_does_not_start_camera_drag() {
         let document = crate::scene_document_view::SceneViewParts::new();

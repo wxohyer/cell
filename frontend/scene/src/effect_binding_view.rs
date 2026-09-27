@@ -55,147 +55,101 @@ fn visit_id(
     found
 }
 
-pub struct EffectBindingNumberRow {
-    pub root: WidgetRef,
-    pub template: TemplateInstance,
-    pub input: WidgetId,
+pub fn effect_choice_row(
+    theme: &Theme,
+    label: &str,
+    options: Vec<(String, String)>,
+    index: Option<usize>,
+) -> Result<TemplateInstance, DeclarativeError> {
+    let factories = WidgetFactoryRegistry::new();
+    let mut template = CHOICE_ROW_TEMPLATE.with(|parsed| parsed.instantiate(&factories, theme))?;
+    let label_id = template
+        .id("effect-choice-label")
+        .ok_or_else(|| DeclarativeError::Build {
+            tag: "SceneEffectChoiceRow".into(),
+            message: "missing label".into(),
+        })?;
+    let select = template
+        .id("effect-choice-select")
+        .ok_or_else(|| DeclarativeError::Build {
+            tag: "SceneEffectChoiceRow".into(),
+            message: "missing select".into(),
+        })?;
+    assert!(
+        template
+            .with_unmounted_root_mut(|root| visit_id(root, label_id, &mut |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Label>()
+                    .unwrap()
+                    .set_text(label);
+            }))
+            .unwrap()
+    );
+    assert!(
+        template
+            .with_unmounted_root_mut(|root| visit_id(root, select, &mut |widget| {
+                let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+                select.set_option_items(
+                    options
+                        .clone()
+                        .into_iter()
+                        .map(|(key, text)| eui::SelectOption::new(key, text))
+                        .collect(),
+                );
+                select.set_value(index.map(|index| index.to_string()).as_deref());
+                select.set_show_search(true);
+                select.style_mut().size = Vec2::new(555., 30.);
+                select.style_mut().popup_width = 570.;
+            }))
+            .unwrap()
+    );
+    Ok(template)
 }
 
-pub struct EffectBindingChoiceRow {
-    pub root: WidgetRef,
-    pub template: TemplateInstance,
-    pub select: WidgetId,
-}
-
-impl EffectBindingChoiceRow {
-    pub fn template(
-        theme: &Theme,
-        label: &str,
-        options: Vec<(String, String)>,
-        index: Option<usize>,
-    ) -> Result<TemplateInstance, DeclarativeError> {
-        let factories = WidgetFactoryRegistry::new();
-        let mut template =
-            CHOICE_ROW_TEMPLATE.with(|parsed| parsed.instantiate(&factories, theme))?;
-        let label_id =
-            template
-                .id("effect-choice-label")
-                .ok_or_else(|| DeclarativeError::Build {
-                    tag: "SceneEffectChoiceRow".into(),
-                    message: "missing label".into(),
-                })?;
-        let select =
-            template
-                .id("effect-choice-select")
-                .ok_or_else(|| DeclarativeError::Build {
-                    tag: "SceneEffectChoiceRow".into(),
-                    message: "missing select".into(),
-                })?;
-        assert!(
-            template
-                .with_unmounted_root_mut(|root| visit_id(root, label_id, &mut |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Label>()
-                        .unwrap()
-                        .set_text(label);
-                }))
-                .unwrap()
-        );
-        assert!(
-            template
-                .with_unmounted_root_mut(|root| visit_id(root, select, &mut |widget| {
-                    let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
-                    select.set_option_items(
-                        options
-                            .clone()
-                            .into_iter()
-                            .map(|(key, text)| eui::SelectOption::new(key, text))
-                            .collect(),
-                    );
-                    select.set_value(index.map(|index| index.to_string()).as_deref());
-                    select.set_show_search(true);
-                    select.style_mut().size = Vec2::new(555., 30.);
-                    select.style_mut().popup_width = 570.;
-                }))
-                .unwrap()
-        );
-        Ok(template)
-    }
-
-    pub fn build(
-        theme: &Theme,
-        label: &str,
-        options: Vec<(String, String)>,
-        index: Option<usize>,
-    ) -> Result<Self, DeclarativeError> {
-        let mut template = Self::template(theme, label, options, index)?;
-        let select = template.id("effect-choice-select").unwrap();
-        Ok(Self {
-            root: template.take_root(),
-            template,
-            select,
-        })
-    }
-}
-
-impl EffectBindingNumberRow {
-    pub fn template(
-        theme: &Theme,
-        label: &str,
-        value: &str,
-    ) -> Result<TemplateInstance, DeclarativeError> {
-        let factories = WidgetFactoryRegistry::new();
-        let mut template =
-            NUMBER_ROW_TEMPLATE.with(|parsed| parsed.instantiate(&factories, theme))?;
-        let label_id =
-            template
-                .id("effect-number-label")
-                .ok_or_else(|| DeclarativeError::Build {
-                    tag: "SceneEffectNumberRow".into(),
-                    message: "missing label".into(),
-                })?;
-        let input = template
-            .id("effect-number-input")
-            .ok_or_else(|| DeclarativeError::Build {
-                tag: "SceneEffectNumberRow".into(),
-                message: "missing input".into(),
-            })?;
-        assert!(
-            template
-                .with_unmounted_root_mut(|root| visit_id(root, label_id, &mut |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Label>()
-                        .unwrap()
-                        .set_text(label);
-                }))
-                .unwrap()
-        );
-        assert!(
-            template
-                .with_unmounted_root_mut(|root| visit_id(root, input, &mut |widget| {
-                    let input = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::TextInput>()
-                        .unwrap();
-                    input.set_text(value);
-                    input.style_mut().min_size = Vec2::new(210., 28.);
-                }))
-                .unwrap()
-        );
-        Ok(template)
-    }
-
-    pub fn build(theme: &Theme, label: &str, value: &str) -> Result<Self, DeclarativeError> {
-        let mut template = Self::template(theme, label, value)?;
-        let input = template.id("effect-number-input").unwrap();
-        Ok(Self {
-            root: template.take_root(),
-            template,
-            input,
-        })
-    }
+pub fn effect_number_row(
+    theme: &Theme,
+    label: &str,
+    value: &str,
+) -> Result<TemplateInstance, DeclarativeError> {
+    let factories = WidgetFactoryRegistry::new();
+    let mut template = NUMBER_ROW_TEMPLATE.with(|parsed| parsed.instantiate(&factories, theme))?;
+    let label_id = template
+        .id("effect-number-label")
+        .ok_or_else(|| DeclarativeError::Build {
+            tag: "SceneEffectNumberRow".into(),
+            message: "missing label".into(),
+        })?;
+    let input = template
+        .id("effect-number-input")
+        .ok_or_else(|| DeclarativeError::Build {
+            tag: "SceneEffectNumberRow".into(),
+            message: "missing input".into(),
+        })?;
+    assert!(
+        template
+            .with_unmounted_root_mut(|root| visit_id(root, label_id, &mut |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Label>()
+                    .unwrap()
+                    .set_text(label);
+            }))
+            .unwrap()
+    );
+    assert!(
+        template
+            .with_unmounted_root_mut(|root| visit_id(root, input, &mut |widget| {
+                let input = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap();
+                input.set_text(value);
+                input.style_mut().min_size = Vec2::new(210., 28.);
+            }))
+            .unwrap()
+    );
+    Ok(template)
 }
 
 pub fn effect_text_row(theme: &Theme, value: &str) -> Result<TemplateInstance, DeclarativeError> {
@@ -341,15 +295,18 @@ mod tests {
         let empty = EffectBindingForm::build(&Theme::dark(), false).unwrap();
         assert!(empty.enabled.is_none());
         assert!(empty.numbers.is_none());
-        let row = EffectBindingNumberRow::build(&Theme::dark(), "偏移 X", "4").unwrap();
-        assert!(row.input != row.root.id());
-        let choice = EffectBindingChoiceRow::build(
+        let mut row = effect_number_row(&Theme::dark(), "偏移 X", "4").unwrap();
+        assert_ne!(row.id("effect-number-input").unwrap(), row.take_root().id());
+        let mut choice = effect_choice_row(
             &Theme::dark(),
             "锚点",
             vec![("0".into(), "Entity".into())],
             Some(0),
         )
         .unwrap();
-        assert!(choice.select != choice.root.id());
+        assert_ne!(
+            choice.id("effect-choice-select").unwrap(),
+            choice.take_root().id()
+        );
     }
 }

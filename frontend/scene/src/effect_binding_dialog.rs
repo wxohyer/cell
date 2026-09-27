@@ -1,8 +1,7 @@
 //! A disposable binding draft. Widgets never become Scene author state; confirmation dispatches
 //! exactly one revision-checked Project Command through the same controller as headless callers.
 use crate::effect_binding_view::{
-    EffectBindingChoiceRow, EffectBindingForm, EffectBindingNumberRow, EffectBindingShell,
-    effect_text_row,
+    EffectBindingForm, EffectBindingShell, effect_choice_row, effect_number_row, effect_text_row,
 };
 use cell_3d::{
     asset::{AssetRef, LocalId},
@@ -89,9 +88,18 @@ enum DynamicRowKind {
     },
 }
 struct DynamicRow {
-    key: FieldRowKey<SceneEntityId>,
+    key: FieldRowKey<DynamicTarget>,
     label: String,
     kind: DynamicRowKind,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum DynamicTarget {
+    Entity(SceneEntityId),
+    Clip {
+        owner: SceneEntityId,
+        animator: EffectTarget,
+        clip: AssetRef,
+    },
 }
 #[derive(Clone)]
 struct TargetChoice {
@@ -136,7 +144,7 @@ pub struct EffectBindingDialog {
     controls: Vec<(WidgetId, Control)>,
     shell_template: Option<editor_ui_shared::TemplateInstance>,
     form_template: Option<editor_ui_shared::TemplateInstance>,
-    dynamic_rows: Option<KeyedFieldRows<SceneEntityId>>,
+    dynamic_rows: Option<KeyedFieldRows<DynamicTarget>>,
 }
 impl EffectBindingDialog {
     pub fn new() -> (WidgetRef, Self) {
@@ -859,7 +867,12 @@ impl EffectBindingDialog {
         };
         let mut rows = Vec::new();
         let key = |field: String, variant: &str| {
-            FieldRowKey::new(self.modal, [baseline.entity], field, variant)
+            FieldRowKey::new(
+                self.modal,
+                [DynamicTarget::Entity(baseline.entity)],
+                field,
+                variant,
+            )
         };
         if let Some(definition) = &draft.definition {
             push_dynamic_text(
@@ -945,7 +958,7 @@ impl EffectBindingDialog {
                 control: Control::Clock,
             },
         });
-        if matches!(draft.binding.clock, EffectClockBinding::Animator { .. }) {
+        if let EffectClockBinding::Animator { target } = &draft.binding.clock {
             push_dynamic_text(
                 &mut rows,
                 key("clip-help-1".into(), "text"),
@@ -957,13 +970,25 @@ impl EffectBindingDialog {
                 "不根据动画名称推断阶段。至少填写一个区间，终点 ≤ 特效时长。".into(),
             );
             for (clip, name) in clip_rows(draft, &self.clocks) {
-                push_dynamic_text(&mut rows, key(format!("clip:{}", clip.asset), "text"), name);
+                let clip_key = |field: &str, variant: &str| {
+                    FieldRowKey::new(
+                        self.modal,
+                        [DynamicTarget::Clip {
+                            owner: baseline.entity,
+                            animator: target.clone(),
+                            clip,
+                        }],
+                        field,
+                        variant,
+                    )
+                };
+                push_dynamic_text(&mut rows, clip_key("clip", "text"), name);
                 for (field_key, label, field) in [
                     ("start", "  起点 ticks", NumberField::Start(clip.asset)),
                     ("end", "  终点 ticks", NumberField::End(clip.asset)),
                 ] {
                     rows.push(DynamicRow {
-                        key: key(format!("clip-{field_key}:{}", clip.asset), "number"),
+                        key: clip_key(field_key, "number"),
                         label: label.into(),
                         kind: DynamicRowKind::Number {
                             value: draft.numbers.get(&field).cloned().unwrap_or_default(),
@@ -990,14 +1015,11 @@ impl EffectBindingDialog {
                 .expect("desired row has spec");
             match &row.kind {
                 DynamicRowKind::Text => effect_text_row(&theme, &row.label),
-                DynamicRowKind::Choice { options, index, .. } => EffectBindingChoiceRow::template(
-                    &theme,
-                    &row.label,
-                    options.clone(),
-                    Some(*index),
-                ),
+                DynamicRowKind::Choice { options, index, .. } => {
+                    effect_choice_row(&theme, &row.label, options.clone(), Some(*index))
+                }
                 DynamicRowKind::Number { value, .. } => {
-                    EffectBindingNumberRow::template(&theme, &row.label, value)
+                    effect_number_row(&theme, &row.label, value)
                 }
             }
         })
@@ -1019,7 +1041,7 @@ impl EffectBindingDialog {
     }
 }
 
-fn push_dynamic_text(rows: &mut Vec<DynamicRow>, key: FieldRowKey<SceneEntityId>, label: String) {
+fn push_dynamic_text(rows: &mut Vec<DynamicRow>, key: FieldRowKey<DynamicTarget>, label: String) {
     rows.push(DynamicRow {
         key,
         label,

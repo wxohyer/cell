@@ -29,7 +29,7 @@ pub struct EffectAnchorBinding {
     pub offset: SceneTransform,
 }
 /// Scene identity is scoped to the owning Project Command. A target cannot cross projects.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectTarget {
     Scene {
@@ -45,7 +45,7 @@ pub enum EffectTarget {
         model_node: Option<EffectModelNode>,
     },
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EffectModelNode {
     pub model: AssetRef,

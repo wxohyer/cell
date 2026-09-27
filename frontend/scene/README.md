@@ -82,9 +82,8 @@ theme changes. Component/Effect selectors and the draft's enable, seed, phase,
 intensity and tint fields are declared in
 [`ui/effect_binding_form_empty.eui.xml`](ui/effect_binding_form_empty.eui.xml) and
 [`ui/effect_binding_form_edit.eui.xml`](ui/effect_binding_form_edit.eui.xml),
-with their current visual state preserved. Dynamic anchor/Clip rows are retained
-widgets pending the P3 keyed-template migration; numeric Offset and Clip ticks
-rows now use the parsed
+with their current visual state preserved. Dynamic anchor/Clip rows use shared
+keyed templates; numeric Offset and Clip ticks rows use the parsed
 [`ui/effect_binding_number_row.eui.xml`](ui/effect_binding_number_row.eui.xml)
 template. Anchor and clock choice rows use
 [`ui/effect_binding_choice_row.eui.xml`](ui/effect_binding_choice_row.eui.xml).
@@ -93,3 +92,6 @@ within the open dialog. Changing the clock reconciles only rows whose membership
 changes, retaining the other widgets and their edit buffers. Switching the
 component or resource establishes a new draft and remounts the form; broader
 multi-target edit leases and real-window IME acceptance remain to be verified.
+Clip row identity includes the complete Animator target and pinned Clip version.
+Switching between Animators that share a Clip retires the old inputs, clears their
+displayed ticks with the draft, and rejects late actions from removed controls.

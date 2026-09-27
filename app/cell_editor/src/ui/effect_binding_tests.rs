@@ -598,6 +598,173 @@ fn effect_binding_confirm_is_one_transaction_and_saved_binding_reopens_exactly()
     reopen(&mut fixture, name, ProjectAccessMode::Writable, scene);
     assert_eq!(bindings(&fixture.app, fixture.first), vec![effect]);
 }
+
+#[test]
+fn effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mapping() {
+    let name = "effect-binding-shared-clip";
+    let (mut fixture, effect) = fixture_with_effect(name);
+    let before_assets = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap()
+        .assets
+        .keys()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    let imported = fixture.app.project_controller.scene_import_glb(
+        crate::model_preview_fixtures::animated_fixture(),
+        "shared-clock.glb".into(),
+    );
+    settle(&mut fixture.app, Some(imported));
+    let prefab = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap()
+        .assets
+        .values()
+        .find(|asset| asset.kind == db::AssetKind::Prefab && !before_assets.contains(&asset.id))
+        .unwrap()
+        .id;
+    for _ in 0..2 {
+        fixture.app.refresh_scene_drop_target();
+        let target = fixture
+            .app
+            .project_controller
+            .scene_drop_target_id()
+            .unwrap();
+        let drop = fixture.app.project_controller.scene_drop_resource(
+            &target,
+            ProjectBrowserEntryRef {
+                source_id: "project".into(),
+                entry_key: prefab.to_string(),
+            },
+        );
+        settle(&mut fixture.app, Some(drop));
+    }
+    let selected = fixture
+        .app
+        .project_controller
+        .select_scene_entity(fixture.first);
+    settle(&mut fixture.app, Some(selected));
+    open_dialog(&mut fixture.app);
+    wait_definition(&mut fixture.app, effect);
+    let before = author_state(&fixture.app);
+    let clock = control(&fixture.app, modal_id(&fixture.app), |widget| {
+        widget
+            .as_any()
+            .downcast_ref::<eui::Select>()
+            .is_some_and(|select| {
+                select
+                    .options()
+                    .iter()
+                    .any(|option| option.label() == "场景自由时间")
+            })
+    });
+    assert_eq!(
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(clock, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .options()
+                .len()),
+        Some(3)
+    );
+    let choose = |app: &mut CellEditor, index: usize| {
+        queue_frame(
+            app,
+            &Default::default(),
+            vec![
+                UiAction::new(clock, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index,
+                        key: Some(UiSelectionKey::Text(index.to_string())),
+                    },
+                ),
+            ],
+        );
+    };
+    let edit = |app: &mut CellEditor, name: &str, value: &str| {
+        let id = input(app, name);
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap()
+                    .set_text(value);
+            });
+        queue_frame(
+            app,
+            &Default::default(),
+            vec![
+                UiAction::new(id, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text(value.into())),
+            ],
+        );
+        id
+    };
+    choose(&mut fixture.app, 1);
+    let anchor = input(&fixture.app, "  偏移 X");
+    let old_start = edit(&mut fixture.app, "  起点 ticks", "0");
+    edit(&mut fixture.app, "  终点 ticks", "100");
+    choose(&mut fixture.app, 2);
+    let new_start = input(&fixture.app, "  起点 ticks");
+    assert_ne!(
+        old_start, new_start,
+        "a different Animator is a different edit target"
+    );
+    assert_eq!(input(&fixture.app, "  偏移 X"), anchor);
+    assert!(
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(new_start, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .is_empty())
+            .unwrap()
+    );
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![
+            UiAction::new(old_start, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("99".into())),
+        ],
+    );
+    let confirm = modal_button(&fixture.app, "确认绑定");
+    press(&mut fixture.app, confirm);
+    assert!(visible(&fixture.app));
+    assert_eq!(author_state(&fixture.app), before);
+    edit(&mut fixture.app, "  起点 ticks", "20");
+    edit(&mut fixture.app, "  终点 ticks", "120");
+    press(&mut fixture.app, confirm);
+    settle(&mut fixture.app, None);
+    assert!(!visible(&fixture.app));
+    let binding = bindings(&fixture.app, fixture.first).pop().unwrap();
+    assert_eq!(binding.clip_phase_maps.len(), 1);
+    assert_eq!(binding.clip_phase_maps[0].phase_start_tick, 20);
+    assert_eq!(binding.clip_phase_maps[0].phase_end_tick, 120);
+    assert_eq!(author_state(&fixture.app).2.undo_len, before.2.undo_len + 1);
+    let scene = fixture.app.project_controller.active_scene_asset().unwrap();
+    let saved = fixture.app.project_controller.scene_save();
+    settle(&mut fixture.app, Some(saved));
+    reopen(&mut fixture, name, ProjectAccessMode::Writable, scene);
+    assert_eq!(bindings(&fixture.app, fixture.first), vec![binding]);
+}
 #[test]
 fn effect_binding_stale_selection_and_changed_permissions_reject_confirmation() {
     let name = "effect-binding-stale-readonly";

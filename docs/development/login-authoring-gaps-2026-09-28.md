@@ -4,6 +4,9 @@
 范围：实际 macOS 原生窗口操作，作品项目 `wcr.cell`，资源 `UI/login.eui`。
 本报告记录后续开发事项；本次不实施这些功能。
 
+后续范围与施工阶段见[编辑能力与 AI 接入补全实施计划](editor-authoring-ai-access-implementation-plan-2026-09-28.md)，
+本轮明确排除 E5。
+
 ## 1. 已制作的界面
 
 通过编辑器创建、重命名、修改布局和文案，所有作者修改走原 GUI / Project Command。

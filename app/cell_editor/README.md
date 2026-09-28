@@ -242,6 +242,7 @@ PrintString 沿用屏幕消息、日志、颜色、持续时间和 key 更新语
 ## UI 作者与视口工具
 
 原生实际制作记录及待开发的编辑能力／AI交互缺口见[Login 制作与 AI 操作报告](../../docs/development/login-authoring-gaps-2026-09-28.md)。
+范围、源码映射、阶段与退出门禁见[编辑能力与 AI 接入补全实施计划](../../docs/development/editor-authoring-ai-access-implementation-plan-2026-09-28.md)。
 
 UI 资源打开后使用同一 ProjectSession 的不可变作者快照，在现有 Workbench 中显示层级、
 画布和属性区。Design 模式支持选择、多选、移动、尺寸调整与取消，Preview 模式交给真实 EUI

@@ -135,11 +135,14 @@ flowchart LR
 2. 从唯一 ProjectResourceState 冻结全部 dirty WorkingCopy；不是扫描打开的页签。
 3. 复用单文档 CommitWorkingCopy 的领域保存校验、权限、依赖与读取证据。
 4. 在同一候选状态中累计所有资源提交，生成完整 ChangeSet / Diff。
-5. 完成全部校验后，一次进入现有发布器推进 Head；某一资源失败时整批保留旧发布状态。
+5. 对批次内相互引用的资源，以完整候选统一验证；不能因逐个保存的中间版本变化产生错误引用。
+   完成全部校验后，一次进入现有发布器推进 Head；某一资源失败时整批保留旧发布状态。
 6. 消费一笔结果后刷新所有受影响文档的 saved revision / dirty 与 Browser 投影。
 7. 无 dirty 文档时明确返回无变化 / 已保存，不为无变化制造作者历史。
-8. 保存的历史行为与 CommitWorkingCopy 对齐；测试保存后 Undo / Redo / 重开，
-   不简单删除既有历史，也不增加第二套“保存历史”。
+8. 生产 SaveAll 沿用 CommitWorkingCopy 的项目历史语义，整批只形成一个保存 ChangeSet。
+   Undo 整批恢复保存前的资源版本与 dirty 状态，已确认作者正文仍保留；Redo 整批恢复保存结果。
+   测试 Undo / Redo 后重开，不简单删除既有历史，也不增加第二套“保存历史”。
+   feature 的作者编辑历史沿用其会话合同，不强制伪装成生产保存 ChangeSet。
 
 不能循环 `ui_save()` / `scene_save()` 冒充原子 SaveAll。
 

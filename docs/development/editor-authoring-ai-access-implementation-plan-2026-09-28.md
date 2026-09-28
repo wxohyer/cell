@@ -1,8 +1,11 @@
 # 编辑能力与 AI 接入补全实施计划
 
-日期：2026-09-28。状态：**待实施，当前只完成源码核对与计划**。
+日期：2026-09-28。状态：**实施中，已获用户授权按阶段验证并以中文提交**。
+阶段结果和剩余门禁见[实施记录](editor-authoring-ai-access-progress-2026-09-28.md)。
 依据：[Login 制作与 AI 操作缺口报告](login-authoring-gaps-2026-09-28.md)。
-基线：`interractive@014784ab`，含工作区现有 TitleBar、画幅与图标修改；这些修改必须保留。
+审计起点：`interractive@014784ab`，含当时已有的 TitleBar、画幅与图标修改。
+计划整理期间当前 HEAD 已进入 `ef8f438c`，已有修改及计划初稿已被提交；本次最终补充仍是文档修改。
+编码启动时在阶段 0 复核当时 HEAD 与差异，保留此前工作。
 
 本计划按“除 E5 外尽量完成，成本过高的先登记”理解本次要求。
 本文 E / A 编号只对应 Login 报告；阶段编号也不替代此前重构计划的 M / P 阶段。
@@ -223,11 +226,16 @@ Cell 可以改善应用身份和启动就绪，不能承诺外部工具一定能
 ```
 
 1. 核对每个字段的规范属性名、参数类型、范围、默认值与缺省含义。
+   使用显式作者属性白名单，不自动开放注册表里的 bind、事件、脚本或 command 字段。
 2. 修复 `read-only` / `readonly` 的注册与构造一致性；旧合法参数兼容读取，
    新写入使用统一名称；两种写法同时存在时拒绝冲突或明确优先规则。
 3. 按实际控件类型投影可用字段，提供文本、枚举、布尔、数值、颜色 / token 编辑。
 4. 显示继承、自定义值、主题 token 三种来源；Null 重置覆盖，不把计算值写成作者默认值。
+   清除覆盖后重算 stylesheet / attribute / theme 的有效优先级；不能仅调用 Inherited 更新
+   而跳过仍有效的 stylesheet。必要时先使用正确的完整预览构建，再优化增量。
 5. 多选时仅显示共通能力和真实混合值；明确每项修改是单目标还是批量一次事务。
+   普通属性现有 `ui.property_set` 是单目标；多选字号 / 颜色等需要补正式、有界的批量属性语义，
+   保留同一冻结基线、完整目标与一次事务。不能循环单目标命令冒充原子批量。
 6. 布局尺寸 / Anchor / Margin 继续归父 Slot；Widget padding 和装饰样式单独归类。
 7. 属性变化先由领域校验；预览更新复用 `BuildOutput.update_style_field` 等已有能力，
    不能先改 Widget 再把它当作品正文保存。
@@ -252,6 +260,7 @@ Cell 可以改善应用身份和启动就绪，不能承诺外部工具一定能
 - 密码模式的复制 / 剪切、辅助语义、默认观察与日志采用明确保护策略。
   作者定义的默认文本与预览运行时输入分别归属；本轮预览不填入真实账号密码。
 - 声明式参数、能力描述和 Inspector 同步开放；样式 / 度量与遮罩字形一致。
+  密码与 multiline 等参数组合在领域 / 构造纯校验阶段明确接受或拒绝。
 - email / number 等输入意图只有在有效行为接通后才宣称支持；
   不能给系统自动填充提供一个没有宿主实现的开关。
 
@@ -272,6 +281,8 @@ Cell 可以改善应用身份和启动就绪，不能承诺外部工具一定能
 
 所有字段先复用已有 CSS / attribute / Theme token。若 Button 类型需要新增枚举，
 同步构造器、类型校验、主题投影和语义，不靠某个前端临时改颜色冒充组件类型。
+Label 文本对齐、Button 主 / 次 / 文本枚举以及 TextInput disabled 动态样式并非现成完整配置，
+本轮按基础模型 → 构造 / adapter → Inspector → 回归的纵切补齐。
 
 字重目前没有三个控件共同的声明式路径。本轮预留独立纵切：样式请求、测量、字形选择、
 预览更新与字体产物一致；先覆盖有限、真实可用的字体权重。
@@ -299,6 +310,9 @@ MCP 桥的标准输入输出遵守 JSON-RPC 与初始化 / 版本协商；日志
 窗口、项目身份与端点就绪。多个实例明确选择；连接失败不能默认另启编辑器来接管项目。
 端点按本机用户与已授权能力绑定 Principal；请求内自报 Principal 不能获得权限。
 查询 / 准备与应用权限分别声明，范围绑定项目与实例。支持退出清理、失效实例与有界重连。
+首期客户端是当前本机用户的受限代理：Host 在 query / prepare / apply 前核对能力子集及项目 / 资产范围，
+再调用已有绑定 Principal 的同一会话，不能把认证通过直接等同于宿主全部权限。
+全项目保存需要完整项目保存授权；若以后引入独立 Principal，扩展同一权威会话的授权接入合同。
 
 #### 6.2 初版能力面
 
@@ -308,7 +322,7 @@ MCP 桥的标准输入输出遵守 JSON-RPC 与初始化 / 版本协商；日志
 | --- | --- |
 | `editor.instances` / `editor.attach` | 本机实例发现、选定窗口与既有会话，返回能力。 |
 | `editor.state` | 活动窗口 / view / group、观察 generation、文档与模式、pending；作品状态取授权会话。 |
-| `project.catalog` / `document.query` | 复用授权资源 / domain query；返回版本绑定的分页与 SemanticRef。 |
+| `project.catalog` / `document.query` | 文档复用授权 domain query；资产枚举在 Project 层核实或新增授权、分页与元数据过滤端口；返回版本绑定的分页与 SemanticRef。 |
 | `capabilities.discover` | 复用领域 schema、参数、Affordance、预算与可执行性。 |
 | `command.prepare` | 保留完整目标、项目 / 作者基线，返回冻结 Diff 与 prepared handle。 |
 | `command.apply` | 消费原 prepared command，重新检查权限 / 基线，走原 ProjectSession。 |
@@ -321,6 +335,8 @@ MCP 桥的标准输入输出遵守 JSON-RPC 与初始化 / 版本协商；日志
 首期操作覆盖 UI 创建、重命名、组件创建 / 复制 / 删除 / 布局 / 本轮新增属性、保存与历史，
 并验证 Blueprint / Scene 的既有能力通过统一端点可以发现和执行。
 端点不扩展 E5 的 Blueprint 业务绑定，也不直接接任意操作系统命令。
+可信宿主使用的 `current_catalog` / Explorer / Browser snapshot 不能直接包装成外部全量接口；
+查询不允许泄漏调用者范围外的资源名称、路径或属性。
 
 #### 6.3 两种状态、三种结果
 
@@ -343,6 +359,8 @@ pending 与观察 generation。来自窄 Host / 前端观察，不是作者版�
 - 返回关联的 operation ID / 原 command_id、目标、原基线、状态、Diff、history、diagnostics。
 - prepared handle 只在原实例 / 会话 / 基线 / 有效期内有效；连接断开不等于作品命令取消。
 - Host 建立有界 operation registry，仅保存请求状态和回执观察；不是作者历史或写入日志。
+- 容量满时拒绝新请求；进行中的写请求及仍需消费结果的 Unknown 不被淘汰。
+  客户端断开也继续消费结果，只有终态回执可按保留策略过期。
 - 同一进程的重连可以查询保留结果；过期或进程重启后明确 Unknown / Expired / InstanceChanged。
 - 结果未知时查询正式恢复与状态，不自动重放 create / delete / apply。
 - 先给报文、查询页、prepared handles、队列、等待和回执保留明确预算；
@@ -365,6 +383,8 @@ Project 层只补确有必要的公共合同；Window / IPC / MCP 依赖不下�
 复用 `LayoutPreview::scene`、PreviewGeometry、UiNodeId → WidgetId 映射及现成 pan / zoom 变换，
 返回控件类型、结构、作者来源、预览实例 / generation、状态、焦点、逻辑 bounds、
 实际 clip、visible 和窗口坐标映射。隐藏 / 完全裁剪节点明确标识。
+“完整”具体指完整作者节点映射与内层已定义的运行语义节点；尚无语义的特殊运行结构
+明确标为 Unsupported / 无来源，不伪装成作者节点，也不静默省略后宣称完整。
 
 同一次观察注明 Project / Asset / view 与作者基线；分页绑定相同预览 generation。
 不为查询触发控件输入、重建预览或改变作者状态。密码值采用阶段 4 的保护投影。
@@ -374,6 +394,9 @@ Project 层只补确有必要的公共合同；Window / IPC / MCP 依赖不下�
 - 先为 Label / Button / TextInput 建立外层 Canvas 到内层 UiScene 的语义代理。
 - 命名空间、owner 和来源映射明确；内层 WidgetId 不直接当外层 Scene 身份。
 - 基础 Focus / Activate / SetValue 复用内层 EUI 语义动作路径与输入顺序。
+  Label 只读，Button 与 TextInput 按其真实支持动作提供代理；不能给所有控件分配相同能力。
+- 消费内层 WidgetUpdate、焦点请求、actions 和平台输出，再经现有预览 Host 返回结果；
+  不能直接改内层 Widget 并丢弃输入路由结果。
 - 旧预览 generation、切文档、失效 owner 和关闭视图均拒绝动作。
 - 设计态保持作者选择 / 布局规则；预览态的运行输入不写回 LayoutDocument。
 - 新代理既验证辅助树，也验证实际 AXFrame 与截图；能读结构不代表能正确操作。
@@ -477,6 +500,6 @@ EUI 资源先检查 LFS 实体化。新增跨 crate 边或 bridge bin 需要同�
 
 ## 9. 本次计划交付说明
 
-当前只修改计划及导航文档，没有实施上述源代码，也没有修改 `wcr.cell` 的作品。
-源码事实经独立只读审计复核；文档检查只能证明链接与结构，不表示产品功能已验证。
-下一次编码先执行阶段 0 与阶段 1，再按本计划逐阶段展示可验收结果。
+计划阶段已完成。2026-09-28 用户授权开始编码，逐阶段实施、验证、中文提交，全部完成后手工验收。
+实施使用隔离项目与明确文件所有权，不修改 `wcr.cell` 的现有作品。
+源码事实与实施证据分开记录；文档检查只证明链接与结构，不表示产品功能已验证。

@@ -176,6 +176,38 @@ pub trait ProjectSessionQueryPort {
         })
     }
 
+    /// Authorize one exact asset at a frozen project revision before exposing metadata or
+    /// activating a cached editor view. Does not require a registered domain adapter.
+    fn read_asset_metadata(
+        &self,
+        _project: db::ProjectId,
+        _asset: db::AssetId,
+        _expected_revision: crate::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::AuthorizedAssetEntry> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "read asset metadata",
+                "provider has no authorized asset metadata read",
+            ))
+        })
+    }
+
+    /// Authorized asset metadata, bound to this session's Principal. Never falls back to
+    /// the trusted Catalog/Explorer getters; providers must opt in to the filtering contract.
+    fn query_assets(
+        &self,
+        _request: crate::ProjectAssetQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAssetPage> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query assets",
+                "provider does not support authorized asset enumeration",
+            ))
+        })
+    }
+
     /// Authorized domain discovery; raw Catalog/snapshot methods below are trusted host views.
     fn query_domain(
         &self,
@@ -237,6 +269,22 @@ pub trait ProjectSessionAdapterPort {
 
 /// Revisioned project command execution.
 pub trait ProjectSessionCommandPort {
+    /// Execute a command (including history) against the caller's original published revision.
+    /// Providers must not replace this baseline with the revision at dispatch time.
+    fn execute_command_at_revision(
+        &self,
+        _command: ProjectCommand,
+        _label: String,
+        _expected_revision: crate::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "execute command at revision",
+                "provider does not support revision-bound direct commands",
+            ))
+        })
+    }
     #[cfg(feature = "memory-first-authoring")]
     fn accept_session_edit(
         &self,

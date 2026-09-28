@@ -105,6 +105,8 @@ pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExt
 #[cfg(feature = "memory-first-authoring")]
 pub use history::ProjectSessionSaveResult;
 pub use history::{
+    ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
+    ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectEditCursor, ProjectEditSessionId,
     ProjectResourceSession, ProjectResourceSessionError, ProjectSessionAuthorImage,
     ProjectSessionEditRequest, ProjectSessionEditResult, ProjectSessionEditStatus,

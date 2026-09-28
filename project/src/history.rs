@@ -28,6 +28,8 @@ mod recovery_split_tests;
 #[path = "relation_publication_tests.rs"]
 mod relation_publication_tests;
 
+#[path = "asset_query.rs"]
+mod asset_query;
 #[path = "author_read.rs"]
 mod author_read;
 #[path = "import_prepare.rs"]
@@ -36,6 +38,10 @@ mod import_prepare;
 mod import_staging;
 #[path = "relation_validation.rs"]
 mod relation_validation;
+pub use asset_query::{
+    ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
+    ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
+};
 #[path = "save_all.rs"]
 mod save_all;
 #[cfg(all(test, not(target_arch = "wasm32")))]

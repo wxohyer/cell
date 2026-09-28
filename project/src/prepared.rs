@@ -72,6 +72,25 @@ impl ProjectPreparedCommand {
     pub fn preview(&self) -> &ProjectCommandPreview {
         &self.preview
     }
+    /// Complete local preparation requirements, including dependency reads. A Host may
+    /// check these against its own narrower delegation grant before returning a preview.
+    /// This observation is not permission to apply: the Session still reauthorizes the plan.
+    pub fn authorization_requirements(
+        &self,
+    ) -> Result<&[AuthorizationRequirement], crate::ProjectSessionPortError> {
+        match &self.body {
+            PreparedCommandBody::Local(plan) => Ok(plan.authorization_requirements()),
+            PreparedCommandBody::Remote { .. } => Err(crate::ProjectSessionPortError::new(
+                crate::ProjectSessionErrorCode::Unsupported,
+                "prepared authorization requirements",
+                "remote protocol does not provide complete authorization requirements",
+            )),
+        }
+    }
+
+    pub fn affected_assets(&self) -> &[db::AssetId] {
+        &self.preview.affected_assets
+    }
     pub(crate) fn local(plan: PreparedProjectCommand) -> Self {
         Self {
             preview: ProjectCommandPreview {

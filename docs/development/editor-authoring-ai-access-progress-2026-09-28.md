@@ -20,7 +20,7 @@
 | 3 类型化属性 | 领域批量命令完成，Inspector 整合中 | 同一基线原子属性批次通过；界面字段及保存重开验证继续。 |
 | 4 密码基础 | EUI 基础完成，平台观察整合中 | grapheme 遮罩、输入、日志和语义保护通过；Native / Web 与预览代理继续验证。 |
 | 5 视觉字段 | EUI 基础完成，Inspector 整合中 | 实际样式能力、按钮类型、对齐与真实 400 / 600 字重通过。 |
-| 6 AI 接入 | 待实施 | 同一会话的本机端点、授权查询、准备 / 应用、回执、CLI / MCP。 |
+| 6 AI 接入 | 正式查询与端点完成，Host 最后整合中 | 默认只读及显式写委派、原 prepared 与回执通过；实际 Native MCP 主路径已接通。 |
 | 7 预览观察与代理 | 待实施 | 来源、generation、坐标映射与基础动作。 |
 | 8 总验收 | 待实施 | 默认 / feature、Native / Web、真实 AI 连接与保存重开分别验证。 |
 
@@ -128,3 +128,19 @@
 - 专项 11 项通过；cell_project wasm 检查及修改文件格式通过。
 - 日志 `/tmp/project-task-waker-{final,wasm-final}.log`。
 - 实际遮挡窗口 Host 服务与端点运行将在应用装配阶段单列验收，不以此宣称运行通过。
+
+### 阶段 6b：授权资源查询与确切版本端口
+
+- ProjectAssetQuery 提供同一 Kernel 的授权 metadata 分页，AssetId 稳定排序且无隐藏总数 / 拒绝计数。
+  游标绑定项目、Principal、版本、状态 epoch、Policy、访问模式和过滤参数；查询不生成作者 Draft。
+- scan、策略工作量、游标和完整结果均有显式预算；超限返回错误，不截断完整权威 Diff。
+- read_asset_metadata 在存在性查询之前校验 asset.view，绑定原项目及确切 ProjectRevision，
+  Native / Web 使用同一规则。未支持的端口明确 Unsupported，没有 trusted Catalog 回退。
+- prepared 暴露完整 authorization_requirements / affected_assets 只读观察；
+  execute_command_at_revision 用原版本执行 Undo / Redo，不静默换成最新基线。
+- 默认全包 241、feature 254 项通过（各 1 ignored，loopback 单例本轮受 PermissionDenied 未通过）；
+  本次增加 point-read 后定向查询 7 项通过，Native point-read 集成 1 项通过。
+  默认 / feature wasm library 与 Web query 测试编译通过。
+- 日志 `/tmp/cell-project-assets-{full,feature-full,loopback,port-tests,web-query-check}.log`、
+  `/tmp/cell-ai-stage6-query-final.log`。广泛 wasm --tests 暴露既有 DesktopFs / pollster 等错误，
+  单独保存 `/tmp/cell-project-assets-wasm.log`，不将编译证据当实际浏览器通过。

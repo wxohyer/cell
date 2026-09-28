@@ -48,6 +48,37 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
   State 投影，Remote 从会话缓存快照裁剪；
 - `ProjectSessionErrorCode` / `ProjectStoreErrorCode`：稳定区分 ReadOnly、Busy、LeaseBusy、
   PermissionDenied、AuthenticationRequired、Offline、Conflict、Unsupported 等失败；
+
+`ProjectSessionQueryPort::query_assets(ProjectAssetQuery)` 是独立的授权资产枚举入口。
+Desktop/Web 共用资源会话实现和其绑定 Principal，先检查 `asset.view` 再返回资产 ID、类型、
+名称、相对路径和保存版本；不会返回隐藏条目计数、策略、目录骨架或完整 Catalog。
+它不解码作者正文、不创建 WorkingCopy、不推进作者／项目版本或历史，只读会话也可查询。
+`current_catalog` / `current_explorer_snapshot` / `current_browser_snapshot` 仍是可信宿主视图，
+外部端点不能把它们当成此授权 API 的回退。Remote 尚未实现该枚举协议，明确返回 Unsupported。
+
+`read_asset_metadata(project, asset, expected_revision)` 提供同 Principal 的点查：先验证
+`asset.view` 再返回同一 `AuthorizedAssetEntry`，不要求资源拥有领域 Adapter。它保留原项目版本并
+核验读取前后的权威 Head，可用于打开缓存视图前的授权预检；Host 在预检返回后的安全调度点仍须
+复核项目／实例身份和原版本。查询为异步，不能以可信缓存 Catalog 或 Unsupported 错误冒充授权成功。
+
+查询协议版本为 `ASSET_QUERY_SCHEMA_VERSION`（1），默认页长 256，范围 1–4096；
+按 AssetId 稳定排序，可按最多 64 个 AssetKind 过滤。单响应最多 2 MiB，cursor 最多 1024 bytes，
+一次最多扫描 100,000 资产并限制估计策略匹配工作量；超预算明确拒绝，不返回截断权威结果。
+分页仅包含可见条目和 next_cursor，没有隐藏资源总数。cursor 绑定项目、Principal、真实项目版本、
+会话实例／状态 epoch、策略、访问模式及过滤条件／页长；变化后返回 RevisionConflict。
+可传 expected_revision 固定首屏基线；cursor 只是观察位置，不是授权凭证。
+
+`ProjectPreparedCommand::authorization_requirements()` 向可信 Host 只读提供本地冻结计划的完整
+权限需求，包括关联资源读取；`affected_assets()` 提供影响资产。Host 可据此核对更窄的代理
+write grant，Session 应用时仍重新授权。Remote 协议尚未提供完整 requirements，返回 Unsupported，
+不能用空列表冒充没有权限需求。此能力不实现 Principal 降权或资产子集读取隔离；首版本机代理
+使用同用户在该项目已有的读取权限，任何额外能力限制由可信 Host 管理。
+
+不支持 prepare 的 Undo/Redo 等命令可通过
+`execute_command_at_revision(command, label, expected_revision)` 复用原执行内核。
+Desktop/Web 按调用者冻结的版本构造请求，陈旧版本返回 Conflict，不自动换成派发时版本；
+Remote 暂不提供该直接命令合同并返回 Unsupported。历史命令的跨资源影响不能由空 prepared
+requirements 推断；受限代理首期须持完整项目 write grant 才能调用项目历史。
 - `ProjectStoreProvider`：统一项目 Locator、Capabilities、Record、创建/打开/列举/删除能力与
   项目级用户状态；Desktop Provider 封装 `.cell` 工作区和原生文件存储，Web Provider 封装
   IndexedDB 项目索引，应用不直接构造存储后端；

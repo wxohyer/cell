@@ -154,6 +154,64 @@ impl ProjectSessionQueryPort for WebProjectSession {
         })
     }
 
+    fn read_asset_metadata(
+        &self,
+        project: db::ProjectId,
+        asset: db::AssetId,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::AuthorizedAssetEntry> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("read asset metadata", error))?;
+            let metadata = resource
+                .read_asset_metadata(&self.principal, project, asset, expected_revision)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "read asset metadata",
+                        error.code,
+                        error.message,
+                    )
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "read asset metadata",
+                    "external project generation changed",
+                ));
+            }
+            Ok(metadata)
+        })
+    }
+
+    fn query_assets(
+        &self,
+        request: crate::ProjectAssetQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAssetPage> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("query assets", error))?;
+            let page = resource
+                .query_assets(&self.principal, &request)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command("query assets", error.code, error.message)
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "query assets",
+                    "external project generation changed",
+                ));
+            }
+            Ok(page)
+        })
+    }
+
     fn query_domain(
         &self,
         request: crate::ProjectDomainQuery,
@@ -541,6 +599,19 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 }
             }
             Ok(result)
+        })
+    }
+
+    fn execute_command_at_revision(
+        &self,
+        command: ProjectCommand,
+        label: String,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async move {
+            WebProjectSession::execute_command_at_revision(self, command, label, expected_revision)
+                .await
+                .map_err(|error| web_port_error("execute command at revision", error))
         })
     }
 
@@ -992,6 +1063,25 @@ impl WebProjectSession {
         command: ProjectCommand,
         label: impl Into<String>,
     ) -> Result<ProjectCommandResult, WebProjectError> {
+        self.execute_bound_command(command, label, None).await
+    }
+
+    pub async fn execute_command_at_revision(
+        &self,
+        command: ProjectCommand,
+        label: impl Into<String>,
+        expected_revision: ProjectRevision,
+    ) -> Result<ProjectCommandResult, WebProjectError> {
+        self.execute_bound_command(command, label, Some(expected_revision))
+            .await
+    }
+
+    async fn execute_bound_command(
+        &self,
+        command: ProjectCommand,
+        label: impl Into<String>,
+        expected_revision: Option<ProjectRevision>,
+    ) -> Result<ProjectCommandResult, WebProjectError> {
         let mut resource = self.writable_resource()?;
         let current = resource.revision();
         if self.generation.has_external_generation(current) {
@@ -1008,7 +1098,7 @@ impl WebProjectSession {
             .generate::<ProjectCommandId>();
         let request = ProjectCommandRequest {
             command_id,
-            expected_revision: current,
+            expected_revision: expected_revision.unwrap_or(current),
             principal: self.principal.clone(),
             label: label.into(),
             merge_key: None,

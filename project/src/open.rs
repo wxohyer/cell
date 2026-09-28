@@ -223,6 +223,83 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         })
     }
 
+    fn read_asset_metadata(
+        &self,
+        project: db::ProjectId,
+        asset: db::AssetId,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::AuthorizedAssetEntry> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .as_ref()
+                .ok_or_else(|| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Unsupported,
+                        "read asset metadata",
+                        "unmanaged project has no authorized metadata read",
+                    )
+                })?
+                .try_lock()
+                .map_err(|error| match error {
+                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "read asset metadata",
+                        "another operation owns the project session",
+                    ),
+                    std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                        "read asset metadata",
+                        DesktopProjectCommandError::Poisoned,
+                    ),
+                })?;
+            pollster::block_on(resource.read_asset_metadata(
+                &self.principal,
+                project,
+                asset,
+                expected_revision,
+            ))
+            .map_err(|error| {
+                ProjectSessionPortError::from_command(
+                    "read asset metadata",
+                    error.code,
+                    error.message,
+                )
+            })
+        })
+    }
+
+    fn query_assets(
+        &self,
+        request: crate::ProjectAssetQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAssetPage> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .as_ref()
+                .ok_or_else(|| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Unsupported,
+                        "query assets",
+                        "unmanaged project has no authorized asset enumeration",
+                    )
+                })?
+                .try_lock()
+                .map_err(|error| match error {
+                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "query assets",
+                        "another project operation owns the resource session",
+                    ),
+                    std::sync::TryLockError::Poisoned(_) => {
+                        desktop_port_error("query assets", DesktopProjectCommandError::Poisoned)
+                    }
+                })?;
+            pollster::block_on(resource.query_assets(&self.principal, &request)).map_err(|error| {
+                ProjectSessionPortError::from_command("query assets", error.code, error.message)
+            })
+        })
+    }
+
     fn query_domain(
         &self,
         request: crate::ProjectDomainQuery,
@@ -604,6 +681,23 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                     .acknowledge(resource.last_publication().expect("applied publication"));
             }
             Ok(result)
+        })
+    }
+
+    fn execute_command_at_revision(
+        &self,
+        command: ProjectCommand,
+        label: String,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async move {
+            DesktopProjectSession::execute_command_at_revision(
+                self,
+                command,
+                label,
+                expected_revision,
+            )
+            .map_err(|error| desktop_port_error("execute command at revision", error))
         })
     }
 
@@ -1063,6 +1157,25 @@ impl DesktopProjectSession {
         label: impl Into<String>,
         merge_key: Option<String>,
     ) -> Result<ProjectCommandResult, DesktopProjectCommandError> {
+        self.execute_bound_command(command, label, merge_key, None)
+    }
+
+    pub fn execute_command_at_revision(
+        &self,
+        command: ProjectCommand,
+        label: impl Into<String>,
+        expected_revision: ProjectRevision,
+    ) -> Result<ProjectCommandResult, DesktopProjectCommandError> {
+        self.execute_bound_command(command, label, None, Some(expected_revision))
+    }
+
+    fn execute_bound_command(
+        &self,
+        command: ProjectCommand,
+        label: impl Into<String>,
+        merge_key: Option<String>,
+        expected_revision: Option<ProjectRevision>,
+    ) -> Result<ProjectCommandResult, DesktopProjectCommandError> {
         if self.access_mode == ProjectAccessMode::ReadOnly {
             return Err(DesktopProjectCommandError::ReadOnly);
         }
@@ -1098,7 +1211,7 @@ impl DesktopProjectSession {
         drop(external);
         let request = ProjectCommandRequest {
             command_id,
-            expected_revision: resource.revision(),
+            expected_revision: expected_revision.unwrap_or_else(|| resource.revision()),
             principal: self.principal.clone(),
             label: label.into(),
             merge_key,

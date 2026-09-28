@@ -601,3 +601,54 @@ fn save_all_undo_reopens_with_all_confirmed_author_bytes_still_dirty() {
         f.assert_copies(true, b"old");
     });
 }
+
+#[test]
+fn repeated_clean_save_all_receipts_match_live_kernel_head_and_reopened_revision() {
+    pollster::block_on(async {
+        let mut f = Fixture::new(false, false).await;
+        let request = f.request(ProjectCommand::SaveAll);
+        let saved = f.session.execute(&request).await;
+        assert_eq!(saved.status, ProjectCommandStatus::Applied);
+        let revision = f.session.revision;
+        let head = f.head();
+        let history = f.session.history_state();
+        assert_eq!(
+            serde_json::from_slice::<crate::publication::ProjectHead>(&head)
+                .unwrap()
+                .generation,
+            revision.value()
+        );
+        for prepared in [false, true, false, true] {
+            let request = f.request(ProjectCommand::SaveAll);
+            let receipt = if prepared {
+                let plan = f.session.prepare_command(&request).await.unwrap();
+                assert!(plan.changes().is_empty());
+                assert_eq!(plan.expected_revision(), revision);
+                f.session.apply_prepared(plan).await
+            } else {
+                f.session.execute(&request).await
+            };
+            assert_eq!(receipt.status, ProjectCommandStatus::Validated);
+            assert_eq!(receipt.revision, revision);
+            assert_eq!(receipt.diff.from_revision, revision);
+            assert_eq!(receipt.diff.to_revision, revision);
+            assert!(receipt.diff.changes.is_empty());
+            assert_eq!(receipt.history, history);
+            assert_eq!(f.session.revision, revision);
+            assert_eq!(f.head(), head);
+            f.assert_copies(false, b"new");
+        }
+        let storage = f.session.into_storage();
+        f.session = Session::open(
+            storage,
+            ProjectAccessMode::ReadOnly,
+            f.ids.clone(),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(f.session.revision, revision);
+        assert_eq!(f.head(), head);
+        f.assert_copies(false, b"new");
+    });
+}

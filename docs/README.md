@@ -60,6 +60,9 @@
 
 ## 开发
 
+- [编辑能力与 AI 接入验收（2026-09-28）](development/editor-authoring-ai-access-acceptance-2026-09-28.md)
+- [编辑能力与 AI 接入实施记录](development/editor-authoring-ai-access-progress-2026-09-28.md)
+
 - [渲染整合源码审计（2026-09-15）](development/render-pipeline-audit-2026-09-15.md)
 - [渲染框架整合与场景运行实施计划（已批准）](development/render-pipeline-integration-plan.md)
 - [渲染框架整合施工与验证记录](development/render-pipeline-integration-progress.md)

@@ -18,11 +18,11 @@
 | 1 保存与连续提交 | 已实现并通过自动验证 | 原子保存及字段确定结果反馈通过；Native Cmd+S 已核对，完整 Native / Web 总体验收仍待阶段 8。 |
 | 2 启动 / 命中 / AX | 代码与定向回归完成，最终平台复验中 | 首树同步缓存、资源与菜单条目、独立作者目标 lease 已接；Native / Web 最新包继续复核。 |
 | 3 类型化属性 | 已实现并通过 GUI / 无窗口回归 | 按真实控件能力配置、多选批次、来源与重置，保存重开和 Diff 等价通过。 |
-| 4 密码基础 | EUI 基础完成，平台观察整合中 | grapheme 遮罩、输入、日志和语义保护通过；Native / Web 与预览代理继续验证。 |
+| 4 密码基础 | 已实现并通过组件 / Native / Web 核对 | Unicode 遮罩与编辑、保护语义、真实粘贴与 runtime 不写作者已核对；系统自动填充后置。 |
 | 5 视觉字段 | 已实现并通过专项 | 常用视觉字段、CSS / token / 默认来源、重置、主题原位刷新与有限真实字重通过。 |
-| 6 AI 接入 | 正式查询与端点完成，Host 最后整合中 | 默认只读及显式写委派、原 prepared 与回执通过；实际 Native MCP 主路径已接通。 |
-| 7 预览观察与代理 | 已实现并通过专项，最后运行验收中 | 完整来源 / 几何与原输入事务；Host 组合租约、密码保护、Native AX 代理通过。Web paste 红项继续定位。 |
-| 8 总验收 | 待实施 | 默认 / feature、Native / Web、真实 AI 连接与保存重开分别验证。 |
+| 6 AI 接入 | 已实现并通过实际 Native MCP 客户端 | 唯一会话、授权查询、完整 prepared / Diff、回执 / Unknown、CLI 与 17 MCP 工具通过。 |
+| 7 预览观察与代理 | 已实现并通过专项与实际运行核对 | 11 节点来源、几何 / 保护、Native AX / MCP 共享 runtime 与 Web 粘贴通过。 |
+| 8 总验收 | 已完成并保留限制 | workspace / wasm、默认 / feature 回归、Native / Web / MCP 分别核对；工具冷启动和历史显示观察明示。 |
 
 ## 阶段 0 证据
 
@@ -223,3 +223,34 @@
   `/tmp/cell-preview-clipboard-wasm.log`。实际 Web 新包粘贴复验继续阶段 8。
 - workspace --all-targets 检查及受影响三包 wasm library 检查通过；
   日志 `/tmp/cell-ai-final-{workspace-all-targets,affected-wasm}.log`。
+
+### 最终门禁补充：保存 / 检查点旧断言与当前验证
+
+- 完整 cell_editor 默认 361 通过、1 失败、21 ignored；feature 379 通过、同一失败、21 ignored。
+  唯一失败旧 flow 仍假设 file.save-project 自动建 checkpoint；独立原样复现保留。
+- 修正该 flow：SaveAll 后明确 checkpoint=0，独立 file.create-checkpoint 后为 1，冷重开仍为 1。
+  修正后默认 / feature 单例分别通过。默认全包另不包含最后追加的 resize 单例，由 Clipboard 7/7 覆盖；
+  feature 包含全部七项。生产逻辑不因此修改，不隐去原失败日志，也不重复扩大无变化测试。
+- 原始日志 `/tmp/cell-editor-{default,memory}-lib-final.log`、
+  `/tmp/cell-editor-default-failed-flow-repro.log`、
+  `/tmp/cell-ai-final-save-checkpoint-{flow,feature-flow}.log`。
+- 当前 eui 全包 560 通过、1 ignored；workspace --all-targets 和受影响 wasm library 检查通过。
+  本轮自有文件格式收尾完成，全库 fmt 仅剩未修改 visual_regression.rs 两处原有差异。
+- 真实 Web 窄修已复验完整粘贴九个遮罩、作者 text 空及字号 / 背景保存重开；
+  最新 Native 搜索四阶段 AX、资源 / 菜单、11 节点冷重开、账号首次 AX 输入与 secure 密码观察通过。
+  工具首次冷启动与 Native 剪贴板读取确认超时单独记录，控件实际结果核对通过。
+- Native 证据见[最终运行核对](evidence/authoring-ai-2026-09-28/native-ui-final.md)，
+  Web 见[实际 GUI 验收](evidence/editor-authoring-stage8-web-20260928/README.md)。
+
+### 最终空保存与交付
+
+- 补四次 clean SaveAll 交替 execute / prepare-apply 的 Native 与 Web 回归，
+  明确回执、Diff、Kernel、Explorer、History、Head 字节与冷重开版本一致，不递增空保存版本。
+- Native 1 项通过；Web 精确锁定 wasm-bindgen 0.2.128 编译，在独立 Chrome origin 18889
+  使用官方 WasmBindgenTestContext 真正执行，1 passed / 0 failed / Promise true。
+  首次临时 harness 缺 extern setup 错误单独保留，补 JS 桥后测试 wasm 未改。
+- [空保存核对](evidence/authoring-ai-2026-09-28/no-op-web.md)与
+  [最终验收说明](editor-authoring-ai-access-acceptance-2026-09-28.md)记录事实 / 限制。
+- 用户验收开发包位于 `target/dev-app-bundles/Cell Editor.app`，默认 Startup 为用户选择的 wcr.cell，
+  本机代理保持默认只读；自动写测试只发生在隔离 QA 工程。
+- 本轮全部提交说明使用中文；E5 与已批准的高成本后续范围维持延期。

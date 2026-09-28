@@ -1008,6 +1008,24 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
     assert!(app.execute_command_id("file.new-ui"));
     assert!(app.execute_command_id("file.new-scene"));
     assert!(app.execute_command_id("file.save-project"));
+    assert_eq!(
+        app.project_controller
+            .current_catalog_for_test()
+            .unwrap()
+            .checkpoints
+            .len(),
+        0,
+        "SaveAll publishes author documents without creating a named checkpoint",
+    );
+    assert!(app.execute_command_id("file.create-checkpoint"));
+    assert_eq!(
+        app.project_controller
+            .current_catalog_for_test()
+            .unwrap()
+            .checkpoints
+            .len(),
+        1
+    );
     assert!(app.project_controller.model().can_undo);
     let (undo_enabled, redo_enabled) = app
         .declarative

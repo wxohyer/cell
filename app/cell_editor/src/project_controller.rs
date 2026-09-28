@@ -1,6 +1,6 @@
+mod automation_port;
 mod browser_port;
 mod project_save;
-mod automation_port;
 mod read_tasks;
 mod resource_packages;
 mod scene_edit_queue;
@@ -501,7 +501,8 @@ impl ProjectController {
     /// Only the explicitly tagged Scene residency read is disposable here. Every other root
     /// task (including unknown command results) still blocks a new execution baseline.
     pub fn has_pending_author_operation(&self) -> bool {
-        self.external_command_pending || self.author_read_requested()
+        self.external_command_pending
+            || self.author_read_requested()
             || self.scene.queued_edit.is_some()
             || (self.tasks.is_pending() && !self.scene.pending_payload)
     }

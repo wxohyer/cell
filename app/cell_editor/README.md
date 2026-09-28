@@ -502,3 +502,6 @@ Blueprint 连接线的吸附动画、待确认线身与删除反馈边界见
 
 Blueprint 缓存/动态绘制的颜色契约与跨格式像素回归见
 [蓝图颜色合成](docs/blueprint-color-composition.md)。
+
+本轮作者编辑、Native / Web 及实际 MCP 验收见[编辑能力与 AI 接入验收](../../docs/development/editor-authoring-ai-access-acceptance-2026-09-28.md)。
+运行中应用的默认只读端点、写委派、CLI / stdio MCP、预览操作及客户端配置见[自动化接口](docs/automation.md)。

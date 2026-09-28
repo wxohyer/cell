@@ -1,0 +1,444 @@
+//! Real running Host and sole Session boundaries, without GPU submission.
+use super::blueprint_tests::{create_asset, fixture, open, settle};
+use super::*;
+use crate::automation::{Automation, Request, ViewIntent};
+use crate::blueprint_actions::BlueprintEditKind;
+use crate::project_controller::ProjectAssetTemplate;
+use blueprint_editor::{NodeTemplate, author_commands::BlueprintAuthorPlan};
+use cell_id::IdGeneratorExt;
+use cell_project::{ProjectCommand, ProjectCommandStatus};
+use cell_semantics::SemanticActionRequest;
+use std::{
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+fn external_node_command(app: &CellEditor) -> (ProjectCommand, cell_project::ProjectRevision) {
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    let plan = BlueprintAuthorPlan::from_kind(
+        snapshot.asset,
+        &snapshot.document,
+        BlueprintEditKind::Create {
+            template: NodeTemplate::Float,
+            position: Vec2::new(80., 100.),
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let command = ProjectCommand::ApplySemanticAction {
+        asset: snapshot.asset,
+        request: SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            target: plan.target,
+            operation: plan.operation.parse().unwrap(),
+            arguments: plan.arguments,
+            expected_revision: Some(snapshot.document_revision),
+            dry_run: false,
+        },
+    };
+    (command, snapshot.project_revision)
+}
+
+fn apply_external_node(app: &CellEditor) -> cell_project::ProjectCommandResult {
+    let (command, expected_revision) = external_node_command(app);
+    let session = app.project_controller.automation_session().unwrap();
+    let prepared = pollster::block_on(session.prepare_command(
+        command,
+        "外部创建蓝图节点".into(),
+        expected_revision,
+    ))
+    .unwrap();
+    let result = pollster::block_on(session.apply_prepared(prepared)).unwrap();
+    assert_eq!(result.status, ProjectCommandStatus::Applied);
+    result
+}
+
+#[test]
+fn automation_completion_refreshes_same_session_author_projection_and_history() {
+    let (_temporary, mut app, asset) = fixture();
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
+    let project = snapshot.project;
+    let generation = app.project_controller.automation_generation();
+    let session = app.project_controller.automation_session().unwrap();
+    let before_history = session.history_state().unwrap();
+    let result = apply_external_node(&app);
+    let revision = result.revision;
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .len(),
+        snapshot.document.nodes.len(),
+        "unconsumed external result must not pretend its old projection is refreshed"
+    );
+    let outcome = app
+        .project_controller
+        .consume_automation_result(project, generation, result);
+    assert!(
+        outcome.model_changed && outcome.error_code.is_none(),
+        "{outcome:?}"
+    );
+    app.apply_project_outcome(outcome);
+    settle(&mut app, None);
+    let refreshed = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(refreshed.asset, asset);
+    assert_eq!(refreshed.project_revision, revision);
+    assert_eq!(
+        refreshed.document.nodes.len(),
+        snapshot.document.nodes.len() + 1
+    );
+    assert!(refreshed.dirty);
+    assert_ne!(session.history_state().unwrap(), before_history);
+    assert!(app.project_controller.can_undo());
+}
+
+#[test]
+fn external_mutation_gate_blocks_gui_writes_and_project_switches() {
+    let (_temporary, mut app, _) = fixture();
+    let before = app.project_controller.current_catalog_for_test().unwrap();
+    app.project_controller.set_external_command_pending(true);
+    assert!(app.project_controller.has_pending_operation());
+    assert!(app.project_controller.has_pending_author_operation());
+    assert!(!app.project_controller.can_modify_project());
+    assert!(!app.project_controller.can_open_project());
+    let denied = app
+        .project_controller
+        .create_asset(None, ProjectAssetTemplate::Ui);
+    assert!(!denied.model_changed, "{denied:?}");
+    assert!(denied.status.contains("项目操作正在进行"), "{denied:?}");
+    assert_eq!(
+        app.project_controller.current_catalog_for_test().unwrap(),
+        before
+    );
+    app.project_controller.set_external_command_pending(false);
+    assert!(!app.project_controller.has_pending_operation());
+    assert!(app.project_controller.can_modify_project());
+}
+
+#[test]
+fn confirmed_old_project_result_survives_closing_and_cannot_refresh_new_project() {
+    let (temporary, mut app, _) = fixture();
+    let old_project = app.project_controller.current_project_id().unwrap();
+    let old_generation = app.project_controller.automation_generation();
+    let old_session = app.project_controller.automation_session().unwrap();
+    let result = apply_external_node(&app);
+    let confirmed_history = old_session.history_state().unwrap();
+    let closed = app.project_controller.close_project();
+    assert!(closed.error_code.is_none());
+    app.apply_project_outcome(closed);
+    let created =
+        app.project_controller
+            .create_project(crate::command::ProjectSelection::NativePath(
+                temporary
+                    .path()
+                    .join("second.cell")
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
+    settle(&mut app, Some(created));
+    let new_project = app.project_controller.current_project_id().unwrap();
+    assert_ne!(new_project, old_project);
+    let new_session = app.project_controller.automation_session().unwrap();
+    let new_catalog = new_session.current_catalog().unwrap();
+    let new_history = new_session.history_state().unwrap();
+    let outcome =
+        app.project_controller
+            .consume_automation_result(old_project, old_generation, result);
+    assert!(!outcome.model_changed && outcome.error_code.is_none());
+    app.apply_project_outcome(outcome);
+    assert_eq!(
+        app.project_controller.current_project_id(),
+        Some(new_project)
+    );
+    assert_eq!(new_session.current_catalog().unwrap(), new_catalog);
+    assert_eq!(new_session.history_state().unwrap(), new_history);
+    assert_eq!(
+        old_session.history_state().unwrap(),
+        confirmed_history,
+        "late UI consumption must not undo or forget confirmed original project history"
+    );
+}
+
+#[test]
+fn retired_generation_result_is_rejected_even_after_reopening_same_project() {
+    let (temporary, mut app, asset) = fixture();
+    let project = app.project_controller.current_project_id().unwrap();
+    let old_generation = app.project_controller.automation_generation();
+    let old_session = app.project_controller.automation_session().unwrap();
+    let result = apply_external_node(&app);
+    let closed = app.project_controller.close_project();
+    app.apply_project_outcome(closed);
+    let reopened =
+        app.project_controller
+            .open_project(crate::command::ProjectSelection::NativePath(
+                temporary
+                    .path()
+                    .join("blueprint.cell")
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
+    settle(&mut app, Some(reopened));
+    open(&mut app, asset);
+    assert_eq!(app.project_controller.current_project_id(), Some(project));
+    assert_ne!(
+        app.project_controller.automation_generation(),
+        old_generation
+    );
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
+    let history = old_session.history_state().unwrap();
+    let outcome = app
+        .project_controller
+        .consume_automation_result(project, old_generation, result);
+    assert!(!outcome.model_changed);
+    app.apply_project_outcome(outcome);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .project_revision,
+        snapshot.project_revision
+    );
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document_revision,
+        snapshot.document_revision
+    );
+    assert_eq!(old_session.history_state().unwrap(), history);
+}
+
+#[test]
+fn host_service_consumes_local_commands_without_endpoint_or_gpu_frame() {
+    let (_temporary, mut app, _) = fixture();
+    assert!(app.automation.is_none());
+    let before = app.project_controller.document_catalog().unwrap().len();
+    let outcome = app
+        .project_controller
+        .create_asset(None, ProjectAssetTemplate::Ui);
+    assert!(outcome.error_code.is_none());
+    app.apply_project_outcome(outcome);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut changed = false;
+    while app.project_controller.has_pending_operation() {
+        changed |= app.service_host_work();
+        assert!(
+            Instant::now() < deadline,
+            "Host service did not consume local completion"
+        );
+        std::thread::yield_now();
+    }
+    assert!(changed);
+    assert_eq!(
+        app.project_controller.document_catalog().unwrap().len(),
+        before + 1
+    );
+    // Intentionally no CellEditor::update, process_frame, GPU prepare or render.
+}
+
+fn transport_request(app: &mut CellEditor, request: Request) -> (serde_json::Value, bool) {
+    let instance = app.automation.as_ref().unwrap().instance().clone();
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        sender
+            .send(crate::automation::request(&instance, request))
+            .unwrap();
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut changed = false;
+    loop {
+        changed |= app.service_host_work();
+        if let Ok(result) = receiver.try_recv() {
+            return (result.unwrap(), changed);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "automation socket request timed out"
+        );
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn completed_socket_view_intent_requests_host_refresh_without_author_mutation() {
+    let (_temporary, mut app, _) = fixture();
+    let asset = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, asset);
+    let session = app.project_controller.automation_session().unwrap();
+    let before_catalog = session.current_catalog().unwrap();
+    let before_history = session.history_state().unwrap();
+    app.automation = Some(Automation::start(Arc::new(|| {})).unwrap());
+    let (started, mut changed) = transport_request(
+        &mut app,
+        Request::View {
+            intent: ViewIntent::SetZoom {
+                asset,
+                factor: 1.75,
+            },
+        },
+    );
+    let operation = started["operation"].as_str().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (receipt, frame_needed) = transport_request(
+            &mut app,
+            Request::Operation {
+                operation: operation.into(),
+            },
+        );
+        changed |= frame_needed;
+        if receipt["receipt"]["state"] != "pending" {
+            assert_eq!(receipt["receipt"]["state"], "completed", "{receipt}");
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    assert!(
+        changed,
+        "successful view mutation must ask the idle/occluded Host to refresh"
+    );
+    assert!(
+        (app.editor_documents
+            .active_ui_views()
+            .unwrap()
+            .zoom_factor()
+            - 1.75)
+            .abs()
+            < 0.001
+    );
+    assert_eq!(session.current_catalog().unwrap(), before_catalog);
+    assert_eq!(session.history_state().unwrap(), before_history);
+    assert!(!app.project_controller.has_pending_operation());
+}
+
+fn finish_operation(app: &mut CellEditor, id: &str) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (receipt, _) = transport_request(
+            app,
+            Request::Operation {
+                operation: id.into(),
+            },
+        );
+        if receipt["receipt"]["state"] != "pending" {
+            assert_eq!(receipt["receipt"]["state"], "completed", "{receipt}");
+            return receipt["receipt"]["result"].clone();
+        }
+        assert!(Instant::now() < deadline, "operation remained pending");
+    }
+}
+
+#[test]
+fn socket_prepare_apply_refreshes_running_host() {
+    // Set write activation only in this test's process; never mutate global
+    // environment while unrelated tests or a real editor may be running.
+    if std::env::var("CELL_AUTOMATION_INTEGRATION_CHILD").as_deref() != Ok("1") {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "ui::automation_integration_tests::socket_prepare_apply_refreshes_running_host",
+                "--exact",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .env("CELL_AUTOMATION_INTEGRATION_CHILD", "1")
+            .env("CELL_EDITOR_AUTOMATION_WRITE", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "isolated real socket integration failed");
+        return;
+    }
+    let (_temporary, mut app, asset) = fixture();
+    let session = app.project_controller.automation_session().unwrap();
+    let before = app.project_controller.blueprint_snapshot().unwrap().clone();
+    let before_history = session.history_state().unwrap();
+    app.set_host_waker(Arc::new(|| {}));
+    let (command, expected_revision) = external_node_command(&app);
+    let (started, _) = transport_request(
+        &mut app,
+        Request::Prepare {
+            command,
+            label: "AI 创建节点整合回归".into(),
+            expected_revision,
+        },
+    );
+    let reviewed = finish_operation(&mut app, started["operation"].as_str().unwrap());
+    let prepared = reviewed["prepared"].as_str().unwrap().to_owned();
+    assert_eq!(
+        session.history_state().unwrap(),
+        before_history,
+        "prepare must not modify project history"
+    );
+    let (started, _) = transport_request(&mut app, Request::Apply { prepared });
+    let result = finish_operation(&mut app, started["operation"].as_str().unwrap());
+    let command_result: cell_project::ProjectCommandResult =
+        serde_json::from_value(result).unwrap();
+    assert_eq!(command_result.status, ProjectCommandStatus::Applied);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.service_host_work();
+        if !app.project_controller.has_pending_operation()
+            && app
+                .project_controller
+                .blueprint_snapshot()
+                .is_some_and(|snapshot| snapshot.project_revision == command_result.revision)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "confirmed automation result was not projected by Host service"
+        );
+        std::thread::yield_now();
+    }
+    let after = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(after.asset, asset);
+    assert_eq!(after.project, session.manifest().project_id);
+    assert_eq!(after.document.nodes.len(), before.document.nodes.len() + 1);
+    assert_ne!(session.history_state().unwrap(), before_history);
+    assert!(app.project_controller.can_undo());
+    assert!(app.project_controller.can_modify_project());
+    let closed = app.project_controller.close_project();
+    assert!(closed.error_code.is_none());
+    app.apply_project_outcome(closed);
+    let (state, _) = transport_request(&mut app, Request::State);
+    assert_eq!(
+        state["write_enabled"], false,
+        "explicit opt-in does not make a closed/absent Session writable"
+    );
+}
+
+#[test]
+fn host_close_gate_waits_for_formal_and_external_mutating_work() {
+    let (_temporary, mut app, _) = fixture();
+    assert!(app.can_close_host_window());
+    let release = app.project_controller.pause_writer_for_test();
+    let requested = app
+        .project_controller
+        .create_asset(None, ProjectAssetTemplate::Ui);
+    assert!(requested.error_code.is_none());
+    app.apply_project_outcome(requested);
+    assert!(app.project_controller.has_pending_operation());
+    assert!(
+        !app.can_close_host_window(),
+        "a worker that has accepted a writer request must keep the Host alive"
+    );
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.can_close_host_window() {
+        assert!(
+            Instant::now() < deadline,
+            "completed local write did not release Host close gate"
+        );
+        std::thread::yield_now();
+    }
+    assert!(!app.project_controller.has_pending_operation());
+    app.project_controller.set_external_command_pending(true);
+    assert!(
+        !app.can_close_host_window(),
+        "external mutation must share the same close gate"
+    );
+    app.project_controller.set_external_command_pending(false);
+    assert!(app.can_close_host_window());
+}

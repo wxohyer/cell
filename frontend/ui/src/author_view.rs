@@ -676,7 +676,11 @@ impl UiAuthorViews {
         host_window_focused: bool,
     ) -> Result<(), eui::layout::LayoutError> {
         let mut state = self.state.borrow_mut();
-        if state.mode != UiAuthorMode::Preview || state.document.is_none() {
+        if state.mode != UiAuthorMode::Preview
+            || state.document.is_none()
+            || state.canvas_bounds.width() <= 0.0
+            || state.canvas_bounds.height() <= 0.0
+        {
             return Err(eui::layout::LayoutError::new(
                 "preview",
                 "requires Preview mode and an author document",
@@ -1177,7 +1181,12 @@ impl UiAuthorViews {
         eui::ClipboardSnapshot,
     )> {
         let s = self.state.borrow();
-        if s.mode != UiAuthorMode::Preview || !s.preview_focused {
+        if s.mode != UiAuthorMode::Preview
+            || !s.preview_focused
+            || !s.preview_host_window_focused
+            || s.canvas_bounds.width() <= 0.0
+            || s.canvas_bounds.height() <= 0.0
+        {
             return None;
         }
         let scene = s.preview.as_ref()?.scene();
@@ -1204,7 +1213,11 @@ impl UiAuthorViews {
         let epoch_before = s.epoch;
         let completions = std::mem::take(&mut s.completions);
         let viewport = s.viewport;
-        let active = s.preview_focused && s.mode == UiAuthorMode::Preview;
+        let active = s.preview_focused
+            && s.preview_host_window_focused
+            && s.mode == UiAuthorMode::Preview
+            && s.canvas_bounds.width() > 0.0
+            && s.canvas_bounds.height() > 0.0;
         if let Some(preview) = s.preview.as_mut() {
             if !completions.is_empty() {
                 preview.with_scene_mut(|scene| {
@@ -2388,7 +2401,13 @@ impl Widget for AuthorView {
             let mut state = self.state.borrow_mut();
             state.canvas_origin = rect.min;
             state.canvas_bounds = rect;
-            if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
+            // Containers may arrange an intermediate zero slot before their final
+            // pass. Keep the inner viewport/clipboard lease until a positive final
+            // size is known; actual hidden bounds still gate all runtime input.
+            if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen
+                && rect.width() > 0.0
+                && rect.height() > 0.0
+            {
                 update_viewport(&mut state, Vec2::new(rect.width(), rect.height()));
             }
         }
@@ -2911,6 +2930,35 @@ impl AuthorView {
                 s.preview_focused = f.kind == UiFocusEventKind::In;
             }
             let mut input = eui::UiInput::default();
+            let keyboard_or_command = matches!(
+                event.kind,
+                UiEventKind::Key(_)
+                    | UiEventKind::Text(_)
+                    | UiEventKind::Ime(_)
+                    | UiEventKind::Command(_)
+            );
+            let positive_canvas = self.bounds.width() > 0.0 && self.bounds.height() > 0.0;
+            if !positive_canvas {
+                ctx.stop_propagation();
+                return;
+            }
+            if keyboard_or_command {
+                let active = s.preview_host_window_focused && ctx.is_focused();
+                s.preview_focused = active;
+                input.window_focused = Some(active);
+                if !active {
+                    // A retained logical focus is not OS activation. Deactivate
+                    // without forwarding any edit/clipboard command while blurred.
+                    let viewport = s.viewport;
+                    if let Some(preview) = &mut s.preview {
+                        if let Ok(frame) = preview.update(viewport, input) {
+                            s.collect_platform(frame);
+                        }
+                    }
+                    ctx.stop_propagation();
+                    return;
+                }
+            }
             if let Some(pointer) = editor_input::pointer(event) {
                 let point = self.point(pointer.position, &s);
                 input.pointer = Some(eui::PointerState {
@@ -3559,6 +3607,8 @@ mod tests {
         doc.nodes.get_mut(&node).unwrap().text = "original".into();
         views.set_document(Some(Arc::new(doc)), 9);
         views.state.borrow_mut().mode = UiAuthorMode::Preview;
+        // Standalone fixtures emulate the Host activation observation explicitly.
+        views.set_preview_host_window_focused(scene.is_window_focused());
         scene.update(
             Vec2::new(600., 400.),
             pointer(Vec2::new(40., 39.), true, false),

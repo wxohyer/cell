@@ -1,5 +1,6 @@
 mod browser_port;
 mod project_save;
+mod automation_port;
 mod read_tasks;
 mod resource_packages;
 mod scene_edit_queue;
@@ -85,6 +86,8 @@ pub struct ProjectController {
     resource_cache: Arc<editor_resources::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
+    session_binding_generation: u64,
+    external_command_pending: bool,
     provider: Option<ProjectStoreProviderHandle>,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
     #[cfg(feature = "memory-authoring-test")]
@@ -350,6 +353,8 @@ impl ProjectController {
                 )),
                 model: ProjectExplorerModel::default(),
                 session: None,
+                session_binding_generation: 0,
+                external_command_pending: false,
                 provider: Some(provider),
                 tasks: ProjectTaskHost::new(),
                 #[cfg(feature = "memory-authoring-test")]
@@ -392,6 +397,8 @@ impl ProjectController {
                 )),
                 model: ProjectExplorerModel::default(),
                 session: None,
+                session_binding_generation: 0,
+                external_command_pending: false,
                 provider: None,
                 tasks: ProjectTaskHost::new(),
                 #[cfg(feature = "memory-authoring-test")]
@@ -469,7 +476,7 @@ impl ProjectController {
     }
 
     pub fn can_select_project(&self) -> bool {
-        !self.tasks.is_pending()
+        !self.tasks.is_pending() && !self.external_command_pending
     }
 
     pub fn can_open_project(&self) -> bool {
@@ -488,13 +495,13 @@ impl ProjectController {
     }
 
     pub fn has_pending_operation(&self) -> bool {
-        self.tasks.is_pending() || self.author_read_requested() || self.scene.queued_edit.is_some()
+        self.external_command_pending || self.local_pending_operation()
     }
 
     /// Only the explicitly tagged Scene residency read is disposable here. Every other root
     /// task (including unknown command results) still blocks a new execution baseline.
     pub fn has_pending_author_operation(&self) -> bool {
-        self.author_read_requested()
+        self.external_command_pending || self.author_read_requested()
             || self.scene.queued_edit.is_some()
             || (self.tasks.is_pending() && !self.scene.pending_payload)
     }
@@ -1448,6 +1455,7 @@ impl ProjectController {
         self.browser_state_writer.request_flush();
         self.reset_scene_state();
         self.session = None;
+        self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
         self.model = ProjectExplorerModel::default();
         self.restored_browser_state = None;
         self.restored_scene_tool_state = None;
@@ -2653,7 +2661,7 @@ impl ProjectController {
         label: &str,
         effects: CommandCompletionEffects,
     ) -> ProjectControllerOutcome {
-        if self.tasks.is_pending() {
+        if self.has_pending_operation() {
             return outcome("项目操作正在进行，请稍候");
         }
         #[cfg(feature = "memory-authoring-test")]
@@ -3171,6 +3179,7 @@ impl ProjectController {
                 }
                 self.reset_scene_state();
                 self.session = Some(session);
+                self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
                 #[cfg(target_arch = "wasm32")]
                 {
                     self.web.projects = projects;

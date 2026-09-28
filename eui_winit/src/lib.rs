@@ -107,16 +107,28 @@ impl NativeMenuGroup {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug)]
 enum HostUserEvent {
+    #[cfg(target_os = "macos")]
     NativeMenu(String),
+    #[cfg(target_os = "macos")]
     Accessibility(winit::window::WindowId),
+    ApplicationWork(winit::window::WindowId),
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-#[derive(Clone, Debug)]
-enum HostUserEvent {}
+/// Background producers only wake the owning Host; application work runs at its safe point.
+pub type HostWaker = Arc<dyn Fn() + Send + Sync + 'static>;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn application_waker(
+    proxy: winit::event_loop::EventLoopProxy<HostUserEvent>,
+    id: winit::window::WindowId,
+) -> HostWaker {
+    Arc::new(move || {
+        let _ = proxy.send_event(HostUserEvent::ApplicationWork(id));
+    })
+}
 
 /// How the platform title bar composes with the EUI content surface.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -301,6 +313,19 @@ pub trait EuiApplication: 'static {
     }
 
     fn process_input(&mut self, _input: &InputFrame, _size: Vec2) {}
+
+    /// Prevents shutdown while the application still owns accepted background mutations.
+    fn can_close_host_window(&mut self) -> bool {
+        true
+    }
+
+    fn set_host_waker(&mut self, _wake: HostWaker) {}
+
+    /// Services queued application control work even while surface drawing is paused.
+    /// Return true when projections changed and a normal input/layout pass is needed.
+    fn service_host_work(&mut self) -> bool {
+        false
+    }
 
     /// Encodes application-owned GPU images before the UI pass. Called only
     /// after successfully acquiring a drawable surface texture.
@@ -512,7 +537,6 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let _ = env_logger::try_init();
     let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
     install_native_menu_event_handler(&event_loop);
-    #[cfg(target_os = "macos")]
     let accessibility_proxy = event_loop.create_proxy();
     let attributes = desktop_window_attributes(&spec);
     #[allow(deprecated)]
@@ -524,6 +548,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         spec.clear_color,
         spec.effective_title_bar_style(),
     ))?;
+    state
+        .app
+        .set_host_waker(application_waker(accessibility_proxy.clone(), window.id()));
     #[cfg(target_os = "macos")]
     state
         .accessibility
@@ -552,7 +579,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 window.request_redraw();
             }
             match event {
-                WindowEvent::CloseRequested => target.exit(),
+                WindowEvent::CloseRequested => {
+                    if state.app.can_close_host_window() { target.exit(); }
+                    else { state.advance_frame(); window.request_redraw(); }
+                },
                 WindowEvent::Resized(size) => state.resize(size),
                 WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
                 WindowEvent::RedrawRequested => {
@@ -602,7 +632,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         }
         #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
-            if state.app.handle_native_menu_command(&command) {
+            if command == "cell.host.quit" {
+                if state.app.can_close_host_window() { target.exit(); }
+                else { state.advance_frame(); window.request_redraw(); }
+            } else if state.app.handle_native_menu_command(&command) {
                 window.request_redraw();
             }
         }
@@ -615,8 +648,12 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 window.request_redraw();
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        Event::UserEvent(event) => match event {},
+        Event::UserEvent(HostUserEvent::ApplicationWork(window_id)) => {
+            if window_id == window.id() && state.app.service_host_work() {
+                state.advance_frame();
+                window.request_redraw();
+            }
+        }
         Event::AboutToWait => {
             #[cfg(target_os = "macos")]
             {
@@ -662,17 +699,19 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     let _ = env_logger::try_init();
     let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
     install_native_menu_event_handler(&event_loop);
-    #[cfg(target_os = "macos")]
     let accessibility_proxy = event_loop.create_proxy();
     #[allow(deprecated)]
     let window = Arc::new(event_loop.create_window(desktop_window_attributes(&spec))?);
     window.set_ime_allowed(true);
     let primary_window = window.id();
-    let state: HostState<'static, U> = pollster::block_on(HostState::new(
+    let mut state: HostState<'static, U> = pollster::block_on(HostState::new(
         Arc::clone(&window),
         spec.clear_color,
         spec.effective_title_bar_style(),
     ))?;
+    state
+        .app
+        .set_host_waker(application_waker(accessibility_proxy.clone(), window.id()));
     #[cfg(target_os = "macos")]
     state
         .accessibility
@@ -702,7 +741,13 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         Event::WindowEvent { event, window_id } => {
             if matches!(event, WindowEvent::CloseRequested) {
                 if window_id == primary_window {
-                    target.exit();
+                    let allowed = windows.values_mut().all(|host| host.state.app.can_close_host_window());
+                    if allowed { target.exit(); }
+                    else { for host in windows.values_mut() { host.state.advance_frame(); host.state.window.request_redraw(); } }
+                    return;
+                }
+                if windows.get_mut(&window_id).is_some_and(|host| !host.state.app.can_close_host_window()) {
+                    if let Some(host) = windows.get_mut(&window_id) { host.state.advance_frame(); host.state.window.request_redraw(); }
                     return;
                 }
                 if let Some(closed) = windows.remove(&window_id) {
@@ -808,7 +853,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                     spec.effective_title_bar_style(),
                     app,
                 )) {
-                    Ok(state) => {
+                    Ok(mut state) => {
+                        state.app.set_host_waker(application_waker(accessibility_proxy.clone(), window_id));
                         #[cfg(target_os = "macos")]
                         state
                             .accessibility
@@ -855,6 +901,12 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         }
         #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
+            if command == "cell.host.quit" {
+                let allowed = windows.values_mut().all(|host| host.state.app.can_close_host_window());
+                if allowed { target.exit(); }
+                else { for host in windows.values_mut() { host.state.advance_frame(); host.state.window.request_redraw(); } }
+                return;
+            }
             if let Some(primary) = windows.get_mut(&primary_window)
                 && primary.state.app.handle_native_menu_command(&command)
             {
@@ -869,8 +921,14 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 host.state.window.request_redraw();
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        Event::UserEvent(event) => match event {},
+        Event::UserEvent(HostUserEvent::ApplicationWork(window_id)) => {
+            if let Some(host) = windows.get_mut(&window_id) {
+                if host.state.app.service_host_work() {
+                    host.state.advance_frame();
+                    host.state.window.request_redraw();
+                }
+            }
+        }
         Event::AboutToWait => {
             #[cfg(target_os = "macos")]
             if let Some(primary) = windows.get(&primary_window) {
@@ -933,7 +991,12 @@ fn install_macos_menu(groups: &[NativeMenuGroup]) -> anyhow::Result<muda::Menu> 
     application.append(&PredefinedMenuItem::hide_others(None))?;
     application.append(&PredefinedMenuItem::show_all(None))?;
     application.append(&PredefinedMenuItem::separator())?;
-    application.append(&PredefinedMenuItem::quit(None))?;
+    application.append(&MenuItem::with_id(
+        "cell.host.quit",
+        "退出",
+        true,
+        Some("CmdOrCtrl+Q".parse()?),
+    ))?;
     menu.append(&application)?;
 
     for group in groups {
@@ -1007,6 +1070,18 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn process_input(&mut self, input: &InputFrame, size: Vec2) {
         self.app.process_input(input, size);
+    }
+
+    fn can_close_host_window(&mut self) -> bool {
+        self.app.can_close_host_window()
+    }
+
+    fn set_host_waker(&mut self, wake: HostWaker) {
+        self.app.set_host_waker(wake);
+    }
+
+    fn service_host_work(&mut self) -> bool {
+        self.app.service_host_work()
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut UiGpuFrame<'_>) {

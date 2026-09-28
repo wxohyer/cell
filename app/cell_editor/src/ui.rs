@@ -26,6 +26,17 @@ mod titlebar_tests;
 #[path = "ui/visual_regression.rs"]
 mod visual_regression;
 use std::collections::BTreeMap;
+#[path = "ui/automation_host.rs"]
+mod automation_host;
+#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+#[path = "ui/automation_integration_tests.rs"]
+mod automation_integration_tests;
+#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+#[path = "ui/automation_preview_tests.rs"]
+mod automation_preview_tests;
+#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+#[path = "ui/preview_clipboard_tests.rs"]
+mod preview_clipboard_tests;
 
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, ThemeDefinition, UiActionKind,
@@ -102,6 +113,8 @@ struct EditorInputState {
 }
 
 pub struct CellEditor {
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    automation: Option<crate::automation::Automation>,
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
     ui_inspector_rows: ui_editor_frontend::inspector_rows::UiInspectorRows,
@@ -349,6 +362,8 @@ impl CellEditor {
         );
         editor_documents.set_effect_modal(ids.effect_binding_modal);
         let mut app = Self {
+            #[cfg(all(unix, not(target_arch = "wasm32")))]
+            automation: None,
             declarative,
             author_views,
             ui_inspector_rows,
@@ -2439,6 +2454,22 @@ impl CellEditor {
 }
 
 impl EuiApplication for CellEditor {
+    fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.boot_automation(wake);
+    }
+
+    fn can_close_host_window(&mut self) -> bool {
+        self.pump_automation();
+        if self.project_controller.has_pending_operation() {
+            self.apply_project_outcome(crate::scene_ui::status("项目操作仍在进行，请完成后再退出"));
+            return false;
+        }
+        true
+    }
+
+    fn service_host_work(&mut self) -> bool {
+        self.pump_automation()
+    }
     fn init() -> Self {
         Self::new()
     }
@@ -2636,6 +2667,11 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        let focused = input
+            .window_focused()
+            .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
+        self.author_views.set_preview_host_window_focused(focused);
+        self.pump_automation();
         #[cfg(target_arch = "wasm32")]
         {
             if let Some(progress) = self.project_import_picker.take_progress() {

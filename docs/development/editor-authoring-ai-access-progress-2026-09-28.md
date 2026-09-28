@@ -198,3 +198,28 @@
   当前 frontend wasm、369 篇文档与 diff 检查通过。实际 CellEditor 预览 default / feature 各 4 项通过。
 - 上述共享 AuthorView 配置、预览入口与 Palette lease 按同一前端边界整体提交，保持接口可编译。
   最终 Native AX / Web paste / 新包视觉继续阶段 8，不以这些自动回归冒充运行通过。
+
+### 阶段 6d / 7b：唯一 Host 装配与运行输入保护
+
+- CellEditor 直接交出已有会话；Project / generation 切换撤销旧对象，已完成作者结果沿
+  原 CommandCompleted 刷新，旧项目迟到结果不重定向到新文档。
+- Host 按明确操作、能力子集及每一条类型化项目范围检查委派；默认只读，未知操作拒绝。
+  外部写入纳入 GUI / 切项目 Busy；纯查询无需持续 GPU 重绘。
+- 统一 ApplicationWork 安全点唤醒；无 Unix 端点时也消费本地完成结果。
+  投影变化请求正常布局，查询完成只回结果；正常 Native / Cmd+Q 退出在已接受作者任务期间拒绝。
+- 预览操作限定 active UI、完整 target / source；组合 lease 绑定当前会话、视图、模式、
+  pan / zoom / canvas clip、真实 Host focus 与浮层。外层浮层、失焦、不可见画布和外部 Widget 拒绝。
+  成功输入将键盘焦点通过有序语义 Input 交给 Canvas，平台效果保留原队列。
+- Host 默认 / feature 各 8 项整合通过；预览默认 / feature 各 4 项通过。
+  日志 `/tmp/cell-automation-integration-{final,feature-final}.log`、
+  `/tmp/cell-automation-preview-{final,feature}.log`。
+- 实际 Web 红项保留并通过完整 Host Input 回归定位：临时 0×0 arrange 错误重绑 runtime viewport，
+  令 inner window focus 为 false，Clipboard offer 被拒绝。忽略临时测量作为运行 viewport 权威，
+  真正正尺寸改变仍退休旧 lease；命令 / 文本 / IME 用实际窗口与 Canvas 所有权激活。
+- Clipboard 7 项回归通过，涵盖浏览器已交付正文、Native 异步一次、密码双通道保护、真失焦、
+  旧文档 / 非零 resize 回执、临时零测量保留与真正隐藏拒绝；运行输入不改作者或历史。
+  frontend 当前全包 108 通过、1 ignored，wasm 应用检查通过。
+  日志 `/tmp/cell-preview-clipboard-gate7.log`、`/tmp/frontend-preview-clipboard-all.log`、
+  `/tmp/cell-preview-clipboard-wasm.log`。实际 Web 新包粘贴复验继续阶段 8。
+- workspace --all-targets 检查及受影响三包 wasm library 检查通过；
+  日志 `/tmp/cell-ai-final-{workspace-all-targets,affected-wasm}.log`。

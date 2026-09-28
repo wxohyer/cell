@@ -29,6 +29,7 @@
 - [模块边界](architecture/module-boundaries.md)
 - [依赖规则](architecture/dependencies.md)
 - [运行时控制系统](architecture/runtime-control.md)
+- [资源内嵌蓝图与应用运行会话设计（提案）](architecture/embedded-blueprint-runtime-design-2026-09-29.md)
 - [统一 ID 系统](architecture/id-system.md)
 - [统一权限系统](architecture/permission-system.md)
 - [跨平台存储系统](architecture/storage-system.md)
@@ -63,6 +64,7 @@
 - [编辑能力与 AI 接入验收（2026-09-28）](development/editor-authoring-ai-access-acceptance-2026-09-28.md)
 - [四冲程控制面板与大模型操控记录（2026-09-28）](development/four-stroke-ui-llm-authoring-report-2026-09-28.md)
 - [公开 Command 创作四冲程界面（2026-09-28）](development/four-stroke-ui-public-command-report-2026-09-28.md)
+- [内嵌蓝图与三类入口实施计划（待评审）](development/embedded-blueprint-implementation-plan-2026-09-29.md)
 - [编辑能力与 AI 接入实施记录](development/editor-authoring-ai-access-progress-2026-09-28.md)
 
 - [渲染整合源码审计（2026-09-15）](development/render-pipeline-audit-2026-09-15.md)

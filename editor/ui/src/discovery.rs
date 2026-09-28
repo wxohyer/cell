@@ -28,6 +28,20 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 ],
             ),
             op(
+                "ui.widget_replace_content",
+                target,
+                "Schema 3 only: atomically replace a Single/OptionalSingle content container's entire child subtree with a fresh Palette widget. Removed descendants appear in the full Diff and Undo restores them. New Single widgets receive an empty AnchorPanel. expected_revision required; ui.widget_kind and optional ui.name are the only parameters.",
+                vec![
+                    p(
+                        "ui.widget_kind",
+                        Some(Text),
+                        true,
+                        "Canonical author Palette tag or compatible lowercase/underscore alias",
+                    ),
+                    p("ui.name", Some(Text), false, "Optional unique author name"),
+                ],
+            ),
+            op(
                 "ui.widget_delete",
                 target,
                 "Delete non-root subtrees atomically, including overlapping selections.",

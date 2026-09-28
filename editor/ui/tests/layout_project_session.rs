@@ -419,6 +419,82 @@ fn frame_creation_installs_content_atomically_and_survives_history_and_reopen() 
 }
 
 #[test]
+fn content_replacement_prepare_history_and_save_reopen_preserve_author_state() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let adapter = UiProjectAdapter::layout_authoring();
+        let root = UiProjectAdapter::initial_root(f.asset);
+        let create = f.action(
+            root,
+            "ui.widget_create",
+            BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text("Frame".into()))]),
+            0,
+        );
+        f.execute(create).await;
+        let before_bytes = f.session.state().working_copies[&f.asset].bytes.clone();
+        let before = adapter.decode_layout(&before_bytes).unwrap();
+        let frame = before.nodes[&root].children[0].child;
+        let old_content = before.nodes[&frame].children[0].child;
+        let history = f.session.history_state().undo_len;
+        let replace = f.action(
+            frame,
+            "ui.widget_replace_content",
+            BTreeMap::from([
+                (name("ui.widget_kind"), SemanticValue::Text("VBox".into())),
+                (name("ui.name"), SemanticValue::Text("replacement".into())),
+            ]),
+            1,
+        );
+        let request = f.request(replace);
+        let prepared = f.session.prepare_command(&request).await.unwrap();
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].bytes,
+            before_bytes
+        );
+        let expected_changes = prepared.changes().to_vec();
+        let result = f.session.apply_prepared(prepared).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(result.diff.changes, expected_changes);
+        assert_eq!(f.session.history_state().undo_len, history + 1);
+        let after_bytes = f.session.state().working_copies[&f.asset].bytes.clone();
+        let after = adapter.decode_layout(&after_bytes).unwrap();
+        let replacement = after.nodes[&frame].children[0].child;
+        assert!(!after.nodes.contains_key(&old_content));
+        assert_ne!(replacement, old_content);
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].bytes,
+            before_bytes
+        );
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].bytes,
+            after_bytes
+        );
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "原子内容替换".into(),
+        })
+        .await;
+        let reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(950_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        let copy = &reopened.state().working_copies[&f.asset];
+        assert!(!copy.dirty);
+        assert_eq!(copy.bytes, after_bytes);
+        assert_eq!(
+            adapter.decode_layout(&copy.bytes).unwrap().nodes[&frame].children[0].child,
+            replacement
+        );
+    });
+}
+
+#[test]
 fn batch_layout_and_delete_are_single_history_steps_and_failed_batch_preserves_saved_work() {
     pollster::block_on(async {
         use ui_editor::layout_document::{StoredItemLayout, StoredLength, StoredSlot};

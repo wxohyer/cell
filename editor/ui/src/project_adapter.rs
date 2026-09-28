@@ -154,6 +154,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                         | "ui.widget_clone"
                         | "ui.widget_duplicate"
                         | "ui.properties_set"
+                        | "ui.widget_replace_content"
                 )
             });
         }
@@ -184,6 +185,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                     | "ui.widget_clone"
                     | "ui.widget_duplicate"
                     | "ui.properties_set" => false,
+                    "ui.widget_replace_content" => false,
                     _ => true,
                 })
                 .map(|op| op.action)

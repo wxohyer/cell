@@ -593,6 +593,75 @@ impl LayoutDocument {
             Ok(id)
         })
     }
+    /// Replace a content container's complete child subtree in one validated change.
+    /// New identities must be fresh even when an old subtree will be removed.
+    pub fn replace_content(
+        &mut self,
+        parent: UiNodeId,
+        mut node: UiLayoutNode,
+        content: Option<UiLayoutNode>,
+        registry: &WidgetFactoryRegistry,
+        budget: LayoutBudget,
+    ) -> Result<UiNodeId, LayoutError> {
+        self.change(registry, budget, move |doc| {
+            let target = doc
+                .nodes
+                .get(&parent)
+                .ok_or_else(|| error("parent", "parent does not exist"))?;
+            if !matches!(
+                registry.descriptor(&target.tag).map(|d| d.child_policy),
+                Some(WidgetChildPolicy::Single | WidgetChildPolicy::OptionalSingle)
+            ) || registry
+                .layout_descriptor(&target.tag)
+                .map(|d| d.child_slot)
+                != Some(SlotParentKind::None)
+            {
+                return Err(error("parent", "replacement requires a content container"));
+            }
+            if doc.nodes.contains_key(&node.id) || !node.children.is_empty() {
+                return Err(error("node", "replacement requires a fresh empty identity"));
+            }
+            let single = registry.descriptor(&node.tag).map(|d| d.child_policy)
+                == Some(WidgetChildPolicy::Single);
+            if single != content.is_some() {
+                return Err(error("node", "Single replacement requires author content"));
+            }
+            if let Some(content) = &content {
+                if content.id == node.id
+                    || doc.nodes.contains_key(&content.id)
+                    || !content.children.is_empty()
+                    || content.tag != "AnchorPanel"
+                {
+                    return Err(error(
+                        "content",
+                        "requires a fresh empty AnchorPanel identity",
+                    ));
+                }
+            }
+            let removed: Vec<_> = target
+                .children
+                .iter()
+                .flat_map(|link| doc.subtree_ids(link.child))
+                .collect();
+            for id in removed {
+                doc.nodes.remove(&id);
+            }
+            let id = node.id;
+            if let Some(content) = content {
+                node.children.push(ChildLink {
+                    child: content.id,
+                    slot: StoredSlot::Content {},
+                });
+                doc.nodes.insert(content.id, content);
+            }
+            doc.nodes.insert(id, node);
+            doc.nodes.get_mut(&parent).unwrap().children = vec![ChildLink {
+                child: id,
+                slot: StoredSlot::Content {},
+            }];
+            Ok(id)
+        })
+    }
     pub fn delete_subtree(
         &mut self,
         child: UiNodeId,

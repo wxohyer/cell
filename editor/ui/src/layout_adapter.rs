@@ -7,6 +7,9 @@ use crate::layout_document::{
 use eui::WidgetFactoryRegistry;
 
 #[cfg(test)]
+#[path = "content_replace_action_tests.rs"]
+mod content_replace_action_tests;
+#[cfg(test)]
 #[path = "layout_fragment_action_tests.rs"]
 mod fragment_action_tests;
 #[cfg(test)]
@@ -284,6 +287,15 @@ pub(super) fn snapshot(
                 "ui.widget_create" | "ui.widget_paste" => {
                     document.default_slot(node.id, &registry).is_ok()
                 }
+                "ui.widget_replace_content" => {
+                    matches!(
+                        registry.descriptor(&node.tag).map(|d| d.child_policy),
+                        Some(
+                            eui::WidgetChildPolicy::Single | eui::WidgetChildPolicy::OptionalSingle
+                        )
+                    ) && registry.layout_descriptor(&node.tag).map(|d| d.child_slot)
+                        == Some(eui::declarative::SlotParentKind::None)
+                }
                 _ => true,
             })
             .map(|op| op.action)
@@ -398,7 +410,22 @@ pub(super) fn apply(
                 .set_layouts(edits, &registry, budget)
                 .map_err(adapter_error)?;
         }
-        "ui.widget_create" => {
+        "ui.widget_create" | "ui.widget_replace_content" => {
+            let replacing = request.operation.as_str() == "ui.widget_replace_content";
+            if replacing
+                && (request
+                    .arguments
+                    .keys()
+                    .any(|key| !matches!(key.as_str(), "ui.widget_kind" | "ui.name"))
+                    || request
+                        .arguments
+                        .get(&name("ui.name"))
+                        .is_some_and(|value| !matches!(value, SemanticValue::Text(_))))
+            {
+                return Err(invalid(
+                    "content replacement accepts only ui.widget_kind and optional Text ui.name",
+                ));
+            }
             let tag = crate::layout_document::author_widget_tag(
                 &registry,
                 argument_text(request, "ui.widget_kind")?,
@@ -416,21 +443,31 @@ pub(super) fn apply(
             if let Some(SemanticValue::Text(value)) = request.arguments.get(&name("ui.name")) {
                 node.name = value.clone();
             }
-            let parent = &document.nodes[&target];
-            let slot = if request.arguments.contains_key(&name("ui.slot")) {
+            let slot = if replacing {
+                StoredSlot::Content {}
+            } else if request.arguments.contains_key(&name("ui.slot")) {
                 argument_slot(request)?
             } else {
                 document
                     .default_slot(target, &registry)
                     .map_err(adapter_error)?
             };
-            let index = parent.children.len();
-            if registry
+            let index = document.nodes[&target].children.len();
+            let content = if registry
                 .descriptor(&tag)
                 .is_some_and(|d| d.child_policy == eui::declarative::WidgetChildPolicy::Single)
             {
                 let mut content = UiLayoutNode::new("AnchorPanel");
                 content.name = unique_author_name(&document, "content", Some(&node.name));
+                Some(content)
+            } else {
+                None
+            };
+            if replacing {
+                document
+                    .replace_content(target, node, content, &registry, budget)
+                    .map_err(adapter_error)?;
+            } else if let Some(content) = content {
                 document
                     .add_node_with_content(target, index, node, content, slot, &registry, budget)
                     .map_err(adapter_error)?;

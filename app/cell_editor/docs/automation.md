@@ -75,6 +75,12 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 获取，不从 UI 展示字符串猜测。语义修改须保留 `SemanticActionRequest.expected_revision`
 及完整 `SemanticRef`；请求中的 ProjectRevision 与作者 document revision 是不同基线。
 
+schema 3 的单内容容器支持公开 `ui.widget_replace_content`：目标为发现结果中带此
+affordance 的 Frame 等内容容器，参数仅为 `ui.widget_kind` 和可选 `ui.name`。它删除
+旧内容整棵子树并创建新内容，一次事务与历史；不会暴露无子节点的中间态。控件类型和
+参数由 `capabilities.discover` 获取，旧内容删除可在 prepare 的完整 Diff 中审阅。
+普通多子容器仍用 `ui.widget_create`。该操作不开放外部 fragment 或业务行为参数。
+
 视图与预览请求也先返回 operation ID：后台经正式 `read_asset_metadata` 校验 `asset.view`
 与确切项目版本，回到 GUI 安全点复核实例/项目 generation、Busy、版本和目标后才调用意图钩子；
 不会以内部 Catalog 或缓存 Snapshot 代替权限。预览观察还固定原活动 asset，切页后的旧观察拒绝。

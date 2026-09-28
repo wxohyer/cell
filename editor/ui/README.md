@@ -41,6 +41,15 @@ Widget、Session 或第二份作者文档。其它 UI 命令尚待沿此边界�
 批量 `ui.layout_set` 的 `ui.edits` 与单项 `ui.slot` 互斥，批量删除使用 `ui.nodes`。
 所有目标必须属于同一文档并带当前 revision，一次批量修改只生成一条历史；失败保留原字节。
 
+schema 3 的 `ui.widget_replace_content` 原子替换 Single/OptionalSingle 内容容器的
+整个子树，解决严格单子约束下不能先删除再添加的问题。目标必须有 Content 子边合同；
+参数仅为 `ui.widget_kind`（现有 Palette 类型）与可选 Text `ui.name`，必须保留当前作者
+revision。服务器生成新 ID，新内容若为 Single 控件则附带默认 AnchorPanel。
+旧内容及其后代全部进入删除 Diff，一次 Undo 恢复；容器本身的 ID、属性、父边布局和
+文档样式保持。名称、类型、身份或预算校验失败保留原文档。领域描述标记 schema 3 only；
+旧 schema 2 节点不提供该 affordance，执行明确拒绝，不隐式迁移。
+该命令不接收片段、节点正文或行为属性，GUI/Agent 均通过同一领域 Command 使用它。
+
 schema 3 的 `ui.properties_set` 提供多节点、多属性的原子修改，纯规划入口为
 `author_commands::UiAuthorCommandPlan::properties_set(asset, Vec<UiPropertyEdit>)`。
 `UiPropertyEdit` 保存 `node`、`property`、`value`；计划生成完整 `ui.widget` 引用，Host

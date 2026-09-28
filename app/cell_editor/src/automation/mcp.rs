@@ -1,0 +1,465 @@
+//! Newline JSON-RPC stdio adapter. stdout is reserved exclusively for protocol messages.
+use super::protocol::{MAX_MESSAGE_BYTES, MAX_RESULT_BYTES};
+use super::{BridgeError, Instance, Reply, Request, instances, request};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, Write},
+    time::{Duration, Instant},
+};
+const MCP_VERSION: &str = "2025-11-25";
+
+pub fn select_instance(id: Option<&str>) -> Result<Instance, BridgeError> {
+    let available = instances()?;
+    if let Some(id) = id {
+        return available
+            .into_iter()
+            .find(|i| i.instance == id)
+            .ok_or_else(|| {
+                BridgeError::new("instance_changed", "selected editor startup is unavailable")
+            });
+    }
+    if available.len() == 1 {
+        Ok(available.into_iter().next().unwrap())
+    } else {
+        Err(BridgeError::new(
+            "invalid_request",
+            "select an instance explicitly when zero or multiple editors are running",
+        ))
+    }
+}
+fn tool(
+    name: &str,
+    description: &str,
+    properties: Value,
+    required: &[&str],
+    read_only: bool,
+) -> Value {
+    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read_only && name!="editor.view_intent","destructiveHint":matches!(name,"command.apply"|"history.undo"|"history.redo"|"project.save_all"|"document.save"),"idempotentHint":read_only,"openWorldHint":false}})
+}
+pub fn tools() -> Value {
+    let revision = json!({"type":"integer","minimum":0,"description":"Exact project_revision from the authorized query; never replaced with latest."});
+    let asset = json!({"type":"string","description":"Typed AssetId from project.catalog."});
+    let semantic_query = json!({"type":"object","properties":{"scope":{"type":["object","null"],"description":"Complete SemanticRef from the current snapshot; null selects the document."},"kinds":{"type":"array","items":{"type":"string"},"uniqueItems":true},"include_descendants":{"type":"boolean"},"cursor":{"type":["string","null"]},"limit":{"type":["integer","null"],"minimum":1,"maximum":4096}},"required":["scope","kinds","include_descendants","cursor","limit"],"additionalProperties":false,"default":serde_json::to_value(cell_semantics::SemanticQuery::default()).unwrap()});
+    let domain_query = json!({"type":"object","description":"Exact current ProjectDomainQuery. Use its schema_version and the shown SemanticQuery default; no baseline is silently filled in.","properties":{"schema_version":{"type":"integer","const":cell_semantics::SEMANTIC_SCHEMA_VERSION},"asset":asset,"query":semantic_query},"required":["schema_version","asset","query"],"additionalProperties":false});
+    json!([
+        tool(
+            "editor.instances",
+            "List running same-user editor instances.",
+            json!({}),
+            &[],
+            true
+        ),
+        tool(
+            "editor.attach",
+            "Select an exact editor startup. Does not open a project or launch a window.",
+            json!({"instance":{"type":"string"}}),
+            &["instance"],
+            true
+        ),
+        tool(
+            "editor.state",
+            "Observe active window/view/document/mode/zoom. This is not author content.",
+            json!({}),
+            &[],
+            true
+        ),
+        tool(
+            "capabilities.discover",
+            "Discover the authorized domain schema and snapshot using a bounded ProjectDomainQuery.",
+            json!({"query":domain_query}),
+            &["query"],
+            true
+        ),
+        tool(
+            "project.catalog",
+            "Enumerate authorized resource metadata with revision-bound pagination.",
+            json!({"query":{"type":"object","properties":{"schema_version":{"type":"integer","const":cell_project::ASSET_QUERY_SCHEMA_VERSION},"project":{"type":"string"},"expected_revision":{"type":["integer","null"]},"kinds":{"type":"array","maxItems":64},"limit":{"type":"integer","minimum":1,"maximum":4096},"cursor":{"type":["string","null"]}},"required":["schema_version","project","expected_revision","kinds","limit","cursor"],"additionalProperties":false}}),
+            &["query"],
+            true
+        ),
+        tool(
+            "document.query",
+            "Read author content via the authorized domain query. Password author properties are author data; runtime observations are redacted.",
+            json!({"query":domain_query}),
+            &["query"],
+            true
+        ),
+        tool(
+            "command.prepare",
+            "Prepare a declared ProjectCommand at the exact baseline. Returns an operation ID; wait for its full Diff and opaque prepared handle. Does not write. E5 bindings, filesystem and lifecycle operations are unavailable.",
+            json!({"command":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]},"label":{"type":"string","maxLength":1024},"expected_revision":revision}),
+            &["command", "label", "expected_revision"],
+            false
+        ),
+        tool(
+            "command.apply",
+            "Consume the original reviewed handle once. Never replay after Unknown. Returns an operation ID, not an assertion that Content was saved.",
+            json!({"prepared":{"type":"string"}}),
+            &["prepared"],
+            false
+        ),
+        tool(
+            "operation.get",
+            "Read a bounded in-process receipt. Unknown is not a guarantee that a write did not happen.",
+            json!({"operation":{"type":"string"}}),
+            &["operation"],
+            true
+        ),
+        tool(
+            "operation.wait",
+            "Wait at most 30 seconds for an existing operation, without replaying it.",
+            json!({"operation":{"type":"string"},"timeout_ms":{"type":"integer","minimum":0,"maximum":30000}}),
+            &["operation"],
+            true
+        ),
+        tool(
+            "project.save_all",
+            "Prepare and atomically publish all dirty author documents through the current session, after Host approves complete requirements. Returns an operation ID.",
+            json!({"expected_revision":revision}),
+            &["expected_revision"],
+            false
+        ),
+        tool(
+            "document.save",
+            "Publish one dirty author document through the current session. Returns an operation ID.",
+            json!({"asset":asset,"expected_revision":revision}),
+            &["asset", "expected_revision"],
+            false
+        ),
+        tool(
+            "history.undo",
+            "Undo at the exact baseline; requires a complete-project write grant.",
+            json!({"expected_revision":revision}),
+            &["expected_revision"],
+            false
+        ),
+        tool(
+            "history.redo",
+            "Redo at the exact baseline; requires a complete-project write grant.",
+            json!({"expected_revision":revision}),
+            &["expected_revision"],
+            false
+        ),
+        tool(
+            "editor.view_intent",
+            "Send a typed, document-bound view intent. Does not modify author state or business bindings.",
+            json!({"intent":{"type":"object","properties":{"intent":{"enum":["activate_document","set_mode","fit","set_zoom"]},"asset":asset,"mode":{"enum":["design","preview"]},"factor":{"type":"number","minimum":0.1,"maximum":8}},"required":["intent","asset"],"additionalProperties":false}}),
+            &["intent"],
+            true
+        ),
+        tool(
+            "preview.perform",
+            "Perform a basic runtime accessibility action in the observed UI preview. Exact asset/generation/target are required; values are not echoed. Does not modify author content or add business bindings.",
+            json!({"asset":asset,"expected_generation":{"type":"string","minLength":1,"maxLength":256},"target":{"type":"string","format":"uuid"},"action":{"oneOf":[{"type":"object","properties":{"action":{"enum":["focus","activate","scroll_into_view"]}},"required":["action"],"additionalProperties":false},{"type":"object","properties":{"action":{"const":"set_value"},"value":{"type":"string","maxLength":16384}},"required":["action","value"],"additionalProperties":false},{"type":"object","properties":{"action":{"const":"set_text_selection"},"anchor":{"type":"integer","minimum":0},"focus":{"type":"integer","minimum":0}},"required":["action","anchor","focus"],"additionalProperties":false}]}}),
+            &["asset", "expected_generation", "target", "action"],
+            false
+        ),
+        tool(
+            "preview.observe",
+            "Observe runtime structure and logical-pixel geometry, with password content redacted; optional generation rejects stale observation.",
+            json!({"expected_generation":{"type":["string","null"],"minLength":1,"maxLength":256}}),
+            &[],
+            true
+        )
+    ])
+}
+pub fn wait_operation(instance: &Instance, operation: &str, timeout_ms: u64) -> Reply {
+    if timeout_ms > 30000 {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "wait timeout exceeds 30000 ms",
+        ));
+    }
+    let start = Instant::now();
+    loop {
+        let result = request(
+            instance,
+            Request::Operation {
+                operation: operation.into(),
+            },
+        )?;
+        if result["receipt"]["state"] != "pending"
+            || start.elapsed() >= Duration::from_millis(timeout_ms)
+        {
+            return Ok(result);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+fn call(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
+    if !args.is_object() {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "tool arguments must be an object",
+        ));
+    }
+    if name == "editor.instances" {
+        return instances().map(|v| json!({"instances":v}));
+    }
+    if name == "editor.attach" {
+        let id = args["instance"]
+            .as_str()
+            .ok_or_else(|| BridgeError::new("invalid_request", "instance required"))?;
+        let instance = select_instance(Some(id))?;
+        let result = request(&instance, Request::Attach)?;
+        *selected = Some(id.into());
+        return Ok(result);
+    }
+    let instance = select_instance(selected.as_deref())?;
+    if name == "operation.wait" {
+        let operation = args["operation"]
+            .as_str()
+            .ok_or_else(|| BridgeError::new("invalid_request", "operation required"))?;
+        return wait_operation(
+            &instance,
+            operation,
+            args["timeout_ms"].as_u64().unwrap_or(30000),
+        );
+    }
+    let method = match name {
+        "editor.state" => "state",
+        "capabilities.discover" => "discover",
+        "project.catalog" => "catalog",
+        "document.query" => "query",
+        "command.prepare" => "prepare",
+        "command.apply" => "apply",
+        "operation.get" => "operation",
+        "project.save_all" => "save_all",
+        "document.save" => "save_document",
+        "history.undo" | "history.redo" => "history",
+        "editor.view_intent" => "view",
+        "preview.observe" => "preview_observe",
+        "preview.perform" => "preview_perform",
+        _ => return Err(BridgeError::unsupported("unknown MCP tool")),
+    };
+    let mut object = args.as_object().unwrap().clone();
+    object.insert("method".into(), json!(method));
+    if name.starts_with("history.") {
+        object.insert("redo".into(), json!(name == "history.redo"));
+    }
+    if name == "preview.observe" {
+        object.entry("expected_generation").or_insert(Value::Null);
+    }
+    let typed = serde_json::from_value(Value::Object(object))
+        .map_err(|e| BridgeError::new("invalid_request", e.to_string()))?;
+    request(&instance, typed)
+}
+fn bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, BridgeError> {
+    let mut output = Vec::new();
+    loop {
+        let bytes = reader.fill_buf()?;
+        if bytes.is_empty() {
+            return if output.is_empty() {
+                Ok(None)
+            } else {
+                Err(BridgeError::new(
+                    "invalid_request",
+                    "unterminated JSON-RPC line",
+                ))
+            };
+        }
+        let end = bytes.iter().position(|&v| v == b'\n');
+        let count = end.map_or(bytes.len(), |v| v + 1);
+        if output.len() + count > MAX_MESSAGE_BYTES {
+            return Err(BridgeError::new(
+                "budget_exceeded",
+                "JSON-RPC message too large",
+            ));
+        }
+        output.extend_from_slice(&bytes[..count]);
+        reader.consume(count);
+        if end.is_some() {
+            return Ok(Some(output));
+        }
+    }
+}
+/// `selected` is only an instance selector; credentials are negotiated with the Host per call.
+pub fn run(
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+    mut selected: Option<String>,
+) -> Result<(), BridgeError> {
+    let mut initialized = false;
+    let mut ready = false;
+    while let Some(line) = bounded_line(reader)? {
+        let parsed = serde_json::from_slice::<Value>(&line);
+        let message = match parsed {
+            Ok(v) => v,
+            Err(_) => {
+                write_rpc(
+                    writer,
+                    json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
+                )?;
+                continue;
+            }
+        };
+        let id = message.get("id").cloned();
+        let method = message["method"].as_str().unwrap_or("");
+        if message["jsonrpc"] != "2.0" || method.is_empty() {
+            write_rpc(
+                writer,
+                json!({"jsonrpc":"2.0","id":id.unwrap_or(Value::Null),"error":{"code":-32600,"message":"Invalid Request"}}),
+            )?;
+            continue;
+        }
+        if id.is_none() {
+            if method == "notifications/initialized" && initialized {
+                ready = true;
+            }
+            continue;
+        }
+        let id = id.unwrap();
+        let response = match method {
+            "initialize" if !initialized => {
+                let version = message["params"]["protocolVersion"].as_str();
+                if version.is_none() {
+                    Err((-32602, "protocolVersion required"))
+                } else {
+                    initialized = true;
+                    let negotiated = if matches!(version, Some("2025-06-18" | "2025-11-25")) {
+                        version.unwrap()
+                    } else {
+                        MCP_VERSION
+                    };
+                    Ok(
+                        json!({"protocolVersion":negotiated,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"cell-editor-bridge","version":env!("CARGO_PKG_VERSION")},"instructions":"Connect to the running editor; wait each operation and review Diff before apply. Unknown never means retry-safe. Business bindings are excluded."}),
+                    )
+                }
+            }
+            "ping" => Ok(json!({})),
+            "tools/list" if ready => Ok(json!({"tools":tools()})),
+            "tools/call" if ready => {
+                let name = message["params"]["name"].as_str();
+                match name {
+                    None => Err((-32602, "tool name required")),
+                    Some(name) => {
+                        let result = call(
+                            name,
+                            message["params"]
+                                .get("arguments")
+                                .cloned()
+                                .unwrap_or_else(|| json!({})),
+                            &mut selected,
+                        );
+                        Ok(match result {
+                            Ok(value) => {
+                                json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
+                            }
+                            Err(error) => {
+                                json!({"content":[{"type":"text","text":serde_json::to_string(&error).unwrap()}],"structuredContent":{"error":error},"isError":true})
+                            }
+                        })
+                    }
+                }
+            }
+            "tools/list" | "tools/call" => Err((
+                -32000,
+                "initialize and notifications/initialized are required",
+            )),
+            _ => Err((-32601, "Method not found")),
+        };
+        write_rpc(
+            writer,
+            match response {
+                Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+                Err((code, message)) => {
+                    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+                }
+            },
+        )?;
+    }
+    Ok(())
+}
+fn write_rpc(writer: &mut impl Write, value: Value) -> Result<(), BridgeError> {
+    let bytes =
+        serde_json::to_vec(&value).map_err(|e| BridgeError::new("internal", e.to_string()))?;
+    if bytes.len() + 1 > MAX_RESULT_BYTES {
+        return Err(BridgeError::new(
+            "budget_exceeded",
+            "complete JSON-RPC response exceeds budget",
+        ));
+    }
+    writer.write_all(&bytes)?;
+    writer.write_all(b"\n")?;
+    writer.flush()?;
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn initialization_tools_and_errors_are_protocol_only() {
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n",
+            "garbage\n"
+        );
+        let mut out = Vec::new();
+        run(&mut input.as_bytes(), &mut out, None).unwrap();
+        let messages: Vec<Value> = std::str::from_utf8(&out)
+            .unwrap()
+            .lines()
+            .map(|v| serde_json::from_str(v).unwrap())
+            .collect();
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[0]["error"]["code"], -32000);
+        assert_eq!(messages[1]["result"]["protocolVersion"], MCP_VERSION);
+        assert_eq!(messages[2]["result"]["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(messages[3]["error"]["code"], -32700);
+    }
+    #[test]
+    fn schemas_have_types_and_no_business_binding() {
+        for tool in tools().as_array().unwrap() {
+            assert_eq!(tool["inputSchema"]["type"], "object");
+            assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+        }
+        assert!(!tools().to_string().contains("ui.binding_set"));
+    }
+    #[test]
+    fn over_budget_stdio_rejected() {
+        assert!(bounded_line(&mut &vec![b'a'; MAX_MESSAGE_BYTES + 1][..]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod formal_schema_tests {
+    use super::*;
+    #[test]
+    fn declared_versions_and_query_defaults_match_current_formal_contracts() {
+        let tools = tools();
+        let find = |name: &str| {
+            tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap()
+        };
+        for name in ["document.query", "capabilities.discover"] {
+            let schema = &find(name)["inputSchema"]["properties"]["query"];
+            assert_eq!(
+                schema["properties"]["schema_version"]["const"],
+                cell_semantics::SEMANTIC_SCHEMA_VERSION
+            );
+            let inner = &schema["properties"]["query"];
+            assert_eq!(
+                inner["required"],
+                json!(["scope", "kinds", "include_descendants", "cursor", "limit"])
+            );
+            let default: cell_semantics::SemanticQuery =
+                serde_json::from_value(inner["default"].clone()).unwrap();
+            assert_eq!(default, cell_semantics::SemanticQuery::default());
+        }
+        assert_eq!(
+            find("project.catalog")["inputSchema"]["properties"]["query"]["properties"]["schema_version"]
+                ["const"],
+            cell_project::ASSET_QUERY_SCHEMA_VERSION
+        );
+        assert_eq!(
+            find("preview.perform")["inputSchema"]["properties"]["expected_generation"]["type"],
+            "string"
+        );
+    }
+}

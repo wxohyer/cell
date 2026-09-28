@@ -9,6 +9,7 @@ use blueprint_editor_frontend::blueprint_palette;
 use blueprint_editor_frontend::blueprint_runtime;
 use blueprint_editor_frontend::blueprint_surface;
 mod command;
+pub mod automation;
 mod editor_documents;
 mod editor_input;
 mod editor_registry;

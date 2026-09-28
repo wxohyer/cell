@@ -111,3 +111,11 @@ Mac Host 继承 workspace 的 `libc`，以目录 FD/no-follow 读取授权包；
 运行时的步数、深度和内存预算及非阻塞 Delay。运行目标绑定项目、资源和修订；
 作者修改继续通过 `editor → cell_project` 的领域 Adapter、事务和共享历史发布，
 运行器不读取 Widget 状态，也不增加独立的资源仓库或撤销栈。
+
+## Cell Editor 本机代理授权
+
+`cell_editor → cell_permission` 由应用组合根使用类型化 ScopePath / CapabilityId 检查
+本机委派的明确操作集合及每一个准备结果的完整授权要求。该范围是当前 ProjectSession
+权限的子集；ProjectSession 仍在原 Principal 下重新校验实际权限、版本、事务和恢复。
+不在 UI / transport 中另建 PolicySet 或作者会话。应用组合根依赖正式模块的政策仍适用，
+生成图同步记录该边；permission 不反向依赖 app。

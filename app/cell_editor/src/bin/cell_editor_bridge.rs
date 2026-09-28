@@ -1,0 +1,142 @@
+//! Thin CLI/MCP bridge. It never creates or opens a ProjectSession.
+use cell_editor::automation::{self, BridgeError, Request};
+use serde_json::{Value, json};
+use std::io::Read;
+static JSON_PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn print_json(value: &Value) {
+    JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    println!("{}", value);
+}
+fn main() {
+    let mcp = std::env::args().any(|arg| arg == "mcp");
+    if let Err(error) = run() {
+        if !mcp && !JSON_PRINTED.load(std::sync::atomic::Ordering::Relaxed) {
+            print_json(&json!({"error":error}));
+        }
+        eprintln!("{}", error);
+        std::process::exit(1);
+    }
+}
+fn run() -> Result<(), BridgeError> {
+    let mut args = std::env::args().skip(1);
+    let mut selected = None;
+    let mut command = args.next().unwrap_or_else(|| "help".into());
+    if command == "--instance" {
+        selected = Some(args.next().ok_or_else(|| {
+            BridgeError::new("invalid_request", "--instance requires startup ID")
+        })?);
+        command = args.next().unwrap_or_else(|| "help".into());
+    }
+    if command == "help" || command == "--help" {
+        println!(
+            "cell_editor_bridge [--instance ID] instances|attach|state|discover|catalog|query|prepare|apply|operation|wait|saveall|save|undo|redo|view|observe|perform|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nWrites return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
+        );
+        return Ok(());
+    }
+    if command == "mcp" {
+        return automation::mcp::run(
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout().lock(),
+            selected,
+        );
+    }
+    if command == "instances" {
+        print_json(&json!({"instances":automation::instances()?}));
+        return Ok(());
+    }
+    let instance = automation::mcp::select_instance(selected.as_deref())?;
+    let request = match command.as_str() {
+        "attach" => Request::Attach,
+        "state" => Request::State,
+        "capabilities" => Request::Capabilities,
+        _ => {
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .lock()
+                .take((automation::protocol::MAX_MESSAGE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > automation::protocol::MAX_MESSAGE_BYTES {
+                return Err(BridgeError::new("budget_exceeded", "CLI input too large"));
+            }
+            let mut value: Value = serde_json::from_slice(&bytes)
+                .map_err(|e| BridgeError::new("invalid_request", e.to_string()))?;
+            if command == "wait" {
+                let operation = value["operation"]
+                    .as_str()
+                    .ok_or_else(|| BridgeError::new("invalid_request", "operation required"))?;
+                let result = automation::mcp::wait_operation(
+                    &instance,
+                    operation,
+                    value["timeout_ms"].as_u64().unwrap_or(30000),
+                )?;
+                print_json(&result);
+                return exit_if_failed(&result);
+            }
+            if command != "request" {
+                let method = match command.as_str() {
+                    "discover" => "discover",
+                    "catalog" => "catalog",
+                    "query" => "query",
+                    "prepare" => "prepare",
+                    "apply" => "apply",
+                    "operation" => "operation",
+                    "saveall" => "save_all",
+                    "save" => "save_document",
+                    "undo" | "redo" => "history",
+                    "view" => "view",
+                    "observe" => "preview_observe",
+                    "perform" => "preview_perform",
+                    _ => {
+                        return Err(BridgeError::new(
+                            "invalid_request",
+                            "unknown command; run --help",
+                        ));
+                    }
+                };
+                let object = value
+                    .as_object_mut()
+                    .ok_or_else(|| BridgeError::new("invalid_request", "JSON object required"))?;
+                object.insert("method".into(), json!(method));
+                if command == "undo" || command == "redo" {
+                    object.insert("redo".into(), json!(command == "redo"));
+                }
+                if command == "observe" {
+                    object.entry("expected_generation").or_insert(Value::Null);
+                }
+            }
+            serde_json::from_value(value)
+                .map_err(|e| BridgeError::new("invalid_request", e.to_string()))?
+        }
+    };
+    match automation::request(&instance, request) {
+        Ok(result) => {
+            print_json(&result);
+            exit_if_failed(&result)
+        }
+        Err(error) => {
+            print_json(&json!({"error":error}));
+            Err(error)
+        }
+    }
+}
+fn exit_if_failed(value: &Value) -> Result<(), BridgeError> {
+    if matches!(
+        value["receipt"]["state"].as_str(),
+        Some("failed" | "unknown")
+    ) {
+        return Err(BridgeError::new(
+            "operation_failed",
+            "see JSON receipt; Unknown must not be replayed",
+        ));
+    }
+    if matches!(
+        value["receipt"]["result"]["status"].as_str(),
+        Some("rejected" | "conflict" | "unsupported")
+    ) {
+        return Err(BridgeError::new(
+            "operation_failed",
+            "project command did not apply; see JSON result",
+        ));
+    }
+    Ok(())
+}

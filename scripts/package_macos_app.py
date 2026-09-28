@@ -36,6 +36,8 @@ def parser():
     result.add_argument('--bundle-id', help='Override the Bundle ID for an isolated QA app')
     result.add_argument('--project', type=Path, help='Existing .cell directory opened by official Startup')
     result.add_argument('--access', choices=('writable', 'read-only'), help='Startup project access')
+    result.add_argument('--automation-write', action='store_true',
+                        help='Explicitly enable local author writes for a writable Startup project')
     return result
 
 
@@ -52,6 +54,10 @@ def validate_options(args):
             raise PackagingError('--project must be an existing .cell directory')
         environment = {'CELL_PROJECT_PATH': str(project),
                        'CELL_PROJECT_ACCESS': args.access or 'writable'}
+    if args.automation_write:
+        if args.project is None or args.access == 'read-only':
+            raise PackagingError('--automation-write requires an existing writable --project')
+        environment['CELL_EDITOR_AUTOMATION_WRITE'] = '1'
     return bundle_id, environment
 
 

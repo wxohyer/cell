@@ -144,3 +144,21 @@
 - 日志 `/tmp/cell-project-assets-{full,feature-full,loopback,port-tests,web-query-check}.log`、
   `/tmp/cell-ai-stage6-query-final.log`。广泛 wasm --tests 暴露既有 DesktopFs / pollster 等错误，
   单独保存 `/tmp/cell-project-assets-wasm.log`，不将编译证据当实际浏览器通过。
+
+### 阶段 6c：运行中应用端点、CLI 与 stdio MCP
+
+- 同用户私有 Unix 端点及随机启动 / 会话 grant；不另开可写 ProjectSession。
+  查询、原 prepared 对象、完整授权要求、apply、保存、确切版本历史与有界回执复用正式端口。
+- 断连继续执行已接受任务，已知 operation 查询结果；Pending / Unknown 不按 TTL 淘汰，不盲目重放。
+  公网、跨重启耐久回执与资产子集委派保持延期。
+- CLI 与 stdio MCP 支持协商、17 个结构化工具、纯 JSON-RPC stdout；E5 绑定及行为属性入口排除。
+  工具使用正式语义版本 2 / 资产版本 1，不复制旧 schema；预览使用完整 opaque String lease。
+- 修复实际 Native 大消息发送错误：accepted socket 切回 blocking，部分响应写失败仅断连，
+  不把 Err JSON 拼在部分正文后。真实 Unicode / 转义 / 深层嵌套双向 Unix 回归通过。
+- automation 20 项通过，Native bridge build 与可执行 MCP 17 工具 smoke、wasm library 编译通过。
+  日志 `/tmp/cell-automation-{tests,build,wasm,docs}.log` 和 `/tmp/cell-automation-mcp-smoke.json`。
+- 增加开发包显式 `--automation-write`（必须有 writable Startup 项目）；普通启动默认不授予写能力。
+  打包回归现 12 项通过，`/tmp/cell-ai-package-write-option-tests.log`。
+- 本次运行已取得 Native 正式作者查询 25,622 字节完整 JSON，已消除此前 8 KiB 截断拼接问题；
+  实际 MCP query / review / apply / Undo / Redo / SaveAll / 保护密码预览输入主路径通过，
+  证据 `/tmp/cell-ai-native-mcp-runtime.{json,log}`；其 Host / 最终平台门禁另记。

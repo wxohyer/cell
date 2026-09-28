@@ -18,6 +18,10 @@ name = "cell_editor_desktop"
 path = "src/main.rs"
 
 [[bin]]
+name = "cell_editor_bridge"
+path = "src/bin/cell_editor_bridge.rs"
+
+[[bin]]
 name = "cell_3d_acceptance"
 path = "src/bin/three_d_acceptance.rs"
 required-features = ["three-d-acceptance"]
@@ -34,6 +38,7 @@ eui_project = { workspace = true }
 anyhow = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
+cell_permission = { workspace = true }
 cell_3d = { workspace = true }
 cell_3d_tools = { workspace = true }
 cell_graphics = { workspace = true }

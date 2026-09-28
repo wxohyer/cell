@@ -1,0 +1,148 @@
+# 运行中编辑器的本机自动化与 MCP
+
+本机端点属于运行中 `CellEditor` Host，所有作品查询和修改复用该窗口已有的唯一
+`ProjectSessionHandle`。桥接进程不打开项目、不创建第二个可写会话、不接受调用者自报的 Principal。
+协议版本为 `1`。Bridge 禁止通过 `ui.property_set` 写入 bind*/on*/command* 行为属性；
+外部 `ui.fragment` 粘贴在正式领域行为策略可声明前返回 Unsupported（不另造 fragment parser）。
+读取已有作者数据、同域复制与其它正式操作遵守原 Adapter 合同，不提供新业务绑定编辑。E5 的 UI 到 Blueprint 业务绑定、登录认证与业务脚本不在该接口范围内。
+
+## 启动与实例发现
+
+```bash
+cargo build --locked --offline -p cell_editor --bins
+cargo run --locked --offline -p cell_editor --bin cell_editor_bridge -- instances
+```
+
+Host 安装后台唤醒器后创建 Unix 本地监听器。注册表位于`/tmp/cell-editor-<uid>`（短路径兼容 macOS Unix socket 长度上限），目录为 `0700`，socket 和实例 JSON 为 `0600`。客户端、服务端均验证
+Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可执行文件与构建身份（版本、二进制长度和修改时间）；PID 不是
+单独的身份凭据。退出清理自己的注册项；崩溃留下的无效项不会成为新的写会话。
+
+零个或多个实例时显式选择启动 ID；任何连接失败都不会自动启动或接管另一编辑器。
+
+```bash
+./target/debug/cell_editor_bridge --instance '<实例 UUID>' attach
+./target/debug/cell_editor_bridge --instance '<实例 UUID>' state
+```
+
+同用户 attach 获取 opaque grant，凭据不写注册表。该 grant 绑定原启动与 Host session generation；
+切项目、权限范围变更应推进 generation 并撤销 grant/prepared handles。首版 Host 允许本机用户代理
+读取当前项目已有的全部授权资源，写入限于声明的操作集合及完整 affected authorization requirements。
+写操作须以 `CELL_EDITOR_AUTOMATION_WRITE=1` 启动 Host 才会启用；只读启动仍可发现和观察。
+开发包可用 `python3 scripts/package_macos_app.py --offline --update --project <QA.cell> --automation-write`
+显式启用；该选项拒绝无项目及只读 Startup。普通打包及 VS Code 默认入口不授予作者写能力。
+不宣称资产子集隔离。原 Session 继续负责真实 Principal、权限、目标、版本、事务与恢复。
+
+## 查询、准备、执行、回执
+
+带参数的 CLI 子命令从 stdin 读取一个 JSON 对象，stdout 输出一个 JSON 对象。
+`request` 接受完整 `Request`（包括 `method`）；其它命令补齐对应 method，不替换目标或版本。
+
+| CLI | MCP 工具 | 输入 / 语义 |
+| --- | --- | --- |
+| `instances` / `attach` / `state` | `editor.instances` / `editor.attach` / `editor.state` | 选定原运行窗口、观察工作台 |
+| `catalog` | `project.catalog` | `query: ProjectAssetQuery`，授权、版本绑定分页 |
+| `query` / `discover` | `document.query` / `capabilities.discover` | `query: ProjectDomainQuery`，复用领域 snapshot/schema |
+| `prepare` | `command.prepare` | `command, label, expected_revision`；不写，返回 operation ID |
+| `apply` | `command.apply` | `prepared`；消费原 opaque plan 一次，返回 operation ID |
+| `operation` / `wait` | `operation.get` / `operation.wait` | `operation`，wait 可指定 `timeout_ms`（0–30000） |
+| `saveall` / `save` | `project.save_all` / `document.save` | 原 `expected_revision`，单文档另带 `asset` |
+| `undo` / `redo` | `history.undo` / `history.redo` | 原 `expected_revision`，完整项目写 grant |
+| `view` | `editor.view_intent` | 明确 asset 的激活、设计/预览、fit、实际倍率 |
+| `observe` | `preview.observe` | 可选 `expected_generation`；运行态敏感内容脱敏 |
+| `perform` | `preview.perform` | 固定 `asset, expected_generation, target, action`；Focus / Activate / SetValue / UTF-8 selection / scroll |
+
+示例（ID 和 revision 必须由当前查询取得）：
+
+```json
+{"query":{"schema_version":1,"project":"<ProjectId>","expected_revision":null,"kinds":[],"limit":256,"cursor":null}}
+```
+
+```json
+{"command":{"command":"create_asset","parent":{"entry":"project","id":"<ProjectId>"},"name":"login","kind":{"custom":"ui"}},"label":"AI 创建登录界面","expected_revision":3}
+```
+
+完整 domain query 示例（语义协议当前为 `2`，与资产目录协议的 `1` 独立）：
+
+```json
+{"query":{"schema_version":2,"asset":"<AssetId>","query":{"scope":null,"kinds":[],"include_descendants":false,"cursor":null,"limit":null}}}
+```
+
+内层结构是 `SemanticQuery::default()` 的完整 JSON。非 null scope 必须使用前次 snapshot 给出的
+完整 SemanticRef，分页 cursor 保留原 scope/filter/version。工具 schema 引用正式 Rust 常量，不猜版本。
+预览 `expected_generation` 是观察给出的完整 opaque 字符串 lease，不转为整数或截断。
+
+`AssetKind` 的实际 JSON 编码以正式查询返回值为准。领域参数通过 `capabilities.discover`
+获取，不从 UI 展示字符串猜测。语义修改须保留 `SemanticActionRequest.expected_revision`
+及完整 `SemanticRef`；请求中的 ProjectRevision 与作者 document revision 是不同基线。
+
+视图与预览请求也先返回 operation ID：后台经正式 `read_asset_metadata` 校验 `asset.view`
+与确切项目版本，回到 GUI 安全点复核实例/项目 generation、Busy、版本和目标后才调用意图钩子；
+不会以内部 Catalog 或缓存 Snapshot 代替权限。预览观察还固定原活动 asset，切页后的旧观察拒绝。
+
+每条作者操作的顺序为：查询 → prepare → wait → 审阅完整 Diff → apply → wait → 根据实际结果
+读取新基线。Prepared 是实例和会话内不可编辑的原始对象；网络 JSON 只返回 review material。
+保存命令也先 prepare，在 Host 复核完整要求后 apply；不会把逐文档保存伪装成原子 SaveAll。
+
+状态 `pending` 表示后台任务尚未终结。`completed.result` 是正式 Session 的原结果，包括
+`command_id/status/revision/diff/history/diagnostics`；只有检查 `status` 才能确定应用成功。
+生产 Applied 不能统一解释为“UI Content 已保存”：作者 WorkingCopy 与文档发布仍有区别。
+feature 会话存在 unpublished edits 时，普通 durable prepare 按正式契约拒绝；桥不启用实验路径，
+不把 `AcceptedInSession` 冒充生产 Applied。
+
+操作 ID 由客户端预先生成，与启动、会话及回执关联。断连不丢弃已经开始的 Future；Host 继续
+消费迟到结果。相同 ID 再次提交会被拒绝，不会自动重放，也不构成跨重启去重保证。传输错误如附
+`operation`，先查询该 ID；Unknown/过期/InstanceChanged 都不能证明之前未执行。
+切项目后旧回执不向新的 grant 披露作者内容，但 Host 仍消费原项目已成功的结果。
+CLI 查询 Failed/Unknown 或 rejected/conflict/unsupported 结果时返回非零退出码；pending 为已交接请求。
+
+## MCP stdio 配置
+
+`cell_editor_bridge mcp` 支持 MCP `2025-11-25` 和 `2025-06-18` 版本协商、initialize、
+notifications/initialized、ping、tools/list、tools/call。JSON-RPC 每行一条消息；stdout 只包含
+协议数据，错误日志走 stderr。EOF 关闭桥接进程，不取消 Host 已开始的作品任务。
+
+客户端配置示例（按客户端文档加入配置，本工具不会自动修改 Codex 用户配置）：
+
+```json
+{
+  "mcpServers": {
+    "cell-editor": {
+      "command": "/absolute/path/to/Cell/target/debug/cell_editor_bridge",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+多个实例时先调用 `editor.instances` 和 `editor.attach`，或用
+`args: ["--instance", "<启动 UUID>", "mcp"]`。工具返回结构化内容和文本内容；工具执行失败为
+`isError: true`，JSON-RPC 格式错误使用标准错误回执。工具调用不会执行 OS shell 命令。
+
+## Host 集成合同与预算
+
+- `Automation::start(wake)`：监听器线程仅验证、解析、排队并唤醒 GUI。
+- `pump(HostContext, view_handler)`：仅在 Host 安全点调度，最多消费 8 条排队消息。
+  Context 给出已打开 session、generation、工作台观察、GUI busy 与操作/完整要求授权判定。
+- 作者 Future 在后台运行，帧不阻塞等待存储。`is_mutating()` 纳入 GUI 作者命令 Busy；读查询不变成作者 Busy。
+- `take_completed_results()` 返回原 ProjectId/generation 和完整 ProjectCommandResult；Host 每次 pump 后
+  必须消费，复用原 controller 回执刷新、Diff 失效与 history 更新。切页不吞 Applied。
+- view_handler 在 GUI 安全点接收类型化意图（含预览操作）；SetValue 最多 16 KiB，Debug 脱敏，结果不得回显输入值；不是 Project 命令，不允许绑定/事件业务旁路。
+- Native Unix 实现；wasm 和不支持的平台明确 Unsupported，无空实现伪装连接成功。
+
+请求最多 4 MiB、完整响应最多 16 MiB、监听并发客户端 8、请求队列 32、后台 Session 任务 1、
+operation registry 128（总回执预算 64 MiB，开始任务前预留完整响应空间）、prepared handles 32（总 review 预算 32 MiB）。Prepared 5 分钟过期，确定终态回执保留 10 分钟。
+Pending 及尚不确定的写结果不被自动淘汰，容量满明确拒绝新任务。Diff 超预算不得分页截断为
+“完整 Diff”；准备先拒绝过大 review。等待最多 30 秒，超时仅返回当前回执而非重放写入。
+
+## 实施与验证边界
+
+协议、Unix peer/权限、真实 DesktopSession prepare/apply、单次 plan 消费、原版本冲突、
+Undo、SaveAll、grant/Busy、切项目、IPC 重连与 stdio 协商有可执行回归。
+实际 GUI/MCP 联通、Native/Web 编译和预览几何验收由实施记录分别报告；服务启动和配置示例
+本身不证明 UI 制作流程通过。耐久回执、跨重启确切去重、公网、跨用户协作、Windows named pipe
+及 E5 业务绑定仍按获批计划后续处理。
+
+参考：[MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、
+[MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、
+[Editor 权威契约](../../../docs/architecture/editor-interaction-command-contract.md)、
+[实施计划](../../../docs/development/editor-authoring-ai-access-implementation-plan-2026-09-28.md)。

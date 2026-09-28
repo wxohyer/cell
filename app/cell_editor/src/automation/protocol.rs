@@ -1,0 +1,299 @@
+//! Versioned local protocol. Values sent by a client cannot select a Principal.
+use cell_project::{ProjectCommand, ProjectDomainQuery, ProjectRevision};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const PROTOCOL_VERSION: u32 = 1;
+pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_OPERATIONS: usize = 128;
+pub const MAX_PREPARED: usize = 32;
+pub const MAX_RECEIPT_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_PREPARED_BYTES: usize = 32 * 1024 * 1024;
+
+/// Fail serialization before allocating beyond the negotiated budget.
+pub fn encode_bounded(value: &impl Serialize, limit: usize) -> Result<Vec<u8>, BridgeError> {
+    struct Buffer {
+        bytes: Vec<u8>,
+        limit: usize,
+    }
+    impl std::io::Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
+                return Err(std::io::Error::other("serialized JSON exceeds budget"));
+            }
+            self.bytes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut buffer = Buffer {
+        bytes: Vec::new(),
+        limit,
+    };
+    serde_json::to_writer(&mut buffer, value)
+        .map_err(|e| BridgeError::new("budget_exceeded", e.to_string()))?;
+    Ok(buffer.bytes)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Envelope {
+    pub version: u32,
+    /// Caller-generated correlation only; duplicate IDs are rejected, never replayed.
+    pub request_id: String,
+    pub instance: String,
+    pub grant: Option<String>,
+    pub request: Request,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Attach,
+    State,
+    Capabilities,
+    Catalog {
+        query: cell_project::ProjectAssetQuery,
+    },
+    Query {
+        query: ProjectDomainQuery,
+    },
+    Discover {
+        query: ProjectDomainQuery,
+    },
+    Prepare {
+        command: ProjectCommand,
+        label: String,
+        expected_revision: ProjectRevision,
+    },
+    Apply {
+        prepared: String,
+    },
+    Operation {
+        operation: String,
+    },
+    SaveAll {
+        expected_revision: ProjectRevision,
+    },
+    SaveDocument {
+        asset: db::AssetId,
+        expected_revision: ProjectRevision,
+    },
+    History {
+        redo: bool,
+        expected_revision: ProjectRevision,
+    },
+    View {
+        intent: ViewIntent,
+    },
+    PreviewObserve {
+        expected_generation: Option<String>,
+    },
+    PreviewPerform {
+        asset: db::AssetId,
+        expected_generation: String,
+        target: uuid::Uuid,
+        action: PreviewAction,
+    },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ViewIntent {
+    ActivateDocument {
+        asset: db::AssetId,
+    },
+    SetMode {
+        asset: db::AssetId,
+        mode: EditorMode,
+    },
+    Fit {
+        asset: db::AssetId,
+    },
+    SetZoom {
+        asset: db::AssetId,
+        factor: f32,
+    },
+    PreviewObserve {
+        expected_generation: Option<String>,
+    },
+    PreviewPerform {
+        asset: db::AssetId,
+        expected_generation: String,
+        target: uuid::Uuid,
+        action: PreviewAction,
+    },
+}
+/// Runtime input only: never modifies author properties or installs business bindings.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PreviewAction {
+    Focus,
+    Activate,
+    SetValue { value: String },
+    SetTextSelection { anchor: usize, focus: usize },
+    ScrollIntoView,
+}
+impl std::fmt::Debug for PreviewAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SetValue { .. } => f.write_str("SetValue([redacted])"),
+            Self::SetTextSelection { anchor, focus } => f
+                .debug_struct("SetTextSelection")
+                .field("anchor", anchor)
+                .field("focus", focus)
+                .finish(),
+            Self::Focus => f.write_str("Focus"),
+            Self::Activate => f.write_str("Activate"),
+            Self::ScrollIntoView => f.write_str("ScrollIntoView"),
+        }
+    }
+}
+impl PreviewAction {
+    pub fn validate(&self) -> Result<(), BridgeError> {
+        if matches!(self,Self::SetValue{value} if value.len()>16*1024) {
+            return Err(BridgeError::new(
+                "budget_exceeded",
+                "preview input exceeds 16 KiB",
+            ));
+        }
+        Ok(())
+    }
+    pub fn into_semantics(self) -> eui::SemanticsAction {
+        match self {
+            Self::Focus => eui::SemanticsAction::Focus,
+            Self::Activate => eui::SemanticsAction::Activate,
+            Self::SetValue { value } => eui::SemanticsAction::SetValue(value),
+            Self::SetTextSelection { anchor, focus } => {
+                eui::SemanticsAction::SetTextSelection { anchor, focus }
+            }
+            Self::ScrollIntoView => eui::SemanticsAction::ScrollIntoView,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorMode {
+    Design,
+    Preview,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BridgeError {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+}
+impl BridgeError {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            operation: None,
+        }
+    }
+    pub fn with_operation(mut self, operation: String) -> Self {
+        self.operation = Some(operation);
+        self
+    }
+    pub fn unsupported(message: impl Into<String>) -> Self {
+        Self::new("unsupported", message)
+    }
+}
+impl std::fmt::Display for BridgeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+impl std::error::Error for BridgeError {}
+impl From<std::io::Error> for BridgeError {
+    fn from(e: std::io::Error) -> Self {
+        Self::new("transport", e.to_string())
+    }
+}
+impl From<cell_project::ProjectSessionPortError> for BridgeError {
+    fn from(e: cell_project::ProjectSessionPortError) -> Self {
+        Self::new(
+            &serde_json::to_value(e.code())
+                .unwrap()
+                .as_str()
+                .unwrap_or("internal")
+                .to_owned(),
+            e.provider_message(),
+        )
+    }
+}
+pub type Reply = Result<Value, BridgeError>;
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Instance {
+    pub protocol: u32,
+    pub instance: String,
+    pub pid: u32,
+    pub started_unix_ms: u64,
+    pub executable: String,
+    pub build: String,
+    pub socket: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "state")]
+pub enum OperationState {
+    Pending,
+    Completed { result: Value },
+    Failed { error: BridgeError },
+    Unknown,
+}
+pub fn capabilities() -> Value {
+    serde_json::json!({"protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["editor.state","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform"],"limits":{"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":false})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn envelope_cannot_accept_self_reported_principal() {
+        let input = serde_json::json!({"version":1,"instance":"instance","request_id":"id","grant":"grant","principal":"admin","request":{"method":"state"}});
+        assert!(serde_json::from_value::<Envelope>(input).is_err());
+    }
+    #[test]
+    fn bounded_encoding_has_exact_budget() {
+        assert_eq!(encode_bounded(&serde_json::json!({}), 2).unwrap(), b"{}");
+        assert!(encode_bounded(&serde_json::json!("secret"), 3).is_err());
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    #[test]
+    fn preview_action_debug_redacts_value_and_limits_input() {
+        let action = PreviewAction::SetValue {
+            value: "secret-password".into(),
+        };
+        assert!(!format!("{action:?}").contains("secret-password"));
+        assert!(action.validate().is_ok());
+        assert!(
+            PreviewAction::SetValue {
+                value: "x".repeat(16385)
+            }
+            .validate()
+            .is_err()
+        );
+    }
+    #[test]
+    fn preview_perform_requires_exact_observation_and_has_no_binding_action() {
+        assert!(
+            serde_json::from_value::<Request>(
+                serde_json::json!({"method":"preview_perform","action":{"action":"activate"}})
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<PreviewAction>(
+                serde_json::json!({"action":"bind","command":"login"})
+            )
+            .is_err()
+        );
+    }
+}

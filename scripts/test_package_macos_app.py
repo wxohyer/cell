@@ -31,6 +31,20 @@ class OptionsTests(unittest.TestCase):
             args.access = None
             self.assertEqual(package.validate_options(args)[1]['CELL_PROJECT_ACCESS'], 'writable')
 
+    def test_automation_write_is_explicit_and_needs_writable_startup_project(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary) / 'isolated.cell'
+            project.mkdir()
+            args = package.parser().parse_args(['--project', str(project)])
+            self.assertNotIn('CELL_EDITOR_AUTOMATION_WRITE', package.validate_options(args)[1])
+            args.automation_write = True
+            self.assertEqual(package.validate_options(args)[1]['CELL_EDITOR_AUTOMATION_WRITE'], '1')
+            args.access = 'read-only'
+            with self.assertRaises(package.PackagingError):
+                package.validate_options(args)
+        with self.assertRaises(package.PackagingError):
+            package.validate_options(package.parser().parse_args(['--automation-write']))
+
     def test_rejects_invalid_identifier_access_without_project_and_non_project(self):
         for options in [['--bundle-id', 'bad id'], ['--bundle-id', 'single'],
                         ['--access', 'read-only']]:

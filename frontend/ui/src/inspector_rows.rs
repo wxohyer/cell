@@ -13,7 +13,7 @@ use eui_components::{
 use ui_editor::UiNodeId;
 
 use crate::{
-    author_view::{UiAuthorViews, UiInspectorLease},
+    author_view::{UiAuthorViews, UiEventHandlerIntent, UiInspectorLease},
     inspector_schema::{UiInspectorEditorKind, UiInspectorFieldSpec},
 };
 
@@ -82,10 +82,14 @@ pub struct UiInspectorRows {
     attribute_visible: WidgetId,
     current: Vec<FieldRowKey<Target>>,
     draft_leases: BTreeMap<FieldRowKey<Target>, UiInspectorLease>,
+    projected_values: BTreeMap<FieldRowKey<Target>, String>,
     submitted: BTreeMap<FieldRowKey<Target>, FieldSubmission>,
     batch_submissions: BTreeMap<WidgetId, String>,
     batch_lease: Option<UiInspectorLease>,
     cancelled_blurs: BTreeSet<WidgetId>,
+    author_project_revision: Option<cell_project::ProjectRevision>,
+    event_leases: BTreeMap<WidgetId, UiEventHandlerIntent>,
+    batch_event_leases: BTreeMap<WidgetId, UiEventHandlerIntent>,
 }
 
 impl UiInspectorRows {
@@ -113,15 +117,25 @@ impl UiInspectorRows {
             attribute_visible: id("ui-attribute-visible")?,
             current: Vec::new(),
             draft_leases: BTreeMap::new(),
+            projected_values: BTreeMap::new(),
             submitted: BTreeMap::new(),
             batch_submissions: BTreeMap::new(),
             batch_lease: None,
             cancelled_blurs: BTreeSet::new(),
+            author_project_revision: None,
+            event_leases: BTreeMap::new(),
+            batch_event_leases: BTreeMap::new(),
         })
     }
 
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         self.rows.outputs_mut()
+    }
+
+    /// Exact metadata from the Host's authorized UiAuthorSnapshot; never infer
+    /// a ProjectRevision from the unrelated document revision.
+    pub fn set_author_project_context(&mut self, revision: Option<cell_project::ProjectRevision>) {
+        self.author_project_revision = revision;
     }
 
     pub fn sync(
@@ -135,7 +149,7 @@ impl UiInspectorRows {
         let desired = snapshot
             .as_ref()
             .map_or_else(Vec::new, |((project, asset), snapshot)| {
-                snapshot
+                let mut desired = snapshot
                     .fields
                     .iter()
                     .filter(|field| field.key != "slot.section" && field.key != "attribute.section")
@@ -152,8 +166,36 @@ impl UiInspectorRows {
                             variant(field),
                         )
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                desired.extend(snapshot.events.iter().map(|event| {
+                    FieldRowKey::new(
+                        self.container,
+                        [(*project, *asset, snapshot.selected)],
+                        format!("behavior.event:{}", event.host_event),
+                        "event-v1",
+                    )
+                }));
+                desired
             });
+        self.projected_values = desired
+            .iter()
+            .filter_map(|key| {
+                let spec = snapshot
+                    .as_ref()?
+                    .1
+                    .fields
+                    .iter()
+                    .find(|spec| spec.key == key.field)?;
+                Some((
+                    key.clone(),
+                    if spec.mixed {
+                        String::new()
+                    } else {
+                        spec.value.clone()
+                    },
+                ))
+            })
+            .collect();
         let theme = ui.theme();
         self.rows
             .reconcile(ui.runtime_mut().scene_mut(), &desired, |key| {
@@ -170,7 +212,9 @@ impl UiInspectorRows {
                     "choice-v1" => CHOICE.with(|row| row.instantiate(&factories, &theme)),
                     "alignment-v1" => ALIGNMENT.with(|row| row.instantiate(&factories, &theme)),
                     "anchor-v1" => ANCHOR.with(|row| row.instantiate(&factories, &theme)),
-                    "toggle-v1" => TOGGLE.with(|row| row.instantiate(&factories, &theme)),
+                    "toggle-v1" | "event-v1" => {
+                        TOGGLE.with(|row| row.instantiate(&factories, &theme))
+                    }
                     "label-v1" => LABEL.with(|row| row.instantiate(&factories, &theme)),
                     _ if key.field == "slot.item.margin" => {
                         MARGIN_SUMMARY.with(|row| row.instantiate(&factories, &theme))
@@ -182,6 +226,11 @@ impl UiInspectorRows {
                 }
             })?;
         self.current = desired;
+        self.event_leases.retain(|id, _| {
+            self.rows
+                .owner_for_widget(*id)
+                .is_some_and(|key| self.current.contains(key))
+        });
         self.finish_cancelled_blurs(ui);
         self.draft_leases
             .retain(|key, _| self.current.contains(key));
@@ -239,6 +288,48 @@ impl UiInspectorRows {
                 });
         }
         if let Some((_, snapshot)) = snapshot {
+            for key in self.current.iter().filter(|key| key.variant == "event-v1") {
+                let Some(event) = snapshot
+                    .events
+                    .iter()
+                    .find(|event| key.field == format!("behavior.event:{}", event.host_event))
+                else {
+                    continue;
+                };
+                let Some(id) = self.rows.row(key).and_then(|row| row.id("ui-row-toggle")) else {
+                    continue;
+                };
+                let label = match event.host_event.as_str() {
+                    "ui.activate" => "激活",
+                    "ui.value_changed" => "值改变",
+                    "ui.submitted" => "提交",
+                    "ui.mount" => "界面挂载",
+                    "ui.unmount" => "界面移除",
+                    event => event,
+                };
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |widget| {
+                        let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                        button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+                        button.set_label(format!(
+                            "创建{label}处理逻辑{}",
+                            if !event.runtime_supported {
+                                " · 安全宿主尚未接通"
+                            } else if event.needs_migration {
+                                " · 需先升级格式"
+                            } else {
+                                ""
+                            }
+                        ));
+                        button.set_enabled(
+                            snapshot.editable
+                                && !event.needs_migration
+                                && event.runtime_supported
+                                && self.author_project_revision.is_some(),
+                        );
+                    });
+            }
             for (key, spec) in
                 self.current
                     .iter()
@@ -476,12 +567,94 @@ impl UiInspectorRows {
     /// candidate twice even when the first dispatch fails synchronously.
     pub fn begin_action_batch(&mut self, views: &UiAuthorViews) {
         self.batch_submissions.clear();
-        self.batch_lease = views.inspector_snapshot().as_ref().map(lease);
+        let snapshot = views.inspector_snapshot();
+        self.batch_lease = snapshot.as_ref().map(lease);
+        self.batch_event_leases.clear();
+        if let (Some(snapshot), Some(project_revision)) = (snapshot, self.author_project_revision) {
+            for key in self.current.iter().filter(|key| key.variant == "event-v1") {
+                let Some((project, asset, _)) = key.targets.first().copied() else {
+                    continue;
+                };
+                let Some(event) = snapshot
+                    .events
+                    .iter()
+                    .find(|event| key.field == format!("behavior.event:{}", event.host_event))
+                else {
+                    continue;
+                };
+                let Some(id) = self.rows.row(key).and_then(|row| row.id("ui-row-toggle")) else {
+                    continue;
+                };
+                self.batch_event_leases.insert(
+                    id,
+                    UiEventHandlerIntent {
+                        project,
+                        asset,
+                        project_revision,
+                        root: snapshot.root,
+                        revision: snapshot.revision,
+                        target: event.target,
+                        host_event: event.host_event.clone(),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Focus alone is not a Draft. A dispatched candidate remains Pending/Unknown,
+    /// while additional local edits or IME composition are unconfirmed.
+    pub fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
+        let Some(id) = scene.focused_widget() else {
+            return false;
+        };
+        let Some(key) = self.rows.owner_for_widget(id) else {
+            return false;
+        };
+        if !self.current.contains(key) {
+            return false;
+        }
+        scene
+            .with_widget(id, |widget| {
+                let Some(input) = widget.as_any().downcast_ref::<eui::TextInput>() else {
+                    return false;
+                };
+                if !input.preedit().is_empty() {
+                    return true;
+                }
+                let baseline = self
+                    .submitted
+                    .get(key)
+                    .and_then(|submission| submission.pending.as_ref())
+                    .map(|pending| pending.value.as_str());
+                if let Some(baseline) = baseline {
+                    return input.text() != baseline;
+                }
+                self.projected_values
+                    .get(key)
+                    .is_some_and(|baseline| input.text() != baseline)
+            })
+            .unwrap_or(false)
     }
 
     /// Editor Input's semantic cancellation discards only the focused local
     /// candidate. It neither cancels nor compensates any dispatched command.
     pub fn cancel_focused_draft(&mut self, ui: &mut DeclarativeUi, views: &UiAuthorViews) -> bool {
+        if !self.cancel_focused_draft_for_transition(ui, views) {
+            return false;
+        }
+        if let Some(canvas) = views.canvas_widget_id(ui.runtime().scene()) {
+            ui.runtime_mut().scene_mut().request_focus(canvas);
+        }
+        true
+    }
+
+    /// Restore/suppress blur first; App performs the final surface focus handoff.
+    /// Submitted Pending/Unknown presentation and its Project request remain intact.
+    pub fn cancel_focused_draft_for_transition(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        views: &UiAuthorViews,
+    ) -> bool {
         if ui
             .runtime()
             .scene()
@@ -531,20 +704,17 @@ impl UiInspectorRows {
                     .as_any_mut()
                     .downcast_mut::<eui::TextInput>()
                     .unwrap();
-                input.set_text(value);
+                input.set_text_silent(value);
+                input.retire_edit_session(true);
                 input.clear_error();
-                // Cancellation is not a second confirmation on the following blur.
-                input.set_submit_on_blur(false);
+                // The formal one-shot retirement suppresses only the cancelled blur.
             });
         self.cancelled_blurs.insert(source);
-        if let Some(canvas) = views.canvas_widget_id(ui.runtime().scene()) {
-            ui.runtime_mut().scene_mut().request_focus(canvas);
-        }
         true
     }
 
-    /// Restore the declared blur policy after the input transaction consumed
-    /// the cancelled FocusOut, before the user can begin another edit frame.
+    /// Forget retired sources after their focus transition. The declared blur
+    /// policy remains unchanged; TextInput consumes one-shot suppression itself.
     pub fn finish_cancelled_blurs(&mut self, ui: &mut DeclarativeUi) {
         self.cancelled_blurs.retain(|id| {
             ui.runtime_mut()
@@ -553,14 +723,7 @@ impl UiInspectorRows {
                     let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() else {
                         return false;
                     };
-                    if input.is_focused() {
-                        true
-                    } else {
-                        // All mounted Inspector text templates declare submit-on-blur.
-                        // Restore it only after the cancelled focus transition ran.
-                        input.set_submit_on_blur(true);
-                        false
-                    }
+                    if input.is_focused() { true } else { false }
                 })
                 .unwrap_or(false)
         });
@@ -630,6 +793,49 @@ impl UiInspectorRows {
         if current_nodes != mounted_nodes {
             // A same-frame selection switch can precede row reconciliation.
             // The old Widget source must never acquire the new selection's lease.
+            return true;
+        }
+        if key.variant == "event-v1" {
+            let Some(event) = snapshot
+                .events
+                .iter()
+                .find(|event| key.field == format!("behavior.event:{}", event.host_event))
+            else {
+                return true;
+            };
+            let Some((project, asset, _)) = key.targets.first().copied() else {
+                return true;
+            };
+            let captured = self
+                .batch_event_leases
+                .get(&action.source)
+                .cloned()
+                .or_else(|| {
+                    self.author_project_revision
+                        .map(|project_revision| UiEventHandlerIntent {
+                            project,
+                            asset,
+                            project_revision,
+                            root: snapshot.root,
+                            revision: snapshot.revision,
+                            target: event.target,
+                            host_event: event.host_event.clone(),
+                        })
+                });
+            if action.kind == UiActionKind::Pressed {
+                if let Some(intent) = captured {
+                    self.event_leases.insert(action.source, intent);
+                }
+            } else if action.kind == UiActionKind::Released {
+                self.event_leases.remove(&action.source);
+            } else if action.kind == UiActionKind::Activated {
+                let intent = self.event_leases.remove(&action.source).or(captured);
+                if let Some(intent) = intent {
+                    if let Err(error) = views.request_event_handler(intent) {
+                        views.set_error(Some(error));
+                    }
+                }
+            }
             return true;
         }
         let Some(spec) = snapshot.fields.iter().find(|field| field.key == key.field) else {
@@ -2194,5 +2400,255 @@ mod tests {
                 assert_eq!(field.preedit(), "候选");
             })
             .unwrap();
+    }
+    #[test]
+    fn behavior_event_row_freezes_full_project_context_for_keyboard_batch() {
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        let mut behavior = (*document).clone();
+        behavior.schema_version = 4;
+        views.set_document(Some(Arc::new(behavior)), 7);
+        views.set_selection(Some(node));
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(12)));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let button = control(&mut rows, "behavior.event:ui.activate", "ui-row-toggle");
+        rows.begin_action_batch(&views);
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(13)));
+        ui.runtime_mut()
+            .perform_semantics_action(eui::SemanticsActionRequest {
+                target: button,
+                action: eui::SemanticsAction::Activate,
+            });
+        let frame = ui.runtime_mut().update(Vec2::new(360., 600.));
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        let actions = views.drain_actions();
+        assert!(
+            matches!(actions.as_slice(), [crate::UiAuthorAction::EnsureEventHandler(intent)]
+            if intent.project == owner.0 && intent.asset == owner.1 && intent.project_revision.value() == 12
+                && intent.revision == 7 && intent.root == document.root && intent.target == Some(node)
+                && intent.host_event == "ui.activate")
+        );
+        assert_eq!(views.inspector_snapshot().unwrap().revision, 7);
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(14)));
+        rows.begin_action_batch(&views);
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(15)));
+        ui.runtime_mut().scene_mut().request_focus(button);
+        ui.runtime_mut().update(Vec2::new(360., 600.));
+        let frame = ui.runtime_mut().scene_mut().update_with_event(
+            Vec2::new(360., 600.),
+            Default::default(),
+            eui::UiEventKind::Key(eui::UiKeyEvent {
+                key: eui::UiKey::Enter,
+                repeat_count: 1,
+                modifiers: Default::default(),
+            }),
+        );
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::EnsureEventHandler(intent)]
+            if intent.project_revision.value()==14 && intent.revision==7)
+        );
+    }
+
+    #[test]
+    fn event_pressed_lease_rejects_later_author_revision_and_old_owner() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let mut document = (*original).clone();
+        document.schema_version = 4;
+        let document = Arc::new(document);
+        views.set_document(Some(document.clone()), 7);
+        views.set_selection(Some(node));
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(4)));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let old = control(&mut rows, "behavior.event:ui.activate", "ui-row-toggle");
+        rows.begin_action_batch(&views);
+        rows.handle_action(&UiAction::new(old, UiActionKind::Pressed), &views, &mut ui);
+        views.set_document(Some(document.clone()), 8);
+        views.set_selection(Some(node));
+        rows.handle_action(
+            &UiAction::new(old, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        assert!(views.drain_actions().is_empty());
+        let next_owner = (ProjectId::from_bytes([9; 16]).unwrap(), owner.1);
+        rows.sync(&mut ui, &views, Some(next_owner)).unwrap();
+        rows.begin_action_batch(&views);
+        assert!(!rows.handle_action(
+            &UiAction::new(old, UiActionKind::Activated),
+            &views,
+            &mut ui
+        ));
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn legacy_event_entry_requires_explicit_migration_and_logic_hides_entries() {
+        let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(1)));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let snapshot = views.inspector_snapshot().unwrap();
+        assert!(
+            snapshot
+                .events
+                .iter()
+                .any(|event| event.host_event == "ui.activate" && event.needs_migration)
+        );
+        let button = control(&mut rows, "behavior.event:ui.activate", "ui-row-toggle");
+        rows.handle_action(
+            &UiAction::new(button, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        assert!(views.drain_actions().is_empty());
+        views.set_surface(crate::UiAuthorSurface::Logic);
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(views.inspector_snapshot().unwrap().events.is_empty());
+        assert!(!rows.current.iter().any(|key| key.variant == "event-v1"));
+    }
+
+    #[test]
+    fn run_draft_query_counts_edit_or_ime_but_not_focus_or_pending() {
+        let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.name", "ui-row-text");
+        ui.runtime_mut().scene_mut().request_focus(input);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(360., 600.), Default::default());
+        assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
+        rows.begin_action_batch(&views);
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(input, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap()
+                    .set_text("local draft");
+            });
+        assert!(
+            rows.has_unconfirmed_draft(ui.runtime().scene()),
+            "query runs before action dispatch"
+        );
+        confirm(&mut rows, &views, &mut ui, input, "local draft");
+        rows.finish_dispatch(input, UiInspectorDispatchResult::Pending);
+        assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
+        ui.runtime_mut().scene_mut().update_with_event(
+            Vec2::new(360., 600.),
+            Default::default(),
+            eui::UiEventKind::Ime(eui::UiImeEvent {
+                preedit: "候选".into(),
+                cursor: Some((0, 6)),
+            }),
+        );
+        assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+        assert!(rows.cancel_focused_draft_for_transition(&mut ui, &views));
+        assert_eq!(text(&ui, input).0, "local draft");
+        assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(input));
+        assert!(
+            rows.submitted
+                .values()
+                .any(|submission| submission.pending.is_some())
+        );
+    }
+    #[test]
+    fn protected_value_event_rows_are_disabled_and_cannot_queue_handler_intents() {
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        let mut protected = (*document).clone();
+        protected.schema_version = 4;
+        protected.nodes.get_mut(&node).unwrap().tag = "TextInput".into();
+        protected
+            .nodes
+            .get_mut(&node)
+            .unwrap()
+            .attributes
+            .insert("password".into(), "true".into());
+        views.set_document(Some(Arc::new(protected)), 7);
+        views.set_selection(Some(node));
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(2)));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let events = views.inspector_snapshot().unwrap().events;
+        assert_eq!(events.len(), 2);
+        assert!(
+            events
+                .iter()
+                .all(|event| !event.runtime_supported && event.runtime_note.is_some())
+        );
+        for event in events {
+            let button = control(
+                &mut rows,
+                &format!("behavior.event:{}", event.host_event),
+                "ui-row-toggle",
+            );
+            let semantics = ui
+                .runtime()
+                .scene()
+                .with_widget(button, |widget| widget.semantics())
+                .unwrap();
+            assert_eq!(
+                ui.runtime()
+                    .scene()
+                    .with_widget(button, |widget| widget.is_enabled()),
+                Some(false)
+            );
+            assert!(semantics.label.unwrap().contains("安全宿主"));
+            rows.handle_action(
+                &UiAction::new(button, UiActionKind::Activated),
+                &views,
+                &mut ui,
+            );
+        }
+        assert!(views.drain_actions().is_empty());
+    }
+    #[test]
+    fn activating_event_entry_preserves_focused_draft_until_host_surface_transition() {
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        let mut document = (*document).clone();
+        document.schema_version = 4;
+        views.set_document(Some(Arc::new(document)), 7);
+        views.set_selection(Some(node));
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(2)));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let input = control(&mut rows, "widget.name", "ui-row-text");
+        let button = control(&mut rows, "behavior.event:ui.activate", "ui-row-toggle");
+        ui.runtime_mut().scene_mut().request_focus(input);
+        ui.runtime_mut().update(Vec2::new(360., 600.));
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(input, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap()
+                    .set_text("unconfirmed")
+            });
+        rows.begin_action_batch(&views);
+        ui.runtime_mut()
+            .perform_semantics_action(eui::SemanticsActionRequest {
+                target: button,
+                action: eui::SemanticsAction::Activate,
+            });
+        let frame = ui.runtime_mut().update(Vec2::new(360., 600.));
+        assert!(
+            !frame
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::Submitted)
+        );
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(input));
+        assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        assert!(matches!(
+            views.drain_actions().as_slice(),
+            [crate::UiAuthorAction::EnsureEventHandler(_)]
+        ));
+        assert!(rows.cancel_focused_draft_for_transition(&mut ui, &views));
+        assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
     }
 }

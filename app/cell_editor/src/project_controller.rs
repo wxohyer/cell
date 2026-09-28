@@ -497,6 +497,30 @@ impl ProjectController {
         return self.provider.is_some();
     }
 
+    /// Composition-root resolver lease, bound to the exact open session. Runtime
+    /// hosts only receive the frozen result and never this mutation-capable port.
+    pub(crate) fn application_run_source(
+        &self,
+    ) -> Result<(ProjectSessionHandle, cell_project::ProjectRevision, u64), String> {
+        if self.has_pending_author_operation() {
+            return Err("作者操作正在进行，请等待确切回执后运行".into());
+        }
+        let session = self.session.clone().ok_or("请先打开项目")?;
+        let snapshot = session
+            .current_explorer_snapshot()
+            .map_err(|error| error.to_string())?;
+        if Some(snapshot.project_id) != self.current_project_id() {
+            return Err("运行项目会话已变化".into());
+        }
+        Ok((
+            session,
+            cell_project::ProjectRevision::new(snapshot.generation),
+            self.session_binding_generation,
+        ))
+    }
+    pub(crate) fn application_session_generation(&self) -> u64 {
+        self.session_binding_generation
+    }
     pub fn has_pending_operation(&self) -> bool {
         self.external_command_pending || self.local_pending_operation()
     }

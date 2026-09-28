@@ -6,7 +6,7 @@ use crate::titlebar_toolbar::{
     ToolbarOwner, ZoomPresentation,
 };
 use eui::Widget;
-use ui_editor_frontend::author_view::{UiAuthorMode, UiAuthorToolbarAction};
+use ui_editor_frontend::author_view::{UiAuthorMode, UiAuthorSurface, UiAuthorToolbarAction};
 
 impl CellEditor {
     fn editor_titlebar_model(&self) -> Option<ToolbarModel> {
@@ -186,6 +186,7 @@ impl CellEditor {
             EditorKind::Ui => {
                 let views = self.editor_documents.active_ui_views()?;
                 let mode = views.mode();
+                let logic = views.surface() == UiAuthorSurface::Logic;
                 let toolbar = views.toolbar_state();
                 let item = |kind, label: &str, icon, enabled, group| {
                     let mut a = action(kind, label, icon, enabled, false);
@@ -193,78 +194,98 @@ impl CellEditor {
                     a.group = group;
                     a
                 };
+                let mut actions = vec![
+                    action(
+                        PrimaryAction::UiDesign,
+                        if logic { "布局" } else { "设计" },
+                        "cell/editor/design",
+                        visible,
+                        !logic && mode == UiAuthorMode::Design,
+                    ),
+                    action(
+                        PrimaryAction::UiPreview,
+                        "预览",
+                        "cell/editor/preview",
+                        visible,
+                        mode == UiAuthorMode::Preview,
+                    ),
+                    action(
+                        PrimaryAction::UiLogic,
+                        "逻辑",
+                        "cell/resources/blueprint-scene",
+                        visible,
+                        logic,
+                    ),
+                    item(
+                        PrimaryAction::UiSave,
+                        "保存界面",
+                        "cell/actions/save",
+                        visible && toolbar.save_enabled,
+                        ToolbarGroup::History,
+                    ),
+                    item(
+                        PrimaryAction::UiUndo,
+                        "撤销",
+                        "cell/actions/undo",
+                        visible
+                            && self.project_controller.can_modify_project()
+                            && self.project_controller.can_undo(),
+                        ToolbarGroup::History,
+                    ),
+                    item(
+                        PrimaryAction::UiRedo,
+                        "重做",
+                        "cell/actions/redo",
+                        visible
+                            && self.project_controller.can_modify_project()
+                            && self.project_controller.can_redo(),
+                        ToolbarGroup::History,
+                    ),
+                    item(
+                        PrimaryAction::UiZoomOut,
+                        "缩小",
+                        "cell/navigation/zoom-out",
+                        visible,
+                        ToolbarGroup::View,
+                    ),
+                    item(
+                        PrimaryAction::UiZoomIn,
+                        "放大",
+                        "cell/navigation/zoom-in",
+                        visible,
+                        ToolbarGroup::View,
+                    ),
+                    item(
+                        PrimaryAction::UiFit,
+                        "适应画幅",
+                        "cell/navigation/fit-view",
+                        visible,
+                        ToolbarGroup::View,
+                    ),
+                    item(
+                        PrimaryAction::UiCanvasSize,
+                        &format!("切换画布尺寸 · {}", toolbar.canvas_size_label),
+                        "cell/editor/desktop",
+                        visible,
+                        ToolbarGroup::Canvas,
+                    ),
+                ];
+                if logic {
+                    actions.retain(|action| {
+                        !matches!(
+                            action.action,
+                            PrimaryAction::UiPreview | PrimaryAction::UiCanvasSize
+                        )
+                    });
+                }
                 (
                     "cell/resources/ui-scene",
-                    toolbar.canvas_size_label.clone(),
-                    vec![
-                        action(
-                            PrimaryAction::UiDesign,
-                            "设计",
-                            "cell/editor/design",
-                            visible,
-                            mode == UiAuthorMode::Design,
-                        ),
-                        action(
-                            PrimaryAction::UiPreview,
-                            "预览",
-                            "cell/editor/preview",
-                            visible,
-                            mode == UiAuthorMode::Preview,
-                        ),
-                        item(
-                            PrimaryAction::UiSave,
-                            "保存界面",
-                            "cell/actions/save",
-                            visible && toolbar.save_enabled,
-                            ToolbarGroup::History,
-                        ),
-                        item(
-                            PrimaryAction::UiUndo,
-                            "撤销",
-                            "cell/actions/undo",
-                            visible
-                                && self.project_controller.can_modify_project()
-                                && self.project_controller.can_undo(),
-                            ToolbarGroup::History,
-                        ),
-                        item(
-                            PrimaryAction::UiRedo,
-                            "重做",
-                            "cell/actions/redo",
-                            visible
-                                && self.project_controller.can_modify_project()
-                                && self.project_controller.can_redo(),
-                            ToolbarGroup::History,
-                        ),
-                        item(
-                            PrimaryAction::UiZoomOut,
-                            "缩小",
-                            "cell/navigation/zoom-out",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        item(
-                            PrimaryAction::UiZoomIn,
-                            "放大",
-                            "cell/navigation/zoom-in",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        item(
-                            PrimaryAction::UiFit,
-                            "适应画幅",
-                            "cell/navigation/fit-view",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        item(
-                            PrimaryAction::UiCanvasSize,
-                            &format!("切换画布尺寸 · {}", toolbar.canvas_size_label),
-                            "cell/editor/desktop",
-                            visible,
-                            ToolbarGroup::Canvas,
-                        ),
-                    ],
+                    if logic {
+                        "逻辑".into()
+                    } else {
+                        toolbar.canvas_size_label.clone()
+                    },
+                    actions,
                 )
             }
             EditorKind::Scene => (
@@ -305,7 +326,11 @@ impl CellEditor {
         Some(ToolbarModel {
             zoom: match kind {
                 EditorKind::Ui => Some(ZoomPresentation {
-                    factor: self.editor_documents.active_ui_views()?.zoom_factor(),
+                    factor: if self.ui_author_surface() == Some(UiAuthorSurface::Logic) {
+                        self.blueprint_views.zoom_factor()
+                    } else {
+                        self.editor_documents.active_ui_views()?.zoom_factor()
+                    },
                     enabled: visible && !blocked,
                 }),
                 EditorKind::Blueprint => Some(ZoomPresentation {
@@ -315,8 +340,10 @@ impl CellEditor {
                 _ => None,
             },
             owner: ToolbarOwner::Document {
-                graph: (kind == EditorKind::Blueprint)
+                graph: self
+                    .author_surface_is_blueprint()
                     .then(|| self.project_controller.blueprint_graph_target()),
+                ui_surface: self.ui_author_surface(),
                 project,
                 asset,
                 kind,
@@ -415,13 +442,15 @@ impl CellEditor {
                 .active_document()
                 .map(|(_, kind)| kind)
             {
-                Some(EditorKind::Ui) => {
+                Some(EditorKind::Ui)
+                    if self.ui_author_surface() != Some(UiAuthorSurface::Logic) =>
+                {
                     if let Some(views) = self.editor_documents.active_ui_views() {
                         views.set_zoom_factor(factor);
                         views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                     }
                 }
-                Some(EditorKind::Blueprint) => {
+                Some(EditorKind::Blueprint | EditorKind::Ui) => {
                     self.blueprint_views.set_zoom_factor(factor);
                     self.blueprint_views
                         .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
@@ -486,11 +515,38 @@ impl CellEditor {
                 Ok(())
             }
             PrimaryAction::UiFit => {
-                if let Some(views) = self.editor_documents.active_ui_views() {
+                if self.ui_author_surface() == Some(UiAuthorSurface::Logic) {
+                    self.blueprint_views
+                        .fit_canvas(self.declarative.runtime_mut().scene_mut());
+                    self.blueprint_views
+                        .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+                } else if let Some(views) = self.editor_documents.active_ui_views() {
                     views.fit_canvas();
                     views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                 }
                 Ok(())
+            }
+            PrimaryAction::UiLogic => self.set_ui_author_surface(UiAuthorSurface::Logic),
+            PrimaryAction::UiDesign if self.ui_author_surface() == Some(UiAuthorSurface::Logic) => {
+                self.set_ui_author_surface(UiAuthorSurface::Layout)
+            }
+            PrimaryAction::UiPreview
+                if self
+                    .editor_documents
+                    .active_ui_views()
+                    .is_some_and(|views| views.mode() != UiAuthorMode::Preview)
+                    && self.author_start_gate()
+                        != super::application_run::AuthorStartGate::Ready =>
+            {
+                Err(match self.author_start_gate() {
+                    super::application_run::AuthorStartGate::DraftActive => {
+                        "请先按 Enter 确认或按 Esc 取消当前编辑，再启动预览".into()
+                    }
+                    super::application_run::AuthorStartGate::Pending => {
+                        "请等待作者操作的确切回执，再启动预览".into()
+                    }
+                    super::application_run::AuthorStartGate::Ready => unreachable!(),
+                })
             }
             PrimaryAction::UiDesign | PrimaryAction::UiPreview => {
                 if let Some(views) = self.editor_documents.active_ui_views() {
@@ -501,6 +557,19 @@ impl CellEditor {
                     });
                     views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                 }
+                Ok(())
+            }
+            PrimaryAction::UiZoomOut | PrimaryAction::UiZoomIn
+                if self.ui_author_surface() == Some(UiAuthorSurface::Logic) =>
+            {
+                self.blueprint_views
+                    .zoom_by(if command == PrimaryAction::UiZoomIn {
+                        1.2
+                    } else {
+                        1. / 1.2
+                    });
+                self.blueprint_views
+                    .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                 Ok(())
             }
             PrimaryAction::UiSave
@@ -536,7 +605,15 @@ impl CellEditor {
             }
         };
         if let Err(error) = result {
-            if self.scene_run.active() {
+            if matches!(
+                current.owner,
+                ToolbarOwner::Document {
+                    kind: EditorKind::Ui,
+                    ..
+                }
+            ) {
+                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+            } else if self.scene_run.active() {
                 self.set_scene_run_message(error)
             } else {
                 self.set_scene_preview_error(Some(error))

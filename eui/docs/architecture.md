@@ -137,3 +137,17 @@ EUI 只负责 ui 开发，是 UI 界面库，为其他项目交互界面提供�
 Scene 的私有模块按索引与查找、焦点、事件路由、图层合成和语义/剪贴板协议分离；
 `UiScene` 仍是统一入口。声明式 builder 内部分离 registry、builtin factories、bindings
 和 style adapters，原注册、构建和绑定 API 继续由同一入口导出。
+
+## 已构建 Widget 的包装入口
+
+`UiDocument::build_with_theme_and_widget_transform` 在真实控件完成构造、CSS/主题样式、
+ID、绑定与 SourceElementKey 登记后，且在挂入父控件之前调用通用 transform。
+它不改 UiDocument 或 CSS 的选择器来源；普通 `build_with_theme` 行为不变。
+回调可返回包装器，但必须保留原 source WidgetId 恰好一次，替换或重复该身份会拒绝构建。
+Factory 合成节点也可能进入回调，调用者需要按作者源 key 集合筛选；DockItem 等仅布局元数据
+不成为源 Widget。原控件和内层身份继续接收样式/绑定/语义，外层包装器接收父 Slot。
+
+`BuildOutput::attachment_widget(source_widget)` 返回实际挂入父控件的 ID。`slot_parent`、
+`slot_style_source` 和 `style_source` 的 Slot 查询接受源 ID；主题 Slot patch 始终应用实际
+挂入父容器的边。包装器须实现正确的布局、遍历、可见性和 invalidation，不得用运行派生
+属性写回作者正文。隐藏包装器保留内层身份；再次显示后恢复正常语义、焦点与几何。

@@ -14,7 +14,10 @@ pub mod inspector_rows;
 pub mod inspector_schema;
 pub use author_preview::{LayoutPreview, PreviewGeneration, PreviewGeometry, PreviewNodeGeometry};
 pub mod author_view;
-pub use author_view::{UiAuthorAction, UiAuthorInputActions, UiAuthorViews};
+pub use author_view::{
+    UiAuthorAction, UiAuthorInputActions, UiAuthorSurface, UiAuthorViews, UiBehaviorEvent,
+    UiEventHandlerIntent,
+};
 mod font_receipt;
 pub use font_receipt::UiFontReceipt;
 
@@ -41,3 +44,6 @@ pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
         library: Some(LIBRARY_TEMPLATE),
     }),
 };
+
+pub mod prepared_scene;
+pub mod runtime_instance;

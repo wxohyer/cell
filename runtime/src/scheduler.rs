@@ -11,6 +11,12 @@ pub(crate) struct RuntimeTask {
     pub vm: ProgramInvocation,
     pub scope: InvocationScope,
 }
+struct PreparedEvent {
+    event: QueuedEvent,
+    prepared: Vec<(TaskId, RuntimeTask)>,
+    waiters: Vec<(u64, TaskId)>,
+    bytes: usize,
+}
 pub(crate) struct ReadyWork {
     pub task: TaskId,
     pub resume: Option<ResumePayload>,
@@ -169,14 +175,21 @@ impl RunSession {
         }
         Ok(tasks)
     }
-    fn dispatch_event(&mut self, event: QueuedEvent) -> RuntimeResult<()> {
+    fn prepare_event(&self, event: QueuedEvent) -> RuntimeResult<PreparedEvent> {
         let record = self.instance(event.target)?;
         let mut handlers = record
             .program
             .handlers
             .iter()
-            .filter(|h| h.event == event.event)
-            .cloned()
+            .enumerate()
+            .filter(|(index, h)| {
+                h.event == event.event
+                    && event
+                        .entry_filter
+                        .as_ref()
+                        .is_none_or(|filter| filter.contains(&(*index, h.entry)))
+            })
+            .map(|(_, h)| h.clone())
             .collect::<Vec<_>>();
         handlers.sort_by_key(|h| h.order);
         let mut waiters = self
@@ -250,30 +263,93 @@ impl RunSession {
                 "complete fanout allocation exceeds session capacity",
             ));
         }
-        let wake: BTreeSet<_> = waiters.iter().map(|(_, task)| *task).collect();
-        self.scheduler.waiters.retain(|w| !wake.contains(&w.task));
-        for (task, vm) in prepared {
-            self.scheduler.tasks.insert(task, vm);
-            self.scheduler
-                .enqueue(event.target.owner.owner, ReadyWork { task, resume: None });
+        Ok(PreparedEvent {
+            event,
+            prepared,
+            waiters,
+            bytes,
+        })
+    }
+    fn dispatch_events(
+        &mut self,
+        events: Vec<QueuedEvent>,
+        allocation_limit: usize,
+    ) -> RuntimeResult<usize> {
+        let candidates = events
+            .into_iter()
+            .map(|event| self.prepare_event(event))
+            .collect::<RuntimeResult<Vec<_>>>()?;
+        let handlers = candidates
+            .iter()
+            .map(|candidate| candidate.prepared.len())
+            .sum::<usize>();
+        let fanout = candidates
+            .iter()
+            .map(|candidate| {
+                candidate
+                    .prepared
+                    .len()
+                    .saturating_add(candidate.waiters.len())
+            })
+            .sum::<usize>();
+        let bytes = candidates
+            .iter()
+            .map(|candidate| candidate.bytes)
+            .fold(0usize, usize::saturating_add);
+        if self
+            .scheduler
+            .tasks
+            .len()
+            .checked_add(handlers)
+            .is_none_or(|n| n > self.limits.tasks)
+            || self
+                .scheduler
+                .ready_count()
+                .checked_add(fanout)
+                .is_none_or(|n| n > self.limits.ready_items)
+            || self
+                .live_bytes()
+                .checked_add(bytes)
+                .is_none_or(|n| n > self.limits.live_bytes)
+            || bytes > allocation_limit
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "complete Host event group fanout cannot fit; no partial delivery",
+            ));
         }
-        for (_, task) in waiters {
-            if let Some(record) = self.scheduler.tasks.get(&task) {
-                let owner = record.scope.owner.owner;
-                self.scheduler.enqueue(
-                    owner,
-                    ReadyWork {
-                        task,
-                        resume: Some(ResumePayload::Event {
-                            event: event.event,
-                            target: event.target,
-                            values: event.values.as_ref().clone(),
-                        }),
-                    },
-                );
+        let wake = candidates
+            .iter()
+            .flat_map(|candidate| candidate.waiters.iter().map(|(_, task)| *task))
+            .collect::<BTreeSet<_>>();
+        self.scheduler
+            .waiters
+            .retain(|waiter| !wake.contains(&waiter.task));
+        for candidate in candidates {
+            let event = candidate.event;
+            for (task, vm) in candidate.prepared {
+                self.scheduler.tasks.insert(task, vm);
+                self.scheduler
+                    .enqueue(event.target.owner.owner, ReadyWork { task, resume: None });
+            }
+            for (_, task) in candidate.waiters {
+                if let Some(record) = self.scheduler.tasks.get(&task) {
+                    let owner = record.scope.owner.owner;
+                    self.scheduler.enqueue(
+                        owner,
+                        ReadyWork {
+                            task,
+                            resume: Some(ResumePayload::Event {
+                                event: event.event,
+                                target: event.target,
+                                values: event.values.as_ref().clone(),
+                            }),
+                        },
+                    );
+                }
             }
         }
-        Ok(())
+        Ok(bytes)
     }
     pub fn complete_host_task(
         &mut self,
@@ -370,6 +446,9 @@ impl RunSession {
         self.ensure_open()?;
         let mut report = TickReport::default();
         let mut tick_allocated = 0usize;
+        if host.safe_point_required() {
+            return Ok(report);
+        }
         if self.state == RunState::Paused {
             return Ok(report);
         }
@@ -398,17 +477,50 @@ impl RunSession {
                 );
             }
         }
-        for _ in 0..self.limits.events_per_tick {
+        while report.dispatched_events < self.limits.events_per_tick {
+            if let Some(front) = self.events.events.front() {
+                let group_count = front
+                    .group_last
+                    .map_or(1, |last| (last - front.sequence + 1) as usize);
+                if group_count
+                    > self
+                        .limits
+                        .events_per_tick
+                        .saturating_sub(report.dispatched_events)
+                {
+                    break;
+                }
+            }
             let Some(event) = self.events.pop() else {
                 break;
             };
-            report.dispatched_events += 1;
             let target = event.target;
-            if let Err(error) = self.dispatch_event(event) {
-                let fatal = error.kind == RuntimeErrorKind::Budget;
-                self.diagnose(error);
-                self.record_instance_fault(target, fatal, host);
-                report.faults += 1;
+            let group = event.group_last;
+            let mut batch = vec![event];
+            if let Some(last) = group {
+                while batch.last().unwrap().sequence < last {
+                    let next = self
+                        .events
+                        .pop()
+                        .expect("validated Host group remains contiguous");
+                    debug_assert_eq!(next.group_last, Some(last));
+                    batch.push(next);
+                }
+            }
+            report.dispatched_events += batch.len();
+            match self.dispatch_events(
+                batch,
+                self.limits
+                    .allocation_bytes_per_tick
+                    .saturating_sub(tick_allocated),
+            ) {
+                Ok(bytes) => tick_allocated = tick_allocated.saturating_add(bytes),
+                Err(error) => {
+                    let fatal = error.kind == RuntimeErrorKind::Budget;
+                    self.diagnose(error);
+                    self.record_instance_fault(target, fatal, host);
+                    report.faults += 1;
+                }
             }
         }
         while report.steps < (self.limits.frame_steps as u64) {
@@ -557,6 +669,9 @@ impl RunSession {
                 .is_some_and(|q| !q.is_empty())
             {
                 self.scheduler.mark_ready(owner);
+            }
+            if host.safe_point_required() {
+                break;
             }
         }
         self.update_completion();
@@ -714,14 +829,11 @@ impl RunSession {
             diagnostics: self.diagnostics.iter().cloned().collect(),
         }
     }
-    pub fn destroy_owner(
+    pub(crate) fn cancel_owner_work(
         &mut self,
-        owner: OwnerHandle,
+        ids: &BTreeSet<OwnerId>,
         host: &mut dyn HostDispatcher,
-    ) -> RuntimeResult<()> {
-        self.owners.get(self.run, owner)?;
-        let descendants = self.owners.descendants(owner);
-        let ids = descendants.iter().map(|o| o.owner).collect::<BTreeSet<_>>();
+    ) {
         let tasks = self
             .scheduler
             .tasks
@@ -763,6 +875,18 @@ impl RunSession {
         self.scheduler
             .scheduled
             .retain(|owner| !ids.contains(owner));
+        self.events
+            .retain(|event| !ids.contains(&event.target.owner.owner));
+    }
+    pub fn destroy_owner(
+        &mut self,
+        owner: OwnerHandle,
+        host: &mut dyn HostDispatcher,
+    ) -> RuntimeResult<()> {
+        self.owner_context(owner)?;
+        let descendants = self.owners.descendants(owner);
+        let ids = descendants.iter().map(|o| o.owner).collect::<BTreeSet<_>>();
+        self.cancel_owner_work(&ids, host);
         self.instances
             .retain(|_, i| !ids.contains(&i.handle.owner.owner));
         self.objects
@@ -784,7 +908,7 @@ impl RunSession {
             .map(|o| o.handle)
             .collect::<Vec<_>>();
         for owner in roots {
-            let _ = self.destroy_owner(owner, host);
+            let _ = self.close_owner(owner, host);
         }
         self.events.events.clear();
         self.events.bytes = 0;

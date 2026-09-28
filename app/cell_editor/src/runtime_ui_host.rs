@@ -1,0 +1,1283 @@
+//! Frozen UI runtime host. It owns live UI instances, never a Project writer or author view.
+use crate::{
+    application_run::ApplicationHost,
+    run_compile::{PreparedRunInput, frozen_reference},
+    run_input::{FrozenAssetKey, FrozenRunAsset},
+};
+use blueprint::*;
+use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
+use cell_runtime::{HostDispatcher, OwnerKind, RunSession, RunState};
+use eui::{
+    SharedFontAtlas, SharedImageAtlas, Theme, UiEventKind, UiInput, UiScene, UiValue,
+    WidgetFactoryRegistry,
+};
+use math::Vec2;
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fmt,
+    sync::Arc,
+};
+use ui_editor::{UiNodeId, layout_document::LayoutBudget};
+use ui_editor_frontend::{
+    prepared_scene::PreparedUiDocument,
+    runtime_instance::{
+        RuntimeInputGate, RuntimeInputLease, RuntimeUiEvent, RuntimeUiEventKind, RuntimeUiFrame,
+        RuntimeUiInstance,
+    },
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct RuntimeUiHostLimits {
+    pub instances: usize,
+    pub pending: usize,
+    pub source_bytes: usize,
+    pub diagnostics: usize,
+}
+impl Default for RuntimeUiHostLimits {
+    fn default() -> Self {
+        Self {
+            instances: 32,
+            pending: 256,
+            source_bytes: 32 * 1024 * 1024,
+            diagnostics: 64,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuntimeUiHostError {
+    Unsupported,
+    InvalidHandle,
+    NotReady,
+    Paused,
+    RegionUnknown,
+    RegionBusy,
+    Budget,
+    InvalidValue,
+    SensitiveValueUnsupported,
+    Driver(String),
+    Runtime(String),
+}
+impl fmt::Display for RuntimeUiHostError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Driver(message) => write!(f, "UiDriver: {message}"),
+            Self::Runtime(message) => write!(f, "UiRuntime: {message}"),
+            other => write!(f, "UiHost.{other:?}"),
+        }
+    }
+}
+impl std::error::Error for RuntimeUiHostError {}
+type Result<T> = std::result::Result<T, RuntimeUiHostError>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuntimeUiInputLease {
+    pub owner: OwnerHandle,
+    pub region_generation: u64,
+    pub driver: RuntimeInputLease,
+}
+/// Runtime focus request; this never activates a platform window.
+pub type RuntimeUiFocusIntent = RuntimeUiInputLease;
+#[derive(Clone, Debug)]
+pub struct RuntimeUiRenderable {
+    pub owner: OwnerHandle,
+    pub asset: FrozenAssetKey,
+    pub root: UiNodeId,
+    pub region: String,
+    pub mount_generation: u64,
+}
+#[derive(Default, Debug)]
+pub struct RuntimeUiPumpReport {
+    pub created: usize,
+    pub mounted: usize,
+    pub closed: usize,
+    pub errors: Vec<RuntimeUiHostError>,
+}
+struct OwnerMeta {
+    kind: OwnerKind,
+    parent: Option<OwnerHandle>,
+}
+struct UiRecord {
+    key: FrozenAssetKey,
+    root: UiNodeId,
+    source: SourceOwner,
+    driver: RuntimeUiInstance,
+    instance: Option<InstanceHandle>,
+    objects: BTreeMap<UiNodeId, RuntimeObjectHandle>,
+    region: Option<(String, u64)>,
+    mount_pending: bool,
+    close_pending: bool,
+    bytes: usize,
+}
+#[derive(Default)]
+struct Region {
+    size: Vec2,
+    generation: u64,
+    occupant: Option<OwnerHandle>,
+    reserved: Option<OwnerHandle>,
+}
+enum PumpEffect {
+    Created,
+    Mounted,
+    Closed,
+}
+enum Pending {
+    Create {
+        scope: InvocationScope,
+        ticket: HostTaskHandle,
+        resource: FrozenResourceRef,
+        overrides: BTreeMap<blueprint_editor::VariableId, Value>,
+    },
+    Mount {
+        scope: InvocationScope,
+        owner: OwnerHandle,
+        region: String,
+        generation: u64,
+    },
+    Close {
+        scope: InvocationScope,
+        owner: OwnerHandle,
+    },
+}
+/// A single frozen closure and registered region table. All objects use runtime owner generations.
+pub struct RuntimeUiHost {
+    input: Arc<PreparedRunInput>,
+    registry: Arc<WidgetFactoryRegistry>,
+    font: SharedFontAtlas,
+    images: SharedImageAtlas,
+    theme: Theme,
+    limits: RuntimeUiHostLimits,
+    owners: BTreeMap<OwnerHandle, OwnerMeta>,
+    ui: BTreeMap<OwnerHandle, UiRecord>,
+    regions: BTreeMap<String, Region>,
+    pending: VecDeque<Pending>,
+    focus_intents: VecDeque<RuntimeUiFocusIntent>,
+    diagnostics: VecDeque<RuntimeUiHostError>,
+    logs: VecDeque<String>,
+    mount_target: Option<(OwnerHandle, String)>,
+}
+impl RuntimeUiHost {
+    pub fn new(
+        input: Arc<PreparedRunInput>,
+        registry: Arc<WidgetFactoryRegistry>,
+        font: SharedFontAtlas,
+        images: SharedImageAtlas,
+        theme: Theme,
+    ) -> Self {
+        Self::with_limits(input, registry, font, images, theme, Default::default())
+    }
+    pub fn with_limits(
+        input: Arc<PreparedRunInput>,
+        registry: Arc<WidgetFactoryRegistry>,
+        font: SharedFontAtlas,
+        images: SharedImageAtlas,
+        theme: Theme,
+        limits: RuntimeUiHostLimits,
+    ) -> Self {
+        Self {
+            input,
+            registry,
+            font,
+            images,
+            theme,
+            limits,
+            owners: BTreeMap::new(),
+            ui: BTreeMap::new(),
+            regions: ["main", "left", "right"]
+                .into_iter()
+                .map(|name| (name.into(), Region::default()))
+                .collect(),
+            pending: VecDeque::new(),
+            focus_intents: VecDeque::new(),
+            diagnostics: VecDeque::new(),
+            logs: VecDeque::new(),
+            mount_target: None,
+        }
+    }
+    pub fn frozen_input(&self) -> &Arc<PreparedRunInput> {
+        &self.input
+    }
+    pub fn renderables(&self) -> Vec<RuntimeUiRenderable> {
+        self.ui
+            .iter()
+            .filter_map(|(owner, record)| {
+                record
+                    .region
+                    .as_ref()
+                    .filter(|_| !record.close_pending)
+                    .map(|(region, generation)| RuntimeUiRenderable {
+                        owner: *owner,
+                        asset: record.key,
+                        root: record.root,
+                        region: region.clone(),
+                        mount_generation: *generation,
+                    })
+            })
+            .collect()
+    }
+    pub fn scene(&self, owner: OwnerHandle) -> Result<&UiScene> {
+        Ok(self.record(owner)?.driver.scene())
+    }
+    pub fn blur_owner(&mut self, owner: OwnerHandle) -> Result<()> {
+        self.record_mut(owner)?
+            .driver
+            .set_host_focus(false)
+            .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))
+    }
+    pub fn finish_input_batch(&mut self, owner: OwnerHandle) -> Result<()> {
+        self.record_mut(owner)?.driver.finish_input_batch();
+        Ok(())
+    }
+    pub fn composition_lease(&self, owner: OwnerHandle) -> Result<Option<RuntimeUiInputLease>> {
+        let record = self.record(owner)?;
+        let Some((_, generation)) = &record.region else {
+            return Err(RuntimeUiHostError::NotReady);
+        };
+        Ok(record
+            .driver
+            .composition_lease()
+            .map(|driver| RuntimeUiInputLease {
+                owner,
+                region_generation: *generation,
+                driver,
+            }))
+    }
+    pub fn driver(&self, owner: OwnerHandle) -> Result<&RuntimeUiInstance> {
+        Ok(&self.record(owner)?.driver)
+    }
+    pub fn driver_mut(&mut self, owner: OwnerHandle) -> Result<&mut RuntimeUiInstance> {
+        Ok(&mut self.record_mut(owner)?.driver)
+    }
+    pub fn behavior_instance(&self, owner: OwnerHandle) -> Result<Option<InstanceHandle>> {
+        Ok(self.record(owner)?.instance)
+    }
+    pub fn widget_handle(&self, owner: OwnerHandle, node: UiNodeId) -> Result<RuntimeObjectHandle> {
+        self.record(owner)?
+            .objects
+            .get(&node)
+            .copied()
+            .ok_or(RuntimeUiHostError::InvalidHandle)
+    }
+    pub fn diagnostics(&self) -> impl Iterator<Item = &RuntimeUiHostError> {
+        self.diagnostics.iter()
+    }
+    pub fn logs(&self) -> impl Iterator<Item = &str> {
+        self.logs.iter().map(String::as_str)
+    }
+    pub fn take_focus_intents(&mut self) -> Vec<RuntimeUiFocusIntent> {
+        self.focus_intents.drain(..).collect()
+    }
+    pub fn pending_len(&self) -> usize {
+        self.pending.len()
+    }
+    fn diagnose(&mut self, error: RuntimeUiHostError) {
+        if self.diagnostics.len() == self.limits.diagnostics {
+            self.diagnostics.pop_front();
+        }
+        if self.limits.diagnostics > 0 {
+            self.diagnostics.push_back(error);
+        }
+    }
+    fn record(&self, owner: OwnerHandle) -> Result<&UiRecord> {
+        self.ui.get(&owner).ok_or(RuntimeUiHostError::InvalidHandle)
+    }
+    fn record_mut(&mut self, owner: OwnerHandle) -> Result<&mut UiRecord> {
+        self.ui
+            .get_mut(&owner)
+            .ok_or(RuntimeUiHostError::InvalidHandle)
+    }
+    fn caller(&self, scope: &InvocationScope) -> Result<()> {
+        scope
+            .validate()
+            .map_err(|_| RuntimeUiHostError::InvalidHandle)?;
+        if !self.owners.contains_key(&scope.owner) {
+            return Err(RuntimeUiHostError::InvalidHandle);
+        }
+        Ok(())
+    }
+    fn resource_key(&self, resource: FrozenResourceRef) -> Result<FrozenAssetKey> {
+        if resource.kind != ResourceKind::Ui {
+            return Err(RuntimeUiHostError::Unsupported);
+        }
+        for key in self.input.frozen.assets.keys() {
+            if frozen_reference(&self.input.frozen, key.asset, key.pinned).ok() == Some(resource) {
+                return Ok(*key);
+            }
+        }
+        Err(RuntimeUiHostError::InvalidHandle)
+    }
+    fn ui_owner(&self, scope: &InvocationScope, value: &Value) -> Result<OwnerHandle> {
+        self.caller(scope)?;
+        let owner = match value {
+            Value::Handle(RuntimeHandle::Owner(owner)) => *owner,
+            Value::Handle(RuntimeHandle::Instance(instance)) => {
+                let record = self.record(instance.owner)?;
+                if record.instance != Some(*instance) {
+                    return Err(RuntimeUiHostError::InvalidHandle);
+                }
+                instance.owner
+            }
+            _ => return Err(RuntimeUiHostError::InvalidHandle),
+        };
+        let meta = self
+            .owners
+            .get(&owner)
+            .ok_or(RuntimeUiHostError::InvalidHandle)?;
+        if meta.kind != OwnerKind::Ui
+            || owner.run != scope.run
+            || (scope.owner != owner && meta.parent != Some(scope.owner))
+        {
+            return Err(RuntimeUiHostError::InvalidHandle);
+        }
+        self.record(owner)?;
+        Ok(owner)
+    }
+    fn widget_target(
+        &self,
+        scope: &InvocationScope,
+        value: &Value,
+    ) -> Result<(OwnerHandle, UiNodeId)> {
+        self.caller(scope)?;
+        let Value::Handle(RuntimeHandle::Object(handle)) = value else {
+            return Err(RuntimeUiHostError::InvalidHandle);
+        };
+        if handle.owner != scope.owner || handle.kind != ObjectKind::UiWidget {
+            return Err(RuntimeUiHostError::InvalidHandle);
+        }
+        let record = self.record(handle.owner)?;
+        let node = record
+            .objects
+            .iter()
+            .find(|(_, candidate)| *candidate == handle)
+            .map(|(node, _)| *node)
+            .ok_or(RuntimeUiHostError::InvalidHandle)?;
+        Ok((handle.owner, node))
+    }
+    fn reserve_mount(&mut self, owner: OwnerHandle, region: &str) -> Result<u64> {
+        let record = self.record(owner)?;
+        if record.region.is_some() || record.mount_pending || record.close_pending {
+            return Err(RuntimeUiHostError::NotReady);
+        }
+        let region_record = self
+            .regions
+            .get_mut(region)
+            .ok_or(RuntimeUiHostError::RegionUnknown)?;
+        if region_record.occupant.is_some() || region_record.reserved.is_some() {
+            return Err(RuntimeUiHostError::RegionBusy);
+        }
+        region_record.reserved = Some(owner);
+        let generation = region_record.generation;
+        self.record_mut(owner)?.mount_pending = true;
+        Ok(generation)
+    }
+    fn enqueue(&mut self, pending: Pending) -> Result<()> {
+        if self.pending.len() >= self.limits.pending {
+            return Err(RuntimeUiHostError::Budget);
+        }
+        self.pending.push_back(pending);
+        Ok(())
+    }
+    pub fn input_lease(&self, owner: OwnerHandle) -> Result<RuntimeUiInputLease> {
+        let record = self.record(owner)?;
+        let (_, generation) = record.region.as_ref().ok_or(RuntimeUiHostError::NotReady)?;
+        if record.close_pending {
+            return Err(RuntimeUiHostError::NotReady);
+        }
+        Ok(RuntimeUiInputLease {
+            owner,
+            region_generation: *generation,
+            driver: record.driver.input_lease(),
+        })
+    }
+    pub fn synchronize_gate(&mut self, state: RunState) -> Result<()> {
+        let gate = if state == RunState::Paused {
+            RuntimeInputGate::Paused
+        } else if matches!(
+            state,
+            RunState::Stopped | RunState::Faulted | RunState::Completed
+        ) {
+            RuntimeInputGate::Closing
+        } else {
+            RuntimeInputGate::Running
+        };
+        for record in self.ui.values_mut() {
+            let gate = if record.close_pending {
+                RuntimeInputGate::Closing
+            } else if record.region.is_none() {
+                RuntimeInputGate::Paused
+            } else {
+                gate
+            };
+            record
+                .driver
+                .set_input_gate(gate)
+                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+        }
+        Ok(())
+    }
+    pub fn update_with_lease(
+        &mut self,
+        session: &mut RunSession,
+        size: Vec2,
+        input: UiInput,
+        event: Option<UiEventKind>,
+        lease: RuntimeUiInputLease,
+    ) -> Result<RuntimeUiFrame> {
+        self.synchronize_gate(session.observe().state)?;
+        if session.observe().state != RunState::Running {
+            return Err(RuntimeUiHostError::Paused);
+        }
+        session
+            .validate_handle(RuntimeHandle::Owner(lease.owner))
+            .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+        let record = self.record_mut(lease.owner)?;
+        if record.close_pending
+            || record
+                .region
+                .as_ref()
+                .is_none_or(|(_, generation)| *generation != lease.region_generation)
+        {
+            return Err(RuntimeUiHostError::InvalidHandle);
+        }
+        let frame = record
+            .driver
+            .update_with_lease(size, input, event, lease.driver)
+            .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+        let source = record.source;
+        let instance = record.instance;
+        let nodes = record.objects.keys().copied().collect::<Vec<_>>();
+        if let Some(instance) = instance {
+            if !frame.events.is_empty() {
+                session
+                    .invalidate_host_state(instance)
+                    .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+            }
+            for event in &frame.events {
+                if !nodes.contains(&event.source) {
+                    return Err(RuntimeUiHostError::InvalidHandle);
+                }
+                if let Err(error) = self.route_event(session, instance, source, event) {
+                    self.diagnose(error);
+                }
+            }
+        }
+        Ok(frame)
+    }
+    fn route_event(
+        &mut self,
+        session: &mut RunSession,
+        instance: InstanceHandle,
+        source: SourceOwner,
+        event: &RuntimeUiEvent,
+    ) -> Result<()> {
+        let name = match event.kind {
+            RuntimeUiEventKind::Activated => "ui.activate",
+            RuntimeUiEventKind::ValueChanged => "ui.value_changed",
+            RuntimeUiEventKind::Submitted => "ui.submitted",
+        };
+        let target = LocalSource {
+            owner: source,
+            kind: ObjectKind::UiWidget,
+            object: event.source.into_raw(),
+        };
+        let routes = session
+            .host_event_routes(instance, name, Some(target))
+            .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+        let mut values = NamedValues::new();
+        for route in routes {
+            for parameter in route.parameters {
+                if event.sensitive {
+                    return Err(RuntimeUiHostError::SensitiveValueUnsupported);
+                }
+                if parameter.name != "value" {
+                    return Err(RuntimeUiHostError::InvalidValue);
+                }
+                let value = event
+                    .value
+                    .as_ref()
+                    .ok_or(RuntimeUiHostError::InvalidValue)?;
+                let value = from_ui_value(value.clone());
+                let value = value
+                    .cast_to(parameter.ty)
+                    .ok_or(RuntimeUiHostError::InvalidValue)?;
+                values.insert(parameter.id, value);
+            }
+        }
+        session
+            .emit_host_event(instance, name, Some(target), values)
+            .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+        Ok(())
+    }
+    pub fn arrange(&mut self, owner: OwnerHandle, size: Vec2) -> Result<RuntimeUiFrame> {
+        self.record_mut(owner)?
+            .driver
+            .arrange(size)
+            .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))
+    }
+    pub fn set_region_size(&mut self, name: &str, size: Vec2) -> Result<()> {
+        if !size.x.is_finite() || !size.y.is_finite() || size.x < 0. || size.y < 0. {
+            return Err(RuntimeUiHostError::InvalidValue);
+        }
+        let region = self
+            .regions
+            .get(name)
+            .ok_or(RuntimeUiHostError::RegionUnknown)?;
+        if region.size == size {
+            return Ok(());
+        }
+        let next = region
+            .generation
+            .checked_add(1)
+            .ok_or(RuntimeUiHostError::Budget)?;
+        let occupant = region.occupant;
+        if let Some(owner) = occupant {
+            self.arrange(owner, size)?;
+            self.record_mut(owner)?.region = Some((name.into(), next));
+        }
+        let region = self.regions.get_mut(name).unwrap();
+        region.size = size;
+        region.generation = next;
+        Ok(())
+    }
+    pub fn set_theme(&mut self, theme: Theme) -> Result<()> {
+        for record in self.ui.values_mut() {
+            record
+                .driver
+                .set_theme(theme)
+                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+        }
+        self.theme = theme;
+        Ok(())
+    }
+    /// Safe-point API. Only the frozen closure is read; every side effect is runtime state.
+    pub fn pump(&mut self, session: &mut RunSession) -> RuntimeUiPumpReport {
+        let mut report = RuntimeUiPumpReport::default();
+        let paused = session.observe().state == RunState::Paused;
+        let count = self.pending.len();
+        for _ in 0..count {
+            let Some(request) = self.pending.pop_front() else {
+                break;
+            };
+            if paused && !matches!(request, Pending::Close { .. }) {
+                self.pending.push_back(request);
+                continue;
+            }
+            match self.execute_pending(session, request) {
+                Ok(PumpEffect::Created) => report.created += 1,
+                Ok(PumpEffect::Mounted) => report.mounted += 1,
+                Ok(PumpEffect::Closed) => report.closed += 1,
+                Err(error) => {
+                    self.diagnose(error.clone());
+                    if report.errors.len() < self.limits.diagnostics {
+                        report.errors.push(error);
+                    }
+                }
+            }
+        }
+        report
+    }
+    fn execute_pending(
+        &mut self,
+        session: &mut RunSession,
+        pending: Pending,
+    ) -> Result<PumpEffect> {
+        match pending {
+            Pending::Create {
+                scope,
+                ticket,
+                resource,
+                overrides,
+            } => {
+                session
+                    .validate_handle(RuntimeHandle::Instance(scope.instance))
+                    .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+                match self.prepare_instance(session, scope.owner, resource, overrides) {
+                    Ok(owner) => {
+                        if let Err(error) = session.complete_host_task(
+                            ticket,
+                            Ok(HostValues::from([(
+                                "instance".into(),
+                                Value::Handle(RuntimeHandle::Owner(owner)),
+                            )])),
+                        ) {
+                            let _ = session.destroy_owner(owner, self);
+                            return Err(RuntimeUiHostError::Runtime(error.to_string()));
+                        }
+                        Ok(PumpEffect::Created)
+                    }
+                    Err(error) => {
+                        let _ = session.complete_host_task(ticket, Err(error.to_string()));
+                        Err(error)
+                    }
+                }
+            }
+            Pending::Mount {
+                scope,
+                owner,
+                region,
+                generation,
+            } => {
+                if let Err(error) = session.validate_handle(RuntimeHandle::Instance(scope.instance))
+                {
+                    let _ = session.destroy_owner(owner, self);
+                    return Err(RuntimeUiHostError::Runtime(error.to_string()));
+                }
+                if self
+                    .regions
+                    .get(&region)
+                    .is_none_or(|r| r.generation != generation || r.reserved != Some(owner))
+                {
+                    let _ = session.destroy_owner(owner, self);
+                    return Err(RuntimeUiHostError::InvalidHandle);
+                }
+                self.finish_mount(session, owner, &region)?;
+                Ok(PumpEffect::Mounted)
+            }
+            Pending::Close { scope, owner } => {
+                session
+                    .validate_handle(RuntimeHandle::Instance(scope.instance))
+                    .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+                session
+                    .close_owner(owner, self)
+                    .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+                Ok(PumpEffect::Closed)
+            }
+        }
+    }
+    fn finish_mount(
+        &mut self,
+        session: &mut RunSession,
+        owner: OwnerHandle,
+        region: &str,
+    ) -> Result<()> {
+        self.mount_target = Some((owner, region.into()));
+        let result = session
+            .mount_owner(owner, self)
+            .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()));
+        self.mount_target = None;
+        result?;
+        if let Some(instance) = self.record(owner)?.instance {
+            if let Err(error) = session.start_startup(instance) {
+                let _ = session.destroy_owner(owner, self);
+                return Err(RuntimeUiHostError::Runtime(error.to_string()));
+            }
+        }
+        Ok(())
+    }
+    /// Initial application mounting and trusted callers use the same exclusive region policy.
+    pub fn mount_prepared(
+        &mut self,
+        session: &mut RunSession,
+        owner: OwnerHandle,
+        region: &str,
+    ) -> Result<()> {
+        if session.observe().state == RunState::Paused {
+            return Err(RuntimeUiHostError::Paused);
+        }
+        if let Err(error) = self.reserve_mount(owner, region) {
+            if self.record(owner).is_ok_and(|r| r.region.is_none()) {
+                let _ = session.destroy_owner(owner, self);
+            }
+            return Err(error);
+        }
+        self.finish_mount(session, owner, region)
+    }
+    /// Trusted public Rust initialization. Overrides are checked by the same runtime instance authority.
+    pub fn prepare_instance(
+        &mut self,
+        session: &mut RunSession,
+        parent: OwnerHandle,
+        resource: FrozenResourceRef,
+        overrides: BTreeMap<blueprint_editor::VariableId, Value>,
+    ) -> Result<OwnerHandle> {
+        session
+            .validate_resource(resource)
+            .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+        let key = self.resource_key(resource)?;
+        let asset = self.input.frozen.assets[&key].clone();
+        let program = self.input.programs.get(&key).cloned();
+        let owner = session
+            .create_owner(OwnerKind::Ui, Some(parent))
+            .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+        let result = (|| {
+            session
+                .prepare_owner(owner, self)
+                .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+            let sources = self
+                .prepare_asset(owner, &asset)
+                .map_err(RuntimeUiHostError::Runtime)?;
+            let mut objects = Vec::new();
+            for source in sources {
+                let handle = session
+                    .register_local_object(owner, source)
+                    .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+                objects.push((source, handle));
+            }
+            self.bind_objects(owner, &objects)
+                .map_err(RuntimeUiHostError::Runtime)?;
+            let mut bindings = BTreeMap::new();
+            if let Some(program) = &program {
+                for (id, binding) in &program.bindings {
+                    if let CompiledBinding::Local(source) = binding {
+                        let handle = objects
+                            .iter()
+                            .find(|(s, _)| s == source)
+                            .ok_or(RuntimeUiHostError::InvalidHandle)?
+                            .1;
+                        bindings.insert(*id, Value::Handle(RuntimeHandle::Object(handle)));
+                    }
+                }
+            }
+            let instance = if let Some(program) = program {
+                Some(
+                    session
+                        .register_instance_with_bindings(owner, program, overrides, bindings, self)
+                        .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?,
+                )
+            } else {
+                if !overrides.is_empty() {
+                    return Err(RuntimeUiHostError::InvalidValue);
+                }
+                None
+            };
+            self.bind_instance(owner, instance)
+                .map_err(RuntimeUiHostError::Runtime)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => Ok(owner),
+            Err(error) => {
+                let _ = session.destroy_owner(owner, self);
+                Err(error)
+            }
+        }
+    }
+}
+fn from_ui_value(value: UiValue) -> Value {
+    match value {
+        UiValue::Text(v) => Value::Str(v),
+        UiValue::Number(v) => Value::Float(v),
+        UiValue::Bool(v) => Value::Bool(v),
+    }
+}
+fn to_ui_value(value: &Value) -> Result<UiValue> {
+    Ok(match value {
+        Value::Str(v) | Value::Text(v) => UiValue::Text(v.clone()),
+        Value::Bool(v) => UiValue::Bool(*v),
+        Value::Float(v) if v.is_finite() => UiValue::Number(*v),
+        Value::Int(v) if (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(v) => {
+            UiValue::Number(*v as f64)
+        }
+        _ => return Err(RuntimeUiHostError::InvalidValue),
+    })
+}
+fn check_args(spec: &HostOperationSpec, args: &HostValues) -> Result<()> {
+    if args.len() != spec.inputs.len()
+        || spec.inputs.iter().any(|p| {
+            args.get(&p.name).is_none_or(|v| {
+                !p.ty.can_cast_from(v.value_type())
+                    || matches!(p.ty, ValueType::Handle) && !matches!(v, Value::Handle(_))
+                    || matches!(p.ty, ValueType::Resource) && !matches!(v, Value::Resource(_))
+            })
+        })
+    {
+        return Err(RuntimeUiHostError::InvalidValue);
+    }
+    Ok(())
+}
+impl ApplicationHost for RuntimeUiHost {
+    fn prepare_asset(
+        &mut self,
+        owner: OwnerHandle,
+        asset: &FrozenRunAsset,
+    ) -> std::result::Result<Vec<LocalSource>, String> {
+        (|| -> Result<Vec<LocalSource>> {
+            let meta = self
+                .owners
+                .get(&owner)
+                .ok_or(RuntimeUiHostError::InvalidHandle)?;
+            if meta.kind != OwnerKind::Ui
+                || !matches!(&asset.kind,db::AssetKind::Custom(name)if name=="ui")
+            {
+                return Err(RuntimeUiHostError::Unsupported);
+            }
+            if self.ui.contains_key(&owner) {
+                return Err(RuntimeUiHostError::NotReady);
+            }
+            let frozen = self
+                .input
+                .frozen
+                .assets
+                .get(&asset.key)
+                .ok_or(RuntimeUiHostError::InvalidHandle)?;
+            if frozen.fingerprint != asset.fingerprint
+                || frozen.bytes.as_ref() != asset.bytes.as_ref()
+            {
+                return Err(RuntimeUiHostError::InvalidHandle);
+            }
+            if self.ui.len() >= self.limits.instances
+                || self
+                    .ui
+                    .values()
+                    .map(|r| r.bytes)
+                    .sum::<usize>()
+                    .saturating_add(asset.bytes.len())
+                    > self.limits.source_bytes
+            {
+                return Err(RuntimeUiHostError::Budget);
+            }
+            let mut budget = LayoutBudget::default();
+            budget.max_nodes = 4096;
+            let prepared = PreparedUiDocument::decode(
+                asset.key.asset,
+                &asset.bytes,
+                asset.author_revision.unwrap_or(0),
+                &self.registry,
+                budget,
+            )
+            .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+            let source = self
+                .input
+                .programs
+                .get(&asset.key)
+                .map(|p| p.owner)
+                .unwrap_or_else(|| SourceOwner {
+                    project: self.input.frozen.project.into_raw(),
+                    resource: asset.key.asset.into_raw(),
+                    definition: NamespacedIdGenerator::new(asset.key.asset.into_raw())
+                        .derive("runtime/ui-static-definition"),
+                });
+            let root = prepared.root;
+            let driver = RuntimeUiInstance::build(
+                &prepared,
+                &self.registry,
+                self.font.clone(),
+                self.images.clone(),
+                self.theme,
+            )
+            .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+            let sources = prepared
+                .node_ids()
+                .into_iter()
+                .map(|node| LocalSource {
+                    owner: source,
+                    kind: ObjectKind::UiWidget,
+                    object: node.into_raw(),
+                })
+                .collect();
+            self.ui.insert(
+                owner,
+                UiRecord {
+                    key: asset.key,
+                    root,
+                    source,
+                    driver,
+                    instance: None,
+                    objects: BTreeMap::new(),
+                    region: None,
+                    mount_pending: false,
+                    close_pending: false,
+                    bytes: asset.bytes.len(),
+                },
+            );
+            Ok(sources)
+        })()
+        .map_err(|e| e.to_string())
+    }
+    fn bind_objects(
+        &mut self,
+        owner: OwnerHandle,
+        objects: &[(LocalSource, RuntimeObjectHandle)],
+    ) -> std::result::Result<(), String> {
+        (|| -> Result<()> {
+            let record = self.record_mut(owner)?;
+            let nodes = record.driver.node_ids();
+            let mut mapped = BTreeMap::new();
+            for (source, object) in objects {
+                let node = UiNodeId::from_raw(source.object);
+                if source.owner != record.source
+                    || source.kind != ObjectKind::UiWidget
+                    || object.owner != owner
+                    || object.kind != ObjectKind::UiWidget
+                    || !nodes.contains(&node)
+                    || mapped.insert(node, *object).is_some()
+                {
+                    return Err(RuntimeUiHostError::InvalidHandle);
+                }
+            }
+            if mapped.len() != nodes.len() {
+                return Err(RuntimeUiHostError::InvalidHandle);
+            }
+            record.objects = mapped;
+            Ok(())
+        })()
+        .map_err(|e| e.to_string())
+    }
+    fn bind_instance(
+        &mut self,
+        owner: OwnerHandle,
+        instance: Option<InstanceHandle>,
+    ) -> std::result::Result<(), String> {
+        if !self
+            .owners
+            .get(&owner)
+            .is_some_and(|meta| meta.kind == OwnerKind::Ui)
+        {
+            return Ok(());
+        }
+        let record = self.record_mut(owner).map_err(|e| e.to_string())?;
+        if instance.is_some_and(|instance| instance.owner != owner) {
+            return Err(RuntimeUiHostError::InvalidHandle.to_string());
+        }
+        record.instance = instance;
+        Ok(())
+    }
+}
+impl HostDispatcher for RuntimeUiHost {
+    fn safe_point_required(&self) -> bool {
+        self.pending
+            .iter()
+            .any(|p| matches!(p, Pending::Mount { .. } | Pending::Close { .. }))
+    }
+    fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+        if matches!(
+            operation,
+            HostOperation::UiCreate
+                | HostOperation::UiMount
+                | HostOperation::UiClose
+                | HostOperation::UiGetText
+                | HostOperation::UiSetText
+                | HostOperation::UiGetValue
+                | HostOperation::UiSetValue
+                | HostOperation::UiSetVisible
+                | HostOperation::UiSetEnabled
+                | HostOperation::UiFocus
+                | HostOperation::RuntimeLog
+        ) {
+            blueprint::builtin_operation_specs()
+                .into_iter()
+                .find(|s| s.operation == operation)
+        } else {
+            None
+        }
+    }
+    fn prepare_owner(
+        &mut self,
+        owner: OwnerHandle,
+        kind: OwnerKind,
+        parent: Option<OwnerHandle>,
+    ) -> std::result::Result<(), String> {
+        if self.owners.contains_key(&owner) {
+            return Err(RuntimeUiHostError::NotReady.to_string());
+        }
+        if let Some(parent) = parent {
+            if parent.run != owner.run || !self.owners.contains_key(&parent) {
+                return Err(RuntimeUiHostError::InvalidHandle.to_string());
+            }
+        }
+        self.owners.insert(owner, OwnerMeta { kind, parent });
+        Ok(())
+    }
+    fn mount_owner(&mut self, owner: OwnerHandle) -> std::result::Result<(), String> {
+        (|| -> Result<()> {
+            let meta = self
+                .owners
+                .get(&owner)
+                .ok_or(RuntimeUiHostError::InvalidHandle)?;
+            if meta.kind != OwnerKind::Ui {
+                return if meta.kind == OwnerKind::Application {
+                    Ok(())
+                } else {
+                    Err(RuntimeUiHostError::Unsupported)
+                };
+            }
+            let region = self
+                .mount_target
+                .as_ref()
+                .filter(|(target, _)| *target == owner)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_else(|| "main".into());
+            if self.record(owner)?.region.is_some() || self.record(owner)?.close_pending {
+                return Err(RuntimeUiHostError::NotReady);
+            }
+            let entry = self
+                .regions
+                .get(&region)
+                .ok_or(RuntimeUiHostError::RegionUnknown)?;
+            if entry.occupant.is_some() || entry.reserved.is_some_and(|reserved| reserved != owner)
+            {
+                return Err(RuntimeUiHostError::RegionBusy);
+            }
+            let size = entry.size;
+            let next = entry
+                .generation
+                .checked_add(1)
+                .ok_or(RuntimeUiHostError::Budget)?;
+            self.record_mut(owner)?
+                .driver
+                .set_input_gate(RuntimeInputGate::Running)
+                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+            self.record_mut(owner)?
+                .driver
+                .arrange(size)
+                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+            let entry = self.regions.get_mut(&region).unwrap();
+            entry.generation = next;
+            entry.occupant = Some(owner);
+            entry.reserved = None;
+            let record = self.record_mut(owner)?;
+            record.region = Some((region, next));
+            record.mount_pending = false;
+            Ok(())
+        })()
+        .map_err(|e| e.to_string())
+    }
+    fn retire_owner(&mut self, owner: OwnerHandle) {
+        if let Some(mut record) = self.ui.remove(&owner) {
+            let _ = record.driver.close();
+        }
+        self.owners.remove(&owner);
+        self.focus_intents.retain(|intent| intent.owner != owner);
+        for region in self.regions.values_mut() {
+            if region.occupant == Some(owner) || region.reserved == Some(owner) {
+                region.occupant = None;
+                region.reserved = None;
+                region.generation = region.generation.saturating_add(1);
+            }
+        }
+        self.pending.retain(|p| match p {
+            Pending::Create { scope, .. } => scope.owner != owner,
+            Pending::Mount {
+                scope,
+                owner: target,
+                ..
+            }
+            | Pending::Close {
+                scope,
+                owner: target,
+            } => scope.owner != owner && *target != owner,
+        });
+    }
+    fn query(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        operation: HostOperation,
+        args: HostValues,
+    ) -> std::result::Result<HostValues, String> {
+        (|| -> Result<HostValues> {
+            let spec = self
+                .operation_spec(operation)
+                .ok_or(RuntimeUiHostError::Unsupported)?;
+            check_args(&spec, &args)?;
+            let (owner, node) = self.widget_target(
+                scope,
+                args.get("target").ok_or(RuntimeUiHostError::InvalidValue)?,
+            )?;
+            let record = self.record(owner)?;
+            if record.region.is_none() {
+                return Err(RuntimeUiHostError::NotReady);
+            }
+            let value = match operation {
+                HostOperation::UiGetText => Value::Text(
+                    record
+                        .driver
+                        .get_text(node)
+                        .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?,
+                ),
+                HostOperation::UiGetValue => from_ui_value(
+                    record
+                        .driver
+                        .get_value(node)
+                        .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?,
+                ),
+                _ => return Err(RuntimeUiHostError::Unsupported),
+            };
+            Ok(HostValues::from([("value".into(), value)]))
+        })()
+        .map_err(|e| e.to_string())
+    }
+    fn command(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        operation: HostOperation,
+        args: HostValues,
+    ) -> std::result::Result<HostValues, String> {
+        (|| -> Result<HostValues> {
+            let spec = self
+                .operation_spec(operation)
+                .ok_or(RuntimeUiHostError::Unsupported)?;
+            if spec.kind != HostOperationKind::Command {
+                return Err(RuntimeUiHostError::Unsupported);
+            }
+            check_args(&spec, &args)?;
+            self.caller(scope)?;
+            match operation {
+                HostOperation::UiMount => {
+                    if self.pending.len() >= self.limits.pending {
+                        return Err(RuntimeUiHostError::Budget);
+                    }
+                    let owner = self.ui_owner(scope, &args["instance"])?;
+                    let Value::Name(region) = &args["region"] else {
+                        return Err(RuntimeUiHostError::InvalidValue);
+                    };
+                    match self.reserve_mount(owner, region) {
+                        Ok(generation) => self.enqueue(Pending::Mount {
+                            scope: *scope,
+                            owner,
+                            region: region.clone(),
+                            generation,
+                        })?,
+                        Err(error) => {
+                            if self.record(owner)?.region.is_none()
+                                && !self.record(owner)?.close_pending
+                            {
+                                self.record_mut(owner)?.close_pending = true;
+                                self.enqueue(Pending::Close {
+                                    scope: *scope,
+                                    owner,
+                                })?;
+                            }
+                            return Err(error);
+                        }
+                    }
+                }
+                HostOperation::UiClose => {
+                    if self.pending.len() >= self.limits.pending {
+                        return Err(RuntimeUiHostError::Budget);
+                    }
+                    let owner = self.ui_owner(scope, &args["instance"])?;
+                    if self.record(owner)?.close_pending {
+                        return Err(RuntimeUiHostError::NotReady);
+                    }
+                    self.record_mut(owner)?.close_pending = true;
+                    self.enqueue(Pending::Close {
+                        scope: *scope,
+                        owner,
+                    })?;
+                }
+                HostOperation::RuntimeLog => {
+                    let value = &args["value"];
+                    if matches!(value, Value::Handle(_) | Value::Resource(_)) {
+                        return Err(RuntimeUiHostError::InvalidValue);
+                    }
+                    let text = value.to_string_lossy();
+                    if text.len() > 1024 * 1024 {
+                        return Err(RuntimeUiHostError::Budget);
+                    }
+                    if self.logs.len() == 64 {
+                        self.logs.pop_front();
+                    }
+                    self.logs.push_back(text);
+                }
+                HostOperation::UiSetText
+                | HostOperation::UiSetValue
+                | HostOperation::UiSetVisible
+                | HostOperation::UiSetEnabled
+                | HostOperation::UiFocus => {
+                    let (owner, node) = self.widget_target(scope, &args["target"])?;
+                    if operation == HostOperation::UiFocus
+                        && self.focus_intents.len() >= 64
+                        && !self.focus_intents.iter().any(|i| i.owner == owner)
+                    {
+                        return Err(RuntimeUiHostError::Budget);
+                    }
+                    if operation == HostOperation::UiFocus && self.record(owner)?.close_pending {
+                        return Err(RuntimeUiHostError::NotReady);
+                    }
+                    let record = self.record_mut(owner)?;
+                    if record.region.is_none() {
+                        return Err(RuntimeUiHostError::NotReady);
+                    }
+                    match operation {
+                        HostOperation::UiSetText => {
+                            let (Value::Text(text) | Value::Str(text)) = &args["value"] else {
+                                return Err(RuntimeUiHostError::InvalidValue);
+                            };
+                            record
+                                .driver
+                                .set_text(node, text)
+                                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+                        }
+                        HostOperation::UiSetValue => {
+                            record
+                                .driver
+                                .set_value(node, to_ui_value(&args["value"])?)
+                                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+                        }
+                        HostOperation::UiSetVisible => {
+                            let Value::Bool(value) = args["value"] else {
+                                return Err(RuntimeUiHostError::InvalidValue);
+                            };
+                            record
+                                .driver
+                                .set_visible(node, value)
+                                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+                        }
+                        HostOperation::UiSetEnabled => {
+                            let Value::Bool(value) = args["value"] else {
+                                return Err(RuntimeUiHostError::InvalidValue);
+                            };
+                            record
+                                .driver
+                                .set_enabled(node, value)
+                                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+                        }
+                        HostOperation::UiFocus => record
+                            .driver
+                            .focus(node)
+                            .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?,
+                        _ => unreachable!(),
+                    }
+                    if operation == HostOperation::UiFocus {
+                        let intent = self.input_lease(owner)?;
+                        self.focus_intents.retain(|i| i.owner != owner);
+                        self.focus_intents.push_back(intent);
+                    }
+                }
+                _ => return Err(RuntimeUiHostError::Unsupported),
+            }
+            Ok(HostValues::new())
+        })()
+        .map_err(|e| e.to_string())
+    }
+    fn begin_task(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        operation: HostOperation,
+        args: HostValues,
+    ) -> std::result::Result<HostTaskHandle, String> {
+        (|| -> Result<HostTaskHandle> {
+            if operation != HostOperation::UiCreate {
+                return Err(RuntimeUiHostError::Unsupported);
+            }
+            self.caller(scope)?;
+            check_args(&self.operation_spec(operation).unwrap(), &args)?;
+            let Value::Resource(resource) = args["resource"] else {
+                return Err(RuntimeUiHostError::InvalidValue);
+            };
+            self.resource_key(resource)?;
+            let ticket = HostTaskHandle {
+                instance: scope.instance,
+                task: SystemIdGenerator.generate(),
+                generation: 1,
+            };
+            self.enqueue(Pending::Create {
+                scope: *scope,
+                ticket,
+                resource,
+                overrides: Default::default(),
+            })?;
+            Ok(ticket)
+        })()
+        .map_err(|e| e.to_string())
+    }
+    fn cancel_task(&mut self, _: &InvocationScope, ticket: HostTaskHandle) {
+        self.pending
+            .retain(|p| !matches!(p,Pending::Create{ticket:pending,..}if *pending==ticket));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "runtime_ui_host/tests.rs"]
+mod tests;

@@ -420,6 +420,92 @@ impl ProjectController {
             Err(error) => scene_controller_error(error.code, error.message),
         }
     }
+    /// GUI and Agent use the same atomic owner-document behavior command.
+    pub fn ui_ensure_event_handler(
+        &mut self,
+        intent: &ui_editor_frontend::author_view::UiEventHandlerIntent,
+    ) -> ProjectControllerOutcome {
+        let snapshot = match self.current_ui_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => return error,
+        };
+        if snapshot.project != intent.project
+            || snapshot.asset != intent.asset
+            || snapshot.project_revision != intent.project_revision
+            || snapshot.document_revision != intent.revision
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "事件入口的所属资源或原版本已变化",
+            );
+        }
+        let Some(document) = &snapshot.document else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidRequest,
+                "请先显式迁移 UI 作者格式",
+            );
+        };
+        if document.root != intent.root
+            || intent
+                .target
+                .is_some_and(|target| !document.nodes.contains_key(&target))
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "事件入口目标不属于当前界面",
+            );
+        }
+        let mut arguments = BTreeMap::from([(
+            name("behavior.host_event"),
+            SemanticValue::Text(intent.host_event.clone()),
+        )]);
+        if let Some(target) = intent.target {
+            arguments.insert(
+                name("behavior.target"),
+                SemanticValue::Reference(Box::new(SemanticRef::document_path(
+                    name("ui.widget"),
+                    intent.asset.into_raw(),
+                    SemanticPath::new(format!("ui/widget/{target}")).expect("UI widget path"),
+                ))),
+            );
+        }
+        let command = ProjectCommand::ApplySemanticAction {
+            asset: intent.asset,
+            request: SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target: blueprint_editor::behavior::behavior_owner_ref(intent.asset.into_raw()),
+                operation: name("behavior.event_handler_ensure"),
+                arguments,
+                expected_revision: Some(intent.revision),
+                dry_run: false,
+            },
+        };
+        self.execute_ui_command(command, "创建 UI 事件处理逻辑")
+    }
+    pub fn ui_behavior_graph(
+        &self,
+        host_event: &str,
+        target: Option<UiNodeId>,
+    ) -> Option<blueprint_editor::GraphTarget> {
+        let snapshot = self.current_ui_snapshot().ok()?;
+        let behavior = snapshot.document.as_ref()?.behavior.as_ref()?;
+        let handler = behavior.definition.handlers.iter().find(|handler| {
+            handler.host_event == host_event
+                && match (handler.target, target) {
+                    (None, None) => true,
+                    (Some(binding), Some(node)) => behavior
+                        .slot
+                        .targets
+                        .get(&binding)
+                        .is_some_and(|target| target.node() == node),
+                    _ => false,
+                }
+        })?;
+        Some(blueprint_editor::GraphTarget::Definition {
+            definition: behavior.definition.id,
+            graph: handler.graph,
+        })
+    }
     pub fn ui_create_widget(
         &mut self,
         tag: &str,

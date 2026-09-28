@@ -268,6 +268,7 @@ pub struct Menu {
     entries: Vec<MenuEntry>,
     style: MenuStyle,
     mode: MenuMode,
+    activation_focus_policy: crate::ActivationFocusPolicy,
     bounds: Rect,
     rows: Vec<MenuRow>,
     selected_key: Option<String>,
@@ -299,6 +300,7 @@ impl Menu {
             entries: Vec::new(),
             style,
             mode: MenuMode::Vertical,
+            activation_focus_policy: crate::ActivationFocusPolicy::Default,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             rows: Vec::new(),
             selected_key: None,
@@ -316,6 +318,16 @@ impl Menu {
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
+        }
+    }
+
+    /// Preserve an editor's logical focus while the open menu separately owns
+    /// keyboard navigation and consumes text/IME/clipboard commands.
+    pub fn set_activation_focus_policy(&mut self, policy: crate::ActivationFocusPolicy) {
+        if self.activation_focus_policy != policy {
+            self.activation_focus_policy = policy;
+            self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -487,6 +499,11 @@ impl Menu {
                     .unwrap_or_default();
                 if event.clicked.is_none() {
                     event.clicked = released_key;
+                }
+                if let Some((key, open)) = &event.open_changed {
+                    if let Some(submenu) = find_submenu_mut(&mut self.entries, key) {
+                        submenu.open = *open;
+                    }
                 }
                 if let Some(clicked) = event.clicked.clone() {
                     if self.selectable && self.selected_key.as_deref() != Some(clicked.as_str()) {
@@ -756,6 +773,10 @@ impl Menu {
         popup_style.item_padding = Vec2::new(popup_style.item_padding.x.max(12.0), 0.0);
         popup_style.min_width = popup_style.min_width.max(160.0);
         popup_style.corner_radii = CornerRadii::same(6.0);
+        let highlighted = self
+            .horizontal_popup
+            .as_ref()
+            .and_then(|popup| popup.hovered_key.clone());
         let mut popup = Menu::with_style(popup_style);
         popup.set_mode(MenuMode::Vertical);
         popup.set_selectable(false);
@@ -779,32 +800,19 @@ impl Menu {
             );
         }
         popup.layout(origin, size);
+        popup.hovered_key = highlighted.filter(|key| {
+            popup
+                .rows
+                .iter()
+                .any(|row| row.enabled && row.key.as_ref() == Some(key))
+        });
         self.horizontal_popup_owner = Some(submenu.key);
         self.horizontal_popup = Some(Box::new(popup));
     }
 }
 
-impl Default for Menu {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Widget for Menu {
-    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        for row in &self.rows {
-            if let Some(icon) = &row.icon_ref {
-                collector.request(icon, menu_icon_bounds(row, &self.style));
-            }
-        }
-        // The horizontal popup is painted outside the regular child tree.
-        // Scene provides the viewport clip for an active overlay owner.
-        if let Some(popup) = &self.horizontal_popup {
-            popup.collect_icon_requests(collector);
-        }
-    }
-
-    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+impl Menu {
+    fn semantic_rows(&self, owner: WidgetId) -> Vec<crate::SemanticsNode> {
         let flat = self
             .rows
             .iter()
@@ -825,8 +833,8 @@ impl Widget for Menu {
                 Some((
                     row.depth,
                     crate::SemanticsNode {
-                        id: crate::virtual_semantics_id(self.id, key),
-                        owner: self.id,
+                        id: crate::virtual_semantics_id(owner, key),
+                        owner,
                         clips_children: false,
                         bounds: row.bounds,
                         enabled: row.enabled,
@@ -859,11 +867,229 @@ impl Widget for Menu {
         }
         nest(&mut flat.into_iter().peekable(), 0)
     }
+
+    fn keyboard_event(&mut self, key: super::widget::UiKey) -> WidgetUpdate {
+        use super::widget::UiKey;
+        let mut event = MenuEvent::default();
+        if key == UiKey::Escape {
+            if let Some(owner) = self.close_horizontal_popup() {
+                event.open_changed = Some((owner, false));
+            }
+        } else if let Some(popup) = self.horizontal_popup.as_mut() {
+            event = popup.navigate_key(key);
+            if let Some((key, open)) = &event.open_changed {
+                if let Some(submenu) = find_submenu_mut(&mut self.entries, key) {
+                    submenu.open = *open;
+                }
+            }
+            if let Some(clicked) = event.clicked.clone() {
+                if self.selectable && self.selected_key.as_deref() != Some(&clicked) {
+                    self.selected_key = Some(clicked.clone());
+                    event.selected = Some(clicked);
+                    event.selection_changed = true;
+                }
+                self.close_horizontal_popup();
+            }
+        } else if self.mode == MenuMode::Horizontal && key == UiKey::ArrowDown {
+            let key = self.hovered_key.clone().or_else(|| {
+                self.rows
+                    .iter()
+                    .find(|r| r.enabled && r.kind == RowKind::SubMenu)
+                    .and_then(|r| r.key.clone())
+            });
+            if let Some(key) = key {
+                self.activate_key(&key, &mut event);
+            }
+        } else {
+            event = self.navigate_key(key);
+        }
+        let mut output = self.event_update(event);
+        output.layout_requested = true;
+        self.dirty = true;
+        output
+    }
+
+    fn navigate_key(&mut self, key: super::widget::UiKey) -> MenuEvent {
+        use super::widget::UiKey;
+        let choices: Vec<_> = self
+            .rows
+            .iter()
+            .filter(|r| r.enabled && matches!(r.kind, RowKind::Item | RowKind::SubMenu))
+            .filter_map(|r| r.key.clone())
+            .collect();
+        let mut event = MenuEvent::default();
+        if choices.is_empty() {
+            return event;
+        }
+        let current = self
+            .hovered_key
+            .as_ref()
+            .or(self.selected_key.as_ref())
+            .and_then(|key| choices.iter().position(|k| k == key));
+        let index = match key {
+            UiKey::ArrowDown | UiKey::ArrowRight => {
+                Some(current.map_or(0, |n| (n + 1) % choices.len()))
+            }
+            UiKey::ArrowUp | UiKey::ArrowLeft => Some(current.map_or(choices.len() - 1, |n| {
+                (n + choices.len() - 1) % choices.len()
+            })),
+            UiKey::Home => Some(0),
+            UiKey::End => Some(choices.len() - 1),
+            _ => None,
+        };
+        if let Some(index) = index {
+            self.hovered_key = Some(choices[index].clone());
+        }
+        if matches!(key, UiKey::Enter | UiKey::Space) {
+            self.activate_key(&choices[current.unwrap_or(0)], &mut event);
+        }
+        self.dirty = true;
+        event
+    }
+}
+
+impl Default for Menu {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for Menu {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        for row in &self.rows {
+            if let Some(icon) = &row.icon_ref {
+                collector.request(icon, menu_icon_bounds(row, &self.style));
+            }
+        }
+        // The horizontal popup is painted outside the regular child tree.
+        // Scene provides the viewport clip for an active overlay owner.
+        if let Some(popup) = &self.horizontal_popup {
+            popup.collect_icon_requests(collector);
+        }
+    }
+
+    fn activation_focus_policy(&self) -> crate::ActivationFocusPolicy {
+        self.activation_focus_policy
+    }
+    fn captures_overlay_keyboard(&self) -> bool {
+        self.activation_focus_policy == crate::ActivationFocusPolicy::Preserve
+            && self.horizontal_popup.is_some()
+    }
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        let mut rows = self.semantic_rows(self.id);
+        if let (Some(key), Some(popup)) = (&self.horizontal_popup_owner, &self.horizontal_popup) {
+            if let Some(header) = rows
+                .iter_mut()
+                .find(|node| node.id == crate::virtual_semantics_id(self.id, key))
+            {
+                header.children.extend(popup.semantic_rows(self.id));
+            }
+        }
+        rows
+    }
+
+    fn handle_event(
+        &mut self,
+        ctx: &mut super::widget::EventContext<'_>,
+        event: &super::widget::UiEvent,
+    ) {
+        use super::widget::{UiEventKind, UiEventPhase};
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            match pointer.kind {
+                super::widget::PointerEventKind::Down => ctx.capture_pointer(),
+                super::widget::PointerEventKind::Up | super::widget::PointerEventKind::Cancel => {
+                    ctx.release_pointer()
+                }
+                _ => {}
+            }
+        }
+        if ctx.owns_overlay_keyboard()
+            && !matches!(
+                event.kind,
+                UiEventKind::Pointer(_) | UiEventKind::Focus(_) | UiEventKind::Wheel(_)
+            )
+        {
+            ctx.stop_propagation();
+            if let UiEventKind::Key(key) = &event.kind {
+                let output = self.keyboard_event(key.key);
+                ctx.apply_widget_update(output);
+            }
+            return;
+        }
+        if let UiEventKind::Key(key) = &event.kind {
+            if ctx.is_focused() || ctx.is_semantic_activation() {
+                ctx.stop_propagation();
+                let output = self.keyboard_event(key.key);
+                ctx.apply_widget_update(output);
+            }
+            return;
+        }
+        if let Some(interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let output = self.apply_event_state(interaction, 0., ctx.motion_theme());
+            ctx.apply_widget_update(output);
+        }
+    }
+
     fn perform_semantics_action(
         &mut self,
         target: WidgetId,
         action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
+        let popup_row =
+            self.horizontal_popup
+                .as_ref()
+                .and_then(|popup| {
+                    popup.rows.iter().find(|row| {
+                        row.enabled
+                            && row.key.as_deref().is_some_and(|key| {
+                                crate::virtual_semantics_id(self.id, key) == target
+                            })
+                    })
+                })
+                .cloned();
+        if let Some(row) = popup_row {
+            let key = row.key?;
+            if *action == crate::SemanticsAction::Focus {
+                self.horizontal_popup.as_mut()?.hovered_key = Some(key);
+                self.dirty = true;
+                return Some(WidgetUpdate::default());
+            }
+            let activate = *action == crate::SemanticsAction::Activate
+                || row.kind == RowKind::SubMenu
+                    && matches!(
+                        action,
+                        crate::SemanticsAction::Expand | crate::SemanticsAction::Collapse
+                    )
+                    && row.open != (*action == crate::SemanticsAction::Expand);
+            if activate {
+                let mut event = MenuEvent::default();
+                self.horizontal_popup
+                    .as_mut()?
+                    .activate_key(&key, &mut event);
+                if let Some((key, open)) = &event.open_changed {
+                    if let Some(submenu) = find_submenu_mut(&mut self.entries, key) {
+                        submenu.open = *open;
+                    }
+                }
+                if let Some(clicked) = event.clicked.clone() {
+                    if self.selectable && self.selected_key.as_deref() != Some(&clicked) {
+                        self.selected_key = Some(clicked.clone());
+                        event.selected = Some(clicked);
+                        event.selection_changed = true;
+                    }
+                    self.close_horizontal_popup();
+                }
+                let mut output = self.event_update(event);
+                output.layout_requested = true;
+                return Some(output);
+            }
+            return None;
+        }
         let row = self
             .rows
             .iter()
@@ -1088,9 +1314,16 @@ impl Widget for Menu {
 
     fn dismiss_overlay(&mut self, _reason: OverlayDismissReason) -> Option<WidgetUpdate> {
         let owner = self.close_horizontal_popup()?;
-        Some(WidgetUpdate::default().with_action(
-            UiAction::new(self.id, UiActionKind::Collapsed).with_value(UiActionValue::Text(owner)),
-        ))
+        Some(
+            WidgetUpdate {
+                layout_requested: true,
+                ..WidgetUpdate::default()
+            }
+            .with_action(
+                UiAction::new(self.id, UiActionKind::Collapsed)
+                    .with_value(UiActionValue::Text(owner)),
+            ),
+        )
     }
 
     fn prepare_overlay(&mut self, viewport: Rect) {

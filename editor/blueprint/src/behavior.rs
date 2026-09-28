@@ -747,7 +747,7 @@ fn type_parameter(required: bool) -> SemanticParameter {
     let mut value = text_parameter("behavior.type", required);
     value.schema.allowed = [
         "boolean", "integer", "number", "string", "text", "name", "color", "vector", "object",
-        "any",
+        "handle", "resource", "any",
     ]
     .into_iter()
     .map(|value| SemanticValue::Text(value.into()))

@@ -1632,4 +1632,43 @@ mod tests {
         assert_eq!(REMOTE_PROJECT_API_VERSION, 1);
         assert_eq!(crate::PROJECT_SESSION_SCHEMA_VERSION, 1);
     }
+
+    #[test]
+    fn remote_authorization_explicitly_rejects_without_transport_or_cache_fallback() {
+        let project = SequenceIdGenerator::new(99_100_000).generate();
+        let manifest = ProjectManifest::new(project, "Remote authorization");
+        let catalog = ResourceCatalog::new(project, "Remote authorization");
+        let transport = Arc::new(MockTransport::new(Vec::<RemoteHttpResponse>::new()));
+        let session = HttpRemoteProjectSession {
+            handle_id: cell_id::IdGenerator::next_raw(&mut SystemIdGenerator),
+            transport: transport.clone(),
+            session_id: "remote-authorize".into(),
+            state: RwLock::new(RemoteSessionState {
+                explorer: crate::project_explorer_snapshot(
+                    &manifest,
+                    &catalog,
+                    crate::ProjectRevision::INITIAL,
+                    false,
+                ),
+                catalog,
+                history: Default::default(),
+                external_changes: Default::default(),
+            }),
+            manifest,
+            adapter_domains: Default::default(),
+            command_ids: Default::default(),
+        };
+        assert_eq!(
+            session
+                .authorize_asset_views(
+                    project,
+                    &[SystemIdGenerator.generate()],
+                    crate::ProjectRevision::INITIAL
+                )
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::Unsupported
+        );
+        assert!(transport.requests.lock().unwrap().is_empty());
+    }
 }

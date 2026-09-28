@@ -77,6 +77,9 @@ impl RuntimeHost<'_> {
     }
 }
 impl Host for RuntimeHost<'_> {
+    fn safe_point_required(&self) -> bool {
+        self.session.cleanup_owner.is_none() && self.dispatcher.safe_point_required()
+    }
     fn variable_get(&mut self, scope: &InvocationScope, id: VariableId) -> Result<Value, String> {
         self.scope(scope)?;
         self.session
@@ -186,6 +189,14 @@ impl Host for RuntimeHost<'_> {
         args: HostValues,
     ) -> Result<HostValues, String> {
         self.scope(scope)?;
+        if self.session.cleanup_owner.is_some()
+            && matches!(
+                op,
+                HostOperation::UiClose | HostOperation::UiMount | HostOperation::SceneReplace
+            )
+        {
+            return Err("lifecycle operations cannot recurse during synchronous cleanup".into());
+        }
         let spec = self.spec(op)?;
         Self::typed_references(&args, &spec.inputs)?;
         self.values(&args)?;
@@ -209,6 +220,9 @@ impl Host for RuntimeHost<'_> {
         args: HostValues,
     ) -> Result<HostTaskHandle, String> {
         self.scope(scope)?;
+        if self.session.cleanup_owner.is_some() {
+            return Err("async Host work is forbidden during synchronous cleanup".into());
+        }
         let spec = self.spec(op)?;
         Self::typed_references(&args, &spec.inputs)?;
         self.values(&args)?;

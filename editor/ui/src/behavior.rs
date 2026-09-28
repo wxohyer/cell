@@ -130,20 +130,37 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
 }
 
 /// Discoverable host capabilities, with the same validator used by commands.
-pub(crate) fn event_capabilities(
-    document: &LayoutDocument,
-    target: Option<UiNodeId>,
-) -> SemanticValue {
+pub fn event_capabilities(document: &LayoutDocument, target: Option<UiNodeId>) -> SemanticValue {
     let host = UiBehaviorHost {
         asset: None,
         document,
     };
+    // TextInput's actual builtin uses the declared boolean attribute (not CSS or
+    // text contents). Keep the author String ports intact for old handlers, while
+    // advertising that protected value events have no safe runtime bridge yet.
+    let registry = WidgetFactoryRegistry::default();
+    let protected = target
+        .and_then(|id| document.nodes.get(&id))
+        .is_some_and(|node| {
+            node.tag == "TextInput"
+                && registry.descriptor(&node.tag).is_some_and(|descriptor| {
+                    descriptor.properties.iter().any(|name| name == "password")
+                })
+                && node.attributes.get("password").is_some_and(|flag| {
+                    matches!(
+                        flag.trim().to_ascii_lowercase().as_str(),
+                        "true" | "1" | "yes"
+                    )
+                })
+        });
     let target = target.map(|node| UiBehaviorTarget::Widget { node });
     SemanticValue::List(
         UI_HOST_EVENTS
             .iter()
             .filter_map(|event| {
                 let parameters = host.event_schema(event, target.as_ref()).ok()?;
+                let runtime_supported =
+                    !(protected && matches!(*event, "ui.value_changed" | "ui.submitted"));
                 Some(SemanticValue::Object(BTreeMap::from([
                     (
                         "behavior.host_event".parse().unwrap(),
@@ -164,6 +181,18 @@ pub(crate) fn event_capabilities(
                     (
                         "behavior.needs_migration".parse().unwrap(),
                         SemanticValue::Bool(document.schema_version < 4),
+                    ),
+                    (
+                        "behavior.runtime_supported".parse().unwrap(),
+                        SemanticValue::Bool(runtime_supported),
+                    ),
+                    (
+                        "behavior.runtime_note".parse().unwrap(),
+                        SemanticValue::Text(if runtime_supported {
+                            String::new()
+                        } else {
+                            "密码值事件的安全宿主尚未接通，不向蓝图传递受保护值".into()
+                        }),
                     ),
                     (
                         "behavior.inputs".parse().unwrap(),

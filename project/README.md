@@ -61,6 +61,12 @@ Desktop/Web 共用资源会话实现和其绑定 Principal，先检查 `asset.vi
 核验读取前后的权威 Head，可用于打开缓存视图前的授权预检；Host 在预检返回后的安全调度点仍须
 复核项目／实例身份和原版本。查询为异步，不能以可信缓存 Catalog 或 Unsupported 错误冒充授权成功。
 
+`authorize_asset_views(project, assets, expected_revision)` 是运行前的同步授权检查：Native/Web
+使用会话绑定的 Principal，从当前 ResourceState 校验整个非空资源组（最多 4096 条）与
+确切 Project Revision，再逐资产校验 `asset.view`。未知／已退休资产、权限撤销、版本冲突
+和 Busy 明确失败；只读会话可用。查询不读字节、不创建草稿、不发布 Head，也不替代 provider
+独立的外部 Head／generation 观察。Remote 未实现同步可信协议时明确 Unsupported。
+
 `query_entrypoint(ProjectEntrypointQuery { project, expected_revision, role })` 从当前
 ResourceState 读取一个入口，返回确切项目版本、`policy_generation`、授权 metadata 与
 已注册类型政策；不读取打开时缓存的 Manifest。查询先校验 `project.view`，非空目标再

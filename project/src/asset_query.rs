@@ -114,6 +114,82 @@ pub(super) fn bounded_json<T: Serialize>(
 }
 
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    /// Runtime preflight over current Project authority; deliberately no byte/Head I/O.
+    pub fn authorize_asset_views(
+        &self,
+        principal: &PrincipalContext,
+        project: ProjectId,
+        assets: &[AssetId],
+        expected_revision: ProjectRevision,
+    ) -> Result<(), crate::ProjectSessionPortError> {
+        use crate::{ProjectSessionErrorCode as Code, ProjectSessionPortError};
+        let fail =
+            |code, message| ProjectSessionPortError::new(code, "authorize asset views", message);
+        if project != self.state.catalog.project_id {
+            return Err(fail(
+                Code::InvalidTarget,
+                "asset authorization project mismatch",
+            ));
+        }
+        if expected_revision != self.revision {
+            return Err(fail(
+                Code::RevisionConflict,
+                "asset authorization project revision changed",
+            ));
+        }
+        if self.recovery_required {
+            return Err(fail(
+                Code::RecoveryRequired,
+                "recover before asset authorization",
+            ));
+        }
+        if assets.is_empty() {
+            return Err(fail(
+                Code::InvalidRequest,
+                "asset authorization requires a nonempty group",
+            ));
+        }
+        if assets.len() > 4096 {
+            return Err(fail(
+                Code::BudgetExceeded,
+                "asset authorization group exceeds 4096 assets",
+            ));
+        }
+        let assets = assets
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
+        if assets
+            .iter()
+            .any(|asset| !self.state.catalog.assets.contains_key(asset))
+        {
+            return Err(fail(
+                Code::NotFound,
+                "asset authorization group contains an unknown or retired asset",
+            ));
+        }
+        if assets
+            .len()
+            .checked_mul(self.state.catalog.policies.rules().count())
+            .is_none_or(|checks| checks > MAX_POLICY_CHECKS)
+        {
+            return Err(fail(
+                Code::BudgetExceeded,
+                "asset authorization policy evaluation exceeds budget",
+            ));
+        }
+        for asset in assets {
+            crate::external_plan::authorize(&self.state, principal, "asset.view", Some(asset))
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "authorize asset views",
+                        error.code,
+                        error.message,
+                    )
+                })?;
+        }
+        Ok(())
+    }
     pub async fn read_asset_metadata(
         &self,
         principal: &PrincipalContext,
@@ -368,6 +444,9 @@ fn cursor(binding: BlobId, after: AssetId) -> Result<String, ProjectCommandError
     })
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "asset_view_authorization_tests.rs"]
+mod authorization_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "asset_query_tests.rs"]
 mod tests;

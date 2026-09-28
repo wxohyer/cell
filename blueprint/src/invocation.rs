@@ -167,6 +167,7 @@ pub struct ProgramInvocation {
     suspended_outputs: BTreeMap<String, ValueType>,
     suspended_host_outputs: Option<Vec<HostParameter>>,
     last_source: Option<SourceLocation>,
+    synchronous: bool,
 }
 impl ProgramInvocation {
     pub fn new(
@@ -229,8 +230,23 @@ impl ProgramInvocation {
             suspended_outputs: BTreeMap::new(),
             suspended_host_outputs: None,
             last_source: None,
+            synchronous: false,
         })
     }
+    /// Lifecycle segments forbid explicit yielding, waits and task calls. The
+    /// mode follows all child frames and does not statically reject unused graph branches.
+    pub fn new_synchronous(
+        program: Arc<CompiledProgram>,
+        entry: EntryKey,
+        scope: InvocationScope,
+        args: NamedValues,
+        limits: ExecutionLimits,
+    ) -> Result<Self, String> {
+        let mut invocation = Self::new(program, entry, scope, args, limits)?;
+        invocation.synchronous = true;
+        Ok(invocation)
+    }
+
     pub fn scope(&self) -> InvocationScope {
         self.scope
     }
@@ -359,6 +375,13 @@ impl ProgramInvocation {
                 steps_consumed: 0,
             };
         }
+        if host.safe_point_required() {
+            self.state = InvocationState::Yielded;
+            return StepResult {
+                state: self.state.clone(),
+                steps_consumed: 0,
+            };
+        }
         if slice_steps == 0 {
             self.state = InvocationState::Yielded;
             return StepResult {
@@ -427,14 +450,19 @@ impl ProgramInvocation {
                     .nodes
                     .get(&id)
                     .ok_or("execution node is missing")?;
-                self.budget.retain(node_bytes(source))?;
-                let node = source.clone();
                 self.last_source = self
                     .program
                     .sources
                     .nodes
                     .get(&(frame.graph_id, id.clone()))
                     .cloned();
+                if self.synchronous && requires_asynchronous_execution(&source.kind) {
+                    return Err(
+                        "synchronous lifecycle forbids yielding, waiting or task calls".into(),
+                    );
+                }
+                self.budget.retain(node_bytes(source))?;
+                let node = source.clone();
                 frame.ordinal = frame
                     .ordinal
                     .checked_add(1)
@@ -466,6 +494,15 @@ impl ProgramInvocation {
             return Ok(());
         }
         let top = frame.eval.last_mut().unwrap();
+        if self.synchronous && requires_asynchronous_execution(&top.node.kind) {
+            self.last_source = self
+                .program
+                .sources
+                .nodes
+                .get(&(frame.graph_id, top.node.id.clone()))
+                .cloned();
+            return Err("synchronous lifecycle forbids yielding, waiting or task calls".into());
+        }
         if matches!(top.node.kind, NodeKind::Conditional) && top.index == 1 && top.keys.len() == 1 {
             let condition = cast(top.inputs["condition"].clone(), ValueType::Bool)?;
             top.keys.push(
@@ -923,7 +960,13 @@ impl ProgramInvocation {
             self.invalidate();
             self.host_epoch = Some(host.state_epoch(&self.scope));
         }
-        self.finish_evaluation(evaluation, values, next)
+        let host_boundary =
+            matches!(node.kind, NodeKind::HostCommand { .. }) && host.safe_point_required();
+        self.finish_evaluation(evaluation, values, next)?;
+        if host_boundary && matches!(self.state, InvocationState::Ready) {
+            self.state = InvocationState::Yielded;
+        }
+        Ok(())
     }
     fn finish_evaluation(
         &mut self,
@@ -1063,6 +1106,17 @@ fn event_target(
         _ => Err("event target must be a typed live instance handle".into()),
     }
 }
+fn requires_asynchronous_execution(kind: &NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Yield
+            | NodeKind::Delay
+            | NodeKind::WaitEvent { .. }
+            | NodeKind::HostTask { .. }
+            | NodeKind::CallTask { .. }
+    )
+}
+
 fn validate_parameters(
     values: &HostValues,
     schema: &[HostParameter],

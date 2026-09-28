@@ -39,6 +39,9 @@ pub struct EventContext<'a> {
     focus_visible: bool,
     motion_theme: MotionTheme,
     propagation_stopped: bool,
+    preserve_activation_focus: bool,
+    semantic_activation: bool,
+    overlay_keyboard_target: bool,
     output: EventOutput,
 }
 
@@ -79,8 +82,31 @@ impl<'a> EventContext<'a> {
             focus_visible,
             motion_theme,
             propagation_stopped: false,
+            preserve_activation_focus: false,
+            semantic_activation: false,
+            overlay_keyboard_target: false,
             output: EventOutput::default(),
         }
+    }
+
+    pub(crate) fn set_activation_context(&mut self, preserve_focus: bool, semantic: bool) {
+        self.preserve_activation_focus = preserve_focus;
+        self.semantic_activation = semantic;
+    }
+
+    pub(crate) fn set_overlay_keyboard_target(&mut self, owns_keyboard: bool) {
+        self.overlay_keyboard_target = owns_keyboard;
+    }
+
+    /// This overlay owns the current keyboard stream while another widget may
+    /// retain logical focus. Does not imply is_focused or focus-visible.
+    pub fn owns_overlay_keyboard(&self) -> bool {
+        self.overlay_keyboard_target
+    }
+
+    /// Explicit assistive activation of this target, independent of keyboard focus.
+    pub fn is_semantic_activation(&self) -> bool {
+        self.semantic_activation
     }
 
     /// 当前事件所处的传播阶段。
@@ -144,7 +170,9 @@ impl<'a> EventContext<'a> {
 
     /// Requests keyboard focus for a focusable widget in the active focus scope.
     pub fn request_focus_for(&mut self, widget: WidgetId) {
-        self.output.focus_request = Some(widget);
+        if widget != self.current || !self.preserve_activation_focus {
+            self.output.focus_request = Some(widget);
+        }
     }
 
     /// Captures the pointer to the widget currently handling the event.
@@ -266,5 +294,24 @@ mod tests {
         let (_, output) = ctx.finish();
         assert_eq!(output.focus_request, Some(target));
         assert_eq!(output.pointer_capture, Some(PointerCaptureRequest::Release));
+    }
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::*;
+    #[test]
+    fn preserving_activation_blocks_only_implicit_self_focus() {
+        let target = WidgetId::from_u128(1);
+        let other = WidgetId::from_u128(2);
+        let path = [target];
+        let mut ctx = EventContext::new(UiEventPhase::Target, target, target, &path);
+        ctx.set_activation_context(true, true);
+        assert!(!ctx.is_focused());
+        assert!(ctx.is_semantic_activation());
+        ctx.request_focus();
+        assert_eq!(ctx.output.focus_request, None);
+        ctx.request_focus_for(other);
+        assert_eq!(ctx.output.focus_request, Some(other));
     }
 }

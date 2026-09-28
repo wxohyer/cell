@@ -136,8 +136,13 @@ impl InputNumber {
         self.value
     }
 
+    /// Normalize a host value using the same constraints as set_value, without mutation.
+    pub fn normalize_value(&self, value: f64) -> f64 {
+        self.clamp_value(value)
+    }
+
     pub fn set_value(&mut self, value: f64) {
-        let clamped = self.clamp_value(value);
+        let clamped = self.normalize_value(value);
         if (self.value - clamped).abs() > f64::EPSILON {
             self.value = clamped;
             // A changed authoritative value supersedes the current draft, including while focused.
@@ -1847,5 +1852,23 @@ mod owner_reset_tests {
         assert_eq!(input.edit_buffer, "1");
         assert!(input.active.is_none());
         assert!(!input.dragging);
+    }
+}
+
+#[cfg(test)]
+mod normalization_tests {
+    use super::*;
+    #[test]
+    fn normalization_matches_setter_without_mutation_or_step_rounding() {
+        let mut input = InputNumber::new();
+        input.set_bounds(Some(-2.), Some(10.));
+        input.set_step(3.);
+        for requested in [-10., -1., 0.5, 4.4, 20.] {
+            let before = input.value();
+            let normalized = input.normalize_value(requested);
+            assert_eq!(input.value(), before);
+            input.set_value(requested);
+            assert_eq!(input.value(), normalized);
+        }
     }
 }

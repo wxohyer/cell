@@ -74,8 +74,13 @@ impl Slider {
         self.value
     }
 
+    /// Normalize a host value using the same constraints as set_value, without mutation.
+    pub fn normalize_value(&self, value: f32) -> f32 {
+        self.quantize(value)
+    }
+
     pub fn set_value(&mut self, value: f32) {
-        let quantized = self.quantize(value);
+        let quantized = self.normalize_value(value);
         if (self.value - quantized).abs() > f32::EPSILON {
             self.value = quantized;
             self.dirty = true;
@@ -766,5 +771,22 @@ mod tests {
         assert!(!Widget::is_enabled(&slider));
         assert!(!response.drag_started);
         assert_eq!(slider.value(), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod normalization_tests {
+    use super::*;
+    #[test]
+    fn normalization_matches_setter_without_mutation() {
+        let mut slider = Slider::new(-2., 10.);
+        slider.set_step(Some(3.));
+        for requested in [-10., -1., 0.5, 4.4, 20.] {
+            let before = slider.value();
+            let normalized = slider.normalize_value(requested);
+            assert_eq!(slider.value(), before);
+            slider.set_value(requested);
+            assert_eq!(slider.value(), normalized);
+        }
     }
 }

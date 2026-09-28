@@ -2154,3 +2154,559 @@ impl Widget for Interceptor {
         }
     }
 }
+
+#[test]
+fn host_focus_transition_retires_old_edit_leases_without_user_submit_and_bad_target_is_noop() {
+    let mut first = TextInput::new();
+    first.set_submit_on_blur(true);
+    let first_id = first.id();
+    let second = TextInput::new();
+    let second_id = second.id();
+    let mut root = VBox::new();
+    root.push(first);
+    root.push(second);
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(300., 160.);
+    scene.request_focus(first_id);
+    scene.update(size, UiInput::default());
+    let generation = scene.focus_generation();
+    assert!(!scene.request_focus_silent(Uuid::new_v4()));
+    assert!(scene.request_focus_silent(first_id));
+    assert_eq!(scene.focus_generation(), generation);
+    assert!(scene.request_focus_silent(second_id));
+    assert!(scene.focus_generation() != generation);
+    let frame = scene.update(size, UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(second_id));
+    assert!(
+        !frame
+            .actions
+            .iter()
+            .any(|a| a.source == first_id && a.kind == UiActionKind::Submitted)
+    );
+    scene.request_focus(first_id);
+    scene.update(size, UiInput::default());
+    scene.request_focus(second_id);
+    let user = scene.update(size, UiInput::default());
+    assert_eq!(
+        user.actions
+            .iter()
+            .filter(|a| a.source == first_id && a.kind == UiActionKind::Submitted)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn cancelling_queued_host_focus_preserves_next_real_user_blur_submission() {
+    let mut first = TextInput::new();
+    first.set_submit_on_blur(true);
+    let a = first.id();
+    let second = TextInput::new();
+    let b = second.id();
+    let mut root = VBox::new();
+    root.push(first);
+    root.push(second);
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(300., 160.);
+    scene.request_focus(a);
+    scene.update(size, UiInput::default());
+    assert!(scene.request_focus_silent(b));
+    assert!(scene.request_focus_silent(a));
+    let cancelled = scene.update(size, UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(a));
+    assert!(cancelled.actions.is_empty());
+    scene.request_focus(b);
+    let blur = scene.update(size, UiInput::default());
+    assert_eq!(
+        blur.actions
+            .iter()
+            .filter(|action| action.source == a && action.kind == UiActionKind::Submitted)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn host_hide_retires_pending_ime_clipboard_and_blur_then_reveal_accepts_fresh_user_edit() {
+    use crate::layout::Visibility;
+    let mut input = TextInput::new();
+    input.set_text("initial");
+    input.set_submit_on_blur(true);
+    let source = input.id();
+    let mut wrapper = Visibility::new(crate::WidgetVisibility::Visible);
+    let owner = wrapper.id();
+    wrapper.set_child(Box::new(input));
+    let mut scene = UiScene::new(wrapper);
+    let size = Vec2::new(300., 80.);
+    scene.request_focus(source);
+    scene.update(size, UiInput::default());
+    let composing = scene.update(
+        size,
+        UiInput {
+            text_edit: Some(TextEditState {
+                preedit: Some("拼音".into()),
+                preedit_cursor: Some((0, 6)),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    assert!(composing.actions.is_empty());
+    assert_eq!(
+        scene.with_widget(source, |w| w
+            .as_any()
+            .downcast_ref::<TextInput>()
+            .unwrap()
+            .has_pending_composition()),
+        Some(true)
+    );
+    let pending = scene.update_with_event(
+        size,
+        UiInput::default(),
+        UiEventKind::Command(UiCommandEvent {
+            command: UiCommand::Paste,
+            text: None,
+        }),
+    );
+    let request = pending.clipboard_requests.into_iter().next().unwrap();
+    let generation = scene.focus_generation();
+    assert!(scene.retire_widget_edit_session(source, true));
+    assert!(scene.focus_generation() != generation);
+    scene.with_widget_mut(owner, |w| {
+        w.as_any_mut()
+            .downcast_mut::<Visibility>()
+            .unwrap()
+            .set_visibility(crate::WidgetVisibility::Hidden)
+    });
+    let hidden = scene.update(size, UiInput::default());
+    assert_eq!(scene.focused_widget(), None);
+    assert!(
+        !hidden
+            .actions
+            .iter()
+            .any(|a| a.kind == UiActionKind::Submitted)
+    );
+    scene.complete_clipboard(request.completion(Ok(Some("late clipboard".into()))));
+    let late = scene.update(size, UiInput::default());
+    assert!(late.actions.is_empty());
+    assert_eq!(
+        scene.with_widget(source, |w| w
+            .as_any()
+            .downcast_ref::<TextInput>()
+            .unwrap()
+            .text()
+            .to_owned()),
+        Some("initial".into())
+    );
+    scene.with_widget_mut(owner, |w| {
+        w.as_any_mut()
+            .downcast_mut::<Visibility>()
+            .unwrap()
+            .set_visibility(crate::WidgetVisibility::Visible)
+    });
+    assert!(scene.request_focus_silent(source));
+    scene.update(size, UiInput::default());
+    let fresh = scene.update(
+        size,
+        UiInput {
+            text_edit: Some(TextEditState {
+                insert: Some("字".into()),
+                submit: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    assert!(
+        fresh
+            .actions
+            .iter()
+            .any(|a| a.kind == UiActionKind::ValueChanged)
+    );
+    assert!(
+        fresh
+            .actions
+            .iter()
+            .any(|a| a.kind == UiActionKind::Submitted)
+    );
+}
+
+#[test]
+fn activation_focus_policy_preserves_editor_during_real_collector_down_up_and_default_still_blurs()
+{
+    for policy in [
+        crate::ActivationFocusPolicy::Preserve,
+        crate::ActivationFocusPolicy::Default,
+    ] {
+        let mut field = TextInput::new();
+        field.set_text("unconfirmed draft");
+        field.set_submit_on_blur(true);
+        let editor = field.id();
+        let mut button = Button::new("Switch surface");
+        button.set_activation_focus_policy(policy);
+        let action = button.id();
+        let mut root = VBox::new();
+        root.push(field);
+        root.push(button);
+        let mut runtime = crate::UiRuntime::new(UiScene::new(root));
+        let size = Vec2::new(320., 160.);
+        runtime.focus_widget(editor);
+        runtime.update(size);
+        let generation = runtime.scene().focus_generation();
+        let bounds = runtime.scene().with_widget(action, |w| w.bounds()).unwrap();
+        let position = (bounds.min + bounds.max) * 0.5;
+        let mut collector = input::UiInputCollector::default();
+        collector.pointer_moved(position);
+        collector.primary_pressed();
+        let down =
+            runtime.update_with_input(size, &collector.next_frame_with_delta(Some(position), 0.0));
+        let preserved = policy == crate::ActivationFocusPolicy::Preserve;
+        assert_eq!(
+            runtime.scene().focused_widget(),
+            Some(if preserved { editor } else { action })
+        );
+        assert_eq!(
+            down.actions
+                .iter()
+                .filter(|a| a.source == editor && a.kind == UiActionKind::Submitted)
+                .count(),
+            usize::from(!preserved)
+        );
+        if preserved {
+            assert_eq!(runtime.scene().focus_generation(), generation);
+        }
+        collector.primary_released();
+        let up =
+            runtime.update_with_input(size, &collector.next_frame_with_delta(Some(position), 0.0));
+        assert_eq!(
+            up.actions
+                .iter()
+                .filter(|a| a.source == action && a.kind == UiActionKind::Activated)
+                .count(),
+            1
+        );
+        assert!(
+            !up.actions
+                .iter()
+                .any(|a| a.source == editor && a.kind == UiActionKind::Submitted)
+        );
+    }
+}
+
+#[test]
+fn activation_focus_policy_preserves_assistive_activation_but_not_explicit_focus_or_tab() {
+    let mut field = TextInput::new();
+    field.set_text("draft");
+    field.set_submit_on_blur(true);
+    let editor = field.id();
+    let mut button = Button::new("Run");
+    button.set_activation_focus_policy(crate::ActivationFocusPolicy::Preserve);
+    let action = button.id();
+    let mut root = VBox::new();
+    root.push(field);
+    root.push(button);
+    let mut runtime = crate::UiRuntime::new(UiScene::new(root));
+    let size = Vec2::new(320., 160.);
+    runtime.focus_widget(editor);
+    runtime.update(size);
+    let generation = runtime.scene().focus_generation();
+    runtime.perform_semantics_action(crate::SemanticsActionRequest {
+        target: action,
+        action: crate::SemanticsAction::Activate,
+    });
+    let activated = runtime.update(size);
+    assert_eq!(runtime.scene().focused_widget(), Some(editor));
+    assert_eq!(runtime.scene().focus_generation(), generation);
+    assert_eq!(
+        activated
+            .actions
+            .iter()
+            .filter(|a| a.source == action && a.kind == UiActionKind::Activated)
+            .count(),
+        1
+    );
+    assert!(
+        !activated
+            .actions
+            .iter()
+            .any(|a| a.source == editor && a.kind == UiActionKind::Submitted)
+    );
+    runtime.perform_semantics_action(crate::SemanticsActionRequest {
+        target: action,
+        action: crate::SemanticsAction::Focus,
+    });
+    let explicit = runtime.update(size);
+    assert_eq!(runtime.scene().focused_widget(), Some(action));
+    assert_eq!(
+        explicit
+            .actions
+            .iter()
+            .filter(|a| a.source == editor && a.kind == UiActionKind::Submitted)
+            .count(),
+        1
+    );
+    runtime.focus_widget(editor);
+    runtime.update(size);
+    let mut collector = input::UiInputCollector::default();
+    collector.key_input(input::UiInputKey::Tab, true, false);
+    let tab = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.0));
+    assert_eq!(runtime.scene().focused_widget(), Some(action));
+    assert_eq!(
+        tab.actions
+            .iter()
+            .filter(|a| a.source == editor && a.kind == UiActionKind::Submitted)
+            .count(),
+        1
+    );
+    // A regular Enter delivered to the current text editor is not assistive activation.
+    runtime.focus_widget(editor);
+    runtime.update(size);
+    collector.key_input(input::UiInputKey::Enter, true, false);
+    let enter = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.0));
+    assert!(
+        !enter
+            .actions
+            .iter()
+            .any(|a| a.source == action && a.kind == UiActionKind::Activated)
+    );
+    assert!(
+        enter
+            .actions
+            .iter()
+            .any(|a| a.source == editor && a.kind == UiActionKind::Submitted)
+    );
+}
+
+fn menu_draft_fixture(
+    policy: crate::ActivationFocusPolicy,
+) -> (crate::UiRuntime, WidgetId, WidgetId) {
+    let mut field = TextInput::new();
+    field.set_text("candidate draft");
+    field.set_submit_on_blur(true);
+    let editor = field.id();
+    let mut menu = crate::Menu::new();
+    menu.set_mode(crate::MenuMode::Horizontal);
+    menu.set_selectable(false);
+    menu.set_activation_focus_policy(policy);
+    let owner = menu.id();
+    menu.push(MenuEntry::SubMenu(
+        crate::NavigationSubMenu::new("run_menu", "运行").with_children([
+            MenuEntry::Item(crate::NavigationMenuItem::new("run_project", "运行项目")),
+            MenuEntry::Item(crate::NavigationMenuItem::new("stop", "停止")),
+        ]),
+    ))
+    .unwrap();
+    let mut root = VBox::new();
+    root.push(field);
+    root.push(menu);
+    let mut runtime = crate::UiRuntime::new(UiScene::new(root));
+    runtime.focus_widget(editor);
+    runtime.update(Vec2::new(480., 300.));
+    (runtime, editor, owner)
+}
+fn open_fixture_menu(runtime: &mut crate::UiRuntime, owner: WidgetId) -> UiFrame {
+    runtime.perform_semantics_action(crate::SemanticsActionRequest {
+        target: crate::virtual_semantics_id(owner, "run_menu"),
+        action: crate::SemanticsAction::Activate,
+    });
+    runtime.update(Vec2::new(480., 300.))
+}
+#[test]
+fn preserving_menu_owns_keyboard_without_confirming_or_mutating_editor_and_escape_restores_draft() {
+    let (mut runtime, editor, menu) = menu_draft_fixture(crate::ActivationFocusPolicy::Preserve);
+    let size = Vec2::new(480., 300.);
+    let generation = runtime.scene().focus_generation();
+    let opened = open_fixture_menu(&mut runtime, menu);
+    assert_eq!(runtime.scene().focused_widget(), Some(editor));
+    assert!(runtime.scene().focus_generation() != generation);
+    assert!(
+        !opened
+            .actions
+            .iter()
+            .any(|a| a.source == editor && a.kind == UiActionKind::Submitted)
+    );
+    assert!(runtime.update(size).actions.is_empty());
+    assert!(runtime.scene().clipboard_offer().is_none());
+    assert_eq!(runtime.scene().interaction_keyboard_owner(), Some(menu));
+    assert!(runtime.scene().overlay_keyboard_owned());
+    let leaf = crate::virtual_semantics_id(menu, "run_project");
+    assert!(
+        runtime
+            .scene()
+            .semantics_tree()
+            .unwrap()
+            .find(leaf)
+            .is_some()
+    );
+    let mut collector = input::UiInputCollector::default();
+    collector.commit_text("must not enter editor");
+    collector.preedit_text("must not become composition", None);
+    collector.command(input::UiInputCommand::Paste);
+    collector.command(input::UiInputCommand::Copy);
+    collector.key_input(input::UiInputKey::ArrowDown, true, false);
+    let routed = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.));
+    assert!(!routed.actions.iter().any(|a| a.source == editor));
+    assert!(routed.clipboard_requests.is_empty());
+    assert_eq!(
+        runtime.scene().with_widget(editor, |w| w
+            .as_any()
+            .downcast_ref::<TextInput>()
+            .unwrap()
+            .text()
+            .to_owned()),
+        Some("candidate draft".into())
+    );
+    assert_eq!(
+        runtime.scene().with_widget(editor, |w| w
+            .as_any()
+            .downcast_ref::<TextInput>()
+            .unwrap()
+            .has_pending_composition()),
+        Some(false)
+    );
+    assert_eq!(runtime.scene().focused_widget(), Some(editor));
+    collector.key_input(input::UiInputKey::Escape, true, false);
+    let escaped = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.));
+    assert!(
+        escaped
+            .actions
+            .iter()
+            .any(|a| a.source == menu && a.kind == UiActionKind::Collapsed)
+    );
+    assert!(!escaped.actions.iter().any(|a| a.source == editor));
+    assert_eq!(runtime.scene().focused_widget(), Some(editor));
+    assert!(
+        runtime
+            .scene()
+            .semantics_tree()
+            .unwrap()
+            .find(leaf)
+            .is_none()
+    );
+    assert!(runtime.scene().clipboard_offer().is_some());
+    assert_eq!(runtime.scene().interaction_keyboard_owner(), None);
+    assert!(!runtime.scene().overlay_keyboard_owned());
+    collector.commit_text("新");
+    let fresh = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.));
+    assert!(
+        fresh
+            .actions
+            .iter()
+            .any(|a| a.source == editor && a.kind == UiActionKind::ValueChanged)
+    );
+}
+#[test]
+fn preserving_menu_popup_leaf_uses_stable_ax_identity_and_keyboard_run_does_not_submit_field() {
+    let (mut runtime, editor, menu) = menu_draft_fixture(crate::ActivationFocusPolicy::Preserve);
+    let size = Vec2::new(480., 300.);
+    open_fixture_menu(&mut runtime, menu);
+    let leaf = crate::virtual_semantics_id(menu, "run_project");
+    runtime.update(size);
+    assert!(
+        runtime
+            .scene()
+            .semantics_tree()
+            .unwrap()
+            .find(leaf)
+            .is_some()
+    );
+    runtime.perform_semantics_action(crate::SemanticsActionRequest {
+        target: leaf,
+        action: crate::SemanticsAction::Activate,
+    });
+    let selected = runtime.update(size);
+    assert_eq!(runtime.scene().focused_widget(), Some(editor));
+    assert!(!selected.actions.iter().any(|a| a.source == editor));
+    assert_eq!(
+        selected
+            .actions
+            .iter()
+            .filter(|a| a.source == menu
+                && a.kind == UiActionKind::Activated
+                && a.value == UiActionValue::Text("run_project".into()))
+            .count(),
+        1
+    );
+    assert!(
+        runtime
+            .scene()
+            .semantics_tree()
+            .unwrap()
+            .find(leaf)
+            .is_none()
+    );
+    open_fixture_menu(&mut runtime, menu);
+    let mut collector = input::UiInputCollector::default();
+    collector.key_input(input::UiInputKey::ArrowDown, true, false);
+    runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.));
+    collector.key_input(input::UiInputKey::Enter, true, false);
+    let run = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.));
+    assert!(!run.actions.iter().any(|a| a.source == editor));
+    assert_eq!(
+        run.actions
+            .iter()
+            .filter(|a| a.source == menu
+                && a.kind == UiActionKind::Activated
+                && a.value == UiActionValue::Text("run_project".into()))
+            .count(),
+        1
+    );
+}
+#[test]
+fn default_menu_keeps_existing_blur_behavior_and_tab_menu_keyboard_is_reachable() {
+    let (mut runtime, editor, menu) = menu_draft_fixture(crate::ActivationFocusPolicy::Default);
+    let size = Vec2::new(480., 300.);
+    let opened = open_fixture_menu(&mut runtime, menu);
+    assert_eq!(runtime.scene().focused_widget(), Some(menu));
+    assert_eq!(
+        opened
+            .actions
+            .iter()
+            .filter(|a| a.source == editor && a.kind == UiActionKind::Submitted)
+            .count(),
+        1
+    );
+    let (mut runtime, editor, menu) = menu_draft_fixture(crate::ActivationFocusPolicy::Preserve);
+    let mut collector = input::UiInputCollector::default();
+    collector.key_input(input::UiInputKey::Tab, true, false);
+    let tab = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.));
+    assert_eq!(runtime.scene().focused_widget(), Some(menu));
+    assert!(
+        tab.actions
+            .iter()
+            .any(|a| a.source == editor && a.kind == UiActionKind::Submitted)
+    );
+    collector.key_input(input::UiInputKey::ArrowDown, true, false);
+    runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.));
+    collector.key_input(input::UiInputKey::ArrowDown, true, false);
+    runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.));
+    collector.key_input(input::UiInputKey::Enter, true, false);
+    let run = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.));
+    assert!(run.actions.iter().any(|a| a.source == menu
+        && a.kind == UiActionKind::Activated
+        && a.value == UiActionValue::Text("run_project".into())));
+}
+
+#[test]
+fn keyboard_context_query_reports_focus_scopes_without_redirecting_their_focused_descendant() {
+    let input = TextInput::new();
+    let field = input.id();
+    let modal = Modal::new(Box::new(input));
+    let owner = modal.id();
+    let mut runtime = crate::UiRuntime::new(UiScene::new(modal));
+    let size = Vec2::new(480., 300.);
+    runtime.update(size);
+    assert_eq!(runtime.scene().interaction_keyboard_owner(), Some(owner));
+    assert!(runtime.scene().overlay_keyboard_owned());
+    runtime.focus_widget(field);
+    runtime.update(size);
+    runtime.insert_text("scope input");
+    let frame = runtime.update(size);
+    assert!(
+        frame
+            .actions
+            .iter()
+            .any(|a| a.source == field && a.kind == UiActionKind::ValueChanged)
+    );
+    assert_eq!(runtime.scene().focused_widget(), Some(field));
+}

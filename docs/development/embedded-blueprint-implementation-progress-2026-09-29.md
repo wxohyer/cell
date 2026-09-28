@@ -9,8 +9,8 @@
 | M0 公开接口与合同 | 已完成 | `ea69c1c0` |
 | M1 纯定义与地址 | 已完成 | `8dd812f6` |
 | M2 资源内嵌与持久操作 | 代码与自动门禁完成；原生操控待解锁 | `fc5e5e92` |
-| M3 运行内核与会话 | 无窗口协议与自动门禁完成；实际宿主按 M4/M5 接入 | 本阶段提交 |
-| M4 UI 交互 | 未开始 | — |
+| M3 运行内核与会话 | 无窗口协议与自动门禁完成；实际宿主按 M4/M5 接入 | `90800b23` |
+| M4 UI 交互 | 代码与自动整合门禁完成；原生窗口待解锁 | 本阶段提交 |
 | M5 Scene/Prefab 行为 | 未开始 | — |
 | M6 三入口与组合 | 未开始 | — |
 | M7 复用与调试 | 未开始 | — |
@@ -127,3 +127,73 @@ Controller 全组首轮 132 passed/1 timeout/6 既有 ignored；同一个保存�
 writer，作者字节/dirty/revision/history/Head 比较来自真实会话测试；服务快照比较与持久化证据
 分开记录。Mac 解锁回复仍待到达，Native GUI/MCP 独立创作及 Web 视觉未验收，继续保留该门禁。
 M3 不宣称 UI/Scene/Animator 已可在真实应用中执行；后续 M4–M7 仍未完成。
+
+## M4 实施中的关键边界
+
+- UI 的 Layout/Logic 与 Design/Preview 是两个正交维度；App 组合独立 UI 与 Blueprint 前端，
+  未引入高层 frontend 的交叉依赖。事件入口捕获完整项目/资产/ProjectRevision/文档版本；
+  通过同一 `behavior.event_handler_ensure` 一次事务创建，然后定位所属资源图。
+- 独立 RuntimeUiInstance 持冻结 IR、RuntimeUiState、UiScene、输入/Focus/Clipboard 租约，
+  不持 UiAuthorViews 或 Project writer。共享 builder 在样式完成后添加 Visibility，保留
+  原 source/ID、CSS 选择器关系和父 Slot；数值状态使用原控件归一化规则。
+- UiCreate 是准备任务，UiMount 首次成功才 Ready；UiMount/UiClose 在 VM 安全点完成，
+  continuation 不先访问尚未 Ready 的对象。关闭走有界同步清理，禁止等待/新异步任务，
+  随后撤销 Owner、旧输入/计时器/票据。暂停时完成箱保留、挂载不解除暂停。
+- Runtime Host 精确按 host_event 与局部来源路由；普通声明事件仍广播。同输入多事件组
+  保留稳定 PortId、完整接受与扇出预算，失败不部分执行。
+- 真实 TitleBar pointer 按下曾在 Activated 前触发 Inspector blur 提交。增加通用
+  ActivationFocusPolicy::Preserve，工具条与事件入口采用此策略；普通按钮、Tab、显式 Focus
+  的旧行为保持。运行/预览在焦点转移前冻结真实 Draft/Pending 门禁。
+- main/left/right 为单占区域，有界实例/请求；Root 运行视图独立于作者页签。几何变化退役
+  捕获/IME 租约；运行变量保留。视图 paint_revision 与正式 invalidate bridge 避免静态 UI
+  持续重绘，同时确保 VM 改值穿过 EUI 快速缓存路径。
+
+### 保留的后续里程碑
+
+- `INPUT-IME-ORIGIN`：当前 Collector 的标准 IME 序列是 empty-preedit + Text。新 Runtime
+  adapter 用 composition/Run/Owner/Region/driver 租约拒绝已退休提交，并在批次结束清标记。
+  退休后没有有效 preedit 来源的 direct IME commit 明确拒绝；完整平台 provenance 协议仍待
+  后续 Host/Input 层扩展，不能宣称各种 Native IME 实现已全部验收。
+- `UI-RUNTIME-AX`：基础运行区域已真实支持指针、键盘、IME 与剪贴板，内部 Native AX 代理
+  尚未完成。当前外层只声明 Group 及限制；后续公开运行观察/操作与 Native 代理一起补齐。
+- `SECURE-UI-HOST`：密码字段值及保护载荷不进入普通 VM/观察输出。既有作者 String 端口与
+  Handler 存读保持兼容，公开能力标注不可运行，Runtime 明确 Unsupported；认证/凭据后端
+  与安全宿主另行实现。本轮 Counter 不依赖该能力。
+
+上述是当前未完事项，不是已经实现的能力。M4 整合和门禁结果收齐后再形成阶段提交。
+
+## M4 最终自动整合证据
+
+- Runtime 核心 26 passed；Blueprint VM 44 passed。精确 Host 路由、同步关闭、Pause 与
+  安全点 continuation 均覆盖；新声明 Handle/Resource 的正式 Query schema 已补齐，并验证
+  Project Command 创建、事件/接口端口、保存重开。
+- EUI 完整 576 passed/1 既有 ignored；25 项 clipboard/ordered-input/semantics 调用方通过；
+  最后 keyboard-owner query/Modal 路由增量专项通过。默认普通按钮/Menu 不变，保留焦点策略
+  仅由 App 指定。实际 Menu open→idle→Run→Escape 不再提前确认作者字段。
+- UI 前端整包 136 passed/1 既有 GPU ignored；driver 16 项及后续 paint/dt 3 项专项通过。
+  作者事件目录与密码保护兼容 12 项、事件按钮真实 Preserve 路径通过。
+- RuntimeUiHost 10 passed：正式 Project Command 构造两个 Counter，A 三次/B 零次；作者
+  bytes/dirty/revision/history/Head 不变；闭合 Create/Mount/Close、Ready 一次、旧 Delay/输入
+  失效、UI2、初值、protected payload、Typed getter/setter、Theme/DPI 与 Focus intent。
+- Root 运行区域 8 passed：真实 UiInputCollector 两区、Pointer capture、IME 来源/批次、
+  clipboard idle completion、静态停帧与同 rect VM 改值重绘。真实 Grid 的临时零尺寸曾使
+  region generation 两次变化而清焦点；仅最终正尺寸安装 driver，真正零区域仍阻输入/回执。
+- CellEditor Control 默认组合 11 passed、memory Cursor 专项 1 passed，最后独立运行输入
+  所有权专项 1 passed（当前默认 12 项）：main 不取当前页签、页签关闭续跑、同项目重开停止
+  旧会话、准备/取消/晚回执、作者变更 stale、Pending 作者写保留、菜单 Draft、UiFocus 与
+  不抢隐藏作者焦点。运行背景或文本输入不会触发 Project Undo/Redo。
+- Controller 133 passed/6 既有 ignored，memory 作者回归 14 passed；TitleBar 定向 31 passed，
+  Root 最终 TitleBar GUI 子组 15 passed。同步授权 Project 完整包 276 passed；专项默认7/
+  memory8 passed，ReadOnly/Busy/撤权/retired/无 IO/无作者态变化覆盖。
+- Native QA 包与 Bridge 构建通过；受影响库、App 默认/memory 的 wasm 编译通过。
+  文档、受影响 Rust 格式、diff --check、依赖政策与 LFS 环境检查通过。日志 `/tmp/m4-*.log`
+  与 `/tmp/embedded-m4-*.log`。源兼容屏障仍为 Project epoch 9 / Intent 7，无第三方升级。
+
+每帧业务输入和 VM 前采用绑定 Principal 的完整冻结资源组授权，失败不读 cache绕过；
+权限明确失效停止本 Run，Busy/Conflict 只阻当前帧输入。作者 PublishedRevision/MemoryCursor
+变化但仍授权时保持原 frozen 程序。Native 内部 AX、少数无来源 IME 提交、运行文本本地Undo
+与快捷键转发仍属后续输入/公开运行接口事项，不冒充 Project历史操作能力。
+
+上述 Native 是真实会话与 CPU EUI/输入整合测试，不是实际窗口/GPU截图。Mac 解锁回复仍待
+到达，UI author/runtime 实际菜单点击、独立 MCP 创作和 Native/Web 视觉门禁尚未闭合；用户
+作品 wcr.cell 未迁移或直写。后续 M5–M7 继续实施，全部需求尚未完成。

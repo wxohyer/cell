@@ -36,7 +36,7 @@ impl UiScene {
     }
 
     fn clipboard_target(&self) -> Option<ClipboardTarget> {
-        if !self.window_focused {
+        if !self.window_focused || self.overlay_keyboard_owner.is_some() {
             return None;
         }
         let widget = self.focus.current()?;

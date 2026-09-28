@@ -50,8 +50,13 @@ impl ProgressBar {
         self.value
     }
 
+    /// Normalize a host value using the same constraints as set_value, without mutation.
+    pub fn normalize_value(&self, value: f32) -> f32 {
+        value.clamp(self.min, self.max)
+    }
+
     pub fn set_value(&mut self, value: f32) {
-        let clamped = value.clamp(self.min, self.max);
+        let clamped = self.normalize_value(value);
         if (self.value - clamped).abs() > f32::EPSILON {
             self.value = clamped;
             self.dirty = true;
@@ -273,5 +278,21 @@ impl ProgressBarStyle {
 impl ProgressBar {
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
+    }
+}
+
+#[cfg(test)]
+mod normalization_tests {
+    use super::*;
+    #[test]
+    fn normalization_matches_setter_without_mutation() {
+        let mut progress = ProgressBar::new(-2., 10.);
+        for requested in [-10., -1., 0.5, 4.4, 20.] {
+            let before = progress.value();
+            let normalized = progress.normalize_value(requested);
+            assert_eq!(progress.value(), before);
+            progress.set_value(requested);
+            assert_eq!(progress.value(), normalized);
+        }
     }
 }

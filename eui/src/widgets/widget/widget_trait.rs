@@ -14,7 +14,10 @@ use super::{
     event_context::EventContext,
     interaction::EventState,
     runtime_update::WidgetUpdate,
-    state::{FocusPolicy, LayoutParticipation, WidgetSemantics, WidgetState, WidgetVisibility},
+    state::{
+        ActivationFocusPolicy, FocusPolicy, LayoutParticipation, WidgetSemantics, WidgetState,
+        WidgetVisibility,
+    },
     ui_event::{UiEvent, UiEventKind},
     widget_id::WidgetId,
 };
@@ -134,6 +137,10 @@ pub trait Widget: Any {
     fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
         None
     }
+    /// Retires transient editing before a programmatic host transition. Text
+    /// widgets may suppress one ensuing blur commit; ordinary user blur is unchanged.
+    /// Does not produce actions or change the declared submit policy.
+    fn retire_text_edit_session(&mut self, _suppress_blur_once: bool) {}
     /// Applies a confirmed write/read only while the captured edit revision is valid.
     fn apply_clipboard_edit(&mut self, _edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
         None
@@ -274,6 +281,18 @@ pub trait Widget: Any {
     fn tab_index(&self) -> i32 {
         0
     }
+    /// An open overlay may own keyboard/text commands without transferring the
+    /// logical editor focus. Only the topmost interactive overlay is considered.
+    fn captures_overlay_keyboard(&self) -> bool {
+        false
+    }
+
+    /// Retain the current editor focus while activating this action. Does not
+    /// disable Tab navigation or explicit programmatic/accessibility Focus.
+    fn activation_focus_policy(&self) -> ActivationFocusPolicy {
+        ActivationFocusPolicy::Default
+    }
+
     /// Whether this node currently participates in pointer hit testing.
     fn hit_test_visible(&self) -> bool {
         true
@@ -320,6 +339,7 @@ pub trait Widget: Any {
             hit_test_visible: self.hit_test_visible(),
             invalidation: self.invalidation(),
             focus_policy: self.focus_policy(),
+            activation_focus_policy: self.activation_focus_policy(),
             tab_index: self.tab_index(),
             semantics: self.semantics(),
         }

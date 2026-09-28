@@ -22,8 +22,8 @@ pub use pointer_event::{PointerButton, PointerEvent, PointerEventKind};
 pub use pointer_state::PointerState;
 pub use runtime_update::WidgetUpdate;
 pub use state::{
-    CheckedState, FocusPolicy, LayoutParticipation, SemanticsNode, SemanticsRole, WidgetSemantics,
-    WidgetState, WidgetVisibility,
+    ActivationFocusPolicy, CheckedState, FocusPolicy, LayoutParticipation, SemanticsNode,
+    SemanticsRole, WidgetSemantics, WidgetState, WidgetVisibility,
 };
 pub use text_edit_state::TextEditState;
 pub(crate) use text_measure::{editing_text_layout_with_request, with_font_measurement_context};

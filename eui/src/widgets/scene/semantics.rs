@@ -116,6 +116,8 @@ impl UiScene {
                 return;
             }
         }
+        let preserve_activation = request.action == SemanticsAction::Activate
+            && preserves_activation_focus(&self.widget_index, &path);
         let redirected_focus = visit_widget_mut_on_path(self.root.as_mut(), &path, |widget| {
             widget.semantics_focus_target()
         })
@@ -127,6 +129,7 @@ impl UiScene {
                 | SemanticsAction::SetValue(_)
                 | SemanticsAction::SetTextSelection { .. }
         ) && redirected_focus.is_none()
+            && !preserve_activation
         {
             frame.event_focus_request = Some(node.owner);
             self.dirty |= commit_event_focus_request(
@@ -143,8 +146,12 @@ impl UiScene {
         })
         .flatten();
         if let Some(output) = output {
+            let mut output = output;
+            if preserve_activation {
+                output.focus_requested = false;
+            }
             merge_widget_update(frame, output, node.owner);
-            if let Some(target) = redirected_focus {
+            if let Some(target) = redirected_focus.filter(|_| !preserve_activation) {
                 // Enabling a retained input and focusing it is one semantic action.
                 self.rebuild_widget_index();
                 frame.event_focus_request = self
@@ -172,6 +179,7 @@ impl UiScene {
             frame.event_paint_requested = true;
             self.dirty = true;
         } else if request.target == node.owner && request.action == SemanticsAction::Activate {
+            frame.semantic_activation_target = Some(node.owner);
             dispatch_event_along_path(
                 self.root.as_mut(),
                 &path,
@@ -185,6 +193,7 @@ impl UiScene {
                 },
                 frame,
             );
+            frame.semantic_activation_target = None;
         }
     }
 }

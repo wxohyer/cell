@@ -495,6 +495,11 @@ pub struct HostTaskRequest {
 }
 /// The runtime owns model state and checks handle liveness and scope. VM never reads Widgets.
 pub trait Host {
+    /// A command queued a structural host change. The scheduler must service
+    /// that boundary before any subsequent node or invocation can run.
+    fn safe_point_required(&self) -> bool {
+        false
+    }
     fn variable_get(
         &mut self,
         scope: &InvocationScope,

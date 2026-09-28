@@ -166,3 +166,14 @@ header，并发布 `behavior.owner` 及共享 `blueprint.*` 节点、属性、�
 
 M3 动态 Pin、Handle/Resource 与函数/任务定义正文要求 epoch 9。局部属性修改保留
 完整定义；未使用这些特征的 schema 4 仍声明最低 8，旧普通 layout 构造器不隐式升级。
+
+### 宿主事件能力投影
+
+`behavior::event_capabilities(&LayoutDocument, Option<UiNodeId>)` 是公开纯查询，复用
+`UiBehaviorHost` 对真实 WidgetDescriptor 和类型化 payload 的验证；返回支持事件、目标要求、
+输入 schema 与显式迁移要求。Frontend/运行桥可查询同一能力，不能将发现结果作为项目授权或写入。
+创建处理器仍由所属 UI Asset Adapter 执行正式行为 Command。
+
+事件能力另含 `behavior.runtime_supported` 与 `behavior.runtime_note`。密码 TextInput 的
+值改变/提交仍保留作者 String 输入端口与已有处理器身份，可正常存读；当前安全宿主未接通，
+运行桥不向 VM 传递保护值，GUI 创建入口禁用并说明。普通文字/按钮事件继续可运行。

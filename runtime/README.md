@@ -23,6 +23,28 @@ Host 的 Handle／Resource 参数仍要求真实引用，并继续校验代际�
 退出。作者变化只 `mark_source_stale`，切作者标签不影响会话；项目关闭或权限撤销由组合根 stop。
 UI/Scene 实际宿主属于后续阶段，M3 仅冻结 prepare/mount/retire 与类型化操作协议。
 
+## Host 输入与关闭
+
+宿主把复制出的设备无关意图交给 `host_event_routes`／`emit_host_event`，传入当前
+InstanceHandle、正式 Host event 名与可选精确 `LocalSource`。查询返回各声明 EventId 和
+稳定 PortId 参数，发送接受这些参数的并集。同一 EventId 可对应不同 Widget；Host 输入
+只派发匹配的 handler，普通 `emit` 继续声明事件广播，WaitEvent 也继续按 EventId 广播。
+一次输入的全部事件封装与 handler／waiter 扇出先预留容量，失败没有部分接受或执行。
+大于整帧 `events_per_tick` 的输入组被拒绝；剩余帧容量不足时整组推迟到下一帧。
+`observe_instance` 返回来源、Owner 状态、故障与任务计数；不返回作者资源或变量写入口。
+`invalidate_host_state` 只增加实例查询缓存的 generation，宿主数据变化且没有 handler 时也调用。
+
+`close_owner` 先将子树置为 Closing，取消旧任务和输入，然后按子树后序执行一次正式
+owner 生命周期清理（UI 为 `ui.unmount`，Scene／Prefab 为各自 `closed`）。未 mount 的
+候选静默退休。暂停时仍清理；清理共用 frame_steps 和分配预算，禁止 Delay、WaitEvent、
+Yield、HostTask、CallTask 与递归生命周期操作，故障也最终退休全部对象。`destroy_owner`
+保留候选失败时的静默清理，`stop` 使用正常关闭。迟到输入和任务结果不能复活旧对象。
+
+HostDispatcher 的 `safe_point_required` 表示待安装生命周期效果：VM 保存 HostCommand
+结果并 Yield，调度器停止整个 tick、保留 Owner 同步段；组合根在 borrow 外安装效果，
+下一 tick 才继续。同步关闭忽略此前的业务安全点，仍拒绝新的递归生命周期。暂停期间
+`mount_owner` 返回 Paused，不改变运行状态或调用 Host mount。
+
 ## 调度
 
 事件在接受时分配递增序号，参数按稳定 PortId 固定。每个 Owner 保留 active_sync 与 ready FIFO。

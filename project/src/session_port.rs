@@ -99,6 +99,21 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// Synchronous authorization against the bound Principal and current session state.
+    /// No storage reads, author materialization or publication. External Head observation
+    /// remains a separate provider responsibility.
+    fn authorize_asset_views(
+        &self,
+        _project: db::ProjectId,
+        _assets: &[db::AssetId],
+        _expected_revision: crate::ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "authorize asset views",
+            "provider has no synchronous bound asset authorization",
+        ))
+    }
     /// Capability-neutral read cursor. Published-only providers return None;
     /// memory-first providers bind complete author reads to their session cursor.
     fn author_cursor(&self) -> Result<Option<crate::ProjectEditCursor>, ProjectSessionPortError> {

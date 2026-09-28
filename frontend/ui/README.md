@@ -95,3 +95,66 @@ Host Theme 透传内层 LayoutPreview，主题切换通过已有 style adapter �
 通过内层 UiScene 标准语义路径执行；UiFrame 平台效果进入原平台队列。ScrollIntoView 保留当前焦点。
 基础 Label、Button、TextInput 提供原生 AX 代理，验证完整 source、预览/布局租约与裁剪边界；
 复杂浮层动作仍明确拒绝。密码输入不暴露 value/selection。运行输入不改变作者文档或 Undo 历史。
+
+## Layout / Logic 作者表面
+
+`UiAuthorSurface::{Layout, Logic}` 是正交的文档导航状态，`UiAuthorMode::{Design, Preview}`
+继续表示原布局作者/交互预览模式。`UiDocument` 仅持有 Layout 画布；App 组合根持有同一资产的
+Blueprint 文档与显示/焦点切换，UI frontend 不依赖 Blueprint frontend，也不持有运行 UiInstance。
+切表面先调用 `UiInspectorRows::cancel_focused_draft_for_transition` 恢复本地缓冲、清除 IME
+并抑制取消后的 blur 提交，再调用 `UiDocument::prepare_surface_change` 清除画布 Draft，最后转移焦点。
+已发送的 Pending/Unknown 作者请求与已确认的动作队列继续消费。
+
+Inspector 事件入口由 `ui_editor::behavior::event_capabilities` 的真实宿主能力投影：根选择提供
+挂载/移除，支持相应事件的控件提供激活/值改变/提交。旧格式显示需显式升级；Logic 表面不显示
+Layout 事件按钮。Host 用 `set_author_project_context` 提供授权快照的精确 ProjectRevision，
+`begin_action_batch` 与 Pressed 冻结项目、资产、ProjectRevision、根、作者 revision 和事件目标。
+一次激活只排队 `UiAuthorAction::EnsureEventHandler(UiEventHandlerIntent)`，Host 使用原版本进入
+所属 UI Asset Adapter 的正式 Project Command；前端不改正文、不另建资源或 Undo。
+
+运行前只读 `UiInspectorRows::has_unconfirmed_draft` 和
+`UiAuthorViews::has_unconfirmed_canvas_draft`，在焦点改变前冻结启动判定。
+只聚焦未修改的文字框不算 Draft；文本偏离作者/已发送候选基线或存在 IME preedit 才算。
+Pending/Unknown 本身不算未确认编辑，新追加文字仍算。查询不推进作者 revision。
+
+## 独立运行实例
+
+`prepared_scene::PreparedUiDocument::from_layout/decode` 只读准备 UI 作者映像，
+支持 schema 2 静态原始树和 schema 3/4 容器树。schema 2 保留原节点身份、小数坐标和
+样式，不通过加载执行 Project 迁移。作者预览和运行实例复用 `PreparedUiScene`
+构建、来源索引、共享字体/图片及父边映射；构建失败不替换之前的实例。
+
+`runtime_instance::RuntimeUiInstance` 独立拥有 UiScene、RuntimeUiState、来源映射与
+输入租约，不持有 UiAuthorViews、作者 Tab、Project writer 或 Undo。应用宿主将
+Run/Owner/区域挂载身份与 driver 的 generation/focus 租约组合；关闭作者 Tab 不等于
+关闭运行实例。创建后默认 Paused，真正挂载并获准运行后设置 Running。
+
+Label、Button、TextInput 和 Checkbox 的文字、TextInput/Checkbox/Switch 的值、
+Slider/InputNumber/ProgressBar 的真实数值归一化有运行适配；不支持的操作明确报错。
+模型初始化只从已构建的 UI 配置捕获一次，之后 Host GetText/GetValue 读取模型，
+不读取 Widget。程序 setter 静默投影到 Widget，不产生用户 ValueChanged/Submitted；
+每个数值 setter 使用 EUI 同一 normalize 方法，模型与显示不会各自 clamp。
+运行 Visibility 在完成作者 CSS/元数据登记后包裹真实 Widget，能显示原本隐藏的节点，
+不会增加 CSS 标签或改作者树。Theme/DPI 重投影保留运行值、Visible/Enabled 覆盖。
+
+输入驱动只接受 EUI 已归一化的 UiInput/UiEventKind。Running/Paused/Closing 门禁、
+实际窗口焦点和正 viewport 在编辑前生效。UiFrame.actions 通过同实例来源映射转换成
+独立 RuntimeUiEvent 队列，按发生顺序捕获不可变载荷，外层平台 frame 的 actions 和
+原始 ui_events 清空，不进入作者命令分派。密码 Getter 明确拒绝，事件只保留敏感标记，
+不传正文；RuntimeUiState 的 Debug 同样脱敏。
+
+`input_lease` 与 `update_with_lease` 检测重建、暂停、关闭及焦点代际变化。
+`set_text_silent/retire_widget_edit_session` 取消旧 preedit、选择、剪贴板和一次程序 blur
+提交。现有 InputCollector 的 IME commit 顺序是空 preedit 再 Text；driver 保留
+composition origin，退役后的提交须有新的有效 composition。宿主在一批有序输入结束
+调用 `finish_input_batch`，避免取消标记吞掉下一批普通 Text。退役后没有 preedit 来源的
+IME direct commit 明确拒绝；未分类的直接 Text 保持普通键入含义，不能宣称已覆盖
+平台丢失来源标记的所有提交。异步剪贴板结果继续由 UiScene 的 session/edit/focus 租约校验。
+
+单运行值最多 1 MiB、每实例保有值最多 2 MiB，宿主可用内部
+`retained_value_bytes` 控制总实例预算（不作为外部敏感长度查询）。输入超预算时整批
+业务事件拒绝并回投先前模型，不保留部分修改。完整 Project 作者字节和历史不受运行输入影响。
+
+密码 TextInput 的值改变/提交事件保留旧作者端口，但能力明确标为
+`runtime_supported=false`，Inspector 禁用该入口并显示安全宿主未接通。
+这不更改已有处理器格式，也不使密码值进入蓝图。

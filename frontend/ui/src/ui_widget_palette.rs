@@ -389,7 +389,7 @@ impl PaletteRow {
     }
     fn lease(&self) -> Option<Lease> {
         let s = self.state.borrow();
-        if s.read_only || s.busy {
+        if s.surface != UiAuthorSurface::Layout || s.read_only || s.busy {
             return None;
         }
         let d = s.document.as_ref()?;
@@ -758,5 +758,38 @@ mod tests {
                 "query={query}"
             );
         }
+    }
+    #[test]
+    fn logic_surface_rejects_fresh_and_old_card_targets_until_layout_returns() {
+        let views = fixture();
+        let mut row = PaletteRow::new("Button".into(), views.state.clone());
+        let old = row.semantics_children()[0].id;
+        let lease = row.lease().unwrap();
+        views.set_surface(UiAuthorSurface::Logic);
+        row.activate(lease);
+        assert!(
+            row.perform_semantics_action(old, &eui::SemanticsAction::Activate)
+                .is_none()
+        );
+        let fresh = row.semantics_children()[0].id;
+        assert!(!row.semantics_children()[0].enabled);
+        assert!(
+            row.perform_semantics_action(fresh, &eui::SemanticsAction::Activate)
+                .is_none()
+        );
+        assert!(views.drain_actions().is_empty());
+        views.set_surface(UiAuthorSurface::Layout);
+        assert!(
+            row.perform_semantics_action(old, &eui::SemanticsAction::Activate)
+                .is_none()
+        );
+        let fresh = row.semantics_children()[0].id;
+        assert!(
+            row.perform_semantics_action(fresh, &eui::SemanticsAction::Activate)
+                .is_some()
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(),[UiAuthorAction::Create {tag,..}] if tag=="Button")
+        );
     }
 }

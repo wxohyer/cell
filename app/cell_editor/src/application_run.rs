@@ -17,6 +17,13 @@ pub trait ApplicationHost: HostDispatcher {
         owner: OwnerHandle,
         asset: &FrozenRunAsset,
     ) -> Result<Vec<LocalSource>, String>;
+    fn bind_instance(
+        &mut self,
+        _owner: OwnerHandle,
+        _instance: Option<InstanceHandle>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     fn bind_objects(
         &mut self,
         owner: OwnerHandle,
@@ -122,6 +129,7 @@ impl ApplicationRun {
                         .map_err(|e| e.to_string())
                 })
                 .transpose()?;
+            host.bind_instance(root_owner, root_instance)?;
             if root_owner != application {
                 session
                     .mount_owner(root_owner, host)

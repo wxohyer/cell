@@ -209,76 +209,20 @@ impl LayoutPreview {
         images: eui::SharedImageAtlas,
         theme: eui::Theme,
     ) -> Result<Self, LayoutError> {
-        let lowered = document.to_ir(registry, budget)?;
-        let styles = StyleSheet::parse(&document.stylesheet)
-            .map_err(|e| LayoutError::new("stylesheet", e.to_string()))?;
-        let mut output = lowered
-            .document
-            .build_with_theme(&styles, registry, &theme)
-            .map_err(|e| LayoutError::new("preview", e.to_string()))?;
-        let widgets = lowered
-            .sources
-            .iter()
-            .map(|(source, node)| {
-                output
-                    .source_widget(*source)
-                    .map(|widget| (*node, widget))
-                    .ok_or_else(|| {
-                        LayoutError::new("preview.source", format!("missing source for {node}"))
-                    })
-            })
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
-        let parents: BTreeMap<_, _> = document
-            .nodes
-            .values()
-            .flat_map(|parent| {
-                parent
-                    .children
-                    .iter()
-                    .map(move |link| (link.child, parent.id))
-            })
-            .collect();
-        let slots = document
-            .nodes
-            .values()
-            .flat_map(|parent| parent.children.iter().map(|link| (link.child, link.slot)))
-            .collect();
-        let mut scene = UiScene::from_boxed_with_shared_resources(output.take_root(), font, images);
-        scene
-            .set_theme(theme)
-            .map_err(|error| LayoutError::new("theme", error.to_string()))?;
-        scene.set_root_slot_layout(true);
-        let mut runtime_parents = BTreeMap::new();
-        fn collect_parents(widget: &dyn eui::Widget, parents: &mut BTreeMap<WidgetId, WidgetId>) {
-            widget.visit_all_children(&mut |child| {
-                parents.insert(child.id(), widget.id());
-                collect_parents(child, parents);
-            });
-        }
-        collect_parents(scene.root(), &mut runtime_parents);
-        let mut slot_widgets = BTreeMap::new();
-        for (node, parent) in &parents {
-            let mut child = widgets[node];
-            let parent = widgets[parent];
-            loop {
-                let owner = runtime_parents.get(&child).ok_or_else(|| {
-                    LayoutError::new("preview.slot", "source is not a descendant of its parent")
-                })?;
-                if *owner == parent {
-                    slot_widgets.insert(*node, child);
-                    break;
-                }
-                child = *owner;
-            }
-        }
+        let prepared = crate::prepared_scene::PreparedUiDocument::from_layout(
+            document, revision, registry, budget,
+        )?;
+        let built = crate::prepared_scene::PreparedUiScene::build(
+            &prepared, registry, font, images, theme, false,
+        )?;
         Ok(Self {
-            scene,
-            output,
-            stylesheet: styles,
-            widgets,
-            parents,
-            slots,
-            slot_widgets,
+            scene: built.scene,
+            output: built.output,
+            stylesheet: built.stylesheet,
+            widgets: built.widgets,
+            parents: built.parents,
+            slots: built.slots,
+            slot_widgets: built.slot_widgets,
             revision,
             generation: PreviewGeneration {
                 epoch: SystemIdGenerator.generate(),

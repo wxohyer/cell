@@ -13,8 +13,13 @@ struct FakeHost {
     cancelled: usize,
     specs: Vec<HostOperationSpec>,
     calls: Vec<EffectCallId>,
+    safe_point: bool,
+    boundary_after_command: bool,
 }
 impl Host for FakeHost {
+    fn safe_point_required(&self) -> bool {
+        self.safe_point
+    }
     fn variable_get(&mut self, _: &InvocationScope, id: VariableId) -> Result<Value, String> {
         self.variables
             .get(&id)
@@ -65,6 +70,7 @@ impl Host for FakeHost {
         _: HostValues,
     ) -> Result<HostValues, String> {
         self.commands += 1;
+        self.safe_point |= self.boundary_after_command;
         self.epoch += 1;
         self.calls.push(call.clone());
         Ok(BTreeMap::from([
@@ -1037,4 +1043,139 @@ fn host_task_frozen_reference_result_rejects_null_and_can_resume_with_valid_resu
             .is_err()
         );
     }
+}
+
+#[test]
+fn synchronous_lifecycle_rejects_actual_async_nodes_before_host_effects() {
+    let event = cell_id::SystemIdGenerator.generate();
+    let export = cell_id::SystemIdGenerator.generate();
+    let task_spec = double_spec(HostOperation::UiCreate);
+    for kind in [
+        NodeKind::Yield,
+        NodeKind::Delay,
+        NodeKind::WaitEvent {
+            event,
+            outputs: BTreeMap::new(),
+        },
+        NodeKind::HostTask {
+            operation: task_spec.operation,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::from([
+                ("left".into(), ValueType::Int),
+                ("right".into(), ValueType::Int),
+            ]),
+        },
+        NodeKind::CallTask {
+            export,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::new(),
+        },
+    ] {
+        let mut g = Graph::new();
+        g.add_node(Node::new("entry", NodeKind::BeginPlay));
+        g.add_node(Node::new("forbidden", kind));
+        g.connect_execution("entry", "then", "forbidden").unwrap();
+        let (mut p, key) = program(g, "entry", vec![]);
+        p.required_specs = vec![task_spec.clone()];
+        let source = SourceLocation {
+            owner: p.owner,
+            graph: *p.graphs.keys().next().unwrap(),
+            node: None,
+            pin: None,
+            port: None,
+        };
+        p.sources
+            .nodes
+            .insert((source.graph, "forbidden".into()), source.clone());
+        let mut host = FakeHost {
+            specs: vec![task_spec.clone()],
+            ..Default::default()
+        };
+        let mut vm = ProgramInvocation::new_synchronous(
+            Arc::new(p),
+            key,
+            scope(),
+            NamedValues::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        assert!(
+            matches!(complete(&mut vm,&mut host,1000),InvocationState::Faulted(ref s) if s.contains("synchronous lifecycle"))
+        );
+        assert_eq!((host.queries, host.commands, host.tasks), (0, 0, 0));
+        assert_eq!(vm.source_location(), Some(source));
+    }
+    // Unreachable async nodes in a shared graph must not reject a synchronous entry.
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    g.add_node(Node::new("unused", NodeKind::Yield));
+    let (p, key) = program(g, "entry", vec![]);
+    let mut vm = ProgramInvocation::new_synchronous(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut FakeHost::default(), 1000),
+        InvocationState::Completed(_)
+    ));
+}
+
+#[test]
+fn structural_host_command_yields_after_receipt_and_waits_without_replaying_effect() {
+    let spec = double_spec(HostOperation::RuntimeLog);
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    for name in ["first", "second"] {
+        g.add_node(Node::new(
+            name,
+            NodeKind::HostCommand {
+                operation: spec.operation,
+                inputs: BTreeMap::new(),
+                outputs: BTreeMap::from([
+                    ("left".into(), ValueType::Int),
+                    ("right".into(), ValueType::Int),
+                ]),
+            },
+        ));
+    }
+    g.connect_execution("entry", "then", "first").unwrap();
+    g.connect_execution("first", "then", "second").unwrap();
+    let (mut p, key) = program(g, "entry", vec![]);
+    p.required_specs = vec![spec.clone()];
+    let mut host = FakeHost {
+        specs: vec![spec],
+        boundary_after_command: true,
+        ..Default::default()
+    };
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(vm.step(&mut host, 1000).state, InvocationState::Yielded);
+    assert_eq!(host.commands, 1);
+    let used = vm.steps_used();
+    let waiting = vm.step(&mut host, 1000);
+    assert_eq!(waiting.state, InvocationState::Yielded);
+    assert_eq!(waiting.steps_consumed, 0);
+    assert_eq!(vm.steps_used(), used);
+    assert_eq!(host.commands, 1);
+    host.safe_point = false;
+    assert_eq!(vm.step(&mut host, 1000).state, InvocationState::Yielded);
+    assert_eq!(host.commands, 2);
+    host.safe_point = false;
+    assert!(matches!(
+        vm.step(&mut host, 1000).state,
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.commands, 2);
+    assert_eq!(host.calls[0].node, "first");
+    assert_eq!(host.calls[1].node, "second");
 }

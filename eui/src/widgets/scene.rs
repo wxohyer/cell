@@ -78,6 +78,7 @@ pub struct UiScene {
     window_focused: bool,
     clipboard: crate::clipboard::ClipboardTransactions,
     clipboard_completions: Vec<crate::ClipboardCompletion>,
+    overlay_keyboard_owner: Option<WidgetId>,
 }
 
 /// 输入状态：由外部系统在每一帧构造，包含指针与键盘信息
@@ -146,6 +147,8 @@ pub struct UiFrame {
     event_focus_request: Option<WidgetId>,
     pointer_capture_request: Option<PointerCaptureRequest>,
     event_paint_requested: bool,
+    semantic_activation_target: Option<WidgetId>,
+    overlay_keyboard_target: Option<WidgetId>,
 }
 
 /// Immutable mesh shared by the retained scene, application, and GPU host.
@@ -275,6 +278,7 @@ impl UiScene {
             window_focused: true,
             clipboard: Default::default(),
             clipboard_completions: Vec::new(),
+            overlay_keyboard_owner: None,
         };
         apply_theme_to_tree(scene.root.as_mut(), &theme);
         scene.rebuild_widget_index();
@@ -691,6 +695,7 @@ impl UiScene {
                 prepare_overlays(self.root.as_mut(), viewport, viewport);
             }
             self.overlays = collect_overlay_manager(self.root.as_ref());
+            self.refresh_overlay_keyboard_owner();
         }
         let mut layout_elapsed = layout_started.elapsed();
         let interaction_started = Instant::now();
@@ -701,6 +706,7 @@ impl UiScene {
             ..UiFrame::default()
         };
         let mut transaction_layout_passes = 0;
+        self.refresh_overlay_keyboard_owner();
         let mut announced_focus = self.focus.current();
         for transaction in &inputs {
             let input = &transaction.input;
@@ -764,7 +770,8 @@ impl UiScene {
                                 .is_some_and(WidgetState::accepts_pointer_focus)
                         })
                     });
-                    if self.focus.accepts_path(&blocking_overlay_path)
+                    if !preserves_activation_focus(&self.widget_index, &blocking_overlay_path)
+                        && self.focus.accepts_path(&blocking_overlay_path)
                         && (candidate.is_some() || self.focus.active_scope().is_none())
                         && self.focus.set_pointer_focus(candidate)
                     {
@@ -780,7 +787,8 @@ impl UiScene {
                             .active_state(*id)
                             .is_some_and(WidgetState::accepts_pointer_focus)
                     });
-                    if self.focus.accepts_path(&hit_path)
+                    if !preserves_activation_focus(&self.widget_index, &hit_path)
+                        && self.focus.accepts_path(&hit_path)
                         && (candidate.is_some() || self.focus.active_scope().is_none())
                         && self.focus.set_pointer_focus(candidate)
                     {
@@ -1165,7 +1173,9 @@ impl UiScene {
             };
             self.dirty |= cancel_consumed;
 
-            let focused_id = self.focus.current();
+            self.refresh_overlay_keyboard_owner();
+            frame.overlay_keyboard_target = self.overlay_keyboard_owner;
+            let focused_id = self.overlay_keyboard_owner.or(self.focus.current());
             if let Some(events) = &transaction.semantic {
                 for kind in events {
                     if cancel_consumed
@@ -1179,7 +1189,10 @@ impl UiScene {
                     {
                         continue;
                     }
-                    let target = self.focus.current().unwrap_or_else(|| self.root.id());
+                    let target = self
+                        .overlay_keyboard_owner
+                        .or(self.focus.current())
+                        .unwrap_or_else(|| self.root.id());
                     let path = self
                         .widget_index
                         .active_path(target)
@@ -1251,6 +1264,7 @@ impl UiScene {
                 }
                 self.rebuild_widget_index();
                 self.overlays = collect_overlay_manager(self.root.as_ref());
+                self.refresh_overlay_keyboard_owner();
             }
             let scopes = self
                 .overlays
@@ -1344,6 +1358,7 @@ impl UiScene {
                 prepare_overlays(self.root.as_mut(), viewport, viewport);
             }
             self.overlays = collect_overlay_manager(self.root.as_ref());
+            self.refresh_overlay_keyboard_owner();
         }
         let visible_modals_after_interaction = self
             .overlays

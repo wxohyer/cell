@@ -38,7 +38,7 @@ pub use scene_editor_frontend::scene_document_view::SceneCanvasIds;
 enum Surface {
     Preview(asset_preview::document::PreviewDocument),
     Scene(SceneDocumentView),
-    Ui(ui_editor_frontend::document::UiDocument),
+    Ui(crate::ui_editor_document::UiEditorDocument),
     Blueprint(blueprint_editor_frontend::document::BlueprintDocument),
 }
 pub struct EditorDocuments {
@@ -66,7 +66,7 @@ impl EditorDocuments {
             match &mut record.surface {
                 Surface::Scene(document) => mounted.extend(document.template_outputs_mut()),
                 Surface::Blueprint(document) => mounted.push(document.template_output_mut()),
-                Surface::Ui(document) => mounted.push(document.template_output_mut()),
+                Surface::Ui(document) => mounted.extend(document.template_outputs_mut()),
                 Surface::Preview(_) => {}
             }
         }
@@ -232,7 +232,7 @@ impl EditorDocuments {
                     }
                     EditorKind::Ui => {
                         let (content, document) =
-                            ui_editor_frontend::document::UiDocument::new_with_theme(
+                            crate::ui_editor_document::UiEditorDocument::new_with_theme(
                                 &ui.theme(),
                                 ui.runtime().scene().font_atlas(),
                                 ui.runtime().scene().image_atlas(),
@@ -454,6 +454,99 @@ impl EditorDocuments {
                         views.set_error(controller.ui_error().map(str::to_owned));
                     }
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+                    let logic_active = Some(key) == active_key.as_ref()
+                        && views.surface()
+                            == ui_editor_frontend::author_view::UiAuthorSurface::Logic;
+                    if logic_active {
+                        let current = controller.blueprint_graph_target();
+                        let graph = controller
+                            .ui_snapshot()
+                            .and_then(|snapshot| snapshot.document.as_ref())
+                            .and_then(|layout| layout.behavior.as_ref())
+                            .and_then(|behavior| {
+                                if let blueprint_editor::GraphTarget::Definition {
+                                    definition,
+                                    graph,
+                                } = current
+                                    && definition == behavior.definition.id
+                                    && behavior
+                                        .definition
+                                        .graphs
+                                        .iter()
+                                        .any(|entry| entry.id == graph)
+                                {
+                                    Some(current)
+                                } else {
+                                    behavior.definition.graphs.first().map(|entry| {
+                                        blueprint_editor::GraphTarget::Definition {
+                                            definition: behavior.definition.id,
+                                            graph: entry.id,
+                                        }
+                                    })
+                                }
+                            });
+                        if let Some(graph) = graph {
+                            controller.select_blueprint_graph_target(graph);
+                        }
+                    }
+                    let logic = &document.logic.views;
+                    logic.set_applied_receipt(controller.blueprint_applied_receipt());
+                    logic.set_edit_context(
+                        if logic_active {
+                            controller.blueprint_edit_context()
+                        } else {
+                            None
+                        },
+                        !writable || !logic_active,
+                        busy,
+                    );
+                    if !logic_active || controller.blueprint_edit_context().is_none() {
+                        record.blueprint_metadata_context = None;
+                    }
+                    if let Some(snapshot) = controller.blueprint_snapshot().filter(|snapshot| {
+                        logic_active
+                            && snapshot.project == project
+                            && snapshot.asset == record.asset
+                    }) {
+                        let context = crate::blueprint_actions::BlueprintEditContext {
+                            project: snapshot.project,
+                            asset: snapshot.asset,
+                            graph: snapshot.graph,
+                            project_revision: snapshot.project_revision,
+                            document_revision: snapshot.document_revision,
+                        };
+                        logic.sync_author_snapshot(
+                            snapshot.document.clone(),
+                            context,
+                            controller.blueprint_selected_node(),
+                            controller.blueprint_status(),
+                        );
+                        if record.blueprint_metadata_context != Some(context) {
+                            let metadata=snapshot.author_definition.clone().map(|definition|blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata{context,definition,host_specs:blueprint::builtin_operation_specs()});
+                            match logic.set_author_metadata(metadata) {
+                                Ok(true) => record.blueprint_metadata_context = Some(context),
+                                Ok(false) => {}
+                                Err(error) => log::warn!("UI 逻辑属性上下文拒绝: {error}"),
+                            }
+                        }
+                        logic.set_selections(
+                            &controller.blueprint_selected_nodes(),
+                            controller.blueprint_selected_node(),
+                        );
+                    } else if logic_active
+                        && controller
+                            .ui_snapshot()
+                            .and_then(|snapshot| snapshot.document.as_ref())
+                            .is_none_or(|layout| {
+                                layout
+                                    .behavior
+                                    .as_ref()
+                                    .is_none_or(|behavior| behavior.definition.graphs.is_empty())
+                            })
+                    {
+                        logic.sync(None,None,"此界面尚无行为图。请在布局属性中创建事件处理逻辑；旧格式先通过项目菜单显式升级。".into());
+                    }
+                    logic.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
                 Surface::Blueprint(document) => {
                     let views = &document.views;
@@ -642,6 +735,33 @@ impl EditorDocuments {
         ))
     }
 
+    pub(crate) fn set_ui_author_surface(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        surface: ui_editor_frontend::author_view::UiAuthorSurface,
+    ) -> bool {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return false;
+        };
+        let Surface::Ui(document) = &mut record.surface else {
+            return false;
+        };
+        let changed = document
+            .layout
+            .prepare_surface_change(ui.runtime_mut().scene_mut(), surface);
+        if changed {
+            record.blueprint_metadata_context = None;
+            document
+                .logic
+                .views
+                .invalidate_changed_views(ui.runtime_mut().scene_mut());
+        }
+        changed
+    }
     pub fn active_ui_views(&self) -> Option<UiAuthorViews> {
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Ui(document) => Some(document.views.clone()),
@@ -651,6 +771,12 @@ impl EditorDocuments {
     pub fn active_blueprint_views(&self) -> Option<BlueprintViews> {
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Blueprint(document) => Some(document.views.clone()),
+            Surface::Ui(document)
+                if document.views.surface()
+                    == ui_editor_frontend::author_view::UiAuthorSurface::Logic =>
+            {
+                Some(document.logic.views.clone())
+            }
             _ => None,
         }
     }

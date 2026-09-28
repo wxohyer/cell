@@ -156,6 +156,7 @@ pub struct BuildOutput {
     root: Option<WidgetRef>,
     ids: HashMap<String, WidgetId>,
     source_widgets: HashMap<SourceElementKey, WidgetId>,
+    attachment_widgets: HashMap<WidgetId, WidgetId>,
     bindings: Vec<UiBinding>,
     binding_adapters: HashMap<WidgetId, WidgetBindingAdapter>,
     style_bindings: HashMap<WidgetId, ThemeStyleBinding>,
@@ -256,13 +257,22 @@ impl BuildOutput {
             .collect()
     }
 
+    /// Actual child attached to a parent Slot. Author/source and widget style IDs
+    /// remain inner identities when a build transform adds an outer wrapper.
+    pub fn attachment_widget(&self, source_widget: WidgetId) -> WidgetId {
+        self.attachment_widgets
+            .get(&source_widget)
+            .copied()
+            .unwrap_or(source_widget)
+    }
+
     pub fn style_source(&self, widget: WidgetId, field: &str) -> StyleSource {
         self.style_bindings
             .get(&widget)
             .and_then(|binding| binding.sources.get(field))
             .or_else(|| {
                 self.slot_style_bindings
-                    .get(&widget)
+                    .get(&self.attachment_widget(widget))
                     .and_then(|binding| binding.sources.get(field))
             })
             .cloned()
@@ -474,12 +484,42 @@ impl UiDocument {
         factories: &WidgetFactoryRegistry,
         theme: &Theme,
     ) -> Result<BuildOutput, DeclarativeError> {
+        self.build_with_theme_transform(styles, factories, theme, None)
+    }
+
+    /// Transform a styled source widget before it is attached to its parent.
+    /// Source IDs, binding adapters and style targets continue to refer to the
+    /// original inner widget. Incoming parent Slot metadata uses the returned
+    /// widget. A wrapper must retain the original widget identity exactly once.
+    /// The source IR and CSS selector context are unchanged. Factory-generated
+    /// elements also pass through this hook; callers can filter their source keys.
+    pub fn build_with_theme_and_widget_transform(
+        &self,
+        styles: &StyleSheet,
+        factories: &WidgetFactoryRegistry,
+        theme: &Theme,
+        transform: &mut dyn FnMut(&UiElement, WidgetRef) -> Result<WidgetRef, DeclarativeError>,
+    ) -> Result<BuildOutput, DeclarativeError> {
+        self.build_with_theme_transform(styles, factories, theme, Some(transform))
+    }
+
+    fn build_with_theme_transform<'a>(
+        &self,
+        styles: &'a StyleSheet,
+        factories: &'a WidgetFactoryRegistry,
+        theme: &'a Theme,
+        transform: Option<
+            &'a mut dyn FnMut(&UiElement, WidgetRef) -> Result<WidgetRef, DeclarativeError>,
+        >,
+    ) -> Result<BuildOutput, DeclarativeError> {
         let mut builder = Builder {
+            transform,
             styles,
             factories,
             theme,
             ids: HashMap::new(),
             source_widgets: HashMap::new(),
+            attachment_widgets: HashMap::new(),
             source_keys: SourceKeys::default(),
             bindings: Vec::new(),
             binding_adapters: HashMap::new(),
@@ -502,6 +542,7 @@ impl UiDocument {
             root: Some(root),
             ids: builder.ids,
             source_widgets: builder.source_widgets,
+            attachment_widgets: builder.attachment_widgets,
             bindings: builder.bindings,
             binding_adapters: builder.binding_adapters,
             style_bindings: builder.style_bindings,
@@ -515,11 +556,14 @@ impl UiDocument {
 }
 
 struct Builder<'a> {
+    transform:
+        Option<&'a mut dyn FnMut(&UiElement, WidgetRef) -> Result<WidgetRef, DeclarativeError>>,
     styles: &'a StyleSheet,
     factories: &'a WidgetFactoryRegistry,
     theme: &'a Theme,
     ids: HashMap<String, WidgetId>,
     source_widgets: HashMap<SourceElementKey, WidgetId>,
+    attachment_widgets: HashMap<WidgetId, WidgetId>,
     source_keys: SourceKeys,
     bindings: Vec<UiBinding>,
     binding_adapters: HashMap<WidgetId, WidgetBindingAdapter>,
@@ -756,7 +800,26 @@ impl Builder<'_> {
             return Err(DeclarativeError::DuplicateSourceKey(source_key));
         }
         self.source_widgets.insert(source_key, widget.id());
-        Ok(widget)
+        if let Some(transform) = self.transform.as_mut() {
+            let original = widget.id();
+            let transformed = transform(element, widget)?;
+            let mut retained = 0;
+            fn count(widget: &dyn Widget, original: WidgetId, retained: &mut usize) {
+                *retained += usize::from(widget.id() == original);
+                widget.visit_all_children(&mut |child| count(child, original, retained));
+            }
+            count(transformed.as_ref(), original, &mut retained);
+            if retained != 1 {
+                return Err(build_error(
+                    element,
+                    "widget transform must retain the original source identity exactly once",
+                ));
+            }
+            self.attachment_widgets.insert(original, transformed.id());
+            Ok(transformed)
+        } else {
+            Ok(widget)
+        }
     }
 
     fn register_metadata(

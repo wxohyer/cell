@@ -2,6 +2,7 @@
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{SharedFontAtlas, SharedImageAtlas, Theme, WidgetFactoryRegistry, WidgetRef};
 
+use crate::author_view::UiAuthorSurface;
 use crate::{UiAuthorViews, UiFontReceipt};
 use std::sync::Arc;
 use ui_editor::layout_document::LayoutDocument;
@@ -76,6 +77,21 @@ impl UiDocument {
 
     pub fn template_output_mut(&mut self) -> &mut eui::BuildOutput {
         self.template.output_mut()
+    }
+
+    /// App owns the Layout/Logic canvas composition and final focus handoff.
+    /// Call Inspector cancellation before this; no author request is discarded here.
+    pub fn prepare_surface_change(
+        &self,
+        scene: &mut eui::UiScene,
+        surface: UiAuthorSurface,
+    ) -> bool {
+        if !self.views.set_surface(surface) {
+            return false;
+        }
+        self.views.cancel_canvas_drafts(scene);
+        self.views.invalidate_changed_views(scene);
+        true
     }
 }
 

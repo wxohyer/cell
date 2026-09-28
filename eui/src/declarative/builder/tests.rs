@@ -1956,3 +1956,146 @@ fn linear_four_sided_padding_and_growth_share_the_content_basis() {
         math::Rect::from_min_max(Vec2::new(140.0, 10.0), Vec2::new(240.0, 34.0))
     );
 }
+
+#[test]
+fn post_style_transform_preserves_source_styles_theme_and_actual_parent_slot() {
+    use crate::WidgetVisibility;
+    use crate::layout::Visibility;
+    let document=UiDocument::parse("<OverlayPanel id='root'><Button id='child' class='action' text='Go' slot-height='20' slot-width='token(metric.control-height)'/></OverlayPanel>").unwrap();
+    let original = document.clone();
+    let styles = StyleSheet::parse("Button.action { background: token(color.accent); }").unwrap();
+    let registry = WidgetFactoryRegistry::new();
+    let theme = Theme::dark();
+    let mut visited = Vec::new();
+    let mut transform = |element: &UiElement, widget: WidgetRef| {
+        visited.push((
+            element.source_key.unwrap(),
+            element.tag.clone(),
+            widget.id(),
+        ));
+        let mut wrapper = Visibility::new(WidgetVisibility::Visible);
+        wrapper.set_child(widget);
+        Ok(Box::new(wrapper) as WidgetRef)
+    };
+    let mut output = document
+        .build_with_theme_and_widget_transform(&styles, &registry, &theme, &mut transform)
+        .unwrap();
+    assert_eq!(document, original);
+    assert_eq!(visited.len(), 2);
+    for (key, _, id) in &visited {
+        assert_eq!(output.source_widget(*key), Some(*id));
+    }
+    let child = output.id("child").unwrap();
+    let parent = output.id("root").unwrap();
+    let attachment = output.attachment_widget(child);
+    assert_ne!(attachment, child);
+    assert_eq!(output.slot_parent(child), Some(parent));
+    assert_eq!(output.slot_parent(attachment), Some(parent));
+    assert_eq!(
+        output.style_source(child, "slot-width"),
+        StyleSource::ThemeToken("metric.control-height".into())
+    );
+    assert_eq!(
+        output.slot_style_source(child, "slot-width"),
+        StyleSource::ThemeToken("metric.control-height".into())
+    );
+    assert_eq!(
+        output.style_source(child, "background"),
+        StyleSource::ThemeToken("color.accent".into())
+    );
+    let mut scene = UiScene::from_boxed(output.take_root());
+    scene.set_root_slot_layout(true);
+    let size = Vec2::new(400., 300.);
+    scene.update(size, Default::default());
+    assert_eq!(
+        scene.with_widget(child, |w| w.bounds().size()),
+        Some(Vec2::new(theme.metrics.control_height, 20.))
+    );
+    assert_eq!(
+        scene.with_widget(attachment, |w| w.bounds()),
+        scene.with_widget(child, |w| w.bounds())
+    );
+    let mut next = Theme::light();
+    next.metrics.control_height = 72.;
+    let prepared = output.prepare_theme_update(&scene, &next).unwrap();
+    output.apply_theme_update(&mut scene, prepared);
+    scene.update(size, Default::default());
+    assert_eq!(
+        scene.with_widget(child, |w| w.bounds().size()),
+        Some(Vec2::new(72., 20.))
+    );
+    assert_eq!(
+        scene.with_widget(child, |w| w
+            .as_any()
+            .downcast_ref::<Button>()
+            .unwrap()
+            .style()
+            .normal
+            .background),
+        Some(next.palette.accent)
+    );
+    scene.with_widget_mut(attachment, |w| {
+        w.as_any_mut()
+            .downcast_mut::<Visibility>()
+            .unwrap()
+            .set_visibility(WidgetVisibility::Hidden)
+    });
+    scene.update(size, Default::default());
+    assert!(scene.with_widget(child, |_| ()).is_some());
+    assert!(scene.semantics_tree().unwrap().find(child).is_none());
+    assert!(!scene.request_focus_silent(child));
+    scene.with_widget_mut(attachment, |w| {
+        w.as_any_mut()
+            .downcast_mut::<Visibility>()
+            .unwrap()
+            .set_visibility(WidgetVisibility::Visible)
+    });
+    assert!(scene.request_focus_silent(child));
+    scene.update(size, Default::default());
+    assert_eq!(scene.focused_widget(), Some(child));
+    assert!(scene.semantics_tree().unwrap().find(child).is_some());
+    assert_eq!(
+        scene.with_widget(child, |w| w.bounds().size()),
+        Some(Vec2::new(72., 20.))
+    );
+}
+
+#[test]
+fn post_style_transform_retains_fixed_root_and_rejects_replacing_the_source_identity() {
+    use crate::WidgetVisibility;
+    use crate::layout::Visibility;
+    let document =
+        UiDocument::parse("<SizeBox width='180' height='70'><Button text='Go'/></SizeBox>")
+            .unwrap();
+    let styles = StyleSheet::default();
+    let registry = WidgetFactoryRegistry::new();
+    let theme = Theme::default();
+    let mut unchanged = document
+        .build_with_theme(&styles, &registry, &theme)
+        .unwrap();
+    let mut transform = |_: &UiElement, widget: WidgetRef| {
+        let mut wrapper = Visibility::new(WidgetVisibility::Visible);
+        wrapper.set_child(widget);
+        Ok(Box::new(wrapper) as WidgetRef)
+    };
+    let mut wrapped = document
+        .build_with_theme_and_widget_transform(&styles, &registry, &theme, &mut transform)
+        .unwrap();
+    let mut normal = UiScene::from_boxed(unchanged.take_root());
+    let mut transformed = UiScene::from_boxed(wrapped.take_root());
+    let size = Vec2::new(400., 300.);
+    normal.update(size, Default::default());
+    transformed.update(size, Default::default());
+    let source = document.root.source_key.unwrap();
+    assert_eq!(
+        normal.with_widget(unchanged.source_widget(source).unwrap(), |w| w.bounds()),
+        transformed.with_widget(wrapped.source_widget(source).unwrap(), |w| w.bounds())
+    );
+    let mut invalid =
+        |_: &UiElement, _: WidgetRef| Ok(Box::new(Label::new("replacement")) as WidgetRef);
+    assert!(
+        document
+            .build_with_theme_and_widget_transform(&styles, &registry, &theme, &mut invalid)
+            .is_err()
+    );
+}

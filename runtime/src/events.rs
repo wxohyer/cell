@@ -1,5 +1,5 @@
 use crate::{RuntimeError, RuntimeErrorKind, RuntimeResult};
-use blueprint::{InstanceHandle, NamedValues, Value};
+use blueprint::{EntryKey, InstanceHandle, NamedValues, Value};
 use blueprint_definition::EventId;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -10,6 +10,8 @@ pub(crate) struct QueuedEvent {
     pub event: EventId,
     pub values: Arc<NamedValues>,
     pub bytes: usize,
+    pub entry_filter: Option<Vec<(usize, EntryKey)>>,
+    pub group_last: Option<u64>,
 }
 #[derive(Default)]
 pub(crate) struct EventQueue {
@@ -26,8 +28,17 @@ impl EventQueue {
         count_limit: usize,
         event_limit: usize,
         live_limit: usize,
+        entry_filter: Option<Vec<(usize, EntryKey)>>,
     ) -> RuntimeResult<u64> {
-        let bytes = values_bytes(&values)?;
+        let bytes = values_bytes(&values)?
+            .checked_add(entry_filter.as_ref().map_or(0, |filter| {
+                filter
+                    .len()
+                    .saturating_mul(std::mem::size_of::<(usize, EntryKey)>())
+            }))
+            .ok_or_else(|| {
+                RuntimeError::new(RuntimeErrorKind::Budget, "event route size overflow")
+            })?;
         if self.events.len() >= count_limit
             || bytes > event_limit
             || self.bytes.checked_add(bytes).is_none_or(|v| v > live_limit)
@@ -46,6 +57,8 @@ impl EventQueue {
             event,
             values: Arc::new(values),
             bytes,
+            entry_filter,
+            group_last: None,
         });
         self.last_sequence = sequence;
         self.bytes += bytes;

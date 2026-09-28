@@ -36,6 +36,36 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn authorize_asset_views(
+        &self,
+        project: db::ProjectId,
+        assets: &[db::AssetId],
+        expected_revision: ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        let resource = self
+            .resource
+            .as_ref()
+            .ok_or_else(|| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "authorize asset views",
+                    "unmanaged project has no bound asset authority",
+                )
+            })?
+            .try_lock()
+            .map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "authorize asset views",
+                    "another operation owns the project session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                    "authorize asset views",
+                    DesktopProjectCommandError::Poisoned,
+                ),
+            })?;
+        resource.authorize_asset_views(&self.principal, project, assets, expected_revision)
+    }
     #[cfg(feature = "memory-first-authoring")]
     fn author_cursor(&self) -> Result<Option<crate::ProjectEditCursor>, ProjectSessionPortError> {
         self.edit_cursor().map(Some)
@@ -1631,3 +1661,7 @@ pub enum DesktopProjectOpenError {
     #[error("project already has a read-only session and cannot be silently upgraded")]
     ExistingSessionReadOnly,
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "asset_view_authorization_desktop_tests.rs"]
+mod asset_view_authorization_desktop_tests;

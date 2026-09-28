@@ -139,3 +139,31 @@ IME 清空组合状态后提交文本。应用 Undo/Redo 等命令继续由 Inpu
 
 `UiScene::update(size, UiInput)` 保留旧聚合格式的兼容入口，使用同一路由内核。
 该格式本身没有到达顺序；需要保序的生产输入应使用 Runtime 的事件流入口。
+
+## 激活动作与焦点保留
+
+`Widget::activation_focus_policy` 默认为 `ActivationFocusPolicy::Default`，普通按钮点击仍转移
+焦点并执行字段原有失焦提交。工具条的独立 action leaf 可声明 `Preserve`，基础 Button 可用
+`set_activation_focus_policy`：指针按下的自动焦点选择以及控件的隐式自身焦点请求均保留
+原字段，Pressed/Released/Activated 仍正常输出。应用收到语义动作后再决定取消 Draft 或拒绝
+启动，不在平台指针坐标路径中判断业务。
+
+辅助技术 `Activate` 同样尊重该声明。它使用明确的辅助激活上下文驱动正常 Pressable 逻辑，
+不伪造字段失焦或按钮已聚焦；显式 `Focus`、Tab/Shift+Tab 和真实字段 Blur 不受此策略限制。
+向其他控件显式请求焦点仍允许。该声明不表示“控件不可聚焦”，也不改变输入消费与指针捕获。
+
+保留焦点的水平 Menu 可用同一 `set_activation_focus_policy(Preserve)`。打开后，顶层交互
+浮层通过通用 `Widget::captures_overlay_keyboard` 接管 Key/Text/IME/剪贴板命令，
+`EventContext::owns_overlay_keyboard` 与真实 `is_focused` 分开。菜单消费文字、IME 和
+剪贴板命令，方向/Home/End/Enter 导航；Escape 仅关闭弹出层。进入/退出该输入所有权会
+退休异步剪贴板租约，捕获期间不提供底层字段的 clipboard offer，但不产生字段 FocusOut。
+
+水平菜单展开项的正式语义树包含弹出 leaf，虚拟身份使用外层 Menu 的稳定 ID 与菜单 key；
+刷新布局或主题不会改选择身份，辅助 Activate 复用正式菜单处理。普通 Menu 默认不启用
+保留策略，显式 Focus/Tab 仍能进入菜单。该能力不改变其他浮层的既有 focus scope。
+
+Host 的输入适配器可通过只读 `UiScene::interaction_keyboard_owner` 或
+`overlay_keyboard_owned` 选择更高优先级键盘上下文：查询返回顶层 capturing overlay 或
+focus scope 的 owner，与实际路由共用判定。capturing overlay 接收键盘流；focus scope
+继续路由到原本获得焦点的后代。宿主应在这种上下文内先让浮层消费取消意图，避免提前
+把菜单 Escape 当作作者字段取消；查询不检查设备键码或菜单在屏幕上的位置。

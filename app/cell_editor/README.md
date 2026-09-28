@@ -534,3 +534,26 @@ Blueprint 缓存/动态绘制的颜色契约与跨格式像素回归见
 
 本轮作者编辑、Native / Web 及实际 MCP 验收见[编辑能力与 AI 接入验收](../../docs/development/editor-authoring-ai-access-acceptance-2026-09-28.md)。
 运行中应用的默认只读端点、写委派、CLI / stdio MCP、预览操作及客户端配置见[自动化接口](docs/automation.md)。
+
+## UI 逻辑与独立应用运行（M4）
+
+UI 作者文档的 Layout/Logic 独立于 Design/Preview。App 中 `UiEditorDocument` 组合
+两份独立前端，Logic 使用所属 UI 的完整 Definition/Graph；属性事件入口使用正式
+`behavior.event_handler_ensure` 一次事务，然后导航至返回的资源内图。布局/逻辑切换
+取消未确认 Draft，已确认请求继续消费。普通画幅预览仍是原有布局交互；蓝图行为执行
+通过“运行项目”的冻结 main 入口，当前支持 UI 与创建 UI 的 Blueprint；Scene 宿主在 M5 接入。
+
+“运行”菜单的项目 Start/Pause/Resume/Stop 由 App Control 管理。中央运行视图拥有独立
+RunSession 与 RuntimeUiHost，作者页签切换或关闭不终止运行。停止项目/切换 Session
+取消旧准备回执与运行对象，保留正在消费的作者写入。来源修改只标过期、不偷换版本；
+同步资产授权查询在业务输入和 VM 前验证完整冻结闭包，Busy 暂时阻输入、明确拒绝终止运行。
+该查询不 I/O/发布作者状态；磁盘/远端外部变更观察仍属于现有 provider。
+
+运行 UI 保留自己的模型、Widget、输入/Focus/IME/Clipboard 租约与 main/left/right 单占区域。
+UiCreate 准备、UiMount 成功才 Ready，挂载/关闭在 VM 安全点完成。基础模型 getter 不读 Widget；
+程序回写不产生用户事件。共享 builder 在样式后包装真实 Visibility，静态停帧、真实模型变化
+通过 paint_revision 与 invalidate bridge 重绘。默认值与覆盖不改变作者保存格式/历史。
+
+当前 Native 内部 AX 代理、安全密码载荷宿主及退休后无 preedit 来源的 IME direct commit
+兼容事项见[实施记录](../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)。
+运行区域明确声明这些限制，没有把外层 Group 观察冒充内部控件可操作能力。

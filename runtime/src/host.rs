@@ -1,6 +1,10 @@
 use blueprint::*;
 /// Platform adapters have no author-write API. Static mounting happens before Ready.
 pub trait HostDispatcher {
+    /// A queued lifecycle effect must be installed outside the VM borrow before continuation.
+    fn safe_point_required(&self) -> bool {
+        false
+    }
     fn operation_spec(&self, _operation: HostOperation) -> Option<HostOperationSpec> {
         None
     }

@@ -68,6 +68,7 @@ pub struct RunSession {
     pub(crate) scheduler: crate::scheduler::Scheduler,
     pub(crate) resources: std::collections::BTreeSet<FrozenResourceRef>,
     pub(crate) resources_frozen: bool,
+    pub(crate) cleanup_owner: Option<OwnerHandle>,
 }
 impl RunSession {
     pub fn new(limits: RunLimits, execution_limits: ExecutionLimits) -> RuntimeResult<Self> {
@@ -105,6 +106,7 @@ impl RunSession {
             scheduler: Default::default(),
             resources: Default::default(),
             resources_frozen: false,
+            cleanup_owner: None,
         })
     }
     /// The authorized resolver supplies the complete exact resource closure before preparation.
@@ -182,6 +184,12 @@ impl RunSession {
         owner: OwnerHandle,
         host: &mut dyn HostDispatcher,
     ) -> RuntimeResult<()> {
+        if self.state == RunState::Paused {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Paused,
+                "mount is deferred while the run is paused",
+            ));
+        }
         let record = self.owners.get(self.run, owner)?.clone();
         if record.state != OwnerState::Preparing {
             return Err(RuntimeError::new(
@@ -246,13 +254,13 @@ impl RunSession {
     pub fn validate_handle(&self, handle: RuntimeHandle) -> RuntimeResult<()> {
         match handle {
             RuntimeHandle::Owner(owner) => {
-                self.owners.get(self.run, owner)?;
+                self.owner_context(owner)?;
             }
             RuntimeHandle::Instance(instance) => {
                 self.instance(instance)?;
             }
             RuntimeHandle::Object(object) => {
-                self.owners.get(self.run, object.owner)?;
+                self.owner_context(object.owner)?;
                 if self
                     .objects
                     .get(&object.object)
@@ -495,6 +503,7 @@ impl RunSession {
             self.limits
                 .live_bytes
                 .saturating_sub(self.live_bytes() - self.events.bytes),
+            None,
         )
     }
     pub fn pause(&mut self) -> RuntimeResult<()> {
@@ -520,16 +529,34 @@ impl RunSession {
         self.sources_sealed = true;
     }
     pub(crate) fn instance(&self, handle: InstanceHandle) -> RuntimeResult<&BehaviorInstance> {
-        self.owners.get(self.run, handle.owner)?;
+        self.owner_context(handle.owner)?;
         self.instances
             .get(&handle.instance)
-            .filter(|i| i.handle == handle && !i.faulted)
+            .filter(|i| {
+                i.handle == handle && (!i.faulted || self.cleanup_owner == Some(handle.owner))
+            })
             .ok_or_else(|| {
                 RuntimeError::new(
                     RuntimeErrorKind::InvalidHandle,
                     "stale, faulted or foreign behavior instance",
                 )
             })
+    }
+    pub(crate) fn owner_context(
+        &self,
+        owner: OwnerHandle,
+    ) -> RuntimeResult<&crate::registry::OwnerRecord> {
+        if self.cleanup_owner == Some(owner) {
+            return self
+                .owners
+                .records
+                .get(&owner.owner)
+                .filter(|record| record.handle == owner && owner.run == self.run)
+                .ok_or_else(|| {
+                    RuntimeError::new(RuntimeErrorKind::InvalidHandle, "stale cleanup owner")
+                });
+        }
+        self.owners.get(self.run, owner)
     }
     pub(crate) fn live_bytes(&self) -> usize {
         let ready_bytes = self

@@ -62,6 +62,15 @@ impl FocusPolicy {
     }
 }
 
+/// Whether activating an action should implicitly transfer keyboard focus.
+/// Explicit Focus requests and sequential keyboard navigation are independent.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ActivationFocusPolicy {
+    #[default]
+    Default,
+    Preserve,
+}
+
 /// Platform-neutral roles used to build an accessibility semantics tree.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SemanticsRole {
@@ -169,6 +178,7 @@ pub struct WidgetState {
     pub hit_test_visible: bool,
     pub invalidation: WidgetInvalidation,
     pub focus_policy: FocusPolicy,
+    pub activation_focus_policy: ActivationFocusPolicy,
     pub tab_index: i32,
     pub semantics: WidgetSemantics,
 }
@@ -206,6 +216,7 @@ mod tests {
             hit_test_visible: true,
             invalidation: WidgetInvalidation::Clean,
             focus_policy: FocusPolicy::Strong,
+            activation_focus_policy: ActivationFocusPolicy::Default,
             tab_index: 0,
             semantics: WidgetSemantics::default(),
         };

@@ -1,0 +1,1043 @@
+//! Application Control against a real CellEditor and its native ProjectSession.
+use super::blueprint_tests::{create_asset, fixture, open, settle};
+use super::*;
+use crate::project_controller::ProjectAssetTemplate;
+use cell_project::{ProjectAuthorDocumentRequest, ProjectSessionHandle};
+use cell_runtime::RunState;
+use cell_storage::OperationContext;
+use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
+use std::{
+    sync::{Arc, mpsc},
+    time::Duration,
+};
+const SIZE: Vec2 = Vec2::new(1440., 1000.);
+
+fn ui_main() -> (tempfile::TempDir, CellEditor, db::AssetId, db::AssetId) {
+    let (temp, mut app, other) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    let outcome = app
+        .project_controller
+        .set_selected_main_entrypoint(&[ProjectBrowserEntryRef {
+            source_id: "project".into(),
+            entry_key: ui.to_string(),
+        }]);
+    settle(&mut app, Some(outcome));
+    assert!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .behavior
+            .is_none()
+    );
+    (temp, app, ui, other)
+}
+fn port(app: &CellEditor) -> ProjectSessionHandle {
+    app.project_controller.application_run_source().unwrap().0
+}
+fn author(
+    session: &ProjectSessionHandle,
+    asset: db::AssetId,
+) -> cell_project::ProjectAuthorDocument {
+    let snapshot = session.current_explorer_snapshot().unwrap();
+    pollster::block_on(session.read_author_document(
+        ProjectAuthorDocumentRequest {
+            project: snapshot.project_id,
+            asset,
+            expected_project_revision: cell_project::ProjectRevision::new(snapshot.generation),
+            max_bytes: 32 * 1024 * 1024,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap()
+}
+fn frame(app: &mut CellEditor) {
+    let frame = app.update(&Default::default(), SIZE);
+    app.process_frame(frame, SIZE);
+}
+fn completion(app: &mut CellEditor) -> mpsc::Receiver<()> {
+    let (sender, receiver) = mpsc::channel();
+    app.application_run_ui
+        .tasks
+        .set_completion_waker(Some(Arc::new(move || {
+            let _ = sender.send(());
+        })));
+    receiver
+}
+fn start(app: &mut CellEditor) {
+    let ready = completion(app);
+    app.start_application_run().unwrap();
+    ready
+        .recv_timeout(Duration::from_secs(30))
+        .expect("run resolver completion");
+    frame(app);
+    assert!(
+        app.application_run_ui.shared.borrow().is_some(),
+        "{}",
+        app.application_run_ui.status
+    );
+}
+fn run_id(app: &CellEditor) -> ::blueprint::RunId {
+    app.application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .run
+        .observe()
+        .run
+}
+fn state(app: &CellEditor) -> RunState {
+    app.application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .run
+        .observe()
+        .state
+}
+fn close_author_tab(app: &mut CellEditor, asset: db::AssetId) {
+    let key = format!(
+        "{}/{}",
+        app.project_controller.current_project_id().unwrap(),
+        asset
+    );
+    let source = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.editor_documents.tabs, |widget| {
+            let mut source = None;
+            widget.visit_all_children(&mut |child| {
+                if child
+                    .as_any()
+                    .downcast_ref::<eui::TabView>()
+                    .is_some_and(|tabs| {
+                        tabs.pages()
+                            .iter()
+                            .any(|page| page.key() == Some(key.as_str()))
+                    })
+                {
+                    source = Some(child.id());
+                }
+            });
+            source
+        })
+        .flatten()
+        .expect("author tab source");
+    let mut output = eui::UiFrame::default();
+    output.actions.push(
+        UiAction::new(source, UiActionKind::CloseRequested).with_value(UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::Text(key)),
+        }),
+    );
+    app.process_frame(output, SIZE);
+    settle(app, None);
+}
+fn activate_author_tab(app: &mut CellEditor, asset: db::AssetId) {
+    let key = format!(
+        "{}/{}",
+        app.project_controller.current_project_id().unwrap(),
+        asset
+    );
+    let changed = app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(app.editor_documents.tabs, |widget| {
+            let grid = widget
+                .as_any_mut()
+                .downcast_mut::<eui_components::WorkbenchViewGrid>()
+                .unwrap();
+            let group = grid
+                .snapshot()
+                .groups
+                .iter()
+                .find(|group| group.view_order.iter().any(|view| *view == key))
+                .unwrap()
+                .key
+                .clone();
+            grid.set_active_view(&group, &key)
+        })
+        .unwrap();
+    assert!(changed);
+    let mut output = eui::UiFrame::default();
+    output.actions.push(
+        UiAction::new(app.editor_documents.tabs, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text(key)),
+            },
+        ),
+    );
+    app.process_frame(output, SIZE);
+    settle(app, None);
+}
+
+fn name_field(app: &mut CellEditor) -> WidgetId {
+    let rows = app
+        .ui_inspector_rows
+        .outputs_mut()
+        .into_iter()
+        .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))
+        .collect::<Vec<_>>();
+    rows.into_iter()
+        .find_map(|(label, text)| {
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(label, |widget| {
+                    (widget.as_any().downcast_ref::<eui::Label>().unwrap().text() == "名称")
+                        .then_some(text)
+                })
+                .flatten()
+        })
+        .unwrap()
+}
+
+#[test]
+fn application_control_uses_main_not_active_tab_and_keeps_authority_unchanged() {
+    let (_temp, mut app, ui, other) = ui_main();
+    let session = port(&app);
+    let before = author(&session, ui);
+    let catalog = session.current_catalog().unwrap();
+    let history = session.history_state().unwrap();
+    open(&mut app, other);
+    start(&mut app);
+    {
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        assert_eq!(live.run.root_key().asset, ui);
+        assert!(
+            live.run.root_instance().is_none(),
+            "static UI must run without behavior"
+        );
+        assert_eq!(live.run.observe().state, RunState::Running);
+        assert_eq!(live.host.renderables().len(), 1);
+    }
+    let view = app.application_run_ui.view.unwrap();
+    assert!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(view, |_| ())
+            .is_some()
+    );
+    assert_eq!(author(&session, ui), before);
+    assert_eq!(session.current_catalog().unwrap(), catalog);
+    assert_eq!(session.history_state().unwrap(), history);
+    assert!(app.execute_command_id("run.stop"));
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert_eq!(author(&session, ui), before);
+}
+
+#[test]
+fn application_control_author_tab_switch_and_close_do_not_stop_the_run() {
+    let (_temp, mut app, ui, other) = ui_main();
+    start(&mut app);
+    let id = run_id(&app);
+    open(&mut app, other);
+    assert_eq!(run_id(&app), id);
+    open(&mut app, ui);
+    assert_eq!(run_id(&app), id);
+    close_author_tab(&mut app, ui);
+    assert_eq!(run_id(&app), id);
+    assert_eq!(state(&app), RunState::Running);
+    assert!(app.application_run_ui.view.is_some());
+    app.stop_application_run();
+}
+
+#[test]
+fn application_control_pause_resume_stop_preserve_the_session_and_active_clock() {
+    let (_temp, mut app, _, _) = ui_main();
+    start(&mut app);
+    let id = run_id(&app);
+    assert!(app.execute_command_id("run.pause"));
+    assert_eq!(state(&app), RunState::Paused);
+    let time = app
+        .application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .run
+        .observe()
+        .active_time;
+    app.update_application_run(3.);
+    assert_eq!(
+        app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .run
+            .observe()
+            .active_time,
+        time
+    );
+    assert!(app.execute_command_id("run.resume"));
+    assert_eq!(state(&app), RunState::Running);
+    app.update_application_run(0.25);
+    assert_eq!(run_id(&app), id);
+    assert!(
+        app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .run
+            .observe()
+            .active_time
+            > time
+    );
+    assert!(app.execute_command_id("run.stop"));
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(app.application_run_ui.view.is_none());
+}
+
+#[test]
+fn application_control_cancelled_preparation_discards_an_already_completed_receipt() {
+    let (_temp, mut app, ui, _) = ui_main();
+    let session = port(&app);
+    let before = author(&session, ui);
+    let completed = completion(&mut app);
+    app.start_application_run().unwrap();
+    completed.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(app.application_run_ui.preparing.is_some());
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    app.stop_application_run();
+    frame(&mut app);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(app.application_run_ui.view.is_none());
+    assert!(!app.application_run_ui.tasks.is_pending());
+    assert_eq!(author(&session, ui), before);
+    start(&mut app);
+    assert_eq!(state(&app), RunState::Running);
+    app.stop_application_run();
+}
+
+#[test]
+fn application_control_close_and_reopen_same_project_invalidates_the_old_run() {
+    let (temp, mut app, _, _) = ui_main();
+    start(&mut app);
+    let old_project = app.project_controller.current_project_id();
+    let old_generation = app.project_controller.application_session_generation();
+    let outcome = app.project_controller.close_project();
+    assert!(outcome.error_code.is_none());
+    app.apply_project_outcome(outcome);
+    app.update_application_run(0.);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    let outcome =
+        app.project_controller
+            .open_project(crate::command::ProjectSelection::NativePath(
+                temp.path()
+                    .join("blueprint.cell")
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
+    settle(&mut app, Some(outcome));
+    assert_eq!(app.project_controller.current_project_id(), old_project);
+    assert_ne!(
+        app.project_controller.application_session_generation(),
+        old_generation
+    );
+    assert!(app.application_run_ui.shared.borrow().is_none());
+}
+
+#[test]
+fn application_control_source_changes_mark_stale_without_replacing_frozen_input() {
+    let (_temp, mut app, ui, _) = ui_main();
+    start(&mut app);
+    let id = run_id(&app);
+    let frozen = app
+        .application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .run
+        .frozen_input()
+        .clone();
+    open(&mut app, ui);
+    let outcome = app.project_controller.ui_create_widget("Label", None);
+    settle(&mut app, Some(outcome));
+    frame(&mut app);
+    let shared = app.application_run_ui.shared.borrow();
+    let live = shared.as_ref().unwrap();
+    assert_eq!(live.run.observe().run, id);
+    assert_eq!(live.run.observe().state, RunState::Running);
+    assert!(live.run.observe().source_stale);
+    assert_eq!(live.run.frozen_input().fingerprint, frozen.fingerprint);
+    assert_eq!(
+        live.run.frozen_input().assets[&frozen.root].bytes,
+        frozen.assets[&frozen.root].bytes
+    );
+    drop(shared);
+    app.stop_application_run();
+}
+
+#[test]
+fn application_control_stop_does_not_cancel_a_dispatched_author_write() {
+    let (_temp, mut app, ui, _) = ui_main();
+    start(&mut app);
+    open(&mut app, ui);
+    let count = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .len();
+    let outcome = app.project_controller.ui_create_widget("Label", None);
+    assert!(outcome.error_code.is_none());
+    app.apply_project_outcome(outcome);
+    assert!(app.project_controller.has_pending_author_operation());
+    app.stop_application_run();
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes
+            .len(),
+        count + 1
+    );
+    assert!(app.project_controller.ui_snapshot().unwrap().dirty);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+}
+
+#[test]
+fn application_control_run_menu_rejects_field_draft_without_any_author_write() {
+    let (_temp, mut app, ui, _) = ui_main();
+    let root = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .root;
+    let outcome = app.project_controller.ui_select_node(root);
+    settle(&mut app, Some(outcome));
+    let session = port(&app);
+    let before = author(&session, ui);
+    let history = session.history_state().unwrap();
+    let field = name_field(&mut app);
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: field,
+            action: eui::SemanticsAction::SetValue("Unconfirmed run candidate".into()),
+        });
+    frame(&mut app);
+    assert_eq!(
+        app.current_live_gate(),
+        super::application_run::AuthorStartGate::DraftActive
+    );
+    assert!(app.execute_command_id("run.project"));
+    assert!(app.application_run_ui.preparing.is_none());
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(!app.project_controller.has_pending_operation());
+    assert_eq!(author(&session, ui), before);
+    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(field, |w| w
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .to_owned())
+            .unwrap(),
+        "Unconfirmed run candidate"
+    );
+}
+
+#[test]
+fn application_control_prepared_input_rejects_a_new_published_author_revision() {
+    let (_temp, mut app, ui, _) = ui_main();
+    let completed = completion(&mut app);
+    app.start_application_run().unwrap();
+    completed.recv_timeout(Duration::from_secs(30)).unwrap();
+    let before = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document_revision;
+    let outcome = app.project_controller.ui_create_widget("Label", None);
+    assert!(outcome.error_code.is_none());
+    app.apply_project_outcome(outcome);
+    // Consume the author receipt without handing the already queued run result to
+    // update_application_run, so installation must compare the new exact revision.
+    for _ in 0..16 {
+        if !app.project_controller.has_pending_operation() {
+            break;
+        }
+        let outcome = app
+            .project_controller
+            .complete_pending_for_test(Default::default());
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        app.apply_project_outcome(outcome);
+    }
+    assert!(!app.project_controller.has_pending_operation());
+    assert_eq!(app.project_controller.active_ui_asset(), Some(ui));
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        before + 1
+    );
+    app.update_application_run(0.);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(app.application_run_ui.view.is_none());
+    assert!(app.application_run_ui.preparing.is_none());
+    assert!(
+        app.application_run_ui.status.contains("版本")
+            || app.application_run_ui.status.contains("变化")
+    );
+}
+
+#[cfg(feature = "memory-authoring-test")]
+#[test]
+fn application_control_memory_cursor_rejects_prepared_input_and_marks_live_source_stale() {
+    let (_temp, mut app, ui, _) = ui_main();
+    app.project_controller.enable_ui_session_edits_for_test();
+    open(&mut app, ui);
+    let session = port(&app);
+    let published = session.current_explorer_snapshot().unwrap().generation;
+    let original_cursor = session.author_cursor().unwrap().unwrap();
+    let completed = completion(&mut app);
+    app.start_application_run().unwrap();
+    completed.recv_timeout(Duration::from_secs(30)).unwrap();
+    let outcome = app.project_controller.ui_create_widget("Label", None);
+    assert!(outcome.error_code.is_none());
+    app.apply_project_outcome(outcome);
+    for _ in 0..16 {
+        if !app.project_controller.has_pending_operation() {
+            break;
+        }
+        let outcome = app
+            .project_controller
+            .complete_pending_for_test(Default::default());
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        app.apply_project_outcome(outcome);
+    }
+    assert_eq!(
+        session.current_explorer_snapshot().unwrap().generation,
+        published
+    );
+    assert_ne!(session.author_cursor().unwrap(), Some(original_cursor));
+    app.update_application_run(0.);
+    assert!(
+        app.application_run_ui.shared.borrow().is_none(),
+        "a changed author cursor must reject the queued candidate"
+    );
+    assert!(app.application_run_ui.preparing.is_none());
+    start(&mut app);
+    let id = run_id(&app);
+    let frozen = app
+        .application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .run
+        .frozen_input()
+        .fingerprint;
+    open(&mut app, ui);
+    let outcome = app.project_controller.ui_create_widget("Button", None);
+    settle(&mut app, Some(outcome));
+    assert_eq!(
+        session.current_explorer_snapshot().unwrap().generation,
+        published
+    );
+    let shared = app.application_run_ui.shared.borrow();
+    let live = shared.as_ref().unwrap();
+    assert_eq!(live.run.observe().run, id);
+    assert!(live.run.observe().source_stale);
+    assert_eq!(live.run.frozen_input().fingerprint, frozen);
+    drop(shared);
+    app.stop_application_run();
+}
+
+fn semantic_menu_item(node: &eui::SemanticsNode, label: &str) -> Option<WidgetId> {
+    if node.semantics.role == eui::SemanticsRole::MenuItem
+        && node.semantics.label.as_deref() == Some(label)
+    {
+        return Some(node.id);
+    }
+    node.children
+        .iter()
+        .find_map(|child| semantic_menu_item(child, label))
+}
+
+#[test]
+fn application_control_opening_the_actual_run_menu_must_not_confirm_author_draft() {
+    let (_temp, mut app, ui, _) = ui_main();
+    let root = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .root;
+    let outcome = app.project_controller.ui_select_node(root);
+    settle(&mut app, Some(outcome));
+    let session = port(&app);
+    let before = author(&session, ui);
+    let field = name_field(&mut app);
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: field,
+            action: eui::SemanticsAction::SetValue("Menu must keep this draft".into()),
+        });
+    frame(&mut app);
+    let tree = app.declarative.runtime().scene().semantics_tree().unwrap();
+    let menu = semantic_menu_item(&tree, "运行").expect("actual title Run submenu");
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: menu,
+            action: eui::SemanticsAction::Activate,
+        });
+    let output = app.update(&Default::default(), SIZE);
+    assert!(
+        !output
+            .actions
+            .iter()
+            .any(|action| action.source == field && action.kind == UiActionKind::Submitted),
+        "opening the Run menu must not implicitly confirm the field before RunDraftActive is checked"
+    );
+    app.process_frame(output, SIZE);
+    assert!(!app.project_controller.has_pending_author_operation());
+    assert_eq!(author(&session, ui), before);
+    // A menu spans more than one input frame. Do not let the captured Draft
+    // disappear merely because its opener temporarily changed input routing.
+    let output = app.update(&Default::default(), SIZE);
+    assert!(
+        !output
+            .actions
+            .iter()
+            .any(|action| action.source == field && action.kind == UiActionKind::Submitted)
+    );
+    app.process_frame(output, SIZE);
+    let tree = app.declarative.runtime().scene().semantics_tree().unwrap();
+    let run_item = semantic_menu_item(&tree, "运行项目").expect("expanded Run command");
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: run_item,
+            action: eui::SemanticsAction::Activate,
+        });
+    let output = app.update(&Default::default(), SIZE);
+    assert!(
+        !output
+            .actions
+            .iter()
+            .any(|action| action.source == field && action.kind == UiActionKind::Submitted)
+    );
+    app.process_frame(output, SIZE);
+    assert!(app.application_run_ui.preparing.is_none());
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert_eq!(author(&session, ui), before);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(field),
+        "Run selection must retain the original draft focus"
+    );
+    let tree = app.declarative.runtime().scene().semantics_tree().unwrap();
+    let menu = semantic_menu_item(&tree, "运行").unwrap();
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: menu,
+            action: eui::SemanticsAction::Activate,
+        });
+    frame(&mut app);
+    let mut input = input::UiInputCollector::default();
+    input.key_input(input::UiInputKey::Escape, true, false);
+    let output = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(output, SIZE);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(field),
+        "Escape focus role={:?}; candidate={:?}",
+        app.declarative
+            .runtime()
+            .scene()
+            .focused_widget()
+            .and_then(|id| app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| widget.semantics().role)),
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(field, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .map(|input| input.text().to_owned()))
+    );
+    assert_eq!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(field, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::TextInput>()
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            })
+            .unwrap(),
+        "Menu must keep this draft",
+        "Escape belongs to the open menu, not the retained field"
+    );
+    assert_eq!(author(&session, ui), before);
+}
+
+fn request_runtime_focus(app: &mut CellEditor, node: ui_editor::UiNodeId) {
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use cell_runtime::HostDispatcher;
+    let mut shared = app.application_run_ui.shared.borrow_mut();
+    let live = shared.as_mut().unwrap();
+    let owner = live.run.root_owner();
+    let instance = live
+        .run
+        .root_instance()
+        .expect("real compiled UI behavior instance");
+    let scope = ::blueprint::InvocationScope {
+        run: owner.run,
+        owner,
+        instance,
+        invocation: SystemIdGenerator.generate(),
+        task: SystemIdGenerator.generate(),
+    };
+    let call = ::blueprint::EffectCallId {
+        invocation: scope.invocation,
+        frame: SystemIdGenerator.generate(),
+        node: "focus integration callback".into(),
+        ordinal: 1,
+    };
+    let widget = live.host.widget_handle(owner, node).unwrap();
+    live.run
+        .session()
+        .validate_handle(::blueprint::RuntimeHandle::Object(widget))
+        .unwrap();
+    live.host
+        .command(
+            &scope,
+            &call,
+            ::blueprint::HostOperation::UiFocus,
+            [(
+                "target".into(),
+                ::blueprint::Value::Handle(::blueprint::RuntimeHandle::Object(widget)),
+            )]
+            .into(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn application_control_runtime_focus_accepts_keyboard_without_pointer_and_never_steals_hidden_author_focus()
+ {
+    let (_temp, mut app, ui, _) = ui_main();
+    let outcome = app.project_controller.ui_create_widget("TextInput", None);
+    settle(&mut app, Some(outcome));
+    let snapshot = app.project_controller.ui_snapshot().unwrap();
+    let node = snapshot
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .values()
+        .find(|node| node.tag == "TextInput")
+        .unwrap()
+        .id;
+    let intent = ui_editor_frontend::author_view::UiEventHandlerIntent {
+        project: snapshot.project,
+        asset: ui,
+        project_revision: snapshot.project_revision,
+        root: snapshot.document.as_ref().unwrap().root,
+        revision: snapshot.document_revision,
+        target: None,
+        host_event: "ui.mount".into(),
+    };
+    let outcome = app.project_controller.ui_ensure_event_handler(&intent);
+    settle(&mut app, Some(outcome));
+    let session = port(&app);
+    let before = author(&session, ui);
+    start(&mut app);
+    frame(&mut app);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        app.application_run_ui.view
+    );
+    assert!(
+        app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .focused
+            .is_none()
+    );
+    request_runtime_focus(&mut app, node);
+    let before_focus = {
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        (
+            live.host.input_lease(live.run.root_owner()).unwrap(),
+            live.bounds,
+            live.regions.clone(),
+        )
+    };
+    frame(&mut app);
+    let owner = app
+        .application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .run
+        .root_owner();
+    {
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        assert_eq!(
+            live.focused,
+            Some(owner),
+            "before={before_focus:?}; after lease={:?} bounds={:?} regions={:?} authorized={} visible={} window={} outer={:?} inner={:?}",
+            live.host.input_lease(owner),
+            live.bounds,
+            live.regions,
+            live.authorized,
+            live.surface_visible,
+            live.window_focused,
+            app.declarative.runtime().scene().focused_widget(),
+            live.host.scene(owner).unwrap().focused_widget()
+        );
+    }
+    let mut input = input::UiInputCollector::default();
+    input.insert_text("typed without pointer");
+    let output = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(output, SIZE);
+    assert_eq!(
+        app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .host
+            .driver(owner)
+            .unwrap()
+            .get_text(node)
+            .unwrap(),
+        "typed without pointer"
+    );
+    assert_eq!(author(&session, ui), before);
+    activate_author_tab(&mut app, ui);
+    app.set_ui_author_surface(ui_editor_frontend::author_view::UiAuthorSurface::Layout)
+        .unwrap();
+    let selected = app.project_controller.ui_select_node(node);
+    settle(&mut app, Some(selected));
+    let field = name_field(&mut app);
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .request_focus(field);
+    frame(&mut app);
+    assert!(
+        !app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .surface_visible
+    );
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(field)
+    );
+    request_runtime_focus(&mut app, node);
+    frame(&mut app);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(field)
+    );
+    assert!(
+        app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .focused
+            .is_none()
+    );
+    assert_eq!(author(&session, ui), before);
+    app.stop_application_run();
+}
+
+#[test]
+fn application_control_runtime_input_scope_never_falls_back_to_project_undo_or_redo() {
+    use winit::{event::ElementState, keyboard::KeyCode};
+    let (_temp, mut app, ui, _) = ui_main();
+    for tag in ["TextInput", "Button", "Label"] {
+        let outcome = app.project_controller.ui_create_widget(tag, None);
+        settle(&mut app, Some(outcome));
+    }
+    // Keep both project directions available, so disabled Undo/Redo is a real
+    // runtime ownership decision rather than an empty-history coincidence.
+    let outcome = app
+        .project_controller
+        .handle("project", ProjectExplorerAction::Undo);
+    settle(&mut app, Some(outcome));
+    assert!(app.project_controller.can_undo());
+    assert!(app.project_controller.can_redo());
+    let node = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .values()
+        .find(|node| node.tag == "TextInput")
+        .unwrap()
+        .id;
+    let session = port(&app);
+    let before = author(&session, ui);
+    let catalog = session.current_catalog().unwrap();
+    let history = session.history_state().unwrap();
+    start(&mut app);
+    frame(&mut app);
+    assert!(app.application_input_owned());
+    assert!(
+        !app.text_editor_focused(),
+        "plain run background has no text clipboard context"
+    );
+    let ctrl_z = |app: &mut CellEditor| {
+        let mut manager = input::InputManager::new();
+        manager
+            .apply_config(CellEditorCommandRegistry::new().input_config())
+            .unwrap();
+        manager.handle_input_event(input::InputEvent::keyboard(
+            KeyCode::ControlLeft,
+            ElementState::Pressed,
+        ));
+        manager.handle_input_event(input::InputEvent::keyboard(
+            KeyCode::KeyZ,
+            ElementState::Pressed,
+        ));
+        let input = manager.next_frame_with_delta(0.);
+        assert_eq!(
+            app.commands.triggered_command(&input),
+            Some(CellEditorCommand::Undo)
+        );
+        app.process_input(&input, SIZE);
+        let output = app.update(input.ui(), SIZE);
+        app.process_frame(output, SIZE);
+    };
+    for window_focused in [true, false] {
+        if !window_focused {
+            let mut input = input::UiInputCollector::default();
+            input.focus_lost();
+            let output = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+            app.process_frame(output, SIZE);
+            assert!(!app.declarative.runtime().scene().is_window_focused());
+        }
+        assert!(
+            app.application_input_owned(),
+            "native-menu blur retains runtime logical ownership"
+        );
+        let context = app.command_context();
+        for command in [CellEditorCommand::Undo, CellEditorCommand::Redo] {
+            assert!(!app.command_enabled(command, &context));
+            assert!(!app.execute_command_id(command.id()));
+            assert!(!app.handle_native_menu_command(command.id()));
+        }
+        ctrl_z(&mut app);
+        assert!(!app.project_controller.has_pending_author_operation());
+        assert_eq!(author(&session, ui), before);
+        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(
+            session.current_catalog().unwrap(),
+            catalog,
+            "including the main entrypoint"
+        );
+    }
+    let mut focus = input::UiInputCollector::default();
+    focus.focus_gained();
+    let output = app.update(&focus.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(output, SIZE);
+    fn text_bounds(node: &eui::SemanticsNode) -> Option<math::Rect> {
+        if node.semantics.role == eui::SemanticsRole::TextInput {
+            return Some(node.bounds);
+        }
+        node.children.iter().find_map(text_bounds)
+    }
+    let (owner, point, original) = {
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        let owner = live.run.root_owner();
+        let tree = live.host.scene(owner).unwrap().semantics_tree().unwrap();
+        let rect = text_bounds(&tree).expect("real runtime TextInput");
+        (
+            owner,
+            (rect.min + rect.max) * 0.5 + live.regions[&owner].min,
+            live.host.driver(owner).unwrap().get_text(node).unwrap(),
+        )
+    };
+    let mut input = input::UiInputCollector::default();
+    input.pointer_moved(point);
+    input.primary_pressed();
+    let output = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(output, SIZE);
+    input.primary_released();
+    let output = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(output, SIZE);
+    input.insert_text("runtime text only");
+    let output = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(output, SIZE);
+    assert_ne!(
+        app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .host
+            .driver(owner)
+            .unwrap()
+            .get_text(node)
+            .unwrap(),
+        original
+    );
+    assert!(app.application_input_owned());
+    assert!(app.text_editor_focused());
+    // The ordinary EUI text path remains available; its Ctrl+Z may act on the
+    // local text buffer, but must never dispatch a Project history operation.
+    ctrl_z(&mut app);
+    assert!(!app.project_controller.has_pending_author_operation());
+    assert_eq!(author(&session, ui), before);
+    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(session.current_catalog().unwrap(), catalog);
+    app.stop_application_run();
+}

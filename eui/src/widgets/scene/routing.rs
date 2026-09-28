@@ -268,6 +268,13 @@ pub(super) fn dispatch_capture_phase(
         frame.focus_visible,
         frame.motion_theme,
     );
+    let semantic_activation = frame.semantic_activation_target == Some(widget.id());
+    ctx.set_activation_context(
+        widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
+            && (matches!(local_event.kind, UiEventKind::Pointer(_)) || semantic_activation),
+        semantic_activation,
+    );
+    ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
     merge_event_output(frame, output);
@@ -327,6 +334,13 @@ pub(super) fn dispatch_target_phase(
         frame.focus_visible,
         frame.motion_theme,
     );
+    let semantic_activation = frame.semantic_activation_target == Some(widget.id());
+    ctx.set_activation_context(
+        widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
+            && (matches!(local_event.kind, UiEventKind::Pointer(_)) || semantic_activation),
+        semantic_activation,
+    );
+    ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
     merge_event_output(frame, output);
@@ -374,6 +388,13 @@ pub(super) fn dispatch_bubble_phase(
         frame.focus_visible,
         frame.motion_theme,
     );
+    let semantic_activation = frame.semantic_activation_target == Some(widget.id());
+    ctx.set_activation_context(
+        widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
+            && (matches!(local_event.kind, UiEventKind::Pointer(_)) || semantic_activation),
+        semantic_activation,
+    );
+    ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
     merge_event_output(frame, output);

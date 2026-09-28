@@ -1,3 +1,8 @@
+#[path = "ui/application_run.rs"]
+mod application_run;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/application_run_tests.rs"]
+mod application_run_tests;
 #[path = "ui/basic_edit.rs"]
 mod basic_edit;
 #[path = "ui/blueprint.rs"]
@@ -22,6 +27,8 @@ mod titlebar;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/titlebar_tests.rs"]
 mod titlebar_tests;
+#[path = "ui/ui_logic.rs"]
+mod ui_logic;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/visual_regression.rs"]
 mod visual_regression;
@@ -130,6 +137,7 @@ pub struct CellEditor {
     project_controller: ProjectController,
     scene_ui: crate::scene_ui::SceneUi,
     scene_run: scene_run::SceneRunUi,
+    application_run_ui: crate::application_run_control::ApplicationRunUi,
     editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
     structure_editor: Option<crate::editor_registry::EditorKind>,
@@ -140,6 +148,7 @@ pub struct CellEditor {
     )>,
     preview_error: Option<String>,
     pending_preview_status: Option<String>,
+    pending_ui_logic_navigation: Option<ui_editor_frontend::author_view::UiEventHandlerIntent>,
     scene_gltf_picker: crate::scene_file_picker::GltfPicker,
     package_picker: crate::resource_package_picker::ResourcePackagePicker,
     effect_picker: crate::effect_file_picker::EffectPicker,
@@ -178,7 +187,22 @@ impl CellEditor {
         mounted_rows.extend(self.blueprint_inspector_rows.outputs_mut());
         mounted_rows.extend(self.ui_inspector_rows.outputs_mut());
         self.editor_documents
-            .set_theme(&mut self.declarative, theme, &mut mounted_rows)
+            .set_theme(&mut self.declarative, theme, &mut mounted_rows)?;
+        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            live.host
+                .set_theme(theme)
+                .map_err(|error| eui::DeclarativeError::Build {
+                    tag: "ApplicationRun".into(),
+                    message: error.to_string(),
+                })?;
+        }
+        if let Some(view) = self.application_run_ui.view {
+            crate::application_run_surface::ApplicationRunSurface::invalidate_changed_view(
+                self.declarative.runtime_mut().scene_mut(),
+                view,
+            );
+        }
+        Ok(())
     }
 
     pub fn new() -> Self {
@@ -379,12 +403,14 @@ impl CellEditor {
             project_controller,
             scene_ui,
             scene_run: Default::default(),
+            application_run_ui: Default::default(),
             editor_titlebar: None,
             editor_documents,
             structure_editor: None,
             presented_document: None,
             preview_error: None,
             pending_preview_status: None,
+            pending_ui_logic_navigation: None,
             scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
             package_picker: Default::default(),
             effect_picker: Default::default(),
@@ -415,6 +441,14 @@ impl CellEditor {
             #[cfg(target_arch = "wasm32")]
             web_project_items: Vec::new(),
         };
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(app.ids.title_menu, |widget| {
+                if let Some(menu) = widget.as_any_mut().downcast_mut::<eui::Menu>() {
+                    menu.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+                }
+            });
         app.with_workbench_mut(|workbench| {
             let chrome = workbench.chrome_mut();
             chrome.application_name = APPLICATION_NAME.into();
@@ -923,6 +957,30 @@ impl CellEditor {
                 })
             };
             let outcome = match action {
+                UiAuthorAction::EnsureEventHandler(intent) => {
+                    if self
+                        .project_controller
+                        .ui_snapshot()
+                        .is_some_and(|snapshot| {
+                            snapshot.project == intent.project
+                                && snapshot.asset == intent.asset
+                                && snapshot.project_revision == intent.project_revision
+                                && snapshot.document_revision == intent.revision
+                        })
+                    {
+                        self.ui_inspector_rows.cancel_focused_draft_for_transition(
+                            &mut self.declarative,
+                            &self.author_views,
+                        );
+                        self.author_views
+                            .cancel_canvas_drafts(self.declarative.runtime_mut().scene_mut());
+                    }
+                    let outcome = self.project_controller.ui_ensure_event_handler(&intent);
+                    if outcome.error_code.is_none() {
+                        self.pending_ui_logic_navigation = Some(intent);
+                    }
+                    outcome
+                }
                 UiAuthorAction::SelectMany { primary, nodes } => {
                     self.project_controller.ui_select_nodes(primary, nodes)
                 }
@@ -1132,6 +1190,38 @@ impl CellEditor {
             self.editor_documents
                 .preview_inspector_submission(lease, value);
         }
+        let mut opened_ui_logic = false;
+        if self.pending_ui_logic_navigation.is_some()
+            && !self.project_controller.has_pending_operation()
+        {
+            let intent = self
+                .pending_ui_logic_navigation
+                .take()
+                .expect("pending navigation");
+            if self.project_controller.current_project_id() == Some(intent.project)
+                && self.project_controller.active_document() == Some((intent.asset, EditorKind::Ui))
+            {
+                if let Some(graph) = self
+                    .project_controller
+                    .ui_behavior_graph(&intent.host_event, intent.target)
+                {
+                    self.ui_inspector_rows.cancel_focused_draft_for_transition(
+                        &mut self.declarative,
+                        &self.author_views,
+                    );
+                    self.blueprint_inspector_rows
+                        .cancel_focused_draft(&mut self.declarative, &self.blueprint_views);
+                    self.project_controller.select_blueprint_graph_target(graph);
+                    self.editor_documents.set_ui_author_surface(
+                        &mut self.declarative,
+                        ui_editor_frontend::author_view::UiAuthorSurface::Logic,
+                    );
+                    self.inspector_owner = InspectorOwner::Editor;
+                    self.basic_edits.retire_view_offers();
+                    opened_ui_logic = true;
+                }
+            }
+        }
         self.editor_documents.sync(
             &mut self.declarative,
             &mut self.project_controller,
@@ -1185,6 +1275,11 @@ impl CellEditor {
             .project_controller
             .current_project_id()
             .zip(self.project_controller.active_ui_asset());
+        self.ui_inspector_rows.set_author_project_context(
+            self.project_controller
+                .ui_snapshot()
+                .map(|snapshot| snapshot.project_revision),
+        );
         self.ui_inspector_rows
             .sync(&mut self.declarative, &self.author_views, ui_owner)
             .expect("UI Inspector rows must reconcile");
@@ -1258,11 +1353,7 @@ impl CellEditor {
                 .insert("scene.status".into(), UiValue::Text(hint));
         }
         self.refresh_author_ui();
-        if self
-            .project_controller
-            .active_document()
-            .is_some_and(|(_, kind)| kind == crate::editor_registry::EditorKind::Blueprint)
-        {
+        if self.author_surface_is_blueprint() {
             for name in ["scene-properties-tabs"] {
                 if name == "scene-properties-tabs" && self.inspector_owner != InspectorOwner::Editor
                 {
@@ -1279,6 +1370,18 @@ impl CellEditor {
                                 .set_active_key("blueprint");
                         });
                 }
+            }
+        }
+        if opened_ui_logic {
+            self.show_hierarchy(EditorKind::Blueprint);
+            if let Some(canvas) = self
+                .blueprint_views
+                .canvas_widget_id(self.declarative.runtime().scene())
+            {
+                self.declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .request_focus(canvas);
             }
         }
         self.sync_hierarchy_trees();
@@ -1953,6 +2056,36 @@ impl CellEditor {
         let Some(command) = self.commands.resolve(id) else {
             return false;
         };
+        if matches!(
+            command,
+            CellEditorCommand::RunProject
+                | CellEditorCommand::PauseProject
+                | CellEditorCommand::ResumeProject
+                | CellEditorCommand::StopProject
+        ) {
+            let result = match command {
+                CellEditorCommand::RunProject => self.start_application_run(),
+                CellEditorCommand::PauseProject => self.pause_application_run(),
+                CellEditorCommand::ResumeProject => self.resume_application_run(),
+                CellEditorCommand::StopProject => {
+                    self.stop_application_run();
+                    Ok(())
+                }
+                _ => unreachable!(),
+            };
+            let status = result
+                .err()
+                .unwrap_or_else(|| self.application_run_ui.status.clone());
+            self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+            return true;
+        }
+
+        if self.application_input_owned()
+            && (basic_edit::is_basic(command)
+                || matches!(command, CellEditorCommand::Undo | CellEditorCommand::Redo))
+        {
+            return false;
+        }
         if basic_edit::is_basic(command) && self.queue_basic_menu(command) {
             return true;
         }
@@ -2071,6 +2204,38 @@ impl CellEditor {
         if self.scene_run.active() {
             return false;
         }
+        if matches!(
+            command,
+            CellEditorCommand::RunProject
+                | CellEditorCommand::PauseProject
+                | CellEditorCommand::ResumeProject
+                | CellEditorCommand::StopProject
+        ) {
+            let shared = self.application_run_ui.shared.borrow();
+            return match command {
+                CellEditorCommand::RunProject => {
+                    self.project_controller.current_project_id().is_some()
+                        && !self.application_run_ui.running()
+                        && !self.application_run_ui.tasks.is_pending()
+                }
+                CellEditorCommand::PauseProject => shared.as_ref().is_some_and(|live| {
+                    live.run.observe().state == cell_runtime::RunState::Running
+                }),
+                CellEditorCommand::ResumeProject => shared
+                    .as_ref()
+                    .is_some_and(|live| live.run.observe().state == cell_runtime::RunState::Paused),
+                CellEditorCommand::StopProject => {
+                    self.application_run_ui.preparing.is_some() || shared.is_some()
+                }
+                _ => false,
+            };
+        }
+        if self.application_input_owned()
+            && (basic_edit::is_basic(command)
+                || matches!(command, CellEditorCommand::Undo | CellEditorCommand::Redo))
+        {
+            return false;
+        }
         if basic_edit::is_basic(command) && self.basic_command_enabled(command) {
             return true;
         }
@@ -2141,7 +2306,8 @@ impl CellEditor {
     fn text_editor_focused(&self) -> bool {
         let scene = self.declarative.runtime().scene();
         let focused = scene.focused_widget();
-        scene.clipboard_offer().is_some()
+        self.application_clipboard_context().is_some()
+            || scene.clipboard_offer().is_some()
             || self.author_views.clipboard_context().is_some()
             || focused == Some(self.ids.project_name_input)
             || scene
@@ -2455,6 +2621,9 @@ impl CellEditor {
 
 impl EuiApplication for CellEditor {
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.application_run_ui
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         self.boot_automation(wake);
     }
 
@@ -2527,6 +2696,9 @@ impl EuiApplication for CellEditor {
             .set_cancel_requested(input.just_triggered("editor.cancel"));
         self.process_ui_navigation(input);
         self.process_blueprint_navigation(input);
+        if self.application_input_owned() {
+            return;
+        }
         self.queue_basic_input(input);
         let Some(command) = self.commands.triggered_command(input) else {
             return;
@@ -2587,7 +2759,8 @@ impl EuiApplication for CellEditor {
         if self.scene_run.active() {
             return self.scene_run.needs_frame() || self.project_controller.needs_background_poll();
         }
-        self.blueprint_run.is_running()
+        self.application_run_ui.needs_frame()
+            || self.blueprint_run.is_running()
             || self.editor_documents.scene_animation_playing()
             || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
@@ -2643,8 +2816,8 @@ impl EuiApplication for CellEditor {
         eui::ClipboardTarget,
         eui::ClipboardSnapshot,
     )> {
-        self.author_views
-            .clipboard_context()
+        self.application_clipboard_context()
+            .or_else(|| self.author_views.clipboard_context())
             .or_else(|| {
                 let scene = self.declarative.runtime().scene();
                 scene
@@ -2654,6 +2827,30 @@ impl EuiApplication for CellEditor {
             .or_else(|| self.basic_clipboard_context())
     }
     fn complete_clipboard(&mut self, completion: eui::ClipboardCompletion) {
+        {
+            let mut shared = self.application_run_ui.shared.borrow_mut();
+            if let Some(live) = shared.as_mut() {
+                if let Some(owner) = live.focused.filter(|_| {
+                    live.bounds.width() > 0.
+                        && live.bounds.height() > 0.
+                        && live.authorized
+                        && live.run.observe().state == cell_runtime::RunState::Running
+                        && live.surface_visible
+                        && live.window_focused
+                        && self.declarative.runtime().scene().focused_widget()
+                            == self.application_run_ui.view
+                }) {
+                    if let Ok(driver) = live.host.driver_mut(owner)
+                        && driver.scene().clipboard_session() == completion.session
+                    {
+                        if driver.complete_clipboard(completion).unwrap_or(false) {
+                            live.flush_input = true;
+                        }
+                        return;
+                    }
+                }
+            }
+        }
         if self.basic_edits.accepts(&completion) {
             self.basic_edits.complete(completion);
         } else if completion.session == self.declarative.runtime().scene().clipboard_session() {
@@ -2667,10 +2864,39 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.application_run_ui.gate = self.current_live_gate();
         let focused = input
             .window_focused()
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
         self.author_views.set_preview_host_window_focused(focused);
+        let run_view_visible =
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(self.editor_documents.tabs, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui_components::WorkbenchViewGrid>()
+                        .is_some_and(|grid| {
+                            grid.snapshot().groups.iter().any(|group| {
+                                group.active_view.as_deref() == Some("application-run")
+                            })
+                        })
+                })
+                .unwrap_or(false);
+        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            live.window_focused = focused;
+            live.surface_visible = run_view_visible;
+            if !focused || !run_view_visible {
+                if let Some(owner) = live.focused.take() {
+                    let _ = live.host.blur_owner(owner);
+                }
+                live.platform = Default::default();
+                live.flush_input = false;
+            }
+        }
+        self.update_application_run(0.);
+
         self.pump_automation();
         #[cfg(target_arch = "wasm32")]
         {
@@ -2782,6 +3008,7 @@ impl EuiApplication for CellEditor {
                 .cancel(self.declarative.runtime_mut().scene_mut());
         }
         self.sync_blueprint_runtime(f64::from(input.delta_seconds()));
+        self.update_application_run(input.delta_seconds());
         self.scene_ui.begin_input(scene_input);
         if let Some(status) = self.pending_preview_status.take() {
             self.apply_project_outcome(crate::scene_ui::status(status));
@@ -2955,7 +3182,8 @@ impl EuiApplication for CellEditor {
         if let Some(action) = shortcut_action {
             self.handle_browser_action(action);
         }
-        if input.cancel_requested() {
+        if input.cancel_requested() && !self.declarative.runtime().scene().overlay_keyboard_owned()
+        {
             self.ui_inspector_rows
                 .cancel_focused_draft(&mut self.declarative, &self.author_views);
             let cancelled_rename = self
@@ -3044,6 +3272,8 @@ impl EuiApplication for CellEditor {
         });
         self.editor_documents
             .update_scene_hover(&self.declarative, hover);
+        self.finish_application_input_batch();
+        self.merge_application_platform(&mut frame);
         self.author_views.merge_platform_frame(&mut frame);
         self.basic_edits.merge_frame(&mut frame);
         self.author_views
@@ -3475,6 +3705,11 @@ impl EuiApplication for CellEditor {
                 .project_controller
                 .current_project_id()
                 .zip(self.project_controller.active_ui_asset());
+            self.ui_inspector_rows.set_author_project_context(
+                self.project_controller
+                    .ui_snapshot()
+                    .map(|snapshot| snapshot.project_revision),
+            );
             self.ui_inspector_rows
                 .sync(&mut self.declarative, &self.author_views, ui_owner)
                 .expect("UI Inspector action rows must reconcile");

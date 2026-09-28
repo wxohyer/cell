@@ -14,6 +14,7 @@ pub(crate) enum ToolbarOwner {
         project: db::ProjectId,
         asset: db::AssetId,
         graph: Option<blueprint_editor::GraphTarget>,
+        ui_surface: Option<ui_editor_frontend::author_view::UiAuthorSurface>,
         kind: EditorKind,
         root: WidgetId,
         group: Option<String>,
@@ -37,6 +38,7 @@ pub(crate) enum PrimaryAction {
     BlueprintFit,
     UiDesign,
     UiPreview,
+    UiLogic,
     UiSave,
     UiUndo,
     UiRedo,
@@ -198,6 +200,11 @@ impl Widget for ActionButton {
     fn is_focusable(&self) -> bool {
         self.button.is_focusable()
     }
+    fn activation_focus_policy(&self) -> eui::ActivationFocusPolicy {
+        // The command decides whether to cancel, reject or retain an author buffer
+        // before transferring focus. Pointer/AX activation must not submit on blur.
+        eui::ActivationFocusPolicy::Preserve
+    }
     fn is_enabled(&self) -> bool {
         self.button.is_enabled()
     }
@@ -340,6 +347,17 @@ impl TitlebarToolbar {
     }
     pub fn zoom_id(&self) -> Option<WidgetId> {
         self.zoom_input.as_ref().map(Widget::id)
+    }
+    /// Focus alone is not a Draft. This is view input only, never an author revision.
+    pub fn has_unconfirmed_draft(&self) -> bool {
+        self.model.zoom.is_some_and(|zoom| {
+            zoom.enabled
+                && self.zoom_input.as_ref().is_some_and(|input| {
+                    input.is_focused()
+                        && (input.has_pending_composition()
+                            || input.text() != zoom_text(zoom.factor))
+                })
+        })
     }
     /// Generic UI actions carry no device identity. Each button ID belongs to this owner only.
     pub fn action(&mut self, action: &UiAction) -> Option<(ToolbarCommand, ToolbarOwner)> {
@@ -1125,6 +1143,34 @@ mod tests {
         let frame = runtime.update(Vec2::new(720., 35.));
         assert!(commands(&mut runtime, id, &frame.actions).is_empty());
     }
+    #[test]
+    fn titlebar_zoom_draft_gate_distinguishes_idle_focus_from_unconfirmed_input() {
+        let (mut runtime, id, zoom) = zoom_runtime();
+        let has_draft = |runtime: &UiRuntime| {
+            runtime
+                .scene()
+                .with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<TitlebarToolbar>()
+                        .unwrap()
+                        .has_unconfirmed_draft()
+                })
+                .unwrap()
+        };
+        assert!(!has_draft(&runtime));
+        semantic_zoom_text(&mut runtime, id, zoom, "175");
+        assert!(has_draft(&runtime));
+        let frame = runtime.scene_mut().update(
+            Vec2::new(720., 35.),
+            eui::UiInput {
+                cancel: true,
+                ..Default::default()
+            },
+        );
+        assert!(commands(&mut runtime, id, &frame.actions).is_empty());
+        assert!(!has_draft(&runtime));
+    }
 
     #[test]
     fn titlebar_zoom_escape_and_invalid_submit_restore_latest_actual_factor() {
@@ -1217,10 +1263,72 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn ui_surface_modes_fit_the_thirty_five_pixel_slot_without_stretching_groups() {
+        use ui_editor_frontend::author_view::UiAuthorSurface;
+        for surface in [UiAuthorSurface::Layout, UiAuthorSurface::Logic] {
+            for width in [720., 480., 320., 220.] {
+                let mut model = zoom_model();
+                if let ToolbarOwner::Document {
+                    kind, ui_surface, ..
+                } = &mut model.owner
+                {
+                    *kind = EditorKind::Ui;
+                    *ui_surface = Some(surface);
+                }
+                model.actions[0].action = PrimaryAction::UiDesign;
+                model.actions[0].label = "布局".into();
+                model.actions[1].action = PrimaryAction::UiPreview;
+                model.actions[1].label = "预览".into();
+                model.actions.insert(
+                    2,
+                    ActionPresentation {
+                        action: PrimaryAction::UiLogic,
+                        label: "逻辑".into(),
+                        icon: "cell/resources/blueprint-scene",
+                        enabled: true,
+                        selected: surface == UiAuthorSurface::Logic,
+                        icon_only: false,
+                        group: ToolbarGroup::Runtime,
+                    },
+                );
+                if surface == UiAuthorSurface::Logic {
+                    model.actions.retain(|action| {
+                        !matches!(
+                            action.action,
+                            PrimaryAction::UiPreview | PrimaryAction::UiCanvasSize
+                        )
+                    });
+                }
+                let mut toolbar = TitlebarToolbar::new(model);
+                toolbar.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(width, 35.)));
+                let mut right = 0.;
+                for (item, _) in toolbar.row_items() {
+                    let bounds = match item {
+                        RowItem::Action(index) => {
+                            let button = &toolbar.buttons[index];
+                            if button.presentation.icon_only {
+                                assert!(button.bounds().width() <= 28.01);
+                            }
+                            button.bounds()
+                        }
+                        RowItem::Zoom => toolbar.zoom_input.as_ref().unwrap().bounds(),
+                    };
+                    assert!(bounds.width() > 0. && bounds.min.x >= right);
+                    assert!(
+                        bounds.max.x <= width + 0.01 && bounds.min.y >= 0. && bounds.max.y <= 35.
+                    );
+                    assert_eq!(bounds.height(), 28.);
+                    right = bounds.max.x;
+                }
+            }
+        }
+    }
     fn model(count: usize) -> ToolbarModel {
         ToolbarModel {
             owner: ToolbarOwner::Document {
                 graph: None,
+                ui_surface: None,
                 project: db::ProjectId::from_bytes([1; 16]).unwrap(),
                 asset: db::AssetId::from_bytes([2; 16]).unwrap(),
                 kind: EditorKind::Scene,

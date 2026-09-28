@@ -116,7 +116,7 @@ fn schema_four_is_explicit_and_creation_modes_keep_old_contracts() {
     let bytes = adapter.encode_layout(&document).unwrap();
     assert_eq!(adapter.decode_layout(&bytes).unwrap(), document);
     assert_eq!(adapter.minimum_document_epoch(&bytes).unwrap(), 8);
-    assert_eq!(adapter.minimum_project_epoch(), 8);
+    assert_eq!(adapter.minimum_project_epoch(), 9);
     let legacy_layout = crate::UiProjectAdapter::layout_authoring();
     let old = legacy_layout.create_document(asset).unwrap();
     assert_eq!(legacy_layout.decode_layout(&old).unwrap().schema_version, 3);
@@ -907,4 +907,129 @@ fn graph_variable_interface_and_initial_edits_delegate_to_shared_owner_reducer()
         "exported variable deletion must not leave dangling interface"
     );
     assert_eq!(adapter.decode_layout(&result.bytes).unwrap(), current);
+}
+
+#[test]
+fn runtime_event_capabilities_distinguish_protected_values_without_changing_ports() {
+    fn runtime_flags(document: &LayoutDocument, target: UiNodeId) -> Vec<(String, bool, String)> {
+        let SemanticValue::List(entries) = event_capabilities(document, Some(target)) else {
+            panic!()
+        };
+        entries
+            .into_iter()
+            .map(|entry| {
+                let SemanticValue::Object(props) = entry else {
+                    panic!()
+                };
+                let SemanticValue::Text(event) = &props[&name("behavior.host_event")] else {
+                    panic!()
+                };
+                let SemanticValue::Bool(supported) = props[&name("behavior.runtime_supported")]
+                else {
+                    panic!()
+                };
+                let SemanticValue::Text(note) = &props[&name("behavior.runtime_note")] else {
+                    panic!()
+                };
+                (event.clone(), supported, note.clone())
+            })
+            .collect()
+    }
+    let (_, asset, mut document, node) = fixture();
+    document.nodes.get_mut(&node).unwrap().tag = "TextInput".into();
+    assert!(
+        runtime_flags(&document, node)
+            .iter()
+            .all(|(_, supported, note)| *supported && note.is_empty())
+    );
+    for flag in ["true", "1", " YES "] {
+        document
+            .nodes
+            .get_mut(&node)
+            .unwrap()
+            .attributes
+            .insert("password".into(), flag.into());
+        let flags = runtime_flags(&document, node);
+        assert_eq!(flags.len(), 2);
+        assert!(flags.iter().all(|(event, supported, note)| matches!(
+            event.as_str(),
+            "ui.value_changed" | "ui.submitted"
+        ) && !supported
+            && note.contains("安全宿主")));
+        let host = UiBehaviorHost {
+            asset: Some(asset),
+            document: &document,
+        };
+        for event in ["ui.value_changed", "ui.submitted"] {
+            assert_eq!(
+                host.event_schema(event, Some(&UiBehaviorTarget::Widget { node }))
+                    .unwrap(),
+                vec![EventParameterSpec {
+                    name: "value".into(),
+                    data_type: PinType::String
+                }]
+            );
+        }
+    }
+    document.nodes.get_mut(&node).unwrap().tag = "Button".into();
+    document
+        .nodes
+        .get_mut(&node)
+        .unwrap()
+        .attributes
+        .remove("password");
+    assert_eq!(
+        runtime_flags(&document, node),
+        vec![("ui.activate".into(), true, String::new())]
+    );
+}
+
+#[test]
+fn existing_password_string_handler_keeps_identity_ports_and_roundtrip() {
+    let (adapter, asset, mut document, node) = fixture();
+    document.nodes.get_mut(&node).unwrap().tag = "TextInput".into();
+    let bytes = adapter.encode_layout(&document).unwrap();
+    let ensure = request(
+        blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+        0,
+        "behavior.event_handler_ensure",
+        BTreeMap::from([
+            (
+                name("behavior.host_event"),
+                SemanticValue::Text("ui.submitted".into()),
+            ),
+            (
+                name("behavior.target"),
+                SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(asset, node))),
+            ),
+        ]),
+    );
+    let result = adapter.apply_action(asset, &bytes, 0, &ensure).unwrap();
+    let mut protected = adapter.decode_layout(&result.bytes).unwrap();
+    let definition = protected.behavior.as_ref().unwrap().definition.clone();
+    assert_eq!(
+        definition.events[0].parameters[0].data_type,
+        PinType::String
+    );
+    protected
+        .nodes
+        .get_mut(&node)
+        .unwrap()
+        .attributes
+        .insert("password".into(), "true".into());
+    let reopened = adapter
+        .decode_layout(&adapter.encode_layout(&protected).unwrap())
+        .unwrap();
+    assert_eq!(reopened.behavior.as_ref().unwrap().definition, definition);
+    assert_eq!(
+        adapter.encode_layout(&reopened).unwrap(),
+        adapter.encode_layout(&protected).unwrap()
+    );
+    assert_eq!(
+        reopened.nodes[&node]
+            .attributes
+            .get("password")
+            .map(String::as_str),
+        Some("true")
+    );
 }

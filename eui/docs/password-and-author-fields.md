@@ -66,3 +66,24 @@ TextInput 增加可配置状态样式：`background-disabled`、`background-read
 新增回归覆盖 Unicode grapheme 删除与索引映射、IME 与敏感 Action、复制剪切保护、
 遮罩几何、语义与 Debug、只读别名冲突、类型及字重枚举、真实对齐、主题切换、覆盖
 移除以及数值校验。实际 Native IME、辅助桥和 Web 输入仍须在各平台运行验收。
+
+## 宿主静默赋值与编辑退休
+
+`TextInput::set_text_silent` 供运行投影同步：替换文本、清除预编辑、选区、指针选择与
+编辑几何，并推进 edit revision，使旧剪贴板写回失效；同值赋值也退休旧编辑租约。
+该 setter 不产生 `ValueChanged` 或 `Submitted`，焦点和声明的 `submit-on-blur` 保留。
+`has_pending_composition` 只返回是否有未确认 IME，不导出正文，可用于前端开始运行前的 Draft 检查。
+
+宿主在程序化 Focus、隐藏、关闭或重建之前调用
+`UiScene::retire_widget_edit_session(widget, true)`；此时原路径必须仍存在。它退休编辑状态和
+原焦点 generation，抑制紧接着的一次失焦提交。`request_focus_silent(target)` 先验证目标
+可见、可聚焦、身份唯一且符合 modal scope，只有实际转移才退休旧字段；无效和同目标请求
+不会抑制下一次用户提交。同目标请求也可取消尚未生效的排队转移并解除一次性抑制。
+普通 `request_focus` 不改变既有用户 Blur 行为。
+后续真实文字、选区或指针交互重新启用正常提交。旧平台输入帧还需由宿主按实例生命周期
+丢弃；当前归一化 Text 没有 IME 来源租约，不能将所有新 Text 当作迟到 Commit 丢弃。
+
+`Slider::normalize_value(f32)`、`InputNumber::normalize_value(f64)` 和
+`ProgressBar::normalize_value(f32)` 与各自 setter 使用同一约束算法，且不修改 Widget。
+运行投影可以先保存归一化结果再更新控件；数值有限性仍由调用协议校验，不能依赖 clamp
+接受无穷或 NaN。InputNumber 只应用 bounds，不将显示 step 当作赋值时的量化步长。

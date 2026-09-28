@@ -35,6 +35,12 @@
               <MenuItem key="edit.delete" label="删除" extra="Delete / Backspace"/>
               <MenuItem key="edit.select-all" label="全选" extra="Ctrl+A"/>
             </SubMenu>
+            <SubMenu key="menu.run" label="运行">
+              <MenuItem key="run.project" label="运行项目" icon-ref="cell/actions/play"/>
+              <MenuItem key="run.pause" label="暂停项目运行" icon-ref="cell/actions/pause"/>
+              <MenuItem key="run.resume" label="继续项目运行" icon-ref="cell/actions/play"/>
+              <MenuItem key="run.stop" label="终止项目运行" icon-ref="cell/actions/stop"/>
+            </SubMenu>
             <SubMenu key="menu.view" label="视图">
               <MenuItem key="view.scene-hierarchy" icon-ref="cell/editor/scene-hierarchy" label="场景层级"/>
               <MenuItem key="view.ui-hierarchy" icon-ref="cell/editor/ui-hierarchy" label="UI 层级"/>

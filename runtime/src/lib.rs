@@ -10,7 +10,11 @@ mod registry;
 pub use error::{RuntimeError, RuntimeErrorKind, RuntimeResult};
 pub use registry::{OwnerKind, OwnerState};
 
+mod host_events;
 mod instance;
+pub use host_events::{HostEventRoute, InstanceObservation};
+mod close;
+pub use close::CloseReport;
 
 mod host;
 mod session;

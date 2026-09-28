@@ -90,6 +90,34 @@ pub enum UiAuthorAction {
         generation: Option<PreviewGeneration>,
         slot: StoredSlot,
     },
+    EnsureEventHandler(UiEventHandlerIntent),
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UiAuthorSurface {
+    #[default]
+    Layout,
+    Logic,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiEventHandlerIntent {
+    pub project: db::ProjectId,
+    pub asset: db::AssetId,
+    pub project_revision: cell_project::ProjectRevision,
+    pub root: UiNodeId,
+    pub revision: u64,
+    pub target: Option<UiNodeId>,
+    pub host_event: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiBehaviorEvent {
+    pub host_event: String,
+    pub target: Option<UiNodeId>,
+    pub needs_migration: bool,
+    pub runtime_supported: bool,
+    pub runtime_note: Option<String>,
+    pub inputs: cell_semantics::SemanticValue,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiAuthorMode {
@@ -192,6 +220,7 @@ pub(super) struct State {
     busy: bool,
     actions: Vec<UiAuthorAction>,
     mode: UiAuthorMode,
+    surface: UiAuthorSurface,
     preview: Option<LayoutPreview>,
     registry: WidgetFactoryRegistry,
     theme: eui::Theme,
@@ -229,6 +258,7 @@ pub struct UiInspectorSnapshot {
     pub selected: UiNodeId,
     pub selected_nodes: Vec<UiNodeId>,
     pub fields: Vec<UiInspectorFieldSpec>,
+    pub events: Vec<UiBehaviorEvent>,
     pub geometry: Option<PreviewGeneration>,
     pub editable: bool,
     /// A host command is still awaiting its result; status text is not a failure receipt.
@@ -277,6 +307,47 @@ impl State {
         }
     }
 }
+
+fn behavior_events(document: &LayoutDocument, target: Option<UiNodeId>) -> Vec<UiBehaviorEvent> {
+    use cell_semantics::SemanticValue;
+    let SemanticValue::List(events) = ui_editor::behavior::event_capabilities(document, target)
+    else {
+        return Vec::new();
+    };
+    let key = |name: &str| cell_semantics::SemanticName::new(name).expect("static event property");
+    events
+        .into_iter()
+        .filter_map(|value| {
+            let SemanticValue::Object(mut values) = value else {
+                return None;
+            };
+            let SemanticValue::Text(host_event) = values.remove(&key("behavior.host_event"))?
+            else {
+                return None;
+            };
+            let needs_migration = matches!(
+                values.get(&key("behavior.needs_migration")),
+                Some(SemanticValue::Bool(true))
+            );
+            Some(UiBehaviorEvent {
+                host_event,
+                target,
+                needs_migration,
+                runtime_supported: matches!(
+                    values.get(&key("behavior.runtime_supported")),
+                    Some(SemanticValue::Bool(true))
+                ),
+                runtime_note: match values.remove(&key("behavior.runtime_note")) {
+                    Some(SemanticValue::Text(note)) if !note.is_empty() => Some(note),
+                    _ => None,
+                },
+                inputs: values
+                    .remove(&key("behavior.inputs"))
+                    .unwrap_or(SemanticValue::List(Vec::new())),
+            })
+        })
+        .collect()
+}
 #[derive(Clone)]
 pub struct UiAuthorViews {
     state: Rc<RefCell<State>>,
@@ -314,6 +385,7 @@ impl UiAuthorViews {
                 busy: false,
                 actions: vec![],
                 mode: UiAuthorMode::Design,
+                surface: UiAuthorSurface::Layout,
                 preview: None,
                 registry,
                 theme: eui::Theme::default(),
@@ -351,6 +423,77 @@ impl UiAuthorViews {
 
     pub fn mode(&self) -> UiAuthorMode {
         self.state.borrow().mode
+    }
+
+    pub fn surface(&self) -> UiAuthorSurface {
+        self.state.borrow().surface
+    }
+
+    /// Orthogonal author navigation. This never confirms/cancels a sent Project request.
+    pub fn set_surface(&self, surface: UiAuthorSurface) -> bool {
+        let mut state = self.state.borrow_mut();
+        if state.surface == surface {
+            return false;
+        }
+        state.surface = surface;
+        state.author_target_generation = state.author_target_generation.wrapping_add(1);
+        state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
+        state.pan_inertia.cancel();
+        AuthorView::clear_preview_interaction(&mut state);
+        state.epoch = state.epoch.wrapping_add(1);
+        true
+    }
+
+    /// Retire only canvas Draft/preview interaction, retaining confirmed action queues.
+    pub fn cancel_canvas_drafts(&self, scene: &mut eui::UiScene) {
+        let ids = self.state.borrow().view_ids.clone();
+        for id in ids {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<AuthorView>()
+                    && Rc::ptr_eq(&view.state, &self.state)
+                    && matches!(view.kind, Kind::Canvas)
+                {
+                    view.drag = None;
+                    view.clear_transient();
+                    view.local_dirty = true;
+                }
+            });
+        }
+    }
+
+    pub fn request_event_handler(&self, intent: UiEventHandlerIntent) -> Result<bool, String> {
+        let mut state = self.state.borrow_mut();
+        let document = state.document.as_ref().ok_or("UI 作者文档未加载")?;
+        if state.surface != UiAuthorSurface::Layout
+            || state.mode != UiAuthorMode::Design
+            || state.read_only
+            || state.busy
+        {
+            return Err("当前界面不可创建处理逻辑".into());
+        }
+        if document.root != intent.root
+            || state.revision != intent.revision
+            || state.selected.unwrap_or(document.root) != intent.target.unwrap_or(document.root)
+            || state.selected_nodes.len() > 1
+        {
+            return Err("事件入口的原目标或作者版本已变化".into());
+        }
+        let event = behavior_events(document, intent.target)
+            .into_iter()
+            .find(|event| event.host_event == intent.host_event)
+            .ok_or("目标不支持该事件")?;
+        if event.needs_migration {
+            return Err("界面格式需要先显式升级".into());
+        }
+        if !event.runtime_supported {
+            return Err(event
+                .runtime_note
+                .unwrap_or_else(|| "事件安全宿主尚未接通".into()));
+        }
+        state
+            .actions
+            .push(UiAuthorAction::EnsureEventHandler(intent));
+        Ok(true)
     }
 
     pub fn is_design_mode(&self) -> bool {
@@ -459,12 +602,20 @@ impl UiAuthorViews {
                 s.preset_keep_rect,
                 &s.registry,
             ),
+            events: if s.selected_nodes.len() > 1 || s.surface != UiAuthorSurface::Layout {
+                Vec::new()
+            } else {
+                behavior_events(document, (selected != document.root).then_some(selected))
+            },
             geometry: s
                 .preview
                 .as_ref()
                 .and_then(|preview| preview.geometry())
                 .map(|g| g.generation),
-            editable: s.mode == UiAuthorMode::Design && !s.read_only && !s.busy,
+            editable: s.surface == UiAuthorSurface::Layout
+                && s.mode == UiAuthorMode::Design
+                && !s.read_only
+                && !s.busy,
             busy: s.busy,
             error: s.host_error.as_ref().or(s.error.as_ref()).cloned(),
         })
@@ -484,6 +635,7 @@ impl UiAuthorViews {
         if s.revision != lease.revision
             || s.selected != Some(lease.selected)
             || s.selected_nodes != lease.selected_nodes
+            || s.surface != UiAuthorSurface::Layout
             || s.mode != UiAuthorMode::Design
             || s.read_only
             || s.busy
@@ -586,6 +738,7 @@ impl UiAuthorViews {
         if state.revision != lease.revision
             || state.selected != Some(lease.selected)
             || state.selected_nodes != lease.selected_nodes
+            || state.surface != UiAuthorSurface::Layout
             || state.mode != UiAuthorMode::Design
             || state.read_only
             || state.busy
@@ -676,7 +829,8 @@ impl UiAuthorViews {
         host_window_focused: bool,
     ) -> Result<(), eui::layout::LayoutError> {
         let mut state = self.state.borrow_mut();
-        if state.mode != UiAuthorMode::Preview
+        if state.surface != UiAuthorSurface::Layout
+            || state.mode != UiAuthorMode::Preview
             || state.document.is_none()
             || state.canvas_bounds.width() <= 0.0
             || state.canvas_bounds.height() <= 0.0
@@ -731,6 +885,25 @@ impl UiAuthorViews {
         })
     }
 
+    /// Canvas-local interaction state only; focused Inspector text is inspected by
+    /// UiInspectorRows, and confirmed Project actions are never counted as Drafts.
+    pub fn has_unconfirmed_canvas_draft(&self, scene: &eui::UiScene) -> bool {
+        self.state.borrow().view_ids.iter().any(|id| {
+            scene
+                .with_widget(*id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<AuthorView>()
+                        .is_some_and(|view| {
+                            Rc::ptr_eq(&view.state, &self.state)
+                                && matches!(view.kind, Kind::Canvas)
+                                && (view.drag.is_some() || view.transient.is_some())
+                        })
+                })
+                .unwrap_or(false)
+        })
+    }
+
     /// Active transient author interactions take precedence over idle selection commands.
     pub fn has_active_edit(&self, scene: &eui::UiScene) -> bool {
         if scene.focused_widget().is_some_and(|id| {
@@ -755,7 +928,8 @@ impl UiAuthorViews {
     pub fn begin_rename(&self, scene: &mut eui::UiScene) -> bool {
         let declared_title = {
             let state = self.state.borrow();
-            if state.mode != UiAuthorMode::Design
+            if state.surface != UiAuthorSurface::Layout
+                || state.mode != UiAuthorMode::Design
                 || state.read_only
                 || state.busy
                 || state.selected_nodes.len() != 1
@@ -794,7 +968,8 @@ impl UiAuthorViews {
     /// Returns whether a screen-space point belongs to the design canvas.
     pub fn canvas_point_available(&self, point: Vec2) -> bool {
         let s = self.state.borrow();
-        s.mode == UiAuthorMode::Design
+        s.surface == UiAuthorSurface::Layout
+            && s.mode == UiAuthorMode::Design
             && s.canvas_bounds.min.x <= point.x
             && point.x < s.canvas_bounds.max.x
             && s.canvas_bounds.min.y <= point.y
@@ -807,7 +982,8 @@ impl UiAuthorViews {
             return false;
         }
         let mut s = self.state.borrow_mut();
-        if s.mode != UiAuthorMode::Design
+        if s.surface != UiAuthorSurface::Layout
+            || s.mode != UiAuthorMode::Design
             || s.canvas_bounds.min.x > point.x
             || point.x >= s.canvas_bounds.max.x
             || s.canvas_bounds.min.y > point.y
@@ -832,7 +1008,7 @@ impl UiAuthorViews {
     /// Advances release motion for the design canvas. Returns whether another frame is needed.
     pub fn tick_pan_inertia(&self, delta_seconds: f32) -> bool {
         let mut s = self.state.borrow_mut();
-        if s.mode != UiAuthorMode::Design {
+        if s.surface != UiAuthorSurface::Layout || s.mode != UiAuthorMode::Design {
             s.pan_inertia.cancel();
             return false;
         }
@@ -1181,7 +1357,8 @@ impl UiAuthorViews {
         eui::ClipboardSnapshot,
     )> {
         let s = self.state.borrow();
-        if s.mode != UiAuthorMode::Preview
+        if s.surface != UiAuthorSurface::Layout
+            || s.mode != UiAuthorMode::Preview
             || !s.preview_focused
             || !s.preview_host_window_focused
             || s.canvas_bounds.width() <= 0.0
@@ -1215,6 +1392,7 @@ impl UiAuthorViews {
         let viewport = s.viewport;
         let active = s.preview_focused
             && s.preview_host_window_focused
+            && s.surface == UiAuthorSurface::Layout
             && s.mode == UiAuthorMode::Preview
             && s.canvas_bounds.width() > 0.0
             && s.canvas_bounds.height() > 0.0;
@@ -1778,7 +1956,8 @@ impl AuthorView {
             .push(UiAuthorAction::SelectMany { primary, nodes });
     }
     fn valid_drag(s: &State, d: &Drag) -> bool {
-        s.mode == UiAuthorMode::Design
+        s.surface == UiAuthorSurface::Layout
+            && s.mode == UiAuthorMode::Design
             && !s.read_only
             && !s.busy
             && s.revision == d.revision
@@ -1919,7 +2098,7 @@ fn cycle_viewport(state: &mut State) {
     }
 }
 fn palette_command(s: &State, index: usize) -> Option<UiAuthorAction> {
-    if s.read_only || s.busy {
+    if s.surface != UiAuthorSurface::Layout || s.read_only || s.busy {
         return None;
     }
     let document = s.document.as_ref()?;
@@ -1934,7 +2113,8 @@ fn palette_command(s: &State, index: usize) -> Option<UiAuthorAction> {
 
 const AUTHOR_COMMANDS: [&str; 3] = ["复制选中节点", "上移节点", "下移节点"];
 fn hierarchy_command(s: &State, command: usize) -> Option<UiAuthorAction> {
-    if s.read_only || s.busy || s.selected_nodes.len() != 1 {
+    if s.surface != UiAuthorSurface::Layout || s.read_only || s.busy || s.selected_nodes.len() != 1
+    {
         return None;
     }
     let node = s.selected?;
@@ -1959,7 +2139,8 @@ fn hierarchy_command(s: &State, command: usize) -> Option<UiAuthorAction> {
     }
 }
 fn reparent_command(s: &State, name: &str) -> Result<UiAuthorAction, String> {
-    if s.read_only || s.busy || s.selected_nodes.len() != 1 {
+    if s.surface != UiAuthorSurface::Layout || s.read_only || s.busy || s.selected_nodes.len() != 1
+    {
         return Err("仅可在可写状态移动一个选中节点".into());
     }
     let node = s.selected.ok_or("未选择节点")?;
@@ -2558,6 +2739,9 @@ impl Widget for AuthorView {
         target: WidgetId,
         action: &eui::SemanticsAction,
     ) -> Option<eui::WidgetUpdate> {
+        if self.state.borrow().surface != UiAuthorSurface::Layout {
+            return None;
+        }
         if matches!(self.kind, Kind::Canvas) {
             return preview_semantics::perform(self, target, action);
         }
@@ -2626,6 +2810,7 @@ impl Widget for AuthorView {
     fn needs_frame(&self) -> bool {
         let s = self.state.borrow();
         matches!(self.kind, Kind::Canvas)
+            && s.surface == UiAuthorSurface::Layout
             && s.mode == UiAuthorMode::Preview
             && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame())
     }
@@ -2923,6 +3108,10 @@ impl AuthorView {
         }
         let shared = self.state.clone();
         let mut s = shared.borrow_mut();
+        if s.surface != UiAuthorSurface::Layout {
+            ctx.release_pointer();
+            return;
+        }
         let preview_event = matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview;
         if preview_event {
             s.canvas_origin = self.bounds.min;
@@ -5350,5 +5539,108 @@ mod tests {
                 geometry.actual_bounds
             );
         }
+    }
+    #[test]
+    fn author_surface_is_orthogonal_and_cancels_only_canvas_draft() {
+        let (views, mut scene, _) = canvas_fixture();
+        let size = Vec2::new(600., 400.);
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
+        views.drain_actions();
+        scene.update(size, pointer(Vec2::new(55., 44.), false, false));
+        assert!(views.has_unconfirmed_canvas_draft(&scene));
+        let root = views.state.borrow().document.as_ref().unwrap().root;
+        views
+            .state
+            .borrow_mut()
+            .actions
+            .push(UiAuthorAction::Save { root, revision: 7 });
+        assert!(views.set_surface(UiAuthorSurface::Logic));
+        views.cancel_canvas_drafts(&mut scene);
+        assert!(!views.has_unconfirmed_canvas_draft(&scene));
+        assert_eq!(views.mode(), UiAuthorMode::Design);
+        assert!(matches!(
+            views.drain_actions().as_slice(),
+            [UiAuthorAction::Save { revision: 7, .. }]
+        ));
+        assert_eq!(views.inspector_snapshot().unwrap().revision, 7);
+        scene.update(size, pointer(Vec2::new(65., 54.), false, true));
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
+        assert!(!views.has_unconfirmed_canvas_draft(&scene));
+        assert!(views.drain_actions().is_empty());
+        assert!(hierarchy_command(&views.state.borrow(), 0).is_none());
+        assert!(palette_command(&views.state.borrow(), 0).is_none());
+        views.activate_titlebar_mode(UiAuthorMode::Preview);
+        assert_eq!(views.surface(), UiAuthorSurface::Logic);
+        assert!(views.set_surface(UiAuthorSurface::Layout));
+        assert_eq!(views.mode(), UiAuthorMode::Preview);
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn behavior_entries_use_domain_widget_capabilities() {
+        use ui_editor::layout_document::UiLayoutNode;
+        for (tag, expected) in [
+            ("Button", vec!["ui.activate"]),
+            ("TextInput", vec!["ui.value_changed", "ui.submitted"]),
+            ("Label", vec![]),
+        ] {
+            let root = UiLayoutNode::new(tag);
+            let id = root.id;
+            let document = LayoutDocument::new_behavior_document("capabilities", root);
+            let events = behavior_events(&document, Some(id));
+            assert_eq!(
+                events
+                    .iter()
+                    .map(|event| event.host_event.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert!(events.iter().all(|event| !event.needs_migration));
+            let owner_events = behavior_events(&document, None);
+            assert_eq!(
+                owner_events
+                    .iter()
+                    .map(|event| event.host_event.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["ui.mount", "ui.unmount"]
+            );
+        }
+    }
+    #[test]
+    fn logic_surface_rejects_preview_input_and_automation_without_runtime_mutation() {
+        use crate::author_preview::automation::PreviewAutomationTarget;
+        let (views, mut scene, node) = text_preview_fixture();
+        let observation = views.observe_preview_automation().unwrap();
+        let inner = observation
+            .nodes
+            .iter()
+            .find(|item| item.source == node)
+            .unwrap();
+        let target = PreviewAutomationTarget {
+            generation: observation.generation,
+            source: node,
+            target: inner.target,
+        };
+        views.set_surface(UiAuthorSurface::Logic);
+        assert!(
+            views
+                .perform_preview_automation(
+                    &target,
+                    eui::SemanticsAction::SetValue("wrong".into()),
+                    true
+                )
+                .is_err()
+        );
+        scene.update_with_event(
+            Vec2::new(600., 400.),
+            Default::default(),
+            UiEventKind::Text(eui::UiTextEvent {
+                text: "wrong".into(),
+            }),
+        );
+        assert_eq!(preview_text(&views, node), "original");
+        assert!(views.clipboard_context().is_none());
+        assert!(views.drain_actions().is_empty());
+        assert_eq!(views.mode(), UiAuthorMode::Preview);
     }
 }

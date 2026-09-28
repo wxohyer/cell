@@ -327,6 +327,7 @@ fn titlebar_ui_all_tools_are_in_chrome_and_keep_view_changes_out_of_history() {
     let tools = [
         PrimaryAction::UiDesign,
         PrimaryAction::UiPreview,
+        PrimaryAction::UiLogic,
         PrimaryAction::UiSave,
         PrimaryAction::UiUndo,
         PrimaryAction::UiRedo,
@@ -647,5 +648,453 @@ fn titlebar_ui_defaults_fullscreen_and_history_buttons_use_project_history() {
             - 1.)
             .abs()
             < 0.001
+    );
+}
+
+fn ui_field_input(app: &mut CellEditor, wanted: &str) -> WidgetId {
+    let fields = app
+        .ui_inspector_rows
+        .outputs_mut()
+        .into_iter()
+        .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))
+        .collect::<Vec<_>>();
+    fields
+        .into_iter()
+        .find_map(|(label, input)| {
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(label, |widget| {
+                    (widget.as_any().downcast_ref::<eui::Label>().unwrap().text() == wanted)
+                        .then_some(input)
+                })
+                .flatten()
+        })
+        .expect("UI Inspector text field")
+}
+
+#[test]
+fn titlebar_ui_logic_navigation_is_view_only_and_retires_surface_zoom_leases() {
+    use ui_editor_frontend::author_view::UiAuthorSurface;
+    let (_temp, mut app, _) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    let snapshot = app.project_controller.ui_snapshot().unwrap();
+    let intent = ui_editor_frontend::author_view::UiEventHandlerIntent {
+        project: snapshot.project,
+        asset: ui,
+        project_revision: snapshot.project_revision,
+        root: snapshot.document.as_ref().unwrap().root,
+        revision: snapshot.document_revision,
+        target: None,
+        host_event: "ui.mount".into(),
+    };
+    let outcome = app.project_controller.ui_ensure_event_handler(&intent);
+    settle(&mut app, Some(outcome));
+    let graph = app
+        .project_controller
+        .ui_behavior_graph("ui.mount", None)
+        .expect("created full graph identity");
+    let snapshot = app.project_controller.ui_snapshot().unwrap();
+    let second_intent = ui_editor_frontend::author_view::UiEventHandlerIntent {
+        project: snapshot.project,
+        asset: ui,
+        project_revision: snapshot.project_revision,
+        root: snapshot.document.as_ref().unwrap().root,
+        revision: snapshot.document_revision,
+        target: None,
+        host_event: "ui.unmount".into(),
+    };
+    let outcome = app
+        .project_controller
+        .ui_ensure_event_handler(&second_intent);
+    settle(&mut app, Some(outcome));
+    let second_graph = app
+        .project_controller
+        .ui_behavior_graph("ui.unmount", None)
+        .unwrap();
+    app.project_controller.select_blueprint_graph_target(graph);
+    app.refresh_scene_ui();
+    settle(&mut app, None);
+    let before = app.project_controller.ui_snapshot().unwrap().clone();
+    let views = app.editor_documents.active_ui_views().unwrap();
+    views.set_zoom_factor(1.4);
+    views.activate_titlebar_mode(UiAuthorMode::Preview);
+    let old_zoom = zoom_field_id(&mut app);
+    let layout_owner = app.editor_titlebar.as_ref().unwrap().1.clone();
+    let logic = action_id(&mut app, PrimaryAction::UiLogic);
+    assert!(activate(&mut app, logic));
+    settle(&mut app, None);
+    assert_eq!(app.ui_author_surface(), Some(UiAuthorSurface::Logic));
+    assert!(app.author_surface_is_blueprint());
+    assert_eq!(views.mode(), UiAuthorMode::Preview);
+    assert_ne!(app.editor_titlebar.as_ref().unwrap().1, layout_owner);
+    assert!(matches!(&app.editor_titlebar.as_ref().unwrap().1,
+        crate::titlebar_toolbar::ToolbarOwner::Document { kind: EditorKind::Ui, graph: Some(graph), ui_surface: Some(UiAuthorSurface::Logic), .. }
+        if *graph == app.project_controller.blueprint_graph_target()));
+    let toolbar = app.editor_titlebar.as_ref().unwrap().0;
+    assert!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(toolbar, |widget| {
+                let toolbar = widget.as_any().downcast_ref::<TitlebarToolbar>().unwrap();
+                toolbar.action_id(PrimaryAction::UiCanvasSize).is_none()
+                    && toolbar.action_id(PrimaryAction::UiPreview).is_none()
+            })
+            .unwrap()
+    );
+    assert!(
+        !app.handle_editor_titlebar_action(
+            &UiAction::new(old_zoom, UiActionKind::Submitted)
+                .with_value(eui::UiActionValue::Text("250%".into()))
+        )
+    );
+    input_zoom(&mut app, "175%");
+    assert!((app.blueprint_views.zoom_factor() - 1.75).abs() < 0.001);
+    assert!((views.zoom_factor() - 1.4).abs() < 0.001);
+    let retired_graph_zoom = zoom_field_id(&mut app);
+    assert!(
+        app.project_controller
+            .select_blueprint_graph_target(second_graph)
+    );
+    app.sync_editor_titlebar();
+    assert!(
+        !app.handle_editor_titlebar_action(
+            &UiAction::new(retired_graph_zoom, UiActionKind::Submitted)
+                .with_value(eui::UiActionValue::Text("300%".into()))
+        )
+    );
+    app.refresh_scene_ui();
+    settle(&mut app, None);
+    assert!(matches!(&app.editor_titlebar.as_ref().unwrap().1,
+        crate::titlebar_toolbar::ToolbarOwner::Document { graph: Some(target), .. } if *target == second_graph));
+    let logic_zoom = zoom_field_id(&mut app);
+    let layout = action_id(&mut app, PrimaryAction::UiDesign);
+    assert!(activate(&mut app, layout));
+    settle(&mut app, None);
+    assert_eq!(app.ui_author_surface(), Some(UiAuthorSurface::Layout));
+    assert!(!app.author_surface_is_blueprint());
+    assert_eq!(
+        views.mode(),
+        UiAuthorMode::Preview,
+        "surface navigation preserves the preview dimension"
+    );
+    assert!(
+        !app.handle_editor_titlebar_action(
+            &UiAction::new(logic_zoom, UiActionKind::Submitted)
+                .with_value(eui::UiActionValue::Text("250%".into()))
+        )
+    );
+    let after = app.project_controller.ui_snapshot().unwrap();
+    assert_eq!(after.document, before.document);
+    assert_eq!(after.document_revision, before.document_revision);
+    assert_eq!(after.project_revision, before.project_revision);
+    assert_eq!(after.dirty, before.dirty);
+}
+
+fn exercise_ui_surface_focus_transition(accessibility: bool, edited: bool) {
+    use ui_editor_frontend::author_view::UiAuthorSurface;
+    let (_temp, mut app, _) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    let root = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .root;
+    let outcome = app.project_controller.ui_select_node(root);
+    settle(&mut app, Some(outcome));
+    let field = ui_field_input(&mut app, "名称");
+    let before = app.project_controller.ui_snapshot().unwrap().clone();
+    let size = Vec2::new(1440., 1000.);
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: field,
+            action: if edited {
+                eui::SemanticsAction::SetValue("Unconfirmed surface draft".into())
+            } else {
+                eui::SemanticsAction::Focus
+            },
+        });
+    let frame = app.update(&Default::default(), size);
+    app.process_frame(frame, size);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(field)
+    );
+    assert!(!app.project_controller.has_pending_operation());
+    let logic = action_id(&mut app, PrimaryAction::UiLogic);
+    if accessibility {
+        app.declarative
+            .runtime_mut()
+            .perform_semantics_action(eui::SemanticsActionRequest {
+                target: logic,
+                action: eui::SemanticsAction::Activate,
+            });
+        let frame = app.update(&Default::default(), size);
+        assert!(
+            !frame
+                .actions
+                .iter()
+                .any(|action| action.source == field && action.kind == UiActionKind::Submitted),
+            "surface accessibility activation must not confirm a field"
+        );
+        app.process_frame(frame, size);
+    } else {
+        let bounds = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(logic, |w| w.bounds())
+            .unwrap();
+        let mut pointer = input::UiInputCollector::default();
+        pointer.pointer_moved((bounds.min + bounds.max) * 0.5);
+        pointer.primary_pressed();
+        let frame = app.update(&pointer.next_frame_with_delta(None, 0.), size);
+        assert!(
+            !frame
+                .actions
+                .iter()
+                .any(|action| action.source == field && action.kind == UiActionKind::Submitted),
+            "surface pointer press must not confirm a field"
+        );
+        app.process_frame(frame, size);
+        pointer.primary_released();
+        let frame = app.update(&pointer.next_frame_with_delta(None, 0.), size);
+        app.process_frame(frame, size);
+    }
+    assert_eq!(app.ui_author_surface(), Some(UiAuthorSurface::Logic));
+    let frame = app.update(&Default::default(), size);
+    assert!(
+        !frame
+            .actions
+            .iter()
+            .any(|action| action.source == field && action.kind == UiActionKind::Submitted)
+    );
+    app.process_frame(frame, size);
+    settle(&mut app, None);
+    app.set_ui_author_surface(UiAuthorSurface::Layout).unwrap();
+    settle(&mut app, None);
+    let after = app.project_controller.ui_snapshot().unwrap();
+    assert_eq!(after.document, before.document);
+    assert_eq!(after.document_revision, before.document_revision);
+    assert_eq!(after.project_revision, before.project_revision);
+}
+
+#[test]
+fn titlebar_ui_surface_switch_cancels_field_before_blur_without_submission() {
+    for accessibility in [false, true] {
+        exercise_ui_surface_focus_transition(accessibility, true);
+    }
+}
+#[test]
+fn titlebar_ui_surface_switch_accepts_idle_focus_without_author_changes() {
+    for accessibility in [false, true] {
+        exercise_ui_surface_focus_transition(accessibility, false);
+    }
+}
+
+#[test]
+fn titlebar_ui_surface_switch_preserves_a_dispatched_field_write() {
+    use ui_editor_frontend::author_view::UiAuthorSurface;
+    let (_temp, mut app, _) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    let root = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .root;
+    let outcome = app.project_controller.ui_select_node(root);
+    settle(&mut app, Some(outcome));
+    let field = ui_field_input(&mut app, "名称");
+    let before = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document_revision;
+    let size = Vec2::new(1440., 1000.);
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .request_focus(field);
+    let frame = app.update(&Default::default(), size);
+    app.process_frame(frame, size);
+    let mut frame = eui::UiFrame::default();
+    frame
+        .actions
+        .push(
+            UiAction::new(field, UiActionKind::Submitted).with_value(eui::UiActionValue::Text(
+                "Pending across author surface".into(),
+            )),
+        );
+    app.process_frame(frame, size);
+    assert!(app.project_controller.has_pending_operation());
+    app.set_ui_author_surface(UiAuthorSurface::Logic).unwrap();
+    settle(&mut app, None);
+    let after = app.project_controller.ui_snapshot().unwrap();
+    assert_eq!(after.document_revision, before + 1);
+    assert_eq!(
+        after.document.as_ref().unwrap().nodes[&root].name,
+        "Pending across author surface"
+    );
+    app.set_ui_author_surface(UiAuthorSurface::Layout).unwrap();
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        before + 1
+    );
+}
+
+#[test]
+fn titlebar_ui_logic_save_and_history_keep_the_ui_asset_owner() {
+    use ui_editor_frontend::author_view::UiAuthorSurface;
+    let (_temp, mut app, _) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    let outcome = app.project_controller.ui_create_widget("Label", None);
+    settle(&mut app, Some(outcome));
+    let count = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .len();
+    app.set_ui_author_surface(UiAuthorSurface::Logic).unwrap();
+    settle(&mut app, None);
+    let undo = action_id(&mut app, PrimaryAction::UiUndo);
+    assert!(enabled(&app, undo));
+    assert!(activate(&mut app, undo));
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes
+            .len(),
+        count - 1
+    );
+    let redo = action_id(&mut app, PrimaryAction::UiRedo);
+    assert!(activate(&mut app, redo));
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes
+            .len(),
+        count
+    );
+    let save = action_id(&mut app, PrimaryAction::UiSave);
+    assert!(enabled(&app, save));
+    assert!(activate(&mut app, save));
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller.active_document(),
+        Some((ui, EditorKind::Ui))
+    );
+    assert!(!app.project_controller.ui_snapshot().unwrap().dirty);
+    assert_eq!(app.ui_author_surface(), Some(UiAuthorSurface::Logic));
+}
+
+#[test]
+fn titlebar_preview_rejects_a_real_field_draft_and_keeps_the_candidate() {
+    let (_temp, mut app, _) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    let root = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .root;
+    let outcome = app.project_controller.ui_select_node(root);
+    settle(&mut app, Some(outcome));
+    let field = ui_field_input(&mut app, "名称");
+    let before = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document_revision;
+    let size = Vec2::new(1440., 1000.);
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: field,
+            action: eui::SemanticsAction::SetValue("Keep this unconfirmed candidate".into()),
+        });
+    let frame = app.update(&Default::default(), size);
+    app.process_frame(frame, size);
+    let preview = action_id(&mut app, PrimaryAction::UiPreview);
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: preview,
+            action: eui::SemanticsAction::Activate,
+        });
+    let frame = app.update(&Default::default(), size);
+    assert!(
+        !frame
+            .actions
+            .iter()
+            .any(|action| action.source == field && action.kind == UiActionKind::Submitted)
+    );
+    app.process_frame(frame, size);
+    assert_eq!(
+        app.editor_documents.active_ui_views().unwrap().mode(),
+        UiAuthorMode::Design
+    );
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(field)
+    );
+    assert_eq!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(field, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::TextInput>()
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            })
+            .unwrap(),
+        "Keep this unconfirmed candidate"
+    );
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        before
+    );
+    assert!(!app.project_controller.has_pending_operation());
+    assert!(
+        app.preview_error.is_none(),
+        "UI preview feedback must not poison Scene preview state"
     );
 }

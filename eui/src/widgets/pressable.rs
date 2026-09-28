@@ -184,7 +184,8 @@ impl PressableState {
                 PressableResponse::None
             }
             UiEventKind::Key(key)
-                if self.focused && matches!(key.key, UiKey::Enter | UiKey::Space) =>
+                if (self.focused || ctx.is_semantic_activation())
+                    && matches!(key.key, UiKey::Enter | UiKey::Space) =>
             {
                 ctx.stop_propagation();
                 PressableResponse::Activated

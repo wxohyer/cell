@@ -44,6 +44,7 @@ pub struct Button {
     text_origin: Vec2,
     interaction: PressableState,
     enabled: bool,
+    activation_focus_policy: crate::ActivationFocusPolicy,
     motion: InteractionMotion,
     theme_managed: bool,
     declarative_managed: bool,
@@ -63,6 +64,7 @@ impl Button {
             text_origin: Vec2::new(0.0, 0.0),
             interaction: PressableState::default(),
             enabled: true,
+            activation_focus_policy: crate::ActivationFocusPolicy::Default,
             motion: InteractionMotion::default(),
             theme_managed: true,
             declarative_managed: false,
@@ -112,6 +114,14 @@ impl Button {
         let new_label = label.into();
         if self.label != new_label {
             self.label = new_label;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    pub fn set_activation_focus_policy(&mut self, policy: crate::ActivationFocusPolicy) {
+        if self.activation_focus_policy != policy {
+            self.activation_focus_policy = policy;
             self.dirty = true;
             self.layout_dirty = true;
         }
@@ -245,6 +255,9 @@ impl Button {
 }
 
 impl Widget for Button {
+    fn activation_focus_policy(&self) -> crate::ActivationFocusPolicy {
+        self.activation_focus_policy
+    }
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         if let Some(icon) = &self.icon {
             collector.request(icon, self.icon_bounds);

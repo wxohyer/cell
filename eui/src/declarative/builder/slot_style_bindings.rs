@@ -64,14 +64,14 @@ impl BuildOutput {
     /// Owner of a child's incoming declarative Slot, independent of author IDs.
     pub fn slot_parent(&self, child: WidgetId) -> Option<WidgetId> {
         self.slot_style_bindings
-            .get(&child)
+            .get(&self.attachment_widget(child))
             .map(|binding| binding.parent)
     }
 
     /// Effective CSS / inline / XML source, retained across successful and failed themes.
     pub fn slot_style_source(&self, child: WidgetId, field: &str) -> StyleSource {
         self.slot_style_bindings
-            .get(&child)
+            .get(&self.attachment_widget(child))
             .and_then(|binding| binding.sources.get(field))
             .cloned()
             .unwrap_or_default()

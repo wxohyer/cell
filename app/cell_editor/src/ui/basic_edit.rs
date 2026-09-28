@@ -56,6 +56,13 @@ pub(super) struct BasicEditState {
 }
 
 impl BasicEditState {
+    pub(super) fn retire_view_offers(&mut self) {
+        self.offer = None;
+        self.generation = self.generation.wrapping_add(1);
+        self.pending.clear();
+        self.requests.clear();
+        self.commands.clear();
+    }
     pub(super) fn needs_frame(&self) -> bool {
         !self.commands.is_empty()
             || !self.requests.is_empty()
@@ -114,7 +121,17 @@ impl CellEditor {
 
     fn target_for_kind(&self, kind: HierarchyKind, widget: WidgetId) -> Option<AuthorTarget> {
         let context = self.hierarchy_context(kind)?;
-        if self.project_controller.active_document() != Some((context.asset, editor_kind(kind))) {
+        let active = self.project_controller.active_document();
+        let embedded_logic = kind == HierarchyKind::Blueprint
+            && self.author_surface_is_blueprint()
+            && active == Some((context.asset, crate::editor_registry::EditorKind::Ui));
+        if active != Some((context.asset, editor_kind(kind))) && !embedded_logic {
+            return None;
+        }
+        if kind == HierarchyKind::Ui
+            && self.ui_author_surface()
+                != Some(ui_editor_frontend::author_view::UiAuthorSurface::Layout)
+        {
             return None;
         }
         if kind == HierarchyKind::Ui && !self.author_views.is_design_mode() {
@@ -271,7 +288,10 @@ impl CellEditor {
                 });
             }
         }
-        if input.just_triggered("editor.cancel") && self.basic_edits.commands.len() < 64 {
+        if input.just_triggered("editor.cancel")
+            && !self.declarative.runtime().scene().overlay_keyboard_owned()
+            && self.basic_edits.commands.len() < 64
+        {
             self.basic_edits.commands.push(QueuedEdit {
                 target,
                 command: None,

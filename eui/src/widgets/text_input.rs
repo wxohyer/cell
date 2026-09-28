@@ -44,6 +44,7 @@ pub struct TextInput {
     read_only: bool,
     password: bool,
     submit_on_blur: bool,
+    suppress_blur_once: bool,
     error: Option<String>,
     multiline: bool,
     motion: InteractionMotion,
@@ -105,6 +106,7 @@ impl TextInput {
             read_only: false,
             password: false,
             submit_on_blur: false,
+            suppress_blur_once: false,
             error: None,
             multiline: false,
             motion: InteractionMotion::default(),
@@ -145,12 +147,43 @@ impl TextInput {
         }
     }
 
+    /// Replace the host-owned projection without producing user edit actions.
+    /// Retires selection, composition and deferred clipboard edit revisions even
+    /// when the new text equals the old buffer. Focus and declared blur policy remain.
+    pub fn set_text_silent(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+        self.cursor = self.text.len();
+        self.retire_edit_session(false);
+    }
+
+    /// Cancel transient editing before a host transition. Suppression applies only
+    /// to the next actual focus-out while this session remains focused; new user
+    /// interaction cancels it. This never changes the declared submit-on-blur policy.
+    pub fn retire_edit_session(&mut self, suppress_blur_once: bool) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
+        self.preedit.clear();
+        self.preedit_cursor = None;
+        self.selection_anchor = None;
+        self.pointer_selecting = false;
+        self.preferred_column = None;
+        self.caret_rect.set(None);
+        *self.editing_geometry.borrow_mut() = None;
+        self.text_scroll.set(Vec2::ZERO);
+        self.suppress_blur_once = suppress_blur_once && self.focused;
+        self.dirty = true;
+    }
+
     pub fn cursor(&self) -> usize {
         self.cursor
     }
 
     pub fn preedit(&self) -> &str {
         &self.preedit
+    }
+
+    /// Reports an unconfirmed composition without exposing its text.
+    pub fn has_pending_composition(&self) -> bool {
+        !self.preedit.is_empty()
     }
 
     pub fn is_focused(&self) -> bool {
@@ -365,6 +398,12 @@ impl TextInput {
             self.preedit_cursor,
             self.focused,
         );
+        if interaction.focus
+            && (interaction.text_edit.is_some()
+                || interaction.pointer.is_some_and(|pointer| pointer.pressed))
+        {
+            self.suppress_blur_once = false;
+        }
         let mut event = self.update_interaction_inner(interaction);
         if event.changed
             || before
@@ -750,6 +789,10 @@ impl TextInput {
 }
 
 impl Widget for TextInput {
+    fn retire_text_edit_session(&mut self, suppress_blur_once: bool) {
+        self.retire_edit_session(suppress_blur_once);
+    }
+
     fn perform_semantics_action(
         &mut self,
         target: WidgetId,
@@ -935,8 +978,14 @@ impl Widget for TextInput {
                     .with_sensitive(self.password),
             );
         }
+        let lost_focus = was_focused && !self.focused;
+        let suppress_blur = lost_focus && std::mem::take(&mut self.suppress_blur_once);
+        if !was_focused && self.focused {
+            self.suppress_blur_once = false;
+        }
         if event.submitted
             || (self.submit_on_blur
+                && !suppress_blur
                 && was_focused
                 && !self.focused
                 && !had_preedit
@@ -1957,5 +2006,116 @@ mod password_tests {
         };
         assert!(input.apply_clipboard_edit(&cut).is_none());
         assert_eq!(input.text(), "密👩‍💻");
+    }
+}
+
+#[cfg(test)]
+mod host_edit_tests {
+    use super::*;
+    fn focused(input: &mut TextInput, edit: Option<TextEditState>) -> WidgetUpdate {
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: edit,
+                ..Default::default()
+            },
+            0.,
+            MotionTheme::default(),
+        )
+    }
+    #[test]
+    fn silent_write_clears_same_value_composition_and_retires_selection_clipboard_without_actions()
+    {
+        for text in ["old", "新值"] {
+            let mut input = TextInput::new();
+            input.set_text("old");
+            focused(
+                &mut input,
+                Some(TextEditState {
+                    preedit: Some("拼音".into()),
+                    preedit_cursor: Some((0, 6)),
+                    select_all: true,
+                    ..Default::default()
+                }),
+            );
+            assert!(input.has_pending_composition());
+            input.pointer_selecting = true;
+            let lease = input.clipboard_snapshot().unwrap().edit_revision;
+            input.set_text_silent(text);
+            assert_eq!(input.text(), text);
+            assert!(input.preedit().is_empty());
+            assert!(!input.has_pending_composition());
+            assert_eq!(input.preedit_cursor, None);
+            assert_eq!(input.selection_range(), None);
+            assert!(!input.pointer_selecting);
+            assert!(input.is_focused());
+            assert!(input.clipboard_snapshot().unwrap().edit_revision != lease);
+            let old = crate::ClipboardEdit {
+                target: crate::ClipboardTarget {
+                    widget: input.id(),
+                    edit_revision: lease,
+                    focus_generation: 0,
+                },
+                operation: crate::ClipboardOperation::Paste,
+                text: Some("late".into()),
+            };
+            assert!(input.apply_clipboard_edit(&old).is_none());
+            assert!(focused(&mut input, None).actions.is_empty());
+            assert_eq!(input.text(), text);
+        }
+    }
+    #[test]
+    fn programmatic_blur_suppression_is_once_and_real_user_confirmation_is_preserved() {
+        let mut input = TextInput::new();
+        input.set_submit_on_blur(true);
+        input.set_text("author");
+        focused(&mut input, None);
+        input.retire_edit_session(true);
+        assert!(
+            input
+                .apply_event_state(EventState::default(), 0., MotionTheme::default())
+                .actions
+                .is_empty()
+        );
+        assert!(input.submit_on_blur);
+        focused(&mut input, None);
+        let blur = input.apply_event_state(EventState::default(), 0., MotionTheme::default());
+        assert_eq!(
+            blur.actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::Submitted)
+                .count(),
+            1
+        );
+        focused(&mut input, None);
+        input.retire_edit_session(true);
+        let edit = focused(
+            &mut input,
+            Some(TextEditState {
+                insert: Some("文字".into()),
+                submit: true,
+                ..Default::default()
+            }),
+        );
+        assert_eq!(
+            edit.actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::ValueChanged)
+                .count(),
+            1
+        );
+        assert_eq!(
+            edit.actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::Submitted)
+                .count(),
+            1
+        );
+        let blur = input.apply_event_state(EventState::default(), 0., MotionTheme::default());
+        assert!(
+            blur.actions
+                .iter()
+                .any(|a| a.kind == UiActionKind::Submitted)
+        );
     }
 }

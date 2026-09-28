@@ -871,6 +871,509 @@ fn nullable_variables_do_not_allow_null_host_targets_or_resources_to_dispatch() 
 }
 
 #[test]
+fn host_route_targets_exact_handler_even_with_shared_entry_and_event_and_broadcast_waiters() {
+    let mut ids = SequenceIdGenerator::new(73_000_000);
+    let (program, var, event, wait) = wait_counter(&mut ids);
+    let mut program = (*program).clone();
+    let a = ids.generate();
+    let b = ids.generate();
+    let source_a = LocalSource {
+        owner: program.owner,
+        kind: ObjectKind::UiWidget,
+        object: ids.generate::<OwnerId>().into_raw(),
+    };
+    let source_b = LocalSource {
+        object: ids.generate::<OwnerId>().into_raw(),
+        ..source_a
+    };
+    program.bindings.insert(a, CompiledBinding::Local(source_a));
+    program.bindings.insert(b, CompiledBinding::Local(source_b));
+    program.handlers[0].host_event = "ui.activate".into();
+    program.handlers[0].target = Some(a);
+    let mut second = program.handlers[0].clone();
+    second.target = Some(b);
+    second.order = 1;
+    program.handlers.push(second);
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    let owner = session.create_owner(OwnerKind::Ui, None).unwrap();
+    let handle_a = session.register_local_object(owner, source_a).unwrap();
+    let handle_b = session.register_local_object(owner, source_b).unwrap();
+    let instance = session
+        .register_instance_with_bindings(
+            owner,
+            Arc::new(program),
+            Default::default(),
+            BTreeMap::from([
+                (a, Value::Handle(RuntimeHandle::Object(handle_a))),
+                (b, Value::Handle(RuntimeHandle::Object(handle_b))),
+            ]),
+            &host,
+        )
+        .unwrap();
+    session.mount_owner(owner, &mut host).unwrap();
+    session.start(instance, wait, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(session.observe_instance(instance).unwrap().waiting, 1);
+    assert_eq!(
+        session
+            .host_event_routes(instance, "ui.activate", Some(source_a))
+            .unwrap()
+            .len(),
+        1
+    );
+    let sequences = session
+        .emit_host_event(instance, "ui.activate", Some(source_a), Default::default())
+        .unwrap();
+    assert_eq!(sequences.len(), 1);
+    drain(&mut session, &mut host);
+    assert_eq!(
+        session.variable(instance, var).unwrap(),
+        Value::Int(2),
+        "only A handler and the Event waiter run"
+    );
+    session.emit(instance, event, Default::default()).unwrap();
+    drain(&mut session, &mut host);
+    assert_eq!(
+        session.variable(instance, var).unwrap(),
+        Value::Int(4),
+        "ordinary Event emit still broadcasts to A and B"
+    );
+    let epoch = session.instances[&instance.instance].state_epoch;
+    let value = session.variable(instance, var).unwrap();
+    session.invalidate_host_state(instance).unwrap();
+    assert_eq!(session.instances[&instance.instance].state_epoch, epoch + 1);
+    assert_eq!(session.variable(instance, var).unwrap(), value);
+    let mut foreign = source_a;
+    foreign.owner.definition = ids.generate();
+    assert!(
+        session
+            .host_event_routes(instance, "ui.activate", Some(foreign))
+            .is_err()
+    );
+    session.destroy_owner(owner, &mut host).unwrap();
+    assert!(session.observe_instance(instance).is_err());
+    assert!(
+        session
+            .emit_host_event(instance, "ui.activate", Some(source_a), Default::default())
+            .is_err()
+    );
+}
+
+#[test]
+fn host_multi_event_group_reserves_acceptance_and_complete_fanout_without_partial_delivery() {
+    let mut ids = SequenceIdGenerator::new(73_100_000);
+    let (program, var, event, _) = counter(&mut ids);
+    let mut program = (*program).clone();
+    program.handlers[0].host_event = "ui.mount".into();
+    let second_event = ids.generate();
+    program.event_schemas.insert(second_event, vec![]);
+    let mut second = program.handlers[0].clone();
+    second.event = second_event;
+    second.order = 1;
+    program.handlers.push(second);
+    let mut limits = RunLimits::default();
+    limits.tasks = 1;
+    let mut session = RunSession::new(limits, Default::default()).unwrap();
+    let mut host = NullHost;
+    let instance = instance(
+        &mut session,
+        &mut host,
+        OwnerKind::Ui,
+        Arc::new(program.clone()),
+    );
+    let seq = session
+        .emit_host_event(instance, "ui.mount", None, Default::default())
+        .unwrap();
+    assert_eq!(seq.len(), 2);
+    assert!(seq[0] < seq[1]);
+    let report = session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(report.faults, 1);
+    assert_eq!(
+        session.instances[&instance.instance].variables[&var],
+        Value::Int(0)
+    );
+    assert_eq!(session.observe().tasks, 0);
+    assert_eq!(session.observe().queued_events, 0);
+    let mut limits = RunLimits::default();
+    limits.events_per_tick = 1;
+    let mut session = RunSession::new(limits, Default::default()).unwrap();
+    let instance = self::instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(program));
+    let before = session.events.last_sequence;
+    assert!(
+        session
+            .emit_host_event(instance, "ui.mount", None, Default::default())
+            .is_err()
+    );
+    assert_eq!(session.events.last_sequence, before);
+    assert_eq!(session.observe().queued_events, 0);
+    session.emit(instance, event, Default::default()).unwrap();
+    drain(&mut session, &mut host);
+    assert_eq!(session.variable(instance, var).unwrap(), Value::Int(1));
+}
+
+#[test]
+fn host_group_payloads_use_stable_ports_and_defer_as_a_whole_at_the_frame_boundary() {
+    let mut ids = SequenceIdGenerator::new(73_200_000);
+    let mut program = CompiledProgram::new(owner(&mut ids));
+    let mut ports = Vec::new();
+    let mut events = Vec::new();
+    let mut variables = Vec::new();
+    for order in 0..2 {
+        let port = ids.generate();
+        let event = ids.generate();
+        let variable = ids.generate();
+        let parameters = vec![EntryPort {
+            id: port,
+            name: "value".into(),
+            ty: ValueType::Int,
+        }];
+        program
+            .variables
+            .insert(variable, (ValueType::Int, Value::Int(0)));
+        program.event_schemas.insert(event, parameters.clone());
+        let mut graph = Graph::new();
+        graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+        graph.add_node(Node::new(
+            "input",
+            NodeKind::Input {
+                name: port.to_string(),
+                ty: ValueType::Int,
+            },
+        ));
+        graph.add_node(Node::new(
+            "set",
+            NodeKind::SetVariable {
+                variable,
+                ty: ValueType::Int,
+            },
+        ));
+        graph.connect("input", "out", "set", "value").unwrap();
+        graph.connect_execution("begin", "then", "set").unwrap();
+        let key = entry(&mut ids, &mut program, graph, "begin");
+        program.entries.get_mut(&key).unwrap().inputs = parameters;
+        program.handlers.push(CompiledHandler {
+            event,
+            entry: key,
+            order,
+            host_event: "ui.value_changed".into(),
+            target: None,
+        });
+        ports.push(port);
+        events.push(event);
+        variables.push(variable);
+    }
+    let mut limits = RunLimits::default();
+    limits.events_per_tick = 2;
+    let mut session = RunSession::new(limits, Default::default()).unwrap();
+    let mut host = NullHost;
+    let instance = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(program));
+    session
+        .emit(
+            instance,
+            events[0],
+            BTreeMap::from([(ports[0], Value::Int(5))]),
+        )
+        .unwrap();
+    let accepted = session
+        .emit_host_event(
+            instance,
+            "ui.value_changed",
+            None,
+            BTreeMap::from([(ports[0], Value::Int(1)), (ports[1], Value::Int(2))]),
+        )
+        .unwrap();
+    assert_eq!(accepted.len(), 2);
+    assert_eq!(
+        session
+            .tick(Duration::ZERO, &mut host)
+            .unwrap()
+            .dispatched_events,
+        1
+    );
+    assert_eq!(
+        session.variable(instance, variables[0]).unwrap(),
+        Value::Int(5)
+    );
+    assert_eq!(
+        session.variable(instance, variables[1]).unwrap(),
+        Value::Int(0)
+    );
+    assert_eq!(
+        session
+            .tick(Duration::ZERO, &mut host)
+            .unwrap()
+            .dispatched_events,
+        2
+    );
+    assert_eq!(
+        session.variable(instance, variables[0]).unwrap(),
+        Value::Int(1)
+    );
+    assert_eq!(
+        session.variable(instance, variables[1]).unwrap(),
+        Value::Int(2)
+    );
+    let sequence = session.events.last_sequence;
+    let extra = ids.generate();
+    assert!(
+        session
+            .emit_host_event(
+                instance,
+                "ui.value_changed",
+                None,
+                BTreeMap::from([
+                    (ports[0], Value::Int(1)),
+                    (ports[1], Value::Int(2)),
+                    (extra, Value::Int(3))
+                ])
+            )
+            .is_err()
+    );
+    assert_eq!(session.events.last_sequence, sequence);
+}
+
+#[test]
+fn mounting_a_candidate_while_paused_never_resumes_the_run_or_calls_the_host() {
+    #[derive(Default)]
+    struct Probe {
+        mounts: usize,
+    }
+    impl HostDispatcher for Probe {
+        fn mount_owner(&mut self, _: OwnerHandle) -> Result<(), String> {
+            self.mounts += 1;
+            Ok(())
+        }
+    }
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = Probe::default();
+    let first = session.create_owner(OwnerKind::Ui, None).unwrap();
+    session.mount_owner(first, &mut host).unwrap();
+    session.pause().unwrap();
+    let candidate = session.create_owner(OwnerKind::Ui, None).unwrap();
+    assert!(session.mount_owner(candidate, &mut host).is_err());
+    assert_eq!(host.mounts, 1);
+    assert_eq!(session.observe().state, RunState::Paused);
+    session.resume().unwrap();
+    session.mount_owner(candidate, &mut host).unwrap();
+    assert_eq!(host.mounts, 2);
+}
+
+#[test]
+fn lifecycle_safe_point_preserves_sync_continuation_and_close_cancels_it_before_old_scope_access() {
+    let mut ids = SequenceIdGenerator::new(73_300_000);
+    let (program, var, key) = boundary_program(&mut ids);
+    let mut host = BoundaryHost::default();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let instance = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    session.start(instance, key, Default::default()).unwrap();
+    let first = session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(first.yielded, 1);
+    assert_eq!(host.calls, 1);
+    assert_eq!(session.variable(instance, var).unwrap(), Value::Int(0));
+    assert_eq!(
+        session.tick(Duration::ZERO, &mut host).unwrap().steps,
+        0,
+        "pending lifecycle work stops the entire tick"
+    );
+    host.pending = false;
+    drain(&mut session, &mut host);
+    assert_eq!(session.variable(instance, var).unwrap(), Value::Int(1));
+    assert_eq!(host.calls, 1, "continuation cannot repeat the Host command");
+    let instance2 = self::instance(&mut session, &mut host, OwnerKind::Ui, program);
+    session.start(instance2, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert!(host.pending);
+    session.close_owner(instance2.owner, &mut host).unwrap();
+    host.pending = false;
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert!(session.variable(instance2, var).is_err());
+    assert_eq!(host.calls, 2);
+}
+
+#[derive(Default)]
+struct BoundaryHost {
+    pending: bool,
+    calls: usize,
+    retired: usize,
+}
+impl HostDispatcher for BoundaryHost {
+    fn safe_point_required(&self) -> bool {
+        self.pending
+    }
+    fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+        builtin_operation_specs()
+            .into_iter()
+            .find(|spec| spec.operation == operation)
+    }
+    fn command(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostValues, String> {
+        self.calls += 1;
+        self.pending = true;
+        Ok(Default::default())
+    }
+    fn retire_owner(&mut self, _: OwnerHandle) {
+        self.retired += 1;
+    }
+}
+fn boundary_program(ids: &mut SequenceIdGenerator) -> (Arc<CompiledProgram>, VariableId, EntryKey) {
+    let mut program = CompiledProgram::new(owner(ids));
+    let variable = ids.generate();
+    program
+        .variables
+        .insert(variable, (ValueType::Int, Value::Int(0)));
+    program.required_specs.push(
+        builtin_operation_specs()
+            .into_iter()
+            .find(|spec| spec.operation == HostOperation::RuntimeLog)
+            .unwrap(),
+    );
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "one",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
+    graph.add_node(Node::new(
+        "log",
+        NodeKind::HostCommand {
+            operation: HostOperation::RuntimeLog,
+            inputs: BTreeMap::from([("value".into(), ValueType::Any)]),
+            outputs: Default::default(),
+        },
+    ));
+    graph.add_node(Node::new(
+        "set",
+        NodeKind::SetVariable {
+            variable,
+            ty: ValueType::Int,
+        },
+    ));
+    graph.connect("one", "out", "log", "value").unwrap();
+    graph.connect("one", "out", "set", "value").unwrap();
+    graph.connect_execution("begin", "then", "log").unwrap();
+    graph.connect_execution("log", "then", "set").unwrap();
+    let key = entry(ids, &mut program, graph, "begin");
+    (Arc::new(program), variable, key)
+}
+
+#[test]
+fn paused_close_runs_unmount_once_ignores_business_safe_point_and_retires_all_inputs() {
+    let mut ids = SequenceIdGenerator::new(73_400_000);
+    let (program, _, key) = boundary_program(&mut ids);
+    let mut program = (*program).clone();
+    let event = ids.generate();
+    program.event_schemas.insert(event, vec![]);
+    program.handlers.push(CompiledHandler {
+        event,
+        entry: key,
+        order: 0,
+        host_event: "ui.unmount".into(),
+        target: None,
+    });
+    let mut host = BoundaryHost::default();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let instance = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(program));
+    session.pause().unwrap();
+    host.pending = true;
+    let report = session.close_owner(instance.owner, &mut host).unwrap();
+    assert_eq!(report.handlers, 1);
+    assert_eq!(report.faults, 0);
+    assert_eq!(host.calls, 1);
+    assert_eq!(host.retired, 1);
+    assert_eq!(session.observe().instances, 0);
+    assert_eq!(session.observe().waiting, 0);
+    assert!(
+        session
+            .close_owner(instance.owner, &mut host)
+            .unwrap()
+            .already_closed
+    );
+    assert_eq!(host.calls, 1);
+    assert_eq!(host.retired, 1);
+    assert!(session.emit(instance, event, Default::default()).is_err());
+}
+
+#[test]
+fn unmount_forbids_delay_and_always_retires_and_never_mounted_candidates_remain_silent() {
+    let mut ids = SequenceIdGenerator::new(73_500_000);
+    let (program, _, key) = delay_program(&mut ids);
+    let mut program = (*program).clone();
+    let event = ids.generate();
+    program.event_schemas.insert(event, vec![]);
+    program.handlers.push(CompiledHandler {
+        event,
+        entry: key,
+        order: 0,
+        host_event: "ui.unmount".into(),
+        target: None,
+    });
+    let mut host = BoundaryHost::default();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let instance = instance(
+        &mut session,
+        &mut host,
+        OwnerKind::Ui,
+        Arc::new(program.clone()),
+    );
+    session.start(instance, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(session.observe().waiting, 1);
+    let report = session.close_owner(instance.owner, &mut host).unwrap();
+    assert_eq!(report.handlers, 1);
+    assert_eq!(report.faults, 1);
+    assert_eq!(session.observe().owners, 0);
+    assert_eq!(session.observe().waiting, 0);
+    assert_eq!(session.observe().tasks, 0);
+    assert_eq!(host.retired, 1);
+    let candidate = session.create_owner(OwnerKind::Ui, None).unwrap();
+    session
+        .register_instance(candidate, Arc::new(program), Default::default(), &host)
+        .unwrap();
+    assert_eq!(
+        session.close_owner(candidate, &mut host).unwrap().handlers,
+        0
+    );
+    assert_eq!(host.retired, 2);
+}
+
+#[test]
+fn synchronous_close_step_budget_is_shared_and_failure_still_retires() {
+    let mut ids = SequenceIdGenerator::new(73_600_000);
+    let (program, _, key) = boundary_program(&mut ids);
+    let mut program = (*program).clone();
+    let event = ids.generate();
+    program.event_schemas.insert(event, vec![]);
+    program.handlers.push(CompiledHandler {
+        event,
+        entry: key,
+        order: 0,
+        host_event: "ui.unmount".into(),
+        target: None,
+    });
+    let mut limits = RunLimits::default();
+    limits.frame_steps = 1;
+    limits.owner_slice_steps = 1;
+    let mut session = RunSession::new(limits, Default::default()).unwrap();
+    let mut host = BoundaryHost::default();
+    let handle = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(program));
+    let report = session.close_owner(handle.owner, &mut host).unwrap();
+    assert_eq!(report.faults, 1);
+    assert!(report.steps <= 1);
+    assert_eq!(host.calls, 0);
+    assert_eq!(host.retired, 1);
+    assert_eq!(session.observe().owners, 0);
+    assert_eq!(session.observe().instances, 0);
+}
+
+#[test]
 fn frozen_resource_manifest_cannot_be_extended_or_substituted_after_preparation() {
     let mut ids = SequenceIdGenerator::new(72_000_000);
     let source = owner(&mut ids);

@@ -25,6 +25,10 @@ pub enum CellEditorCommand {
     ImportProject,
     ImportGlb,
     SaveProject,
+    RunProject,
+    PauseProject,
+    ResumeProject,
+    StopProject,
     CreateCheckpoint,
     SetMainEntrypoint,
     ClearMainEntrypoint,
@@ -58,6 +62,10 @@ impl CellEditorCommand {
             Self::ImportProject => "file.import-project",
             Self::ImportGlb => "file.import-glb",
             Self::SaveProject => "file.save-project",
+            Self::RunProject => "run.project",
+            Self::PauseProject => "run.pause",
+            Self::ResumeProject => "run.resume",
+            Self::StopProject => "run.stop",
             Self::CreateCheckpoint => "file.create-checkpoint",
             Self::SetMainEntrypoint => "file.set-main-entrypoint",
             Self::ClearMainEntrypoint => "file.clear-main-entrypoint",
@@ -91,6 +99,10 @@ impl CellEditorCommand {
             Self::ImportProject => "导入项目…",
             Self::ImportGlb => "导入 GLB…",
             Self::SaveProject => "保存项目",
+            Self::RunProject => "运行项目",
+            Self::PauseProject => "暂停项目运行",
+            Self::ResumeProject => "继续项目运行",
+            Self::StopProject => "终止项目运行",
             Self::CreateCheckpoint => "创建检查点",
             Self::SetMainEntrypoint => "将选中资源设为主入口",
             Self::ClearMainEntrypoint => "清空项目主入口",
@@ -132,7 +144,11 @@ impl CellEditorCommand {
             Self::Paste => Some("CmdOrCtrl+V"),
             Self::Duplicate => Some("CmdOrCtrl+D"),
             Self::SelectAll => Some("CmdOrCtrl+A"),
-            Self::Delete
+            Self::RunProject
+            | Self::PauseProject
+            | Self::ResumeProject
+            | Self::StopProject
+            | Self::Delete
             | Self::CreateCheckpoint
             | Self::SetMainEntrypoint
             | Self::ClearMainEntrypoint
@@ -167,7 +183,11 @@ impl CellEditorCommand {
             Self::Duplicate => Some("Ctrl+D"),
             Self::Rename => Some("F2"),
             Self::SelectAll => Some("Ctrl+A"),
-            Self::ImportImages
+            Self::RunProject
+            | Self::PauseProject
+            | Self::ResumeProject
+            | Self::StopProject
+            | Self::ImportImages
             | Self::CreateCheckpoint
             | Self::SetMainEntrypoint
             | Self::ClearMainEntrypoint
@@ -213,6 +233,12 @@ pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::SelectAll,
 ];
 
+pub const RUN_COMMANDS: &[CellEditorCommand] = &[
+    CellEditorCommand::RunProject,
+    CellEditorCommand::PauseProject,
+    CellEditorCommand::ResumeProject,
+    CellEditorCommand::StopProject,
+];
 pub const VIEW_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::SceneHierarchy,
     CellEditorCommand::UiHierarchy,
@@ -236,6 +262,10 @@ pub const COMMAND_GROUPS: &[CellEditorCommandGroup] = &[
     CellEditorCommandGroup {
         title: "编辑",
         commands: EDIT_COMMANDS,
+    },
+    CellEditorCommandGroup {
+        title: "运行",
+        commands: RUN_COMMANDS,
     },
     CellEditorCommandGroup {
         title: "视图",
@@ -270,6 +300,7 @@ pub enum CellEditorCommandExecution {
     NeedsProjectImport,
     NeedsGlbSelection,
     OpenHierarchy(EditorKind),
+    ApplicationRuntime(CellEditorCommand),
 }
 
 pub struct CellEditorCommandRegistry {
@@ -338,6 +369,10 @@ impl CellEditorCommandRegistry {
         project: &ProjectController,
     ) -> bool {
         match command {
+            CellEditorCommand::RunProject
+            | CellEditorCommand::PauseProject
+            | CellEditorCommand::ResumeProject
+            | CellEditorCommand::StopProject => project.current_project_id().is_some(),
             CellEditorCommand::NewProject => project.can_select_project(),
             CellEditorCommand::OpenProject => project.can_open_project(),
             CellEditorCommand::ImportProject => {
@@ -386,6 +421,12 @@ impl CellEditorCommandRegistry {
         project: &mut ProjectController,
     ) -> CellEditorCommandExecution {
         let outcome = match command {
+            CellEditorCommand::RunProject
+            | CellEditorCommand::PauseProject
+            | CellEditorCommand::ResumeProject
+            | CellEditorCommand::StopProject => {
+                return CellEditorCommandExecution::ApplicationRuntime(command);
+            }
             CellEditorCommand::NewProject => {
                 let Some(selection) = context.new_project else {
                     return CellEditorCommandExecution::NeedsProjectSelection(
@@ -544,7 +585,7 @@ mod tests {
                 .iter()
                 .map(|group| group.title)
                 .collect::<Vec<_>>(),
-            vec!["文件", "编辑", "视图", "帮助"]
+            vec!["文件", "编辑", "运行", "视图", "帮助"]
         );
         for (command, kind) in [
             (CellEditorCommand::SceneHierarchy, EditorKind::Scene),

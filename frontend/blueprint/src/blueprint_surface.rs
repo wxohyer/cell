@@ -430,6 +430,95 @@ impl BlueprintViews {
     pub fn canvas_widget(&self) -> eui::WidgetRef {
         Box::new(View::new(Kind::Canvas, self.state.clone()))
     }
+    /// The retained canvas belonging to these views; never creates a second canvas.
+    pub fn canvas_widget_id(&self, scene: &eui::UiScene) -> Option<WidgetId> {
+        self.state.borrow().view_ids.iter().find_map(|id| {
+            scene
+                .with_widget(*id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<View>()
+                        .is_some_and(|view| matches!(view.kind, Kind::Canvas))
+                })
+                .filter(|found| *found)
+                .map(|_| *id)
+        })
+    }
+    /// Retire unconfirmed pointer/inline buffers when the Host switches the editing face.
+    /// Released actions and pending submissions remain owned by their original dispatch.
+    pub fn cancel_input_drafts(&self, scene: &mut eui::UiScene) -> bool {
+        let ids = self.state.borrow().view_ids.clone();
+        let mut changed = false;
+        for id in ids {
+            changed |= scene
+                .with_widget_mut(id, |widget| {
+                    let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
+                        return false;
+                    };
+                    let changed = view.gesture.is_some()
+                        || view.drag.is_some()
+                        || view.marquee.is_some()
+                        || (view.field.is_some() && !view.field_submitted);
+                    view.cancel_pointer_intents(false);
+                    view.gesture = None;
+                    view.drag = None;
+                    if !view.field_submitted {
+                        view.field_input.retire_edit_session(true);
+                        view.cancel_field();
+                    }
+                    if changed {
+                        view.dirty = true;
+                    }
+                    changed
+                })
+                .unwrap_or(false);
+        }
+        changed
+    }
+    pub fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
+        self.state.borrow().view_ids.iter().any(|id| {
+            scene
+                .with_widget(*id, |widget| {
+                    let Some(view) = widget.as_any().downcast_ref::<View>() else {
+                        return false;
+                    };
+                    let pointer = match &view.gesture {
+                        Some(Gesture::Node { dragging, .. }) => *dragging,
+                        Some(
+                            Gesture::Wire { .. }
+                            | Gesture::Disconnect { .. }
+                            | Gesture::DisconnectWire { .. },
+                        ) => true,
+                        None => false,
+                    };
+                    let deferred = view.deferred_drag.as_ref().is_some_and(|draft| {
+                        !draft.released && draft.position() != draft.expected.position
+                    });
+                    let text = view
+                        .field
+                        .filter(|_| !view.field_submitted)
+                        .is_some_and(|field| {
+                            let state = view.state.borrow();
+                            state
+                                .document
+                                .as_ref()
+                                .and_then(|document| document.node(field.node))
+                                .and_then(|node| {
+                                    state
+                                        .inspector_fields(node)
+                                        .into_iter()
+                                        .find(|spec| spec.field == field.field)
+                                })
+                                .is_some_and(|spec| {
+                                    !view.field_input.preedit().is_empty()
+                                        || view.field_input.text() != spec.value
+                                })
+                        });
+                    pointer || deferred || text
+                })
+                .unwrap_or(false)
+        })
+    }
     pub fn rebind_sidebars(&self, scene: &mut eui::UiScene, ids: &[WidgetId]) {
         for &id in ids {
             scene.with_widget_mut(id, |widget| {
@@ -4370,6 +4459,81 @@ impl Widget for View {
 mod tests {
     use super::*;
     use eui::PointerEventKind;
+    #[test]
+    fn run_gate_observes_inline_text_and_ime_without_treating_focus_or_pending_as_drafts() {
+        let (views, mut scene, graph, node, _) = editable_fixture(Kind::Canvas);
+        let context = views.state.borrow().context.unwrap();
+        {
+            let view = scene
+                .root_mut()
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap();
+            view.field = Some(FieldLease {
+                context,
+                node,
+                field: Field::Title,
+            });
+            view.field_input
+                .set_text(graph.node(node).unwrap().title.clone());
+            view.field_input.set_enabled(true);
+            view.field_submitted = false;
+        }
+        assert!(!views.has_unconfirmed_draft(&scene));
+        {
+            let view = scene
+                .root_mut()
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap();
+            view.field_input.update_interaction(eui::EventState {
+                focus: true,
+                text_edit: Some(eui::TextEditState {
+                    preedit: Some("拼音".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        }
+        assert!(views.has_unconfirmed_draft(&scene));
+        assert!(views.cancel_input_drafts(&mut scene));
+        assert!(!views.has_unconfirmed_draft(&scene));
+        assert!(views.take_edit_actions().is_empty());
+        {
+            let view = scene
+                .root_mut()
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap();
+            view.field = Some(FieldLease {
+                context,
+                node,
+                field: Field::Title,
+            });
+            view.field_input.set_text("Changed");
+            view.field_submitted = false;
+        }
+        assert!(views.has_unconfirmed_draft(&scene));
+        {
+            let view = scene
+                .root_mut()
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap();
+            view.field_submitted = true;
+        }
+        assert!(!views.has_unconfirmed_draft(&scene));
+        views.cancel_input_drafts(&mut scene);
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .field_submitted,
+            "submitted/unknown presentation is preserved for its receipt"
+        );
+    }
     fn graph_target(byte: u8) -> blueprint_editor::GraphTarget {
         blueprint_editor::GraphTarget::Definition {
             definition: blueprint_editor::DefinitionId::from_bytes([77; 16]).unwrap(),

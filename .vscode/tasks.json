@@ -1,0 +1,21 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "macOS: Package Cell Editor development app",
+            "type": "process",
+            "command": "python3",
+            "args": [
+                "${workspaceFolder}/scripts/package_macos_app.py",
+                "cell_editor",
+                "--update",
+                "--offline",
+                "--output",
+                "${workspaceFolder}/target/dev-app-bundles"
+            ],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": ["$rustc"],
+            "group": "build"
+        }
+    ]
+}

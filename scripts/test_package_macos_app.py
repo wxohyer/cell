@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Standard-library regressions for the local development bundle publisher."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import package_macos_app as package
+
+
+class OptionsTests(unittest.TestCase):
+    def test_startup_uses_existing_cell_directory_and_explicit_access(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary) / 'QA space.cell'
+            project.mkdir()
+            args = package.parser().parse_args(['--project', str(project), '--access', 'read-only',
+                                               '--bundle-id', 'dev.cell.qa.identity'])
+            identifier, environment = package.validate_options(args)
+            self.assertEqual(identifier, 'dev.cell.qa.identity')
+            self.assertEqual(environment, {'CELL_PROJECT_PATH': str(project.resolve()),
+                                           'CELL_PROJECT_ACCESS': 'read-only'})
+            self.assertEqual(list(project.iterdir()), [], 'packaging does not copy or create author files')
+            args.access = None
+            self.assertEqual(package.validate_options(args)[1]['CELL_PROJECT_ACCESS'], 'writable')
+
+    def test_rejects_invalid_identifier_access_without_project_and_non_project(self):
+        for options in [['--bundle-id', 'bad id'], ['--bundle-id', 'single'],
+                        ['--access', 'read-only']]:
+            with self.assertRaises(package.PackagingError):
+                package.validate_options(package.parser().parse_args(options))
+        with tempfile.TemporaryDirectory() as temporary:
+            ordinary = Path(temporary) / 'ordinary'
+            ordinary.mkdir()
+            file = Path(temporary) / 'file.cell'
+            file.write_text('not a directory')
+            for project in [ordinary, file]:
+                with self.assertRaises(package.PackagingError):
+                    package.validate_options(package.parser().parse_args(['--project', str(project)]))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            package.parser().parse_args(['--access', 'readonly'])
+
+    def test_cli_build_and_metadata_keep_locked_and_offline(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            metadata = {'target_directory': temporary,
+                        'packages': [{'name': 'cell_editor', 'version': '0.1.0'}]}
+            with mock.patch.object(sys, 'platform', 'darwin'), \
+                 mock.patch.object(package.subprocess, 'check_output', side_effect=[
+                     json.dumps(metadata).encode(), 'a' * 40, b'']) as metadata_query, \
+                 mock.patch.object(package.subprocess, 'run') as build, \
+                 mock.patch.object(package, 'publish_bundle', return_value=Path(temporary) / 'Cell Editor.app') as publish, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(package.main(['--offline', '--update', '--output', temporary]), 0)
+                self.assertIn('--locked', build.call_args.args[0])
+                self.assertIn('--offline', build.call_args.args[0])
+                self.assertIn('--locked', metadata_query.call_args_list[0].args[0])
+                self.assertIn('--offline', metadata_query.call_args_list[0].args[0])
+                self.assertTrue(publish.call_args.kwargs['update'])
+                self.assertEqual(publish.call_args.kwargs['build']['source_head'], 'a' * 40)
+                self.assertNotIn('ready', publish.call_args.kwargs['build'])
+
+
+@unittest.skipUnless(sys.platform == 'darwin', 'publisher uses macOS atomic renameatx_np')
+class PublisherTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='cell-package-tests-')
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.bundle = self.root / 'Cell Editor.app'
+        self.binary = self.root / 'binary'
+        self.binary.write_bytes(b'first executable')
+        self.binary.chmod(0o755)
+        self.icon = self.root / 'icon.icns'
+        self.icon.write_bytes(b'icon')
+        self.info = {'CFBundleExecutable': 'cell_editor_desktop', 'CFBundleIdentifier': 'dev.cell.qa',
+                     'CFBundlePackageType': 'APPL'}
+
+    @staticmethod
+    def fake_sign(bundle):
+        directory = bundle / 'Contents/_CodeSignature'
+        directory.mkdir(exist_ok=True)
+        (directory / 'CodeResources').write_bytes(b'new signing data')
+
+    def publish(self, **overrides):
+        options = {'binary_source': self.binary, 'icon_source': self.icon, 'info': self.info,
+                   'build': {'source_head': 'a' * 40, 'profile': 'debug'}, 'source_root': self.root,
+                   'signer': self.fake_sign, 'verifier': lambda path: None,
+                   'previous_verifier': lambda path: None}
+        options.update(overrides)
+        return package.publish_bundle(self.bundle, **options)
+
+    def test_repeated_update_replaces_managed_files_and_preserves_user_inode(self):
+        self.publish()
+        user = self.bundle / 'Contents/Resources/user-notes.txt'
+        user.write_text('keep this file')
+        inode = user.stat().st_ino
+        for content in [b'second executable', b'third executable']:
+            self.binary.write_bytes(content)
+            self.publish(update=True)
+            self.assertEqual((self.bundle / 'Contents/MacOS/cell_editor_desktop').read_bytes(), content)
+            self.assertEqual(user.read_text(), 'keep this file')
+            self.assertEqual(user.stat().st_ino, inode)
+            metadata = json.loads((self.bundle / package.BUILD_METADATA).read_text())
+            self.assertEqual(metadata['source_binary_sha256'], package.digest(self.binary))
+            self.assertEqual(metadata['binary_hash_scope'], 'cargo-artifact-before-bundle-signing')
+            self.assertEqual(metadata['source_path'], str(self.root.resolve()))
+        self.assertEqual(list(self.root.glob('.*.stage-*')), [])
+        self.assertFalse((self.root / '.Cell Editor.app.package.lock').exists())
+
+    def test_existing_bundle_requires_update_and_legacy_is_refused_with_new_output_hint(self):
+        self.publish()
+        with self.assertRaises(package.PackagingError):
+            self.publish()
+        (self.bundle / package.BUILD_METADATA).unlink()
+        with self.assertRaisesRegex(package.PackagingError, 'target/dev-app-bundles'):
+            self.publish(update=True)
+
+    def test_foreign_identity_or_source_checkout_is_refused(self):
+        self.publish()
+        for key, value in [('CFBundleIdentifier', 'foreign.app'), ('CFBundleExecutable', 'other')]:
+            info = {**self.info, key: value}
+            with self.assertRaises(package.PackagingError):
+                self.publish(update=True, info=info)
+        with self.assertRaises(package.PackagingError):
+            self.publish(update=True, source_root=self.root / 'another-checkout')
+
+    def test_rejects_bundle_and_nested_symlinks_without_following_them(self):
+        foreign = self.root / 'Foreign.app'
+        foreign.mkdir()
+        self.bundle.symlink_to(foreign, target_is_directory=True)
+        with self.assertRaises(package.PackagingError):
+            self.publish(update=True)
+        self.assertEqual(list(foreign.iterdir()), [])
+        self.bundle.unlink()
+        self.publish()
+        link = self.bundle / 'Contents/Resources/user-link'
+        link.symlink_to(self.binary)
+        with self.assertRaises(package.PackagingError):
+            self.publish(update=True)
+        self.assertTrue(link.is_symlink())
+
+    def test_failed_signing_does_not_mutate_old_binary_or_signature(self):
+        self.publish()
+        before = package.fingerprint(self.bundle)
+        signature = self.bundle / 'Contents/_CodeSignature/CodeResources'
+        old_inode = signature.stat().st_ino
+        def fail_after_signing(stage):
+            self.fake_sign(stage)
+            (stage / 'Contents/MacOS/cell_editor_desktop').write_bytes(b'changed staging executable')
+            raise package.PackagingError('injected signing failure')
+        with self.assertRaisesRegex(package.PackagingError, 'injected'):
+            self.publish(update=True, signer=fail_after_signing)
+        self.assertEqual(package.fingerprint(self.bundle), before)
+        self.assertEqual(signature.stat().st_ino, old_inode)
+
+    def test_existing_packaging_lock_and_failed_swap_leave_old_bundle_intact(self):
+        self.publish()
+        before = package.fingerprint(self.bundle)
+        lock = self.root / '.Cell Editor.app.package.lock'
+        lock.mkdir()
+        with self.assertRaisesRegex(package.PackagingError, 'lock already exists'):
+            self.publish(update=True)
+        self.assertTrue(lock.is_dir(), 'a second publisher must not remove the first lock')
+        lock.rmdir()
+        with mock.patch.object(package, 'rename_bundle', side_effect=OSError('injected swap failure')):
+            with self.assertRaisesRegex(OSError, 'swap failure'):
+                self.publish(update=True)
+        self.assertEqual(package.fingerprint(self.bundle), before)
+        self.assertFalse(lock.exists())
+
+    def test_concurrent_user_change_is_preserved_and_aborts_update(self):
+        self.publish()
+        user = self.bundle / 'Contents/Resources/user-notes.txt'
+        user.write_text('original')
+        old_binary = (self.bundle / 'Contents/MacOS/cell_editor_desktop').read_bytes()
+        def edit_user_file(stage):
+            self.fake_sign(stage)
+            user.write_text('concurrent user change')
+        with self.assertRaisesRegex(package.PackagingError, 'changed during packaging'):
+            self.publish(update=True, signer=edit_user_file)
+        self.assertEqual(user.read_text(), 'concurrent user change')
+        self.assertEqual((self.bundle / 'Contents/MacOS/cell_editor_desktop').read_bytes(), old_binary)
+
+    def test_real_codesign_update_preserves_added_resource_and_records_cargo_hash(self):
+        # A copied Mach-O exercises the actual signing envelope without launching a GUI.
+        shutil.copyfile('/usr/bin/true', self.binary)
+        self.binary.chmod(0o755)
+        options = {'signer': package.sign_bundle, 'verifier': package.verify_signature,
+                   'previous_verifier': package.verify_previous_signature}
+        self.publish(**options)
+        user = self.bundle / 'Contents/Resources/user-notes.txt'
+        user.write_text('keep extra resource')
+        self.publish(update=True, **options)
+        subprocess.run(['codesign', '--verify', '--strict', str(self.bundle)], check=True)
+        self.assertEqual(user.read_text(), 'keep extra resource')
+        metadata = json.loads((self.bundle / package.BUILD_METADATA).read_text())
+        self.assertEqual(metadata['source_binary_sha256'], package.digest(self.binary))
+        self.assertNotIn('ready', metadata)
+
+
+if __name__ == '__main__':
+    unittest.main()

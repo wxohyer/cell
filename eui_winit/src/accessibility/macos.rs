@@ -23,6 +23,7 @@ use winit::{
 
 const ROOT: NodeId = NodeId(0);
 type ActionQueue = Arc<Mutex<Vec<ActionRequest>>>;
+type InitialTree = Arc<Mutex<Option<TreeUpdate>>>;
 #[derive(Default)]
 struct HostWake {
     proxy: Mutex<Option<EventLoopProxy<crate::HostUserEvent>>>,
@@ -42,12 +43,15 @@ struct Activation {
     requested: Arc<AtomicBool>,
     window: Weak<Window>,
     wake: Arc<HostWake>,
+    initial_tree: InitialTree,
 }
 impl ActivationHandler for Activation {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
         self.requested.store(true, Ordering::Release);
         self.wake.request(&self.window);
-        None
+        let tree = self.initial_tree.lock().unwrap().clone();
+        log::debug!(target: "cell_host_trace", "AX initial tree ready={} nodes={}", tree.is_some(), tree.as_ref().map_or(0, |tree| tree.nodes.len()));
+        tree
     }
 }
 struct Actions {
@@ -70,6 +74,7 @@ pub(super) struct MacAccessibility {
     wake: Arc<HostWake>,
     active: bool,
     previous: HashMap<NodeId, Node>,
+    initial_tree: InitialTree,
     // The raw NSView passed to AccessKit belongs to this retained window.
     window: Arc<Window>,
 }
@@ -81,10 +86,12 @@ impl MacAccessibility {
         let requested = Arc::new(AtomicBool::new(false));
         let actions = ActionQueue::default();
         let wake = Arc::new(HostWake::default());
+        let initial_tree = InitialTree::default();
         let activation = Activation {
             requested: Arc::clone(&requested),
             window: Arc::downgrade(window),
             wake: Arc::clone(&wake),
+            initial_tree: Arc::clone(&initial_tree),
         };
         let handler = Actions {
             queue: Arc::clone(&actions),
@@ -103,6 +110,7 @@ impl MacAccessibility {
             wake,
             active: false,
             previous: HashMap::new(),
+            initial_tree,
             window: Arc::clone(window),
         })
     }
@@ -129,7 +137,7 @@ impl MacAccessibility {
     pub fn publish(&mut self, scene: &eui::UiScene, changed: bool) {
         let full = self.requested.swap(false, Ordering::AcqRel);
         self.active |= full;
-        if !self.active || (!full && !changed) {
+        if !full && !changed && !self.previous.is_empty() {
             return;
         }
         let Some(tree) = scene.semantics_tree() else {
@@ -143,10 +151,24 @@ impl MacAccessibility {
             .filter(|(id, node)| full || self.previous.get(id) != Some(node))
             .map(|(id, node)| (*id, node.clone()))
             .collect();
-        self.previous = nodes;
         let mut info = TreeInfo::new(ROOT);
         info.toolkit_name = Some("Cell EUI".into());
         info.toolkit_version = Some(env!("CARGO_PKG_VERSION").into());
+        let initial = TreeUpdate {
+            nodes: nodes.iter().map(|(id, node)| (*id, node.clone())).collect(),
+            tree: Some(info.clone()),
+            tree_id: TreeId::ROOT,
+            focus,
+        };
+        let first_ready = self.initial_tree.lock().unwrap().is_none();
+        *self.initial_tree.lock().unwrap() = Some(initial);
+        if first_ready {
+            log::debug!(target: "cell_host_trace", "AX prepared initial tree nodes={}", nodes.len());
+        }
+        self.previous = nodes;
+        if !self.active {
+            return;
+        }
         let update = TreeUpdate {
             nodes: updates,
             tree: Some(info),
@@ -155,6 +177,7 @@ impl MacAccessibility {
         };
         if let Some(events) = self.adapter.update_if_active(|| update) {
             events.raise();
+            log::debug!(target: "cell_host_trace", "AX published full={} nodes={}", full, self.previous.len());
         }
     }
 }
@@ -201,14 +224,22 @@ impl NodeMapping {
         focus: &mut NodeId,
     ) -> NodeId {
         let id = self.id(source.id);
-        let mut node = Node::new(role(source.semantics.role));
+        let mut node = Node::new(
+            if source.semantics.sensitive && source.semantics.role == SemanticsRole::TextInput {
+                Role::PasswordInput
+            } else {
+                role(source.semantics.role)
+            },
+        );
         if let Some(label) = &source.semantics.label {
             node.set_label(label.clone());
         }
         if let Some(description) = &source.semantics.description {
             node.set_description(description.clone());
         }
-        if let Some(value) = &source.semantics.value {
+        if !source.semantics.sensitive
+            && let Some(value) = &source.semantics.value
+        {
             node.set_value(value.clone());
         }
         if !source.enabled {
@@ -238,6 +269,9 @@ impl NodeMapping {
         }
         node.set_bounds(bounds(source.bounds));
         for action in &source.semantics.actions {
+            if source.semantics.sensitive && *action == SemanticsActionKind::SetTextSelection {
+                continue;
+            }
             if source.enabled
                 && let Some(action) = platform_action(*action)
             {
@@ -250,6 +284,7 @@ impl NodeMapping {
             .map(|child| self.node(child, nodes, focus))
             .collect::<Vec<_>>();
         if source.semantics.role == SemanticsRole::TextInput
+            && !source.semantics.sensitive
             && let Some(text) = &source.semantics.value
         {
             let run_id = self.id(eui::virtual_semantics_id(source.id, "eui:text-run"));
@@ -300,6 +335,7 @@ impl NodeMapping {
             Action::Expand => SemanticsAction::Expand,
             Action::Collapse => SemanticsAction::Collapse,
             Action::ScrollIntoView => SemanticsAction::ScrollIntoView,
+            Action::ShowContextMenu => SemanticsAction::ShowContextMenu,
             Action::SetValue => match request.data? {
                 ActionData::Value(value) => SemanticsAction::SetValue(value.into()),
                 _ => return None,
@@ -341,6 +377,7 @@ fn platform_action(action: SemanticsActionKind) -> Option<Action> {
         SemanticsActionKind::Expand => Action::Expand,
         SemanticsActionKind::Collapse => Action::Collapse,
         SemanticsActionKind::ScrollIntoView => Action::ScrollIntoView,
+        SemanticsActionKind::ShowContextMenu => Action::ShowContextMenu,
         SemanticsActionKind::Dismiss => return None,
     })
 }
@@ -377,6 +414,92 @@ mod tests {
     use super::*;
     use eui::{Widget, WidgetSemantics};
     use math::{Rect, Vec2};
+    #[test]
+    fn initial_activation_returns_prepared_tree_and_still_wakes_host() {
+        let update = TreeUpdate {
+            nodes: vec![(ROOT, Node::new(Role::Window))],
+            tree: Some(TreeInfo::new(ROOT)),
+            tree_id: TreeId::ROOT,
+            focus: ROOT,
+        };
+        let requested = Arc::new(AtomicBool::new(false));
+        let mut activation = Activation {
+            requested: requested.clone(),
+            window: Weak::new(),
+            wake: Arc::new(HostWake::default()),
+            initial_tree: Arc::new(Mutex::new(Some(update))),
+        };
+        let tree = activation.request_initial_tree().unwrap();
+        assert_eq!(tree.nodes.len(), 1);
+        assert!(requested.load(Ordering::Acquire));
+        *activation.initial_tree.lock().unwrap() = None;
+        assert!(activation.request_initial_tree().is_none());
+    }
+    #[test]
+    fn sensitive_input_uses_native_secure_role_without_value_selection_or_text_runs() {
+        let id = WidgetId::new_v4();
+        let mut input = source(id);
+        input.semantics.sensitive = true;
+        let mut mapping = NodeMapping::default();
+        let (nodes, focus) = mapping.convert(&input, "Secure", 2.0);
+        let node = &nodes[&focus];
+        assert_eq!(node.role(), Role::PasswordInput);
+        assert!(node.value().is_none());
+        assert!(node.text_selection().is_none());
+        assert!(node.children().is_empty());
+        assert!(mapping.text_runs.is_empty());
+        assert!(mapping.text_offsets.is_empty());
+        assert!(!node.supports_action(Action::SetTextSelection));
+        assert!(node.supports_action(Action::SetValue));
+    }
+    #[test]
+    fn virtual_button_keeps_bounds_owner_identity_and_retina_transform() {
+        let owner = WidgetId::new_v4();
+        let child = eui::virtual_semantics_id(owner, "card");
+        let mut root = source(owner);
+        root.semantics = WidgetSemantics::with_role(SemanticsRole::Group);
+        root.focused = false;
+        root.clips_children = true;
+        root.children = vec![SemanticsNode {
+            id: child,
+            owner,
+            bounds: Rect::from_min_max(Vec2::new(12., 76.), Vec2::new(128., 116.)),
+            enabled: true,
+            focused: true,
+            clips_children: false,
+            semantics: WidgetSemantics {
+                role: SemanticsRole::Button,
+                label: Some("Palette card".into()),
+                actions: vec![
+                    SemanticsActionKind::Activate,
+                    SemanticsActionKind::ShowContextMenu,
+                ],
+                ..Default::default()
+            },
+            children: vec![],
+        }];
+        let mut mapping = NodeMapping::default();
+        let (nodes, focus) = mapping.convert(&root, "Probe", 2.0);
+        assert_eq!(
+            nodes[&ROOT].transform(),
+            Some(&accesskit::Affine::scale(2.0))
+        );
+        assert_eq!(
+            nodes[&focus].bounds(),
+            Some(accesskit::Rect::new(12., 76., 128., 116.))
+        );
+        assert!(nodes[&mapping.id(owner)].clips_children());
+        let request = mapping
+            .action(ActionRequest {
+                action: Action::ShowContextMenu,
+                target_tree: TreeId::ROOT,
+                target_node: focus,
+                data: None,
+            })
+            .unwrap();
+        assert_eq!(request.target, child);
+        assert_eq!(request.action, SemanticsAction::ShowContextMenu);
+    }
     fn source(id: WidgetId) -> SemanticsNode {
         SemanticsNode {
             id,

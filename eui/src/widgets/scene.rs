@@ -568,6 +568,27 @@ impl UiScene {
         )
     }
 
+    /// Dispatch one assistive action through the same focus, scrolling and ordered input
+    /// transaction path as UiRuntime. Embedded scenes retain their own widget ownership.
+    pub fn update_with_semantics_action(
+        &mut self,
+        size: Vec2,
+        input: UiInput,
+        request: crate::SemanticsActionRequest,
+    ) -> UiFrame {
+        let delta_seconds = input.delta_seconds;
+        self.update_transactions(
+            size,
+            vec![UiInputTransaction {
+                input,
+                focus: None,
+                semantic: None,
+                accessibility: Some(request),
+            }],
+            delta_seconds,
+        )
+    }
+
     pub(crate) fn update_transactions(
         &mut self,
         size: Vec2,

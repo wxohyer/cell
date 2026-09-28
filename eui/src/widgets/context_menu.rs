@@ -51,6 +51,7 @@ pub struct ContextMenu {
     declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
+    semantic_epoch: Uuid,
 }
 
 impl ContextMenu {
@@ -75,6 +76,7 @@ impl ContextMenu {
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
+            semantic_epoch: Uuid::new_v4(),
         }
     }
 
@@ -100,6 +102,7 @@ impl ContextMenu {
     }
 
     pub fn items_mut(&mut self) -> &mut [MenuItem] {
+        self.semantic_epoch = Uuid::new_v4();
         &mut self.items
     }
 
@@ -120,6 +123,9 @@ impl ContextMenu {
     }
 
     pub fn set_visible(&mut self, visible: bool) {
+        if visible {
+            self.semantic_epoch = Uuid::new_v4();
+        }
         if !visible {
             self.highlighted = None;
         }
@@ -178,10 +184,48 @@ impl ContextMenu {
                     event.dismissed = true;
                 }
             }
-        } else if self.highlighted.is_some() {
+        } else if self.highlighted.is_some()
+            && !interaction.focus
+            && interaction.text_edit.is_none()
+        {
             self.highlighted = None;
             self.dirty = true;
             self.layout_dirty = true;
+        }
+
+        if let Some(edit) = interaction.text_edit {
+            let enabled: Vec<_> = self
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.enabled)
+                .map(|(index, _)| index)
+                .collect();
+            if !enabled.is_empty() {
+                let current = self
+                    .highlighted
+                    .and_then(|index| enabled.iter().position(|candidate| *candidate == index));
+                let next = if edit.move_to_start {
+                    Some(0)
+                } else if edit.move_to_end {
+                    Some(enabled.len() - 1)
+                } else if edit.move_up > 0 {
+                    Some(current.map_or(enabled.len() - 1, |index| {
+                        index.checked_sub(1).unwrap_or(enabled.len() - 1)
+                    }))
+                } else if edit.move_down > 0 {
+                    Some(current.map_or(0, |index| (index + 1) % enabled.len()))
+                } else {
+                    current
+                };
+                if let Some(next) = next {
+                    self.highlighted = Some(enabled[next]);
+                    self.dirty = true;
+                    if edit.submit {
+                        event.selected = Some(self.items[enabled[next]].id);
+                    }
+                }
+            }
         }
 
         if let Some(index) = self.highlighted
@@ -234,6 +278,31 @@ impl ContextMenu {
         let spacing = (self.items.len().saturating_sub(1) as f32) * self.style.item_spacing;
         items_height + spacing + self.style.outer_padding.y * 2.0
     }
+
+    fn event_update(&self, event: ContextMenuEvent) -> WidgetUpdate {
+        let mut output = WidgetUpdate::default();
+        for (kind, id) in [
+            (UiActionKind::Highlighted, event.highlighted),
+            (UiActionKind::SelectionChanged, event.selected),
+        ] {
+            if let Some(id) = id
+                && let Some(index) = self.items.iter().position(|item| item.id == id)
+            {
+                output.actions.push(UiAction::new(self.id, kind).with_value(
+                    UiActionValue::Selection {
+                        index,
+                        key: Some(UiSelectionKey::StableId(id)),
+                    },
+                ));
+            }
+        }
+        if event.dismissed {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Dismissed));
+        }
+        output
+    }
 }
 
 impl Widget for ContextMenu {
@@ -255,6 +324,74 @@ impl Widget for ContextMenu {
         WidgetSemantics::with_role(SemanticsRole::Menu)
     }
 
+    fn is_focusable(&self) -> bool {
+        self.visible
+    }
+
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        if !self.visible {
+            return Vec::new();
+        }
+        self.items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                Some(crate::SemanticsNode {
+                    id: crate::virtual_semantics_id(
+                        self.id,
+                        &format!("{}:{}", self.semantic_epoch, item.id),
+                    ),
+                    owner: self.id,
+                    bounds: self.item_bounds(index)?,
+                    enabled: item.enabled,
+                    focused: self.highlighted == Some(index),
+                    clips_children: false,
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::MenuItem,
+                        label: Some(item.label.clone()),
+                        selected: Some(self.highlighted == Some(index)),
+                        actions: if item.enabled {
+                            vec![
+                                crate::SemanticsActionKind::Focus,
+                                crate::SemanticsActionKind::Activate,
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    },
+                    children: Vec::new(),
+                })
+            })
+            .collect()
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if !matches!(
+            action,
+            crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
+        ) {
+            return None;
+        }
+        let index = self
+            .semantics_children()
+            .iter()
+            .position(|node| node.id == target && node.enabled)?;
+        self.highlighted = Some(index);
+        self.dirty = true;
+        let mut output = self.event_update(ContextMenuEvent {
+            highlighted: Some(self.items[index].id),
+            selected: (*action == crate::SemanticsAction::Activate).then_some(self.items[index].id),
+            ..Default::default()
+        });
+        output.focus_requested = true;
+        Some(output)
+    }
+
     fn visibility(&self) -> super::widget::WidgetVisibility {
         if self.visible {
             super::widget::WidgetVisibility::Visible
@@ -270,37 +407,7 @@ impl Widget for ContextMenu {
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let event = ContextMenu::update_interaction(self, interaction);
-        let mut output = WidgetUpdate::default();
-        if let Some(id) = event.highlighted
-            && let Some(index) = self.items.iter().position(|item| item.id == id)
-        {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::Highlighted).with_value(
-                    UiActionValue::Selection {
-                        index,
-                        key: Some(UiSelectionKey::StableId(id)),
-                    },
-                ),
-            );
-        }
-        if let Some(id) = event.selected
-            && let Some(index) = self.items.iter().position(|item| item.id == id)
-        {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(
-                    UiActionValue::Selection {
-                        index,
-                        key: Some(UiSelectionKey::StableId(id)),
-                    },
-                ),
-            );
-        }
-        if event.dismissed {
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::Dismissed));
-        }
-        output
+        self.event_update(event)
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -514,6 +621,112 @@ impl ContextMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_context_items_match_keyboard_and_pointer_actions_and_expire_when_reopened() {
+        let mut menu = ContextMenu::themed();
+        let item = menu.add_item(MenuItem::new("Open"));
+        let mut disabled = MenuItem::new("Disabled");
+        disabled.enabled = false;
+        menu.add_item(disabled);
+        menu.layout(Vec2::new(10., 20.), menu.preferred_size());
+        menu.set_visible(true);
+        let nodes = menu.semantics_children();
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].bounds, menu.item_bounds(0).unwrap());
+        assert_eq!(nodes[0].owner, menu.id());
+        assert!(!nodes[1].enabled);
+        assert!(
+            menu.perform_semantics_action(nodes[1].id, &crate::SemanticsAction::Activate)
+                .is_none()
+        );
+        let semantic = menu
+            .perform_semantics_action(nodes[0].id, &crate::SemanticsAction::Activate)
+            .unwrap();
+        let keyboard = menu.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(super::super::widget::TextEditState {
+                    submit: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.,
+            MotionTheme::default(),
+        );
+        let bounds = menu.item_bounds(0).unwrap();
+        let pointer = menu.apply_event_state(
+            EventState {
+                pointer: Some(super::super::widget::PointerState {
+                    position: (bounds.min + bounds.max) * 0.5,
+                    pressed: false,
+                    released: true,
+                }),
+                ..Default::default()
+            },
+            0.,
+            MotionTheme::default(),
+        );
+        assert_eq!(semantic.actions, keyboard.actions);
+        assert_eq!(semantic.actions, pointer.actions);
+        assert!(semantic.actions.iter().any(|action| action.kind
+            == UiActionKind::SelectionChanged
+            && action.value
+                == UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::StableId(item))
+                }));
+        menu.set_visible(false);
+        assert!(
+            menu.perform_semantics_action(nodes[0].id, &crate::SemanticsAction::Activate)
+                .is_none()
+        );
+        menu.set_visible(true);
+        assert_ne!(menu.semantics_children()[0].id, nodes[0].id);
+        assert!(
+            menu.perform_semantics_action(nodes[0].id, &crate::SemanticsAction::Activate)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn actual_scene_dispatches_virtual_menu_activate_and_rejects_hidden_or_expired_items() {
+        let mut menu = ContextMenu::themed();
+        menu.add_item(MenuItem::new("Run"));
+        menu.set_visible(true);
+        let id = menu.id();
+        let mut runtime = crate::UiRuntime::new(crate::UiScene::new(menu));
+        let size = Vec2::new(240., 140.);
+        runtime.update(size);
+        let target = runtime.scene().semantics_tree().unwrap().children[0].id;
+        runtime.perform_semantics_action(crate::SemanticsActionRequest {
+            target,
+            action: crate::SemanticsAction::Activate,
+        });
+        let frame = runtime.update(size);
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|action| action.kind == UiActionKind::SelectionChanged)
+                .count(),
+            1
+        );
+        runtime.scene_mut().with_widget_mut(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<ContextMenu>()
+                .unwrap()
+                .set_visible(false)
+        });
+        runtime.update(size);
+        runtime.perform_semantics_action(crate::SemanticsActionRequest {
+            target,
+            action: crate::SemanticsAction::Activate,
+        });
+        assert!(runtime.update(size).actions.is_empty());
+    }
 
     #[test]
     fn managed_context_menu_follows_runtime_theme() {

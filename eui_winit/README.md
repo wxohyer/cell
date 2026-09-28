@@ -52,6 +52,11 @@ ClipboardEvent.clipboardData。否则使用浏览器异步 readText/writeText，
 macOS 使用 AccessKit 的 NSAccessibility 适配器，在窗口首次显示前绑定 NSView。
 辅助技术首次查询触发完整语义树，后续帧按节点差异提交更新，树内焦点与窗口激活
 分别同步。EUI 逻辑坐标在窗口根节点乘 DPI；平台转换到系统坐标。
+Host 在窗口首次显示前缓存已布局的完整树，首次 AX 查询可直接返回该快照，并继续唤醒
+事件循环消费后续状态。`cell_host_trace` 区分初树已准备、首次查询是否命中缓存与完整/差异树发布；
+这证明 Host 就绪，不承诺外部连接器的超时或裸进程发现行为。
+密码 TextInput 使用 AccessKit 的 PasswordInput / macOS secure text field 角色，
+不发布 value、文本选择或 TextRun；ShowContextMenu 映射为正式语义动作，再由控件输出原上下文意图。
 请求进入 [EUI 语义动作事务](../eui/docs/accessibility.md)，按收集时的输入位置保序，
 不直接调用应用业务服务。每个窗口持有独立桥、节点映射和动作队列。
 AX 请求通过事件循环代理独立唤醒，窗口被遮挡时仍提交语义状态；surface 绘制继续遵守

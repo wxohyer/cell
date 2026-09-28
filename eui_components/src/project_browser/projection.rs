@@ -43,6 +43,7 @@ impl ProjectBrowser {
         self.drop_targets.clear();
         self.sources.insert(source_id, data);
         self.repair_state_after_model_change();
+        self.refresh_asset_semantics_context();
         let location_changed = previous_location != self.state.current_location;
         if tree_changed {
             self.rebuild_source_tree();
@@ -81,6 +82,7 @@ impl ProjectBrowser {
         self.sources = next;
         self.source_order = order;
         self.repair_state_after_model_change();
+        self.refresh_asset_semantics_context();
         self.rebuild_source_tree();
         self.rebuild_asset_items();
         self.layout_dirty = true;
@@ -418,6 +420,7 @@ impl ProjectBrowser {
     }
 
     pub(super) fn rebuild_asset_items(&mut self) {
+        self.refresh_asset_semantics_context();
         let Some(location) = self.state.current_location.clone() else {
             self.asset_view_mut().set_items(Vec::new());
             return;
@@ -456,6 +459,33 @@ impl ProjectBrowser {
             asset.set_selected_key(selected_key.as_deref());
         } else {
             asset.set_selected_keys(selected_keys, selected_key.as_deref());
+        }
+    }
+
+    fn refresh_asset_semantics_context(&mut self) {
+        let context = self
+            .state
+            .current_location
+            .as_ref()
+            .and_then(|location| {
+                self.sources.get(&location.source_id).map(|source| {
+                    let roots = source
+                        .items
+                        .values()
+                        .filter(|item| item.parent_key.is_none())
+                        .map(|item| item.key.as_str())
+                        .collect::<Vec<_>>();
+                    format!(
+                        "source:{:?}:roots:{roots:?}:generation:{}",
+                        source.source.id, source.generation
+                    )
+                })
+            })
+            .unwrap_or_else(|| "unbound".into());
+        if self.asset_view_mut().set_semantics_context(context) {
+            self.context_menu.set_visible(false);
+            self.context_target = None;
+            self.context_entries.clear();
         }
     }
 

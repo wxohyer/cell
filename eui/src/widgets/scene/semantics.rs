@@ -89,9 +89,27 @@ impl UiScene {
         if !self.focus.accepts_path(&path) {
             return;
         }
+        // An embedded scene may expose virtual descendants whose actual scroll owner lives
+        // inside that scene. Give the retained owner the same semantic action first; ordinary
+        // virtual rows that do not handle it keep the existing outer ancestor-scroll behavior.
+        if request.target != node.owner && request.action == SemanticsAction::ScrollIntoView {
+            let output = visit_widget_mut_on_path(self.root.as_mut(), &path, |widget| {
+                widget.perform_semantics_action(request.target, &request.action)
+            })
+            .flatten();
+            if let Some(output) = output {
+                merge_widget_update(frame, output, node.owner);
+                frame.event_paint_requested = true;
+                self.dirty = true;
+                return;
+            }
+        }
         if matches!(
             request.action,
-            SemanticsAction::ScrollIntoView | SemanticsAction::Focus | SemanticsAction::Activate
+            SemanticsAction::ScrollIntoView
+                | SemanticsAction::Focus
+                | SemanticsAction::Activate
+                | SemanticsAction::ShowContextMenu
         ) {
             self.scroll_semantics_into_view(request.target, &path, frame);
             if request.action == SemanticsAction::ScrollIntoView {
@@ -348,6 +366,113 @@ mod redirect_tests {
                 runtime.scene().focused_widget(),
                 if mode == 0 { Some(child_id) } else { None }
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod embedded_scroll_tests {
+    use crate::*;
+    use math::{Rect, Vec2};
+    use std::{cell::Cell, rc::Rc};
+    struct Owner {
+        id: WidgetId,
+        target: WidgetId,
+        bounds: Rect,
+        handles: bool,
+        delegated: Rc<Cell<usize>>,
+        outer: Rc<Cell<usize>>,
+    }
+    impl Widget for Owner {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(100., 80.)
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + size);
+        }
+        fn render(&self, _: &mut Renderer) {}
+        fn is_dirty(&self) -> bool {
+            false
+        }
+        fn mark_clean(&mut self) {}
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn hit_test_children_clip(&self) -> Option<Rect> {
+            Some(self.bounds)
+        }
+        fn handle_scroll(&mut self, delta: Vec2) -> bool {
+            if delta != Vec2::ZERO {
+                self.outer.set(self.outer.get() + 1);
+                true
+            } else {
+                false
+            }
+        }
+        fn semantics_children(&self) -> Vec<SemanticsNode> {
+            vec![SemanticsNode {
+                id: self.target,
+                owner: self.id,
+                clips_children: false,
+                bounds: Rect::from_min_max(Vec2::new(0., 200.), Vec2::new(80., 220.)),
+                enabled: true,
+                focused: false,
+                semantics: WidgetSemantics {
+                    role: SemanticsRole::Text,
+                    actions: vec![SemanticsActionKind::ScrollIntoView],
+                    ..Default::default()
+                },
+                children: vec![],
+            }]
+        }
+        fn perform_semantics_action(
+            &mut self,
+            target: WidgetId,
+            action: &SemanticsAction,
+        ) -> Option<WidgetUpdate> {
+            if self.handles && target == self.target && *action == SemanticsAction::ScrollIntoView {
+                self.delegated.set(self.delegated.get() + 1);
+                Some(Default::default())
+            } else {
+                None
+            }
+        }
+    }
+    #[test]
+    fn virtual_scroll_delegates_to_embedded_owner_or_preserves_outer_fallback() {
+        for handles in [true, false] {
+            let id = WidgetId::new_v4();
+            let target = virtual_semantics_id(id, "inner");
+            let delegated = Rc::new(Cell::new(0));
+            let outer = Rc::new(Cell::new(0));
+            let mut scene = UiScene::new(Owner {
+                id,
+                target,
+                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                handles,
+                delegated: delegated.clone(),
+                outer: outer.clone(),
+            });
+            scene.update(Vec2::new(100., 80.), UiInput::default());
+            scene.update_with_semantics_action(
+                Vec2::new(100., 80.),
+                UiInput::default(),
+                SemanticsActionRequest {
+                    target,
+                    action: SemanticsAction::ScrollIntoView,
+                },
+            );
+            assert_eq!(delegated.get(), usize::from(handles));
+            assert_eq!(outer.get(), usize::from(!handles));
         }
     }
 }

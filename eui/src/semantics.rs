@@ -11,6 +11,7 @@ pub enum SemanticsActionKind {
     Collapse,
     Dismiss,
     ScrollIntoView,
+    ShowContextMenu,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +28,7 @@ pub enum SemanticsAction {
     Collapse,
     Dismiss,
     ScrollIntoView,
+    ShowContextMenu,
 }
 impl SemanticsAction {
     pub fn kind(&self) -> SemanticsActionKind {
@@ -39,6 +41,7 @@ impl SemanticsAction {
             Self::Collapse => SemanticsActionKind::Collapse,
             Self::Dismiss => SemanticsActionKind::Dismiss,
             Self::ScrollIntoView => SemanticsActionKind::ScrollIntoView,
+            Self::ShowContextMenu => SemanticsActionKind::ShowContextMenu,
         }
     }
 }

@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 0 基线与复现 | 基线完成，复现继续收敛 | E1 隔离项目回归已失败复现；E2 / E6 分别由相应阶段诊断，不预写根因。 |
 | 1 保存与连续提交 | 已实现并通过自动验证 | 原子保存及字段确定结果反馈通过；Native Cmd+S 已核对，完整 Native / Web 总体验收仍待阶段 8。 |
-| 2 启动 / 命中 / AX | 开发包完成，命中 / AX 实施中 | 可重复原子更新和 VS Code 入口已接；首次 AX、过滤及条目语义继续核对。 |
+| 2 启动 / 命中 / AX | 代码与定向回归完成，最终平台复验中 | 首树同步缓存、资源与菜单条目、独立作者目标 lease 已接；Native / Web 最新包继续复核。 |
 | 3 类型化属性 | 领域批量命令完成，Inspector 整合中 | 同一基线原子属性批次通过；界面字段及保存重开验证继续。 |
 | 4 密码基础 | EUI 基础完成，平台观察整合中 | grapheme 遮罩、输入、日志和语义保护通过；Native / Web 与预览代理继续验证。 |
 | 5 视觉字段 | EUI 基础完成，Inspector 整合中 | 实际样式能力、按钮类型、对齐与真实 400 / 600 字重通过。 |
@@ -162,3 +162,19 @@
 - 本次运行已取得 Native 正式作者查询 25,622 字节完整 JSON，已消除此前 8 KiB 截断拼接问题；
   实际 MCP query / review / apply / Undo / Redo / SaveAll / 保护密码预览输入主路径通过，
   证据 `/tmp/cell-ai-native-mcp-runtime.{json,log}`；其 Host / 最终平台门禁另记。
+
+### 阶段 2b / 7 输入基础：辅助语义与共享输入路由
+
+- AssetView 提供真实虚拟资源条目、有效 bounds 和原选择 / 激活 / ContextRequested 输出；
+  source / 项目根 / generation 绑定身份，切同名项目和相同 AssetId 仍拒绝旧目标。
+- ContextMenu 使用真实条目身份、启用与位置；关闭 / 重开 / 来源更新后旧目标拒绝。
+  新 ShowContextMenu 沿通用语义边界接入，键盘、鼠标与 AX 输出相同意图。
+- macOS 首个布局帧预缓存完整 AX 树，激活同步返回并保留 Host 唤醒 / 就绪诊断。
+  PasswordInput secure 角色不含正文、选择或 TextRun。
+- EUI 为嵌入预览提供现有事务包装；虚拟 ScrollIntoView 先由 owner 处理，None 才保留外层自动滚动。
+- 定向回归 Mac 5、ContextMenu 4、AssetView 3、EUI 虚拟滚动 1 项通过。
+  Palette 与完整前端依赖同一作者目标 generation，随前端阶段整体提交，避免断裂接口。
+- 诊断期间首次独立 probe 的 CUA 调用超时未正常返回，经中断恢复；纯 Palette 布局与 AccessKit
+  consumer bounds 证明不能将 NoFrame 直接归因零尺寸。最终正式 Canvas + Palette 回归定位
+  render epoch 污染作者目标 lease；焦点 / 绘制不改变作者目标，作者 revision / busy 仍使旧目标失效。
+  新鲜 Native NoFrame 和 Web 指针红证据由最新运行包复验关闭。

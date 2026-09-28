@@ -22,6 +22,8 @@
 | TreeView | 稳定层级条目、Focus/选择、Activate、Expand、Collapse |
 | TabView | 稳定页签、Focus/选择、Activate；隐藏条带不暴露页签 |
 | Menu | 可见菜单条目、Focus、Activate、Expand、Collapse |
+| ContextMenu | 当前打开代次的 MenuItem、Focus、Activate；关闭、重开或禁用拒绝旧目标 |
+| ProjectBrowser AssetView | 资源 ListItem、Focus、Activate、ShowContextMenu；显示模式共用身份，来源/项目根/generation隔离 |
 | Modal | 模态隔离、Dismiss、关闭后的焦点恢复 |
 
 Focus/Activate 自动尝试滚动至可见区域，也可显式请求 ScrollIntoView。

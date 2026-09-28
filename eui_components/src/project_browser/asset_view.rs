@@ -38,6 +38,8 @@ pub(super) struct ProjectAssetView {
     pub(super) thumbnails: BTreeMap<String, ProjectAssetThumbnail>,
     pub(super) dirty: bool,
     pub(super) layout_dirty: bool,
+    semantic_context: String,
+    semantic_epoch: Uuid,
 }
 
 impl ProjectAssetView {
@@ -61,11 +63,16 @@ impl ProjectAssetView {
             thumbnails: BTreeMap::new(),
             dirty: true,
             layout_dirty: true,
+            semantic_context: String::new(),
+            semantic_epoch: Uuid::new_v4(),
         }
     }
 
     pub(super) fn set_items(&mut self, mut items: Vec<ProjectExplorerItem>) {
         items.sort_by(|left, right| item_sort_key(left).cmp(&item_sort_key(right)));
+        if self.items != items {
+            self.semantic_epoch = Uuid::new_v4();
+        }
         let selected = self.selected_key.as_deref();
         if selected.is_some_and(|key| !items.iter().any(|item| item.key == key)) {
             self.selected_key = None;
@@ -86,6 +93,35 @@ impl ProjectAssetView {
         self.pressed_index = None;
         self.layout_dirty = true;
         self.dirty = true;
+    }
+
+    pub(super) fn set_semantics_context(&mut self, context: String) -> bool {
+        if self.semantic_context != context {
+            self.semantic_context = context;
+            self.semantic_epoch = Uuid::new_v4();
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+
+    fn semantic_item_id(&self, item: &ProjectExplorerItem) -> WidgetId {
+        eui::virtual_semantics_id(
+            self.id,
+            &format!(
+                "asset:{}:{:?}:{}",
+                self.semantic_epoch, self.semantic_context, item.key
+            ),
+        )
+    }
+
+    fn can_activate(item: &ProjectExplorerItem) -> bool {
+        item.capabilities.select
+            && (item.capabilities.open
+                || matches!(
+                    item.kind,
+                    ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
+                ))
     }
 
     pub(super) fn set_thumbnail(
@@ -795,6 +831,91 @@ impl Widget for ProjectAssetView {
         WidgetSemantics::with_role(SemanticsRole::List).with_label("Asset View")
     }
 
+    fn semantics_children(&self) -> Vec<eui::SemanticsNode> {
+        self.items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let bounds = self.item_bounds(index)?;
+                let mut actions = Vec::new();
+                if item.capabilities.select {
+                    actions.push(eui::SemanticsActionKind::Focus);
+                    if Self::can_activate(item) {
+                        actions.push(eui::SemanticsActionKind::Activate);
+                    }
+                    if item.capabilities.context_menu {
+                        actions.push(eui::SemanticsActionKind::ShowContextMenu);
+                    }
+                }
+                Some(eui::SemanticsNode {
+                    id: self.semantic_item_id(item),
+                    owner: self.id,
+                    bounds,
+                    enabled: item.capabilities.select,
+                    focused: self.focused_index == Some(index),
+                    clips_children: false,
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::ListItem,
+                        label: Some(item.label.clone()),
+                        description: Some(format!(
+                            "{:?} · {:?}{}",
+                            item.kind,
+                            item.state,
+                            item.secondary
+                                .as_ref()
+                                .map(|value| format!(" · {value}"))
+                                .unwrap_or_default()
+                        )),
+                        selected: Some(self.selected_keys.contains(&item.key)),
+                        actions,
+                        ..Default::default()
+                    },
+                    children: Vec::new(),
+                })
+            })
+            .collect()
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &eui::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        let index = self
+            .items
+            .iter()
+            .position(|item| item.capabilities.select && self.semantic_item_id(item) == target)?;
+        if !matches!(
+            action,
+            eui::SemanticsAction::Focus
+                | eui::SemanticsAction::Activate
+                | eui::SemanticsAction::ShowContextMenu
+        ) || (*action == eui::SemanticsAction::Activate
+            && !Self::can_activate(&self.items[index]))
+            || (*action == eui::SemanticsAction::ShowContextMenu
+                && !self.items[index].capabilities.context_menu)
+        {
+            return None;
+        }
+        let mut output = WidgetUpdate {
+            focus_requested: true,
+            ..Default::default()
+        };
+        self.toggle_selection = false;
+        self.range_selection = false;
+        self.emit_selection(index, &mut output);
+        if *action == eui::SemanticsAction::Activate {
+            self.emit_activation(index, &mut output);
+        }
+        if *action == eui::SemanticsAction::ShowContextMenu {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::ContextRequested)
+                    .with_value(self.selection_value(index)),
+            );
+        }
+        Some(output)
+    }
+
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -855,6 +976,142 @@ mod tests {
             width: 2,
             height: 1,
         }
+    }
+
+    #[test]
+    fn asset_virtual_items_keep_geometry_and_identity_across_mode_and_sort_and_match_keyboard() {
+        let mut view = ProjectAssetView::new(ProjectBrowserStyle::default());
+        view.set_semantics_context("project:a:revision:1".into());
+        view.set_items(vec![image_item("b"), image_item("a")]);
+        view.layout(Vec2::new(10., 20.), Vec2::new(400., 250.));
+        let nodes = view.semantics_children();
+        assert_eq!(nodes[0].bounds, view.item_bounds(0).unwrap());
+        assert_eq!(nodes[0].owner, view.id());
+        let target = nodes[0].id;
+        view.set_mode(ProjectBrowserViewMode::List);
+        view.set_items(vec![image_item("a"), image_item("b")]);
+        assert_eq!(view.semantics_children()[0].id, target);
+        let semantic = view
+            .perform_semantics_action(target, &eui::SemanticsAction::Activate)
+            .unwrap();
+        let keyboard = view.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(eui::TextEditState {
+                    submit: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.,
+            eui::motion::MotionTheme::default(),
+        );
+        assert_eq!(semantic.actions, keyboard.actions);
+        let context = view
+            .perform_semantics_action(target, &eui::SemanticsAction::ShowContextMenu)
+            .unwrap();
+        assert_eq!(
+            context
+                .actions
+                .iter()
+                .map(|action| action.kind)
+                .collect::<Vec<_>>(),
+            vec![
+                UiActionKind::SelectionChanged,
+                UiActionKind::ContextRequested
+            ]
+        );
+        view.set_items(vec![image_item("b")]);
+        assert!(
+            view.perform_semantics_action(target, &eui::SemanticsAction::Activate)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn actual_scroll_scene_reveals_virtual_asset_and_preserves_source_owner() {
+        let mut view = ProjectAssetView::new(ProjectBrowserStyle::default());
+        view.set_mode(ProjectBrowserViewMode::List);
+        view.set_items(
+            (0..8)
+                .map(|index| image_item(&format!("a{index}")))
+                .collect(),
+        );
+        let owner = view.id();
+        let scroll = ScrollView::with_content(Box::new(view));
+        let mut runtime = eui::UiRuntime::new(eui::UiScene::new(scroll));
+        let size = Vec2::new(280., 120.);
+        runtime.update(size);
+        let tree = runtime.scene().semantics_tree().unwrap();
+        let node = tree.find(owner).unwrap().children[7].clone();
+        assert!(node.bounds.min.y >= 120.);
+        assert_eq!(node.owner, owner);
+        runtime.perform_semantics_action(eui::SemanticsActionRequest {
+            target: node.id,
+            action: eui::SemanticsAction::Focus,
+        });
+        let frame = runtime.update(size);
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|action| action.kind == UiActionKind::SelectionChanged)
+                .count(),
+            1
+        );
+        let tree = runtime.scene().semantics_tree().unwrap();
+        let visible = tree.find(node.id).unwrap();
+        assert!(visible.bounds.min.y >= 0.);
+        assert!(visible.bounds.max.y <= 120.);
+        assert_eq!(visible.owner, owner);
+        assert_eq!(runtime.scene().focused_widget(), Some(owner));
+    }
+
+    #[test]
+    fn browser_project_switch_with_identical_asset_keys_expires_virtual_targets() {
+        fn model(root: &str) -> ProjectExplorerModel {
+            let mut project = image_item(root);
+            project.label = "Same project label".into();
+            project.kind = ProjectExplorerItemKind::ProjectRoot;
+            let mut folder = image_item("folder:UI");
+            folder.kind = ProjectExplorerItemKind::Folder;
+            folder.parent_key = Some(root.into());
+            let mut asset = image_item("same-asset-id");
+            asset.parent_key = Some("folder:UI".into());
+            ProjectExplorerModel {
+                generation: 1,
+                state: ProjectExplorerState::Ready,
+                items: vec![project, folder, asset],
+                ..Default::default()
+            }
+        }
+        let mut browser = ProjectBrowser::new();
+        browser.set_model(model("project:A")).unwrap();
+        assert!(browser.navigate_to(ProjectBrowserLocation {
+            source_id: DEFAULT_SOURCE_ID.into(),
+            entry_key: "folder:UI".into()
+        }));
+        browser.layout(Vec2::ZERO, Vec2::new(800., 300.));
+        let target = browser.asset_view().semantics_children()[0].id;
+        browser.set_model(model("project:B")).unwrap();
+        browser.layout(Vec2::ZERO, Vec2::new(800., 300.));
+        assert_ne!(browser.asset_view().semantics_children()[0].id, target);
+        assert!(
+            browser
+                .asset_view_mut()
+                .perform_semantics_action(target, &eui::SemanticsAction::Activate)
+                .is_none()
+        );
+        let target = browser.asset_view().semantics_children()[0].id;
+        let mut next = model("project:B");
+        next.generation = 2;
+        browser.set_model(next).unwrap();
+        assert!(
+            browser
+                .asset_view_mut()
+                .perform_semantics_action(target, &eui::SemanticsAction::Activate)
+                .is_none()
+        );
     }
 
     #[test]

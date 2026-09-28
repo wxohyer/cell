@@ -11,7 +11,11 @@
             "preLaunchTask": "macOS: Package Cell Editor development app",
             "program": "${workspaceFolder}/target/dev-app-bundles/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
             "cwd": "${workspaceFolder}",
-            "args": []
+            "args": [],
+            "env": {
+                "CELL_PROJECT_PATH": "/Volumes/App/Cell Projects/wcr.cell",
+                "CELL_PROJECT_ACCESS": "writable"
+            }
         },
         {
             "name": "Debug executable 'cell_editor_desktop'",

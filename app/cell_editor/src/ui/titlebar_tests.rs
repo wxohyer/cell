@@ -316,3 +316,336 @@ fn titlebar_assistive_activation_uses_the_normal_input_and_command_route() {
         UiAuthorMode::Preview
     );
 }
+
+#[test]
+fn titlebar_ui_all_tools_are_in_chrome_and_keep_view_changes_out_of_history() {
+    let (_temp, mut app, _) = fixture();
+    let first = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    let second = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, first);
+    let snapshot = app.project_controller.ui_snapshot().unwrap().clone();
+    let tools = [
+        PrimaryAction::UiDesign,
+        PrimaryAction::UiPreview,
+        PrimaryAction::UiSave,
+        PrimaryAction::UiUndo,
+        PrimaryAction::UiRedo,
+        PrimaryAction::UiZoomOut,
+        PrimaryAction::UiZoomIn,
+        PrimaryAction::UiFit,
+        PrimaryAction::UiCanvasSize,
+    ];
+    let title = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.workbench, |w| {
+            w.as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .region_bounds(WorkbenchRegion::TitleBar)
+        })
+        .unwrap();
+    let canvas_id = app
+        .author_views
+        .canvas_widget_id(app.declarative.runtime().scene())
+        .unwrap();
+    let canvas = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(canvas_id, |w| w.bounds())
+        .unwrap();
+    let old_size = app
+        .editor_documents
+        .active_ui_views()
+        .unwrap()
+        .toolbar_state()
+        .canvas_size_label;
+    for tool in tools {
+        let id = action_id(&mut app, tool);
+        let bounds = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| w.bounds())
+            .unwrap();
+        assert!(bounds.min.y >= title.min.y && bounds.max.y <= title.max.y);
+        assert!(bounds.max.y <= canvas.min.y);
+        assert!(
+            !app.editor_documents
+                .canvas_point_available(&app.declarative, (bounds.min + bounds.max) * 0.5)
+        );
+        if matches!(
+            tool,
+            PrimaryAction::UiZoomOut
+                | PrimaryAction::UiZoomIn
+                | PrimaryAction::UiFit
+                | PrimaryAction::UiCanvasSize
+        ) {
+            assert!(activate(&mut app, id));
+        }
+    }
+    let after = app.project_controller.ui_snapshot().unwrap();
+    assert_eq!(after.document_revision, snapshot.document_revision);
+    assert_eq!(after.project_revision, snapshot.project_revision);
+    assert_ne!(
+        app.editor_documents
+            .active_ui_views()
+            .unwrap()
+            .toolbar_state()
+            .canvas_size_label,
+        old_size
+    );
+    let stale = action_id(&mut app, PrimaryAction::UiCanvasSize);
+    open(&mut app, second);
+    let other_size = app
+        .editor_documents
+        .active_ui_views()
+        .unwrap()
+        .toolbar_state()
+        .canvas_size_label;
+    assert!(!activate(&mut app, stale));
+    assert_eq!(
+        app.editor_documents
+            .active_ui_views()
+            .unwrap()
+            .toolbar_state()
+            .canvas_size_label,
+        other_size
+    );
+}
+
+#[test]
+fn titlebar_ui_save_uses_existing_command_and_survives_reopen() {
+    let (temp, mut app, blueprint) = fixture();
+    let asset = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, asset);
+    let outcome = app.project_controller.ui_create_widget("Label", None);
+    settle(&mut app, Some(outcome));
+    let label = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .values()
+        .find(|n| n.tag == "Label")
+        .unwrap()
+        .id;
+    let outcome = app.project_controller.ui_select_node(label);
+    settle(&mut app, Some(outcome));
+    let outcome = app
+        .project_controller
+        .ui_set_property("attribute.font-size", SemanticValue::Text("29".into()));
+    settle(&mut app, Some(outcome));
+    let save = action_id(&mut app, PrimaryAction::UiSave);
+    assert!(enabled(&app, save));
+    assert!(activate(&mut app, save));
+    assert!(
+        app.project_controller.has_pending_operation(),
+        "saving must enter ProjectSession before a later same-frame document action"
+    );
+    assert!(app.author_views.drain_actions().is_empty());
+    // A later action in the same batch must not strand Save in the old view.
+    app.handle_browser_action(ProjectBrowserAction::Explorer {
+        source_id: "project".into(),
+        action: ProjectExplorerAction::Select {
+            key: blueprint.to_string(),
+        },
+    });
+    settle(&mut app, None);
+    open(&mut app, asset);
+    assert!(!app.project_controller.ui_snapshot().unwrap().dirty);
+    let outcome = app.project_controller.close_project();
+    settle(&mut app, Some(outcome));
+    let outcome =
+        app.project_controller
+            .open_project(crate::command::ProjectSelection::NativePath(
+                temp.path()
+                    .join("blueprint.cell")
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
+    settle(&mut app, Some(outcome));
+    open(&mut app, asset);
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes[&label]
+            .attributes["font-size"],
+        "29"
+    );
+}
+
+fn zoom_field_id(app: &mut CellEditor) -> WidgetId {
+    app.sync_editor_titlebar();
+    let toolbar = app.editor_titlebar.as_ref().unwrap().0;
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(toolbar, |w| {
+            w.as_any()
+                .downcast_ref::<TitlebarToolbar>()
+                .unwrap()
+                .zoom_id()
+                .unwrap()
+        })
+        .unwrap()
+}
+
+fn input_zoom(app: &mut CellEditor, percent: &str) {
+    let id = zoom_field_id(app);
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: id,
+            action: eui::SemanticsAction::SetValue(percent.into()),
+        });
+    let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
+    app.process_frame(frame, Vec2::new(1440., 1000.));
+    let mut collector = input::UiInputCollector::default();
+    collector.key_input(input::UiInputKey::Enter, true, false);
+    let frame = app.update(
+        &collector.next_frame_with_delta(None, 0.),
+        Vec2::new(1440., 1000.),
+    );
+    app.process_frame(frame, Vec2::new(1440., 1000.));
+    collector.key_input(input::UiInputKey::Enter, false, false);
+    settle(app, None);
+}
+
+#[test]
+fn titlebar_grouped_zoom_is_absolute_and_rejects_retired_document_input() {
+    let (_temp, mut app, blueprint) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    for asset in [blueprint, ui] {
+        open(&mut app, asset);
+        let revision = if asset == blueprint {
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document_revision
+        } else {
+            app.project_controller
+                .ui_snapshot()
+                .unwrap()
+                .document_revision
+        };
+        input_zoom(&mut app, "175%");
+        let actual = if asset == blueprint {
+            app.blueprint_views.zoom_factor()
+        } else {
+            app.editor_documents
+                .active_ui_views()
+                .unwrap()
+                .zoom_factor()
+        };
+        assert!((actual - 1.75).abs() < 0.001, "actual={actual}");
+        let after = if asset == blueprint {
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document_revision
+        } else {
+            app.project_controller
+                .ui_snapshot()
+                .unwrap()
+                .document_revision
+        };
+        assert_eq!(after, revision);
+        input_zoom(&mut app, "not-a-number");
+        let actual = if asset == blueprint {
+            app.blueprint_views.zoom_factor()
+        } else {
+            app.editor_documents
+                .active_ui_views()
+                .unwrap()
+                .zoom_factor()
+        };
+        assert!((actual - 1.75).abs() < 0.001);
+    }
+    let retired = zoom_field_id(&mut app);
+    open(&mut app, blueprint);
+    assert!(
+        !app.handle_editor_titlebar_action(
+            &UiAction::new(retired, UiActionKind::Submitted)
+                .with_value(eui::UiActionValue::Text("250%".into()))
+        )
+    );
+    assert!((app.blueprint_views.zoom_factor() - 1.75).abs() < 0.001);
+}
+
+#[test]
+fn titlebar_ui_defaults_fullscreen_and_history_buttons_use_project_history() {
+    let (_temp, mut app, _) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, ui);
+    assert_eq!(
+        app.editor_documents
+            .active_ui_views()
+            .unwrap()
+            .canvas_size_mode(),
+        ui_editor_frontend::author_view::UiCanvasSizeMode::Fullscreen
+    );
+    let outcome = app.project_controller.ui_create_widget("Label", None);
+    settle(&mut app, Some(outcome));
+    let count = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .len();
+    let undo = action_id(&mut app, PrimaryAction::UiUndo);
+    assert!(enabled(&app, undo));
+    assert!(activate(&mut app, undo));
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes
+            .len(),
+        count - 1
+    );
+    let redo = action_id(&mut app, PrimaryAction::UiRedo);
+    assert!(enabled(&app, redo));
+    assert!(activate(&mut app, redo));
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes
+            .len(),
+        count
+    );
+    let fit = action_id(&mut app, PrimaryAction::UiFit);
+    input_zoom(&mut app, "200%");
+    assert!(activate(&mut app, fit));
+    settle(&mut app, None);
+    assert!(
+        (app.editor_documents
+            .active_ui_views()
+            .unwrap()
+            .zoom_factor()
+            - 1.)
+            .abs()
+            < 0.001
+    );
+}

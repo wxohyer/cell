@@ -9,7 +9,7 @@
 EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调提供。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 98 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 99 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -58,6 +58,8 @@ UI 与 Blueprint 的事件共用 `cell/editor/event`，不创建重复语义身�
 
 所有新源遵循 Cell-owned 许可与 Symbolic 着色；设计导入不代表对应交互功能已实现。
 运行时仍只从正式内置包加载，不读取设计交付目录。
+
+UI 编辑器设计模式使用 `cell/editor/design`（画布与铅笔），提供独立16px源，随主题统一着色。
 
 ## EUI 接入
 

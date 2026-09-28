@@ -55,9 +55,10 @@ EditorRegistry 按 AssetKind 路由：
 切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。Blueprint、UI 和 Scene 的
 正式工作流都通过此应用组合；领域模型分别由 `blueprint_editor`、`ui_editor` 和 `scene_editor` 提供。
 
-TitleBar 主工具栏首期正在接入：中槽显示活动文档身份和 Blueprint 执行／终止、UI 设计／预览、
-Scene 正式运行／暂停／终止。应用标题栏为 35px，窄窗口缩略文档名、辅助状态和按钮文字，主要动作
-保持可达；保存与历史仍由原入口处理。Scene 局部动画使用“预演”措辞，与正式运行会话区分。
+TitleBar 中槽显示活动文档身份。UI 与 Blueprint 工具按运行、保存／撤销／重做、视图三组排列，
+缩小与放大之间提供实际倍率输入框，支持 Enter／失焦确认及 Esc 取消，fit 使用正式图标资源。
+UI 画幅默认全屏，跟随 Host 客户区，也保留固定画幅。Scene 显示正式运行／暂停／终止，局部动画使用“预演”措辞。
+应用标题栏为 35px，窄窗口缩略文档名、辅助状态和按钮文字；保存与历史继续通过原 Project Command 入口。
 呈现与目标复核位于 [`titlebar_toolbar`](src/titlebar_toolbar.rs) 和 [`ui/titlebar`](src/ui/titlebar.rs)，
 领域状态仍在原 frontend／控制器中。规格、当前验证状态和平台验收要求见
 [TitleBar 主工具栏实施说明](../../docs/architecture/editor-titlebar-toolbar.md)。
@@ -197,8 +198,8 @@ Editor Area 直接使用 `WorkbenchViewGrid`。Scene、UI 和 Blueprint 各自�
 无障碍名称保留完整文本。重复打开激活已有 View，支持标签排序、跨组移动、四边分屏和关闭；
 关闭只移除视图，已确认的未保存修改仍留在同一 ProjectSession，重新打开可以恢复。
 每个 Scene 拥有独立相机、外部图像和授权快照，UI 与 Blueprint 各有独立画布状态。
-三种文档画布直接铺满各自 View 的内容范围，无额外容器描边和留白；工具栏通过
-`ViewportTools` 悬浮在画布上，不占用固定的顶部或底部布局区域。
+三种文档画布直接铺满各自 View 的内容范围，无额外容器描边和留白；UI 与 Blueprint 工具位于 TitleBar，
+Scene 作者工具通过 `ViewportTools` 悬浮在视口上。
 非活动文档保留最后一次授权快照，激活后刷新；持久内容及撤销历史不由 View 拥有。
 
 左侧有三个独立入口：Scene Hierarchy、UI Hierarchy、Blueprint Hierarchy，分别使用设计图标，
@@ -227,7 +228,7 @@ TextInput 编辑名称、位置和文本属性；布尔值和启用/屏幕输出
 ProjectSession 的准备/发布入口，一次操作对应一次全局历史；保存仍沿用作者文档及运行图校验，
 不另建本地 Undo 栈或存储目录。未完成连线可留在项目草稿中，保存时缺少必需执行输出仍会拒绝。
 
-工具栏提供保存、撤销、重做、执行、终止和适应视图。触控板像素滚动和双指滑动平移画布，
+TitleBar 提供执行／终止、保存／撤销／重做、缩小／倍率／放大／适应视图。触控板像素滚动和双指滑动平移画布，
 捏合按指针锚点缩放，鼠标滚轮缩放；输入经过同一语义映射并抑制重复 Wheel。
 Web 浏览器中的双指捏合由画布宿主识别为 `TouchpadPinch`，不会误入像素滚动平移。
 画布聚焦时 Space 执行、0 适应视图，文本输入和模态框保留自己的输入范围。
@@ -240,14 +241,15 @@ PrintString 沿用屏幕消息、日志、颜色、持续时间和 key 更新语
 
 ## UI 作者与视口工具
 
+原生实际制作记录及待开发的编辑能力／AI交互缺口见[Login 制作与 AI 操作报告](../../docs/development/login-authoring-gaps-2026-09-28.md)。
+
 UI 资源打开后使用同一 ProjectSession 的不可变作者快照，在现有 Workbench 中显示层级、
 画布和属性区。Design 模式支持选择、多选、移动、尺寸调整与取消，Preview 模式交给真实 EUI
-控件处理输入；画布平移缩放不修改文档，尺寸预设用于检查不同确定视口。
+控件处理输入；画布平移缩放不修改文档，默认全屏跟随 Host 客户区，固定尺寸预设用于检查确定视口。
 Inspector 编辑内容、尺寸、边距、限制和父级布局字段；锚点预设可保持矩形或重置偏移，
 px/% 转换用当前几何租约验证，Auto 明确重置。缺少基准、过期几何或 Grow 冲突时拒绝转换。
 
-UI 作者画布采用与 UE UMG 一致的局部叠层结构：最外层 `OverlayPanel` 铺满编辑区，内容
-画布占满底层，`AnchorPanel` 位于其上承载工具栏等固定操作。设计态画布绘制深色背景网格，
+UI 作者文档直接挂载 `UiAuthorCanvas` 并铺满编辑区，主工具全部由 TitleBar 呈现。设计态画布绘制深色背景网格，
 并在顶部与左侧显示随平移、缩放同步的标尺刻度。Schema-3 新建 UI 文档的作者根节点也是
 `OverlayPanel`；其子项使用 `Overlay Slot` 的四边边距（对应 UMG Padding）以及水平/垂直对齐。
 

@@ -32,6 +32,7 @@ pub mod editor {
     pub const BOOLEAN: IconRef = IconRef::from_static("cell/editor/boolean");
     pub const BRANCH: IconRef = IconRef::from_static("cell/editor/branch");
     pub const DELAY: IconRef = IconRef::from_static("cell/editor/delay");
+    pub const DESIGN: IconRef = IconRef::from_static("cell/editor/design");
     pub const DESKTOP: IconRef = IconRef::from_static("cell/editor/desktop");
     pub const DETAILS: IconRef = IconRef::from_static("cell/editor/details");
     pub const EVENT: IconRef = IconRef::from_static("cell/editor/event");
@@ -220,6 +221,8 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/branch.svg" => include_bytes!("../packs/cell/assets/editor/branch.svg"),
             // sha256: a56b8aa459ac67e133678593fc715d3a9e437fea2a825cd5df29c3af389b3033
             "assets/editor/delay.svg" => include_bytes!("../packs/cell/assets/editor/delay.svg"),
+            // sha256: 6165942afb1b9c65b8de5c78c490cdf072ced0653ade61b4ee4d06909b4a0f08
+            "assets/editor/design.svg" => include_bytes!("../packs/cell/assets/editor/design.svg"),
             // sha256: 211351ec4b8bc27adf8a3e92b0aacfa5b803937a566bf771235c1ca8ac18be55
             "assets/editor/desktop.svg" => {
                 include_bytes!("../packs/cell/assets/editor/desktop.svg")
@@ -311,6 +314,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 1aee076925a3018c528423eb83761e0681c5ec9754a43f8ed6c7f092f904adb6
             "assets/editor/variants/16/delay.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/delay.svg")
+            }
+            // sha256: e2b7c3de5b3e2c024d7057c6c5940a4c9c03d7aebc8d89dade924a8f27b7b610
+            "assets/editor/variants/16/design.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/design.svg")
             }
             // sha256: 1b4a9f658f03c47beb0308b7b7bab26ddc75dce101f3b84447c98d6544bd65f1
             "assets/editor/variants/16/desktop.svg" => {

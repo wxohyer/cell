@@ -34,6 +34,14 @@ mod wire_hit_cache;
 use pointer_intents::{DeferredNodeDrag, Marquee};
 
 const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
+const MIN_CANVAS_ZOOM: f32 = 0.1;
+const MAX_CANVAS_ZOOM: f32 = 8.;
+
+#[derive(Clone, Copy)]
+struct CanvasZoomRequest {
+    geometry: CanvasGeometry,
+    factor: f32,
+}
 
 fn disconnect_icon_rect(point: Vec2) -> Rect {
     Rect::from_min_max(point - Vec2::splat(9.), point + Vec2::splat(9.))
@@ -58,6 +66,7 @@ struct State {
     busy: bool,
     edits: Vec<BlueprintEditAction>,
     geometry: Option<CanvasGeometry>,
+    requested_zoom: Option<CanvasZoomRequest>,
     painted_canvas: Option<PaintedCanvas>,
     geometry_lease: u64,
     view_ids: Vec<WidgetId>,
@@ -903,6 +912,61 @@ impl BlueprintViews {
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
+    /// Actual logical-pixel scale of the last presented canvas: 1 is 100% (1:1).
+    /// Fit may publish less than 10% for a large graph. A queued request is not yet
+    /// presented; use `requested_zoom_factor` when observing that handoff.
+    pub fn zoom_factor(&self) -> f32 {
+        self.state
+            .borrow()
+            .painted_canvas
+            .map_or(1., |geometry| geometry.scale)
+    }
+
+    /// Pending view intent, projected by Host invalidation or the next input/frame.
+    pub fn requested_zoom_factor(&self) -> Option<f32> {
+        self.state
+            .borrow()
+            .requested_zoom
+            .map(|request| request.factor)
+    }
+
+    /// Queue an absolute 10%..800% view scale around this canvas's center.
+    /// Returns false for invalid input, an unavailable canvas or no effective change.
+    /// The Host follows an accepted request with `invalidate_changed_views` so the
+    /// retained scene observes it. No author data, history or write permission is used.
+    pub fn set_zoom_factor(&self, factor: f32) -> bool {
+        if !factor.is_finite() || factor <= 0. {
+            return false;
+        }
+        let mut state = self.state.borrow_mut();
+        let Some(geometry) = state.geometry else {
+            return false;
+        };
+        if geometry.bounds.width() <= 0. || geometry.bounds.height() <= 0. {
+            return false;
+        }
+        let factor = factor.clamp(MIN_CANVAS_ZOOM, MAX_CANVAS_ZOOM);
+        let current = state
+            .requested_zoom
+            .map_or(geometry.scale, |request| request.factor);
+        if (current - factor).abs() <= f32::EPSILON {
+            return false;
+        }
+        state.requested_zoom = Some(CanvasZoomRequest { geometry, factor });
+        state.epoch = state.epoch.wrapping_add(1);
+        true
+    }
+
+    /// Relative zoom composes with a queued request and shares the absolute limits.
+    pub fn zoom_by(&self, factor: f32) -> bool {
+        if !factor.is_finite() || factor <= 0. || (factor - 1.).abs() <= f32::EPSILON {
+            return false;
+        }
+        let current = self
+            .requested_zoom_factor()
+            .unwrap_or_else(|| self.zoom_factor());
+        self.set_zoom_factor((current * factor).clamp(MIN_CANVAS_ZOOM, MAX_CANVAS_ZOOM))
+    }
     pub fn navigate_canvas(
         &self,
         scene: &mut eui::UiScene,
@@ -949,6 +1013,7 @@ impl BlueprintViews {
                 let Some(document) = view.state.borrow().document.clone() else {
                     return false;
                 };
+                view.apply_requested_zoom();
                 view.cancel_pointer_intents(false);
                 view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
                 view.gesture = None;
@@ -980,6 +1045,10 @@ impl BlueprintViews {
             {
                 scene.with_widget_mut_preserving_structure(id, |widget| {
                     if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
+                        // The Host may render immediately after handling an action,
+                        // before another input/update pass. Project the queued view
+                        // intent now so that paint cannot clean its epoch unapplied.
+                        view.apply_requested_zoom();
                         view.cancel_stale();
                     }
                 });
@@ -987,6 +1056,7 @@ impl BlueprintViews {
         }
     }
     pub fn fit_canvas(&self, scene: &mut eui::UiScene) {
+        self.state.borrow_mut().requested_zoom = None;
         let ids = self.state.borrow().view_ids.clone();
         for id in ids {
             scene.with_widget_mut_preserving_structure(id, |widget| {
@@ -2483,12 +2553,58 @@ impl View {
         self.zoom_by(point, (delta * 0.002).exp(), d);
     }
     fn zoom_by(&mut self, point: Vec2, factor: f32, d: &BlueprintEditor) {
+        if !factor.is_finite() || factor <= 0. {
+            return;
+        }
         self.pan_inertia.cancel();
+        if (factor - 1.).abs() <= f32::EPSILON {
+            return;
+        }
         let (old_origin, old_scale) = self.transform(d);
-        self.zoom = (self.zoom * factor).clamp(0.1, 8.);
+        let next_scale = (old_scale * factor).clamp(MIN_CANVAS_ZOOM, MAX_CANVAS_ZOOM);
+        // `zoom` is relative to the cached auto-fit basis. Limit actual scale so
+        // 100% remains 1:1 even when auto-fit used a much smaller base scale.
+        self.zoom *= next_scale / old_scale;
         let (new_origin, new_scale) = self.transform(d);
         self.pan += point - new_origin - (point - old_origin) * (new_scale / old_scale);
         self.dirty = true;
+    }
+
+    fn apply_requested_zoom(&mut self) {
+        if !matches!(self.kind, Kind::Canvas) {
+            return;
+        }
+        let (request, context, document) = {
+            let mut state = self.state.borrow_mut();
+            (
+                state.requested_zoom.take(),
+                state.context,
+                state.document.clone(),
+            )
+        };
+        let Some(request) = request else {
+            return;
+        };
+        if request.geometry.widget != self.id
+            || request.geometry.bounds != self.bounds
+            || context != Some(request.geometry.context)
+            || self.bounds.width() <= 0.
+            || self.bounds.height() <= 0.
+        {
+            return;
+        }
+        let Some(document) = document else {
+            return;
+        };
+        self.cancel_pointer_intents(false);
+        self.release_pointer_pending |= self.gesture.is_some() || self.drag.is_some();
+        self.gesture = None;
+        self.drag = None;
+        self.clear_hover();
+        let current = self.transform(&document).1;
+        let center = (self.bounds.min + self.bounds.max) * 0.5;
+        self.zoom_by(center, request.factor / current, &document);
+        self.state.borrow_mut().pan_inertia_active = false;
     }
 
     fn transient_nodes(&self, state: &State) -> BTreeSet<NodeId> {
@@ -2883,8 +2999,15 @@ impl Widget for View {
     }
     fn needs_frame(&self) -> bool {
         self.released_fusion.is_some()
+            || (matches!(self.kind, Kind::Canvas)
+                && self
+                    .state
+                    .borrow()
+                    .requested_zoom
+                    .is_some_and(|request| request.geometry.widget == self.id))
     }
     fn update_frame(&mut self, delta: f32, theme: eui::MotionTheme) -> eui::WidgetUpdate {
+        self.apply_requested_zoom();
         if let Some(mut effect) = self.released_fusion {
             if !self.released_fusion_valid(effect) || !theme.enabled || theme.reduced_motion {
                 self.released_fusion = None;
@@ -3217,6 +3340,7 @@ impl Widget for View {
         if ctx.current_target() != self.id {
             return;
         }
+        self.apply_requested_zoom();
         if self.release_pointer_pending {
             self.release_pointer_pending = false;
             ctx.release_pointer();
@@ -5017,6 +5141,206 @@ mod tests {
             transform(&scene).1 > scale,
             "standalone EUI wheel fallback remains available next frame"
         );
+    }
+    fn present_zoom(views: &BlueprintViews, scene: &mut eui::UiScene) {
+        views.invalidate_changed_views(scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+    }
+
+    #[test]
+    fn titlebar_zoom_absolute_scale_reaches_one_to_one_after_large_graph_fit() {
+        let (views, mut scene, original, first, second) = editable_fixture(Kind::Canvas);
+        let mut large = (*original).clone();
+        assert!(large.move_node(second, Vec2::new(20000., 10000.)));
+        let large = Arc::new(large);
+        let context = views.state.borrow().context.unwrap();
+        views.sync_author_snapshot(large.clone(), context, Some(first), String::new());
+        views.fit_canvas(&mut scene);
+        present_zoom(&views, &mut scene);
+        let fitted = views.canvas_geometry().unwrap();
+        assert!(fitted.scale < MIN_CANVAS_ZOOM, "fit may show less than 10%");
+        assert!(!views.zoom_by(1.));
+        let center = (fitted.bounds.min + fitted.bounds.max) * 0.5;
+        assert!(views.navigate_canvas(&mut scene, center, Vec2::new(18., -6.), 1., true));
+        present_zoom(&views, &mut scene);
+        let before = views.canvas_geometry().unwrap();
+        assert_eq!(
+            before.scale, fitted.scale,
+            "pan does not clamp a fitted view's scale"
+        );
+        assert_eq!(views.zoom_factor(), before.scale);
+        let center = (before.bounds.min + before.bounds.max) * 0.5;
+        let anchor = before.screen_to_document(center).unwrap();
+        assert!(views.set_zoom_factor(1.));
+        assert_eq!(views.requested_zoom_factor(), Some(1.));
+        assert_eq!(
+            views.zoom_factor(),
+            before.scale,
+            "pending intent is not yet painted"
+        );
+        present_zoom(&views, &mut scene);
+        let after = views.canvas_geometry().unwrap();
+        assert!((views.zoom_factor() - 1.).abs() < 0.0001);
+        assert!((after.origin + anchor * after.scale - center).length() < 0.01);
+        assert_eq!(views.requested_zoom_factor(), None);
+        assert!(Arc::ptr_eq(
+            views.state.borrow().document.as_ref().unwrap(),
+            &large
+        ));
+        assert_eq!(views.state.borrow().context, Some(context));
+        assert_eq!(
+            large.node(first).unwrap().position,
+            original.node(first).unwrap().position
+        );
+        assert_eq!(
+            large.node(second).unwrap().position,
+            Vec2::new(20000., 10000.)
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(views.take_selection_actions().is_empty());
+        views.fit_canvas(&mut scene);
+        present_zoom(&views, &mut scene);
+        assert!((views.zoom_factor() - before.scale).abs() < 0.0001);
+    }
+
+    #[test]
+    fn titlebar_zoom_limits_invalid_values_and_composes_requests_without_author_edits() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        assert!(views.set_zoom_factor(8.));
+        present_zoom(&views, &mut scene);
+        assert!((views.zoom_factor() - 8.).abs() < 0.0001);
+        assert!(!views.set_zoom_factor(99.));
+        assert!(!views.zoom_by(2.));
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0., -1.] {
+            assert!(!views.set_zoom_factor(invalid));
+            assert!(!views.zoom_by(invalid));
+        }
+        assert!(views.set_zoom_factor(0.01));
+        present_zoom(&views, &mut scene);
+        assert!((views.zoom_factor() - 0.1).abs() < 0.0001);
+        assert!(!views.zoom_by(0.5));
+        assert!(views.set_zoom_factor(1.));
+        assert!(views.zoom_by(1.5));
+        assert!(views.zoom_by(0.5));
+        assert_eq!(views.requested_zoom_factor(), Some(0.75));
+        present_zoom(&views, &mut scene);
+        assert!((views.zoom_factor() - 0.75).abs() < 0.0001);
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn titlebar_zoom_cancels_pointer_draft_and_matches_device_navigation() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let down = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, down, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            down + Vec2::new(30., 20.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(views.set_zoom_factor(1.5));
+        pointer_event(
+            &mut scene,
+            down + Vec2::new(50., 30.),
+            PointerEventKind::Up,
+            false,
+        );
+        present_zoom(&views, &mut scene);
+        assert!(views.take_edit_actions().is_empty());
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture
+                .is_none()
+        );
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+        let after = views.canvas_geometry().unwrap();
+        let (device_views, mut device_scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let device_before = device_views.canvas_geometry().unwrap();
+        let center = (device_before.bounds.min + device_before.bounds.max) * 0.5;
+        assert!(device_views.navigate_canvas(
+            &mut device_scene,
+            center,
+            Vec2::ZERO,
+            1.5 / device_before.scale,
+            true
+        ));
+        present_zoom(&device_views, &mut device_scene);
+        let device_after = device_views.canvas_geometry().unwrap();
+        assert!((after.scale - device_after.scale).abs() < 0.0001);
+        assert!((after.origin - device_after.origin).length() < 0.001);
+    }
+
+    #[test]
+    fn titlebar_zoom_noop_is_constant_time_and_stale_requests_do_not_retarget() {
+        let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
+        assert!(views.set_zoom_factor(2.));
+        present_zoom(&views, &mut scene);
+        scene.root_mut().mark_clean();
+        let epoch = views.state.borrow().epoch;
+        for _ in 0..10000 {
+            assert!(!views.set_zoom_factor(2.));
+            assert!(!views.zoom_by(1.));
+        }
+        assert_eq!(views.state.borrow().epoch, epoch);
+        assert!(!scene.root().is_dirty());
+        assert!(views.set_zoom_factor(3.));
+        let mut context = views.state.borrow().context.unwrap();
+        context.document_revision += 1;
+        views.set_edit_context(Some(context), false, false);
+        present_zoom(&views, &mut scene);
+        assert!((views.zoom_factor() - 2.).abs() < 0.0001);
+        assert_eq!(views.requested_zoom_factor(), None);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn titlebar_zoom_projects_before_immediate_host_render_and_pending_work_needs_a_frame() {
+        let (views, mut scene, graph, _, _) = editable_fixture(Kind::Canvas);
+        let size = Vec2::new(800., 600.);
+        scene.render(size);
+        let before = views.zoom_factor();
+        let context = views.state.borrow().context;
+        assert!(views.set_zoom_factor(1.75));
+        assert_eq!(views.requested_zoom_factor(), Some(1.75));
+        assert!(scene.root().needs_frame());
+        // Match CellEditor's action handler: invalidate, then render immediately.
+        // There is deliberately no scene.update between the request and this paint.
+        views.invalidate_changed_views(&mut scene);
+        scene.render(size);
+        assert!((views.zoom_factor() - 1.75).abs() < 0.0001);
+        assert_ne!(views.zoom_factor(), before);
+        assert_eq!(views.requested_zoom_factor(), None);
+        assert!(!scene.root().needs_frame());
+
+        assert!(views.set_zoom_factor(2.));
+        // Cleaning paint state alone must not erase outstanding navigation work.
+        scene.root_mut().mark_clean();
+        assert!(scene.root().needs_frame());
+        scene.update(size, Default::default());
+        scene.render(size);
+        assert!((views.zoom_factor() - 2.).abs() < 0.0001);
+        assert_eq!(views.requested_zoom_factor(), None);
+        assert_eq!(views.state.borrow().context, context);
+        assert!(Arc::ptr_eq(
+            views.state.borrow().document.as_ref().unwrap(),
+            &graph
+        ));
+        assert!(views.take_edit_actions().is_empty());
     }
     #[test]
     fn semantic_pan_is_transient_and_navigation_rejects_nonvisible_canvas() {

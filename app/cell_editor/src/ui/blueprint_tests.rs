@@ -538,8 +538,7 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
         message_texts(&editor),
         ["Saved author output", "Saved author output"]
     );
-    editor.handle_blueprint_command("blueprint-save");
-    settle(&mut editor, None);
+    click(&mut editor, "保存蓝图");
     assert!(
         !editor
             .project_controller

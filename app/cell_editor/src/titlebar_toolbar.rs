@@ -1,8 +1,8 @@
 //! Window-local presentation only. Every mounted toolbar is bound to one immutable owner.
 use eui::{
-    Button, EventContext, IconRequestCollector, LayoutConstraints, Renderer, StrokeStyle, Theme,
-    UiAction, UiActionKind, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId,
-    WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+    Button, EventContext, IconRequestCollector, LayoutConstraints, Renderer, StrokeStyle,
+    TextInput, Theme, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
+    Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
@@ -28,23 +28,58 @@ pub(crate) enum ToolbarOwner {
 pub(crate) enum PrimaryAction {
     BlueprintRun,
     BlueprintStop,
+    BlueprintSave,
+    BlueprintUndo,
+    BlueprintRedo,
+    BlueprintZoomOut,
+    BlueprintZoomIn,
+    BlueprintFit,
     UiDesign,
     UiPreview,
+    UiSave,
+    UiUndo,
+    UiRedo,
+    UiFit,
+    UiZoomOut,
+    UiZoomIn,
+    UiCanvasSize,
     SceneRun,
     ScenePause,
     SceneStop,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToolbarGroup {
+    Runtime,
+    History,
+    View,
+    Canvas,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ToolbarCommand {
+    Primary(PrimaryAction),
+    SetZoom(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ZoomPresentation {
+    pub factor: f32,
+    pub enabled: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActionPresentation {
     pub action: PrimaryAction,
+    pub group: ToolbarGroup,
     pub label: String,
     pub icon: &'static str,
     pub enabled: bool,
     pub selected: bool,
+    pub icon_only: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ToolbarModel {
     pub owner: ToolbarOwner,
     pub name: String,
@@ -52,6 +87,13 @@ pub(crate) struct ToolbarModel {
     pub icon: &'static str,
     pub status: String,
     pub actions: Vec<ActionPresentation>,
+    pub zoom: Option<ZoomPresentation>,
+}
+
+#[derive(Clone, Copy)]
+enum RowItem {
+    Action(usize),
+    Zoom,
 }
 
 /// A Button leaf with its stable accessible label retained in the icon-only layout.
@@ -102,23 +144,29 @@ impl ActionButton {
             return;
         }
         self.presentation = presentation.clone();
-        self.button.set_label(if self.compact {
-            ""
-        } else {
-            &presentation.label
-        });
+        self.button
+            .set_label(if self.compact || presentation.icon_only {
+                ""
+            } else {
+                &presentation.label
+            });
         self.style();
     }
     fn set_compact(&mut self, compact: bool) {
         self.compact = compact;
-        self.button.set_label(if compact {
-            ""
-        } else {
-            &self.presentation.label
-        });
+        self.button
+            .set_label(if compact || self.presentation.icon_only {
+                ""
+            } else {
+                &self.presentation.label
+            });
     }
     fn full_width(&self) -> f32 {
-        38. + self.presentation.label.chars().count() as f32 * 12.
+        if self.presentation.icon_only {
+            28.
+        } else {
+            38. + self.presentation.label.chars().count() as f32 * 12.
+        }
     }
 }
 impl Widget for ActionButton {
@@ -201,6 +249,9 @@ pub(crate) struct TitlebarToolbar {
     dirty: bool,
     layout_dirty: bool,
     doc_icon: eui::Icon,
+    zoom_input: Option<TextInput>,
+    zoom_editing: bool,
+    separators: Vec<f32>,
 }
 impl TitlebarToolbar {
     pub fn new(model: ToolbarModel) -> Self {
@@ -211,6 +262,15 @@ impl TitlebarToolbar {
             .map(ActionButton::new)
             .collect();
         let doc_icon = eui::Icon::from_ref(cell_icons::IconRef::from_static(model.icon));
+        let zoom_input = model.zoom.map(|zoom| {
+            let mut input = TextInput::new();
+            input.set_placeholder("缩放倍率");
+            input.set_submit_on_blur(true);
+            input.set_text(zoom_text(zoom.factor));
+            input.set_enabled(zoom.enabled);
+            style_zoom_input(&mut input, &Theme::default());
+            input
+        });
         Self {
             id: WidgetId::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -224,6 +284,9 @@ impl TitlebarToolbar {
             dirty: true,
             layout_dirty: true,
             doc_icon,
+            zoom_input,
+            zoom_editing: false,
+            separators: Vec::new(),
         }
     }
     pub fn sync(&mut self, model: ToolbarModel) -> bool {
@@ -244,6 +307,25 @@ impl TitlebarToolbar {
             self.doc_icon
                 .set_ref(Some(cell_icons::IconRef::from_static(model.icon)));
         }
+        if let (Some(input), Some(zoom)) = (&mut self.zoom_input, model.zoom) {
+            input.set_enabled(zoom.enabled);
+            if !zoom.enabled {
+                self.zoom_editing = false;
+            }
+            if !self.zoom_editing && input.preedit().is_empty() {
+                let text = zoom_text(zoom.factor);
+                if input.text() != text {
+                    input.set_text(text);
+                }
+            }
+        }
+        assert_eq!(self.zoom_input.is_some(), model.zoom.is_some());
+        self.layout_dirty |= self
+            .model
+            .actions
+            .iter()
+            .zip(&model.actions)
+            .any(|(a, b)| a.group != b.group);
         self.model = model;
         self.dirty = true;
         self.layout_dirty |= previous_size != self.preferred_size();
@@ -255,18 +337,101 @@ impl TitlebarToolbar {
             .find(|b| b.presentation.action == action)
             .map(Widget::id)
     }
+    pub fn zoom_id(&self) -> Option<WidgetId> {
+        self.zoom_input.as_ref().map(Widget::id)
+    }
     /// Generic UI actions carry no device identity. Each button ID belongs to this owner only.
-    pub fn action(&mut self, action: &UiAction) -> Option<(PrimaryAction, ToolbarOwner)> {
+    pub fn action(&mut self, action: &UiAction) -> Option<(ToolbarCommand, ToolbarOwner)> {
+        if Some(action.source) == self.zoom_id() {
+            let zoom = self.model.zoom?;
+            match (&action.kind, &action.value) {
+                (UiActionKind::ValueChanged, UiActionValue::Text(text))
+                    if zoom.enabled
+                        && self
+                            .zoom_input
+                            .as_ref()
+                            .is_some_and(|input| input.text() == text) =>
+                {
+                    self.zoom_editing = true;
+                }
+                (UiActionKind::Submitted, UiActionValue::Text(text)) => {
+                    if !self
+                        .zoom_input
+                        .as_ref()
+                        .is_some_and(|input| input.text() == text)
+                    {
+                        return None;
+                    }
+                    self.zoom_editing = false;
+                    let factor = zoom.enabled.then(|| parse_zoom(text)).flatten();
+                    let factor_changed =
+                        factor.is_some_and(|factor| (factor - zoom.factor).abs() > 0.00001);
+                    let input = self.zoom_input.as_mut().unwrap();
+                    input.set_text(zoom_text(factor.unwrap_or(zoom.factor)));
+                    self.dirty = true;
+                    if factor_changed {
+                        return Some((
+                            ToolbarCommand::SetZoom(factor.unwrap()),
+                            self.model.owner.clone(),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+            return None;
+        }
         let button = self.buttons.iter().find(|b| b.id() == action.source)?;
         match action.kind {
-            UiActionKind::Activated if button.presentation.enabled => {
-                Some((button.presentation.action, self.model.owner.clone()))
-            }
+            UiActionKind::Activated if button.presentation.enabled => Some((
+                ToolbarCommand::Primary(button.presentation.action),
+                self.model.owner.clone(),
+            )),
             _ => None,
         }
     }
     pub fn contains_action(&self, source: WidgetId) -> bool {
-        self.buttons.iter().any(|b| b.id() == source)
+        self.buttons.iter().any(|b| b.id() == source) || Some(source) == self.zoom_id()
+    }
+    fn row_items(&self) -> Vec<(RowItem, ToolbarGroup)> {
+        let zoom_position = self
+            .buttons
+            .iter()
+            .position(|button| {
+                matches!(
+                    button.presentation.action,
+                    PrimaryAction::BlueprintZoomOut | PrimaryAction::UiZoomOut
+                )
+            })
+            .map(|index| index + 1)
+            .unwrap_or(self.buttons.len());
+        let mut items =
+            Vec::with_capacity(self.buttons.len() + usize::from(self.zoom_input.is_some()));
+        for (index, button) in self.buttons.iter().enumerate() {
+            if index == zoom_position && self.zoom_input.is_some() {
+                items.push((RowItem::Zoom, ToolbarGroup::View));
+            }
+            items.push((RowItem::Action(index), button.presentation.group));
+        }
+        if zoom_position == self.buttons.len() && self.zoom_input.is_some() {
+            items.push((RowItem::Zoom, ToolbarGroup::View));
+        }
+        items
+    }
+    fn row_width(&self, compact: bool) -> f32 {
+        let items = self.row_items();
+        let widths = items
+            .iter()
+            .map(|(item, _)| match item {
+                RowItem::Zoom => 64.,
+                RowItem::Action(_) if compact => 28.,
+                RowItem::Action(index) => self.buttons[*index].full_width(),
+            })
+            .sum::<f32>();
+        widths
+            + items
+                .windows(2)
+                .map(|pair| if pair[0].1 == pair[1].1 { 4. } else { 17. })
+                .sum::<f32>()
     }
     fn tooltip_bounds(&self) -> Option<Rect> {
         let text = self.tooltip.as_ref()?;
@@ -292,20 +457,15 @@ impl Widget for TitlebarToolbar {
         self.bounds
     }
     fn preferred_size(&self) -> Vec2 {
-        let actions = self
-            .buttons
-            .iter()
-            .map(ActionButton::full_width)
-            .sum::<f32>();
         Vec2::new(
-            (actions
+            (self.row_width(false)
                 + 160.
                 + if self.model.status.is_empty() {
                     0.
                 } else {
                     76.
                 })
-            .min(560.),
+            .min(720.),
             28.,
         )
     }
@@ -325,42 +485,75 @@ impl Widget for TitlebarToolbar {
             Vec2::splat(16.),
         );
         let width = bounds.width().max(0.);
-        let gap = 4.;
-        let count = self.buttons.len();
-        let gaps = gap * count.saturating_sub(1) as f32;
-        let labeled = self
-            .buttons
-            .iter()
-            .map(ActionButton::full_width)
-            .sum::<f32>()
-            + gaps;
-        let compact = width < labeled + 76.;
-        let action_width = if compact {
-            count as f32 * 28. + gaps
+        let items = self.row_items();
+        let labeled = self.row_width(false);
+        // Spend the document-name space before removing mode labels.
+        let compact = width < labeled;
+        let desired = self.row_width(compact);
+        let zoom_width = if self.zoom_input.is_some() {
+            64_f32.min(width)
         } else {
-            labeled
+            0.
+        };
+        let gaps = items
+            .windows(2)
+            .map(|pair| if pair[0].1 == pair[1].1 { 4. } else { 17. })
+            .sum::<f32>();
+        let gap_scale = if gaps > 0. {
+            ((width - zoom_width - self.buttons.len() as f32).max(0.) / gaps).min(1.)
+        } else {
+            1.
+        };
+        let button_budget = (width - zoom_width - gaps * gap_scale).max(0.);
+        let button_scale = if compact && desired > width {
+            (button_budget / (self.buttons.len().max(1) as f32 * 28.)).min(1.)
+        } else {
+            1.
+        };
+        let action_width = if compact {
+            self.buttons.len() as f32 * 28. * button_scale + zoom_width + gaps * gap_scale
+        } else {
+            desired
         };
         self.status_width = if !self.model.status.is_empty() && width >= action_width + 180. {
             76.
         } else {
             0.
         };
-        self.name_width = (width - action_width - self.status_width - 12.).max(0.);
+        self.name_width = (width - action_width - self.status_width - 12.).clamp(0., 160.);
         let mut x = bounds.min.x + self.name_width + if self.name_width > 0. { 12. } else { 0. };
-        for button in &mut self.buttons {
-            button.set_compact(compact);
-            let desired = if compact {
-                ((width - gaps).max(0.) / count.max(1) as f32).min(28.)
-            } else {
-                button.full_width()
-            };
-            let available = (bounds.max.x - x).max(0.);
-            let w = desired.min(available);
-            button.arrange_in_slot(Rect::from_min_max(
-                Vec2::new(x, bounds.min.y),
-                Vec2::new(x + w, bounds.max.y),
-            ));
-            x += w + gap;
+        self.separators.clear();
+        let mut previous = None;
+        let height = bounds.height().min(28.).max(0.);
+        let y = bounds.min.y + (bounds.height() - height).max(0.) * 0.5;
+        for (item, group) in items {
+            if let Some(previous) = previous {
+                if previous != group {
+                    self.separators.push(x + 8. * gap_scale);
+                    x += 17. * gap_scale;
+                } else {
+                    x += 4. * gap_scale;
+                }
+            }
+            let w = match item {
+                RowItem::Zoom => zoom_width,
+                RowItem::Action(index) => {
+                    self.buttons[index].set_compact(compact);
+                    if compact {
+                        28. * button_scale
+                    } else {
+                        self.buttons[index].full_width()
+                    }
+                }
+            }
+            .min((bounds.max.x - self.status_width - x).max(0.));
+            let rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + w, y + height));
+            match item {
+                RowItem::Zoom => self.zoom_input.as_mut().unwrap().arrange_in_slot(rect),
+                RowItem::Action(index) => self.buttons[index].arrange_in_slot(rect),
+            }
+            x += w;
+            previous = Some(group);
         }
         self.dirty = true;
         self.layout_dirty = false;
@@ -401,6 +594,19 @@ impl Widget for TitlebarToolbar {
         for button in &self.buttons {
             renderer.render_widget(button);
         }
+        if let Some(input) = &self.zoom_input {
+            renderer.render_widget(input);
+        }
+        for x in &self.separators {
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(*x, self.bounds.min.y + 6.),
+                    Vec2::new(*x + 1., self.bounds.max.y - 6.),
+                ),
+                Some(self.theme.palette.border),
+                None,
+            );
+        }
         if self.status_width > 0. {
             renderer.draw_text(
                 Vec2::new(
@@ -425,6 +631,39 @@ impl Widget for TitlebarToolbar {
         if !matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target) {
             return;
         }
+        if Some(ctx.target()) == self.zoom_id() {
+            if matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == eui::UiFocusEventKind::Out)
+                && self
+                    .zoom_input
+                    .as_ref()
+                    .is_some_and(|input| !input.preedit().is_empty())
+            {
+                self.zoom_editing = false;
+                if let (Some(input), Some(zoom)) = (&mut self.zoom_input, self.model.zoom) {
+                    input.set_text(zoom_text(zoom.factor));
+                }
+                self.dirty = true;
+            }
+            if matches!(&event.kind, UiEventKind::Key(key) if key.key == eui::UiKey::Escape) {
+                self.zoom_editing = false;
+                if let (Some(input), Some(zoom)) = (&mut self.zoom_input, self.model.zoom) {
+                    input.update_interaction(eui::EventState {
+                        focus: input.is_focused(),
+                        focus_visible: input.is_focus_visible(),
+                        text_edit: Some(eui::TextEditState {
+                            preedit: Some(String::new()),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
+                    input.set_text(zoom_text(zoom.factor));
+                }
+                self.dirty = true;
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
+        }
         if let UiEventKind::Pointer(pointer) = &event.kind {
             let next = if matches!(
                 pointer.kind,
@@ -440,6 +679,12 @@ impl Widget for TitlebarToolbar {
                     .iter()
                     .find(|b| contains(b.bounds(), pointer.position))
                     .map(|b| b.presentation.label.clone())
+                    .or_else(|| {
+                        self.zoom_input
+                            .as_ref()
+                            .filter(|input| contains(input.bounds(), pointer.position))
+                            .map(|_| "缩放倍率 · 10%–800% · Enter 确认，Esc 取消".into())
+                    })
                     .or_else(|| {
                         Some(
                             if self.status_width > 0.
@@ -505,14 +750,22 @@ impl Widget for TitlebarToolbar {
         for b in &self.buttons {
             f(b)
         }
+        if let Some(input) = &self.zoom_input {
+            f(input);
+        }
     }
     fn visit_children_mut(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
         for b in &mut self.buttons {
             f(b)
         }
+        if let Some(input) = &mut self.zoom_input {
+            f(input);
+        }
     }
     fn is_dirty(&self) -> bool {
-        self.dirty || self.buttons.iter().any(Widget::is_dirty)
+        self.dirty
+            || self.buttons.iter().any(Widget::is_dirty)
+            || self.zoom_input.as_ref().is_some_and(Widget::is_dirty)
     }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
@@ -529,6 +782,9 @@ impl Widget for TitlebarToolbar {
         for b in &mut self.buttons {
             b.mark_clean()
         }
+        if let Some(input) = &mut self.zoom_input {
+            input.mark_clean();
+        }
     }
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::default().with_label(self.model.description.clone())
@@ -539,6 +795,9 @@ impl Widget for TitlebarToolbar {
         for b in &mut self.buttons {
             b.apply_theme(theme)
         }
+        if let Some(input) = &mut self.zoom_input {
+            style_zoom_input(input, theme);
+        }
         self.dirty = true;
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -547,6 +806,33 @@ impl Widget for TitlebarToolbar {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+}
+fn style_zoom_input(input: &mut TextInput, theme: &Theme) {
+    let style = input.style_mut();
+    *style = eui::TextInputStyle::from_theme(theme);
+    style.font_size = 11.;
+    style.padding = Vec2::new(6., 4.);
+    style.min_size = Vec2::new(64., 28.);
+    style.corner_radii = CornerRadii::same(4.);
+}
+fn parse_zoom(text: &str) -> Option<f32> {
+    let text = text.trim();
+    let percentage = text
+        .strip_suffix('%')
+        .unwrap_or(text)
+        .trim()
+        .parse::<f32>()
+        .ok()?;
+    (percentage.is_finite() && (10. ..=800.).contains(&percentage)).then_some(percentage / 100.)
+}
+fn zoom_text(factor: f32) -> String {
+    let percentage = if factor.is_finite() {
+        factor * 100.
+    } else {
+        100.
+    };
+    let text = format!("{percentage:.1}");
+    format!("{}%", text.trim_end_matches('0').trim_end_matches('.'))
 }
 fn contains(bounds: Rect, point: Vec2) -> bool {
     point.x >= bounds.min.x
@@ -604,6 +890,332 @@ fn shorten(text: &str, width: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::{SemanticsAction, SemanticsActionRequest, UiRuntime, UiScene};
+
+    fn zoom_model() -> ToolbarModel {
+        let mut model = model(0);
+        model.status.clear();
+        model.zoom = Some(ZoomPresentation {
+            factor: 1.,
+            enabled: true,
+        });
+        model.actions = [
+            (
+                PrimaryAction::BlueprintRun,
+                ToolbarGroup::Runtime,
+                "运行",
+                "cell/actions/play",
+            ),
+            (
+                PrimaryAction::BlueprintStop,
+                ToolbarGroup::Runtime,
+                "终止",
+                "cell/actions/stop",
+            ),
+            (
+                PrimaryAction::BlueprintSave,
+                ToolbarGroup::History,
+                "保存",
+                "cell/actions/save",
+            ),
+            (
+                PrimaryAction::BlueprintUndo,
+                ToolbarGroup::History,
+                "撤销",
+                "cell/actions/undo",
+            ),
+            (
+                PrimaryAction::BlueprintRedo,
+                ToolbarGroup::History,
+                "重做",
+                "cell/actions/redo",
+            ),
+            (
+                PrimaryAction::BlueprintZoomOut,
+                ToolbarGroup::View,
+                "缩小",
+                "cell/actions/zoom-out",
+            ),
+            (
+                PrimaryAction::BlueprintZoomIn,
+                ToolbarGroup::View,
+                "放大",
+                "cell/actions/zoom-in",
+            ),
+            (
+                PrimaryAction::BlueprintFit,
+                ToolbarGroup::View,
+                "适应视图",
+                "cell/actions/fit-view",
+            ),
+            (
+                PrimaryAction::UiCanvasSize,
+                ToolbarGroup::Canvas,
+                "画布尺寸",
+                "cell/actions/fit-view",
+            ),
+            (
+                PrimaryAction::UiPreview,
+                ToolbarGroup::Canvas,
+                "预览",
+                "cell/actions/play",
+            ),
+        ]
+        .into_iter()
+        .map(|(action, group, label, icon)| ActionPresentation {
+            action,
+            group,
+            label: label.into(),
+            icon,
+            enabled: true,
+            selected: false,
+            icon_only: action != PrimaryAction::UiPreview,
+        })
+        .collect();
+        model
+    }
+
+    fn zoom_runtime() -> (UiRuntime, WidgetId, WidgetId) {
+        let toolbar = TitlebarToolbar::new(zoom_model());
+        let id = toolbar.id();
+        let zoom = toolbar.zoom_id().unwrap();
+        let mut runtime = UiRuntime::new(UiScene::new(toolbar));
+        runtime.update(Vec2::new(720., 35.));
+        runtime.focus_widget(zoom);
+        runtime.update(Vec2::new(720., 35.));
+        (runtime, id, zoom)
+    }
+
+    fn commands(
+        runtime: &mut UiRuntime,
+        id: WidgetId,
+        actions: &[UiAction],
+    ) -> Vec<ToolbarCommand> {
+        runtime
+            .scene_mut()
+            .with_widget_mut(id, |widget| {
+                let toolbar = widget
+                    .as_any_mut()
+                    .downcast_mut::<TitlebarToolbar>()
+                    .unwrap();
+                actions
+                    .iter()
+                    .filter_map(|action| toolbar.action(action).map(|(command, _)| command))
+                    .collect()
+            })
+            .unwrap()
+    }
+
+    fn text(runtime: &UiRuntime, zoom: WidgetId) -> String {
+        runtime
+            .scene()
+            .with_widget(zoom, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<TextInput>()
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            })
+            .unwrap()
+    }
+
+    fn semantic_zoom_text(runtime: &mut UiRuntime, id: WidgetId, zoom: WidgetId, value: &str) {
+        runtime.perform_semantics_action(SemanticsActionRequest {
+            target: zoom,
+            action: SemanticsAction::SetValue(value.into()),
+        });
+        let frame = runtime.update(Vec2::new(720., 35.));
+        assert!(commands(runtime, id, &frame.actions).is_empty());
+    }
+
+    #[test]
+    fn titlebar_zoom_parser_accepts_bounded_percentages_and_rejects_nonfinite_input() {
+        for (value, factor) in [
+            ("100", 1.),
+            (" 100% ", 1.),
+            ("12.5%", 0.125),
+            ("800", 8.),
+            ("10%", 0.1),
+        ] {
+            assert_eq!(parse_zoom(value), Some(factor));
+        }
+        for value in [
+            "",
+            "NaN",
+            "nan%",
+            "inf",
+            "Infinity%",
+            "9.9%",
+            "801",
+            "-100",
+            "100%%",
+            "one",
+        ] {
+            assert_eq!(parse_zoom(value), None, "{value}");
+        }
+        assert_eq!(zoom_text(1.), "100%");
+        assert_eq!(zoom_text(1.255), "125.5%");
+    }
+
+    #[test]
+    fn titlebar_zoom_runtime_keyboard_submit_emits_view_command() {
+        let (mut runtime, id, zoom) = zoom_runtime();
+        runtime.select_all();
+        runtime.insert_text("125.5%");
+        let frame = runtime.update(Vec2::new(720., 35.));
+        assert!(commands(&mut runtime, id, &frame.actions).is_empty());
+        assert_eq!(text(&runtime, zoom), "125.5%");
+        runtime.submit_text();
+        let frame = runtime.update(Vec2::new(720., 35.));
+        assert_eq!(
+            commands(&mut runtime, id, &frame.actions),
+            vec![ToolbarCommand::SetZoom(1.255)]
+        );
+        assert_eq!(text(&runtime, zoom), "125.5%");
+    }
+
+    #[test]
+    fn titlebar_zoom_semantic_draft_survives_refresh_and_commits_on_blur() {
+        let (mut runtime, id, zoom) = zoom_runtime();
+        semantic_zoom_text(&mut runtime, id, zoom, "150");
+        let button = runtime
+            .scene_mut()
+            .with_widget_mut(id, |widget| {
+                let toolbar = widget
+                    .as_any_mut()
+                    .downcast_mut::<TitlebarToolbar>()
+                    .unwrap();
+                let mut model = toolbar.model.clone();
+                model.zoom.as_mut().unwrap().factor = 1.25;
+                model.status = "进度已刷新".into();
+                toolbar.sync(model);
+                toolbar.action_id(PrimaryAction::BlueprintRun).unwrap()
+            })
+            .unwrap();
+        assert_eq!(text(&runtime, zoom), "150");
+        runtime.focus_widget(button);
+        let frame = runtime.update(Vec2::new(720., 35.));
+        assert_eq!(
+            commands(&mut runtime, id, &frame.actions),
+            vec![ToolbarCommand::SetZoom(1.5)]
+        );
+        assert_eq!(text(&runtime, zoom), "150%");
+    }
+
+    #[test]
+    fn titlebar_zoom_focus_without_edits_tracks_actual_zoom_and_does_not_revert_on_blur() {
+        let (mut runtime, id, zoom) = zoom_runtime();
+        let button = runtime
+            .scene_mut()
+            .with_widget_mut(id, |widget| {
+                let toolbar = widget
+                    .as_any_mut()
+                    .downcast_mut::<TitlebarToolbar>()
+                    .unwrap();
+                let mut model = toolbar.model.clone();
+                model.zoom.as_mut().unwrap().factor = 2.;
+                toolbar.sync(model);
+                toolbar.action_id(PrimaryAction::BlueprintRun).unwrap()
+            })
+            .unwrap();
+        assert_eq!(text(&runtime, zoom), "200%");
+        runtime.focus_widget(button);
+        let frame = runtime.update(Vec2::new(720., 35.));
+        assert!(commands(&mut runtime, id, &frame.actions).is_empty());
+    }
+
+    #[test]
+    fn titlebar_zoom_escape_and_invalid_submit_restore_latest_actual_factor() {
+        let (mut runtime, id, zoom) = zoom_runtime();
+        semantic_zoom_text(&mut runtime, id, zoom, "175");
+        runtime.scene_mut().with_widget_mut(id, |widget| {
+            let toolbar = widget
+                .as_any_mut()
+                .downcast_mut::<TitlebarToolbar>()
+                .unwrap();
+            let mut model = toolbar.model.clone();
+            model.zoom.as_mut().unwrap().factor = 1.2;
+            toolbar.sync(model);
+        });
+        let frame = runtime.scene_mut().update(
+            Vec2::new(720., 35.),
+            eui::UiInput {
+                cancel: true,
+                ..Default::default()
+            },
+        );
+        assert!(commands(&mut runtime, id, &frame.actions).is_empty());
+        assert_eq!(text(&runtime, zoom), "120%");
+        for value in ["NaN", "Inf", "900", "invalid"] {
+            semantic_zoom_text(&mut runtime, id, zoom, value);
+            runtime.submit_text();
+            let frame = runtime.update(Vec2::new(720., 35.));
+            assert!(commands(&mut runtime, id, &frame.actions).is_empty());
+            assert_eq!(text(&runtime, zoom), "120%");
+        }
+    }
+
+    #[test]
+    fn titlebar_zoom_owner_replacement_rejects_old_source_and_disabled_field() {
+        let mut old = TitlebarToolbar::new(zoom_model());
+        let id = old.zoom_id().unwrap();
+        let action = UiAction::new(id, UiActionKind::Submitted)
+            .with_value(UiActionValue::Text("150%".into()));
+        let mut model = zoom_model();
+        if let ToolbarOwner::Document { group, .. } = &mut model.owner {
+            *group = Some("replacement".into());
+        }
+        let mut replacement = TitlebarToolbar::new(model);
+        assert_ne!(replacement.zoom_id(), Some(id));
+        assert!(!replacement.contains_action(id));
+        assert_eq!(replacement.action(&action), None);
+        old.zoom_input.as_mut().unwrap().set_text("150%");
+        let mut disabled = old.model.clone();
+        disabled.zoom.as_mut().unwrap().enabled = false;
+        old.sync(disabled);
+        assert_eq!(old.action(&action), None);
+        assert_eq!(old.zoom_input.as_ref().unwrap().text(), "100%");
+    }
+
+    #[test]
+    fn titlebar_group_layout_preserves_multiplier_and_stop_for_six_to_ten_actions() {
+        for count in 6..=10 {
+            for width in [720., 560., 420., 300.] {
+                let mut model = zoom_model();
+                model.actions.truncate(count);
+                let mut toolbar = TitlebarToolbar::new(model);
+                toolbar.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(width, 35.)));
+                assert!(
+                    (toolbar.zoom_input.as_ref().unwrap().bounds().width() - 64.).abs() < 0.001
+                );
+                assert!(toolbar.preferred_size().x <= 720.);
+                assert!(toolbar.separators.len() >= 2);
+                let mut last = 0.;
+                for (item, _) in toolbar.row_items() {
+                    let bounds = match item {
+                        RowItem::Action(index) => toolbar.buttons[index].bounds(),
+                        RowItem::Zoom => toolbar.zoom_input.as_ref().unwrap().bounds(),
+                    };
+                    assert!(bounds.width() > 0., "count={count}, width={width}");
+                    assert!(bounds.min.x >= last);
+                    assert!(bounds.max.x <= width + 0.01);
+                    assert_eq!(bounds.height(), 28.);
+                    last = bounds.max.x;
+                }
+                assert!(
+                    toolbar
+                        .buttons
+                        .iter()
+                        .find(|button| button.presentation.action == PrimaryAction::BlueprintStop)
+                        .unwrap()
+                        .bounds()
+                        .width()
+                        > 0.
+                );
+            }
+        }
+    }
     fn model(count: usize) -> ToolbarModel {
         ToolbarModel {
             owner: ToolbarOwner::Document {
@@ -617,6 +1229,7 @@ mod tests {
             description: "场景文档".into(),
             icon: "cell/resources/scene-3d",
             status: "运行中".into(),
+            zoom: None,
             actions: [
                 (PrimaryAction::SceneRun, "运行", "cell/actions/play"),
                 (PrimaryAction::ScenePause, "暂停", "cell/actions/pause"),
@@ -626,10 +1239,12 @@ mod tests {
             .take(count)
             .map(|(action, label, icon)| ActionPresentation {
                 action,
+                group: ToolbarGroup::Runtime,
                 label: label.into(),
                 icon,
                 enabled: true,
                 selected: false,
+                icon_only: false,
             })
             .collect(),
         }

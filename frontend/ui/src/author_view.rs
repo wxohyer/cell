@@ -90,6 +90,26 @@ pub enum UiAuthorMode {
     Design,
     Preview,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiAuthorToolbarAction {
+    Save,
+    ZoomOut,
+    ZoomIn,
+    CycleCanvasSize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiCanvasSizeMode {
+    Fullscreen,
+    Fixed { width: u32, height: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiAuthorToolbarState {
+    pub save_enabled: bool,
+    pub canvas_size_label: String,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiAuthorInputActions {
     /// The application routes author commands once using the actual focused surface.
@@ -168,9 +188,11 @@ pub(super) struct State {
     preview: Option<LayoutPreview>,
     registry: WidgetFactoryRegistry,
     viewport: Vec2,
+    canvas_size_mode: UiCanvasSizeMode,
     pan: Vec2,
     pan_inertia: math::PanInertia,
     zoom: f32,
+    canvas_interaction_generation: u64,
     error: Option<String>,
     host_error: Option<String>,
     preset_keep_rect: bool,
@@ -281,9 +303,11 @@ impl UiAuthorViews {
                 preview: None,
                 registry,
                 viewport: Vec2::new(800., 600.),
-                pan: Vec2::new(24., 24.),
+                canvas_size_mode: UiCanvasSizeMode::Fullscreen,
+                pan: Vec2::ZERO,
                 pan_inertia: math::PanInertia::default(),
                 zoom: 1.,
+                canvas_interaction_generation: 0,
                 error: None,
                 host_error: None,
                 preset_keep_rect: true,
@@ -323,6 +347,80 @@ impl UiAuthorViews {
         self.state.borrow_mut().toolbar_activate(match mode {
             UiAuthorMode::Design => 0,
             UiAuthorMode::Preview => 1,
+        });
+        true
+    }
+
+    pub fn toolbar_state(&self) -> UiAuthorToolbarState {
+        let state = self.state.borrow();
+        UiAuthorToolbarState {
+            save_enabled: state.toolbar_save_enabled(),
+            canvas_size_label: match state.canvas_size_mode {
+                UiCanvasSizeMode::Fullscreen => "全屏 ▾".into(),
+                UiCanvasSizeMode::Fixed { width, height } => format!("{width}×{height} ▾"),
+            },
+        }
+    }
+
+    pub fn canvas_size_mode(&self) -> UiCanvasSizeMode {
+        self.state.borrow().canvas_size_mode
+    }
+
+    pub fn zoom_factor(&self) -> f32 {
+        self.state.borrow().zoom
+    }
+
+    /// Absolute zoom keeps the document point under the canvas center anchored.
+    /// Invalid percentages are rejected without changing author or view state.
+    pub fn set_zoom_factor(&self, zoom: f32) -> bool {
+        if !zoom.is_finite() || !(0.1..=8.0).contains(&zoom) {
+            return false;
+        }
+        let mut state = self.state.borrow_mut();
+        set_view_zoom(&mut state, zoom);
+        true
+    }
+
+    /// Fits the host-sized root or selected fixed viewing frame without author edits.
+    pub fn fit_canvas(&self) -> bool {
+        let mut state = self.state.borrow_mut();
+        let available = Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height());
+        if available.x <= 0.
+            || available.y <= 0.
+            || state.viewport.x <= 0.
+            || state.viewport.y <= 0.
+        {
+            return false;
+        }
+        let margin = if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
+            0.
+        } else {
+            24.
+        };
+        let zoom = ((available.x - margin * 2.).max(1.) / state.viewport.x)
+            .min((available.y - margin * 2.).max(1.) / state.viewport.y)
+            .min(8.);
+        state.zoom = zoom;
+        state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
+        state.pan = (available - state.viewport * zoom) * 0.5;
+        state.pan_inertia.cancel();
+        AuthorView::clear_preview_interaction(&mut state);
+        state.epoch = state.epoch.wrapping_add(1);
+        true
+    }
+
+    /// The Host revalidates the captured document target before activating.
+    /// Saving queues the same revision-bound author action as the former local tool.
+    pub fn activate_titlebar_action(&self, action: UiAuthorToolbarAction) -> bool {
+        let mut state = self.state.borrow_mut();
+        if action == UiAuthorToolbarAction::Save && !state.toolbar_save_enabled() {
+            return false;
+        }
+        state.toolbar_activate(match action {
+            UiAuthorToolbarAction::Save => 2,
+            UiAuthorToolbarAction::ZoomOut => 3,
+            UiAuthorToolbarAction::ZoomIn => 4,
+            UiAuthorToolbarAction::CycleCanvasSize => 5,
         });
         true
     }
@@ -554,7 +652,7 @@ impl UiAuthorViews {
             return false;
         }
         let old_zoom = s.zoom;
-        let new_zoom = (old_zoom * factor).clamp(0.25, 4.0);
+        let new_zoom = (old_zoom * factor).clamp(0.1, 8.0);
         if (new_zoom - old_zoom).abs() <= f32::EPSILON {
             return false;
         }
@@ -1009,6 +1107,8 @@ struct Drag {
     generation: PreviewGeneration,
     view_pan: Vec2,
     view_zoom: f32,
+    view_size_mode: UiCanvasSizeMode,
+    view_interaction_generation: u64,
     start: Vec2,
     bounds: Rect,
     slot: StoredSlot,
@@ -1159,12 +1259,12 @@ impl AuthorView {
                 }
             }
             3 => {
-                s.pan_inertia.cancel();
-                s.zoom = (s.zoom / 1.25).max(0.25);
+                let zoom = (s.zoom / 1.25).max(0.1);
+                set_view_zoom(s, zoom);
             }
             4 => {
-                s.pan_inertia.cancel();
-                s.zoom = (s.zoom * 1.25).min(4.);
+                let zoom = (s.zoom * 1.25).min(8.);
+                set_view_zoom(s, zoom);
             }
             5 => cycle_viewport(s),
             _ => {}
@@ -1501,6 +1601,8 @@ impl AuthorView {
             && s.revision == d.revision
             && s.pan == d.view_pan
             && s.zoom == d.view_zoom
+            && s.canvas_size_mode == d.view_size_mode
+            && s.canvas_interaction_generation == d.view_interaction_generation
             && s.selected == Some(d.node)
             && s.selected_nodes == d.selection
             && s.document
@@ -1560,33 +1662,78 @@ fn translated_slot(mut slot: StoredSlot, delta: Vec2) -> StoredSlot {
     }
     slot
 }
-/// Viewport dimensions belong to the viewing host, never to the author document.
-fn cycle_viewport(s: &mut State) {
-    let presets = [
-        Vec2::new(800., 600.),
-        Vec2::new(1024., 768.),
-        Vec2::new(390., 844.),
-    ];
-    let index = presets
-        .iter()
-        .position(|v| *v == s.viewport)
-        .map_or(0, |i| (i + 1) % presets.len());
-    let viewport = presets[index];
-    if let Some(p) = &mut s.preview {
-        if let Err(error) = p.update(
+fn set_view_zoom(state: &mut State, zoom: f32) {
+    state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
+    let center = Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) * 0.5;
+    let document_point = (center - state.pan) / state.zoom;
+    state.pan = center - document_point * zoom;
+    state.zoom = zoom;
+    state.pan_inertia.cancel();
+    AuthorView::clear_preview_interaction(state);
+    state.epoch = state.epoch.wrapping_add(1);
+}
+
+fn update_viewport(state: &mut State, viewport: Vec2) -> bool {
+    if state.viewport == viewport {
+        return true;
+    }
+    if let Some(preview) = &mut state.preview {
+        match preview.update(
             viewport,
             eui::UiInput {
                 window_focused: Some(false),
                 ..Default::default()
             },
         ) {
-            s.error = Some(error.to_string());
-            return;
+            Ok(frame) => state.collect_platform(frame),
+            Err(error) => {
+                state.error = Some(error.to_string());
+                return false;
+            }
         }
     }
-    s.viewport = viewport;
-    s.preview_pointer = None;
-    s.epoch = s.epoch.wrapping_add(1);
+    state.viewport = viewport;
+    state.pan_inertia.cancel();
+    state.preview_pointer = None;
+    state.preview_focused = false;
+    state.epoch = state.epoch.wrapping_add(1);
+    true
+}
+
+/// Viewing presets are session state; the root always receives its viewing host size.
+fn cycle_viewport(state: &mut State) {
+    let next = match state.canvas_size_mode {
+        UiCanvasSizeMode::Fullscreen => UiCanvasSizeMode::Fixed {
+            width: 800,
+            height: 600,
+        },
+        UiCanvasSizeMode::Fixed {
+            width: 800,
+            height: 600,
+        } => UiCanvasSizeMode::Fixed {
+            width: 1024,
+            height: 768,
+        },
+        UiCanvasSizeMode::Fixed {
+            width: 1024,
+            height: 768,
+        } => UiCanvasSizeMode::Fixed {
+            width: 390,
+            height: 844,
+        },
+        _ => UiCanvasSizeMode::Fullscreen,
+    };
+    let viewport = match next {
+        UiCanvasSizeMode::Fullscreen => {
+            Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height())
+        }
+        UiCanvasSizeMode::Fixed { width, height } => Vec2::new(width as f32, height as f32),
+    };
+    if update_viewport(state, viewport) {
+        state.canvas_size_mode = next;
+        state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
+        state.epoch = state.epoch.wrapping_add(1);
+    }
 }
 fn palette_command(s: &State, index: usize) -> Option<UiAuthorAction> {
     if s.read_only || s.busy {
@@ -1996,6 +2143,9 @@ impl Widget for AuthorView {
             let mut state = self.state.borrow_mut();
             state.canvas_origin = rect.min;
             state.canvas_bounds = rect;
+            if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
+                update_viewport(&mut state, Vec2::new(rect.width(), rect.height()));
+            }
         }
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -2775,6 +2925,9 @@ impl AuthorView {
                                             generation,
                                             view_pan: s.pan,
                                             view_zoom: s.zoom,
+                                            view_size_mode: s.canvas_size_mode,
+                                            view_interaction_generation: s
+                                                .canvas_interaction_generation,
                                             start: point,
                                             bounds,
                                             slot,
@@ -3342,6 +3495,14 @@ mod tests {
     fn canvas_fixture() -> (UiAuthorViews, eui::UiScene, UiNodeId) {
         use ui_editor::layout_document::{ChildLink, UiLayoutNode};
         let views = UiAuthorViews::new();
+        {
+            let mut state = views.state.borrow_mut();
+            state.canvas_size_mode = UiCanvasSizeMode::Fixed {
+                width: 800,
+                height: 600,
+            };
+            state.pan = Vec2::new(24., 24.);
+        }
         let mut doc = LayoutDocument::new("测试", UiLayoutNode::new("AnchorPanel"));
         let button = UiLayoutNode::new("Button");
         let id = button.id;
@@ -3701,6 +3862,165 @@ mod tests {
     }
 
     #[test]
+    fn titlebar_view_tools_reuse_original_state_without_author_commands() {
+        let (views, _, _) = canvas_fixture();
+        let original = views.state.borrow().document.clone().unwrap();
+        let revision = views.state.borrow().revision;
+        let geometry = views.geometry_generation();
+        assert_eq!(views.toolbar_state().canvas_size_label, "800×600 ▾");
+        let initial_zoom = views.state.borrow().zoom;
+        assert!(views.activate_titlebar_action(UiAuthorToolbarAction::ZoomOut));
+        assert_eq!(views.state.borrow().zoom, initial_zoom / 1.25);
+        assert_eq!(views.geometry_generation(), geometry);
+        assert!(views.activate_titlebar_action(UiAuthorToolbarAction::ZoomIn));
+        assert_eq!(views.state.borrow().zoom, initial_zoom);
+        assert!(views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize));
+        assert_eq!(views.toolbar_state().canvas_size_label, "1024×768 ▾");
+        assert_ne!(views.geometry_generation(), geometry);
+        assert!(views.drain_actions().is_empty());
+        assert_eq!(views.state.borrow().revision, revision);
+        assert!(Arc::ptr_eq(
+            &original,
+            views.state.borrow().document.as_ref().unwrap()
+        ));
+    }
+
+    #[test]
+    fn fullscreen_host_resize_fills_root_without_author_change_or_automatic_zoom_reset() {
+        let views = UiAuthorViews::new();
+        let original = Arc::new(LayoutDocument::new(
+            "Host UI",
+            ui_editor::layout_document::UiLayoutNode::new("AnchorPanel"),
+        ));
+        views.set_document(Some(original.clone()), 31);
+        let mut scene = eui::UiScene::from_boxed(views.canvas_widget());
+        assert_eq!(views.canvas_size_mode(), UiCanvasSizeMode::Fullscreen);
+        assert_eq!(views.toolbar_state().canvas_size_label, "全屏 ▾");
+        for size in [Vec2::new(600., 400.), Vec2::new(900., 700.)] {
+            scene.update(size, Default::default());
+            let state = views.state.borrow();
+            assert_eq!(state.viewport, size);
+            assert_eq!(
+                state.preview.as_ref().unwrap().scene().root().bounds(),
+                Rect::from_min_max(Vec2::ZERO, size)
+            );
+            assert_eq!(state.pan, Vec2::ZERO);
+            assert_eq!(state.zoom, 1.);
+        }
+        assert!(views.set_zoom_factor(2.));
+        scene.update(Vec2::new(750., 550.), Default::default());
+        assert_eq!(views.zoom_factor(), 2.);
+        assert!(views.fit_canvas());
+        assert_eq!(views.zoom_factor(), 1.);
+        assert_eq!(views.state.borrow().pan, Vec2::ZERO);
+        assert_eq!(views.state.borrow().revision, 31);
+        assert!(Arc::ptr_eq(
+            &original,
+            views.state.borrow().document.as_ref().unwrap()
+        ));
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn fullscreen_cycle_keeps_desktop_and_mobile_fixed_presets_then_restores_host_size() {
+        let views = UiAuthorViews::new();
+        let mut scene = eui::UiScene::from_boxed(views.canvas_widget());
+        let size = Vec2::new(600., 400.);
+        scene.update(size, Default::default());
+        for expected in [
+            Vec2::new(800., 600.),
+            Vec2::new(1024., 768.),
+            Vec2::new(390., 844.),
+        ] {
+            assert!(views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize));
+            assert_eq!(views.state.borrow().viewport, expected);
+            assert_eq!(
+                views.canvas_size_mode(),
+                UiCanvasSizeMode::Fixed {
+                    width: expected.x as u32,
+                    height: expected.y as u32
+                }
+            );
+            scene.update(Vec2::new(700., 500.), Default::default());
+            assert_eq!(views.state.borrow().viewport, expected);
+            assert!(views.fit_canvas());
+            let state = views.state.borrow();
+            assert!(state.pan.x >= 23.999 && state.pan.y >= 23.999);
+            assert!(state.pan.x + state.viewport.x * state.zoom <= 676.001);
+            assert!(state.pan.y + state.viewport.y * state.zoom <= 476.001);
+        }
+        assert!(views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize));
+        assert_eq!(views.canvas_size_mode(), UiCanvasSizeMode::Fullscreen);
+        assert_eq!(views.state.borrow().viewport, Vec2::new(700., 500.));
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn absolute_zoom_anchors_center_and_can_replace_a_fit_below_ten_percent() {
+        let (views, mut scene, _) = canvas_fixture();
+        scene.update(Vec2::new(60., 60.), Default::default());
+        assert!(views.fit_canvas());
+        assert!(views.zoom_factor() < 0.1);
+        let point = Vec2::new(30., 30.);
+        let before = {
+            let state = views.state.borrow();
+            (point - state.pan) / state.zoom
+        };
+        assert!(views.set_zoom_factor(1.));
+        assert_eq!(views.zoom_factor(), 1.);
+        let state = views.state.borrow();
+        let after = (point - state.pan) / state.zoom;
+        assert!((after - before).length() < 0.001);
+        let pan = state.pan;
+        let epoch = state.epoch;
+        drop(state);
+        for bad in [f32::NAN, f32::INFINITY, 0., 0.09, 8.01] {
+            assert!(!views.set_zoom_factor(bad));
+            assert_eq!(views.zoom_factor(), 1.);
+            assert_eq!(views.state.borrow().pan, pan);
+            assert_eq!(views.state.borrow().epoch, epoch);
+        }
+        assert!(views.set_zoom_factor(8.));
+        scene.update(Vec2::new(120., 90.), Default::default());
+        assert_eq!(views.zoom_factor(), 8.);
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn manual_zoom_cancels_author_drag_candidate_without_submitting_it() {
+        for zoom in [1.0, 1.5] {
+            let (views, mut scene, _) = canvas_fixture();
+            let size = Vec2::new(600., 400.);
+            scene.update(size, pointer(Vec2::new(40., 39.), true, false));
+            views.drain_actions();
+            scene.update(size, pointer(Vec2::new(65., 54.), false, false));
+            assert!(
+                scene
+                    .root()
+                    .as_any()
+                    .downcast_ref::<AuthorView>()
+                    .unwrap()
+                    .drag
+                    .is_some()
+            );
+            assert!(views.set_zoom_factor(zoom));
+            views.invalidate_changed_views(&mut scene);
+            scene.update(size, pointer(Vec2::new(65., 54.), false, true));
+            assert!(
+                scene
+                    .root()
+                    .as_any()
+                    .downcast_ref::<AuthorView>()
+                    .unwrap()
+                    .drag
+                    .is_none()
+            );
+            assert!(views.drain_actions().is_empty());
+            assert_eq!(views.state.borrow().revision, 7);
+        }
+    }
+
+    #[test]
     fn canvas_uses_full_origin_independent_of_floating_toolbar() {
         let (views, _, _) = canvas_fixture();
         let mut canvas = AuthorView::new(Kind::Canvas, views.state.clone());
@@ -3734,11 +4054,7 @@ mod tests {
                 .drag
                 .is_some()
         );
-        let mut tools = toolbar_scene(&views);
-        tools.update(
-            Vec2::new(338., 36.),
-            pointer(Vec2::new(158., 18.), true, false),
-        );
+        assert!(views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize));
         views.invalidate_changed_views(&mut scene);
         scene.update(size, eui::UiInput::default());
         assert!(
@@ -3761,16 +4077,9 @@ mod tests {
             assert!(Arc::ptr_eq(&original, s.document.as_ref().unwrap()));
             assert_eq!(s.document.as_ref().unwrap().layout(id), original.layout(id));
         }
-        tools.update(
-            Vec2::new(338., 36.),
-            pointer(Vec2::new(158., 18.), false, true),
-        );
         assert!(views.drain_actions().is_empty());
         let lease = views.geometry_generation();
-        tools.update(
-            Vec2::new(338., 36.),
-            pointer(Vec2::new(102., 18.), true, false),
-        );
+        assert!(views.activate_titlebar_action(UiAuthorToolbarAction::ZoomIn));
         assert_eq!(views.geometry_generation(), lease);
         assert_eq!(views.state.borrow().viewport, Vec2::new(1024., 768.));
     }
@@ -4371,6 +4680,9 @@ mod tests {
         let lease = views.geometry_generation().unwrap();
         let edits = lower_layout_tool(&views.state.borrow(), "宽度单位", "%", Some(lease)).unwrap();
         assert_eq!(edits[0].1.item().unwrap().width, StoredLength::Percent(0.4));
+        // Fullscreen's initial host placeholder is 800×600, so the first fixed
+        // preset has equal geometry. The next preset changes the actual host size.
+        cycle_viewport(&mut views.state.borrow_mut());
         cycle_viewport(&mut views.state.borrow_mut());
         assert!(lower_layout_tool(&views.state.borrow(), "宽度单位", "%", Some(lease)).is_err());
         let mut auto = doc;

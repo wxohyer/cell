@@ -1,15 +1,1 @@
-<ViewportTools id="ui-document">
-  <Content><UiAuthorCanvas id="ui-author-canvas"/></Content>
-  <ToolLayer>
-    <AnchorPanel id="ui-tool-layer">
-      <FloatingToolPanel id="ui-main-tools" slot-x="point(0, 12px)" slot-y="point(0, 12px)">
-        <UiAuthorToolbar id="ui-author-toolbar">
-          <UiAuthorTool id="ui-tool-save" index="2" text="保存" icon-ref="cell/actions/save"/>
-          <UiAuthorTool id="ui-tool-zoom-out" index="3" text="缩小" icon-ref="cell/navigation/zoom-out"/>
-          <UiAuthorTool id="ui-tool-zoom-in" index="4" text="放大" icon-ref="cell/navigation/zoom-in"/>
-          <UiAuthorTool id="ui-tool-viewport" index="5" text="切换画布尺寸" icon-ref="cell/editor/desktop"/>
-        </UiAuthorToolbar>
-      </FloatingToolPanel>
-    </AnchorPanel>
-  </ToolLayer>
-</ViewportTools>
+<UiAuthorCanvas id="ui-author-canvas"/>

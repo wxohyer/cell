@@ -40,7 +40,6 @@ impl UiDocument {
                 .expect("UI author document build")
         });
         let root = template.take_root();
-        assert!(root.as_any().is::<eui_components::ViewportTools>());
         (
             root,
             Self {
@@ -92,56 +91,97 @@ impl Drop for UiDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::author_view::{UiAuthorMode, UiAuthorToolbarAction};
 
     #[test]
-    fn two_ui_documents_have_distinct_canvas_and_toolbar_ids() {
+    fn two_ui_documents_have_distinct_canvas_ids_and_no_local_tools() {
         let font = eui::FontAtlas::default_shared();
         let images = eui::UiTextureAtlas::default_shared();
         let (_, first) = UiDocument::new_with_theme(&Theme::dark(), font.clone(), images.clone());
         let (_, second) = UiDocument::new_with_theme(&Theme::dark(), font, images);
-        for name in ["ui-author-canvas", "ui-author-toolbar", "ui-main-tools"] {
-            assert_ne!(first.template.id(name), second.template.id(name));
-        }
-        for name in ["ui-tool-save", "ui-tool-viewport"] {
-            assert_ne!(first.template.id(name), second.template.id(name));
+        assert!(first.template.id("ui-author-canvas").is_some());
+        assert_ne!(
+            first.template.id("ui-author-canvas"),
+            second.template.id("ui-author-canvas")
+        );
+        for name in [
+            "ui-author-toolbar",
+            "ui-main-tools",
+            "ui-tool-layer",
+            "ui-tool-design",
+            "ui-tool-preview",
+            "ui-tool-save",
+            "ui-tool-zoom-out",
+            "ui-tool-zoom-in",
+            "ui-tool-viewport",
+        ] {
+            assert!(first.template.id(name).is_none());
+            assert!(second.template.id(name).is_none());
         }
     }
 
     #[test]
-    fn local_save_retains_author_revision_and_titlebar_mode_has_no_local_duplicate() {
-        let (root, mut document) = UiDocument::new_with_theme(
+    fn titlebar_save_retains_author_revision_and_original_capability_gates() {
+        let (_, mut document) = UiDocument::new_with_theme(
             &Theme::dark(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
         );
-        assert!(document.template.id("ui-tool-design").is_none());
-        assert!(document.template.id("ui-tool-preview").is_none());
-        let save = document.template.id("ui-tool-save").unwrap();
-        let mut scene = eui::UiScene::from_boxed(root);
-        let size = math::Vec2::new(800., 600.);
-        scene.update(size, eui::UiInput::default());
+        assert!(!document.views.toolbar_state().save_enabled);
         assert!(
-            !scene
-                .with_widget(save, |widget| widget.is_enabled())
-                .unwrap()
+            !document
+                .views
+                .activate_titlebar_action(UiAuthorToolbarAction::Save)
         );
         let author = LayoutDocument::new(
             "Panel",
             ui_editor::layout_document::UiLayoutNode::new("CanvasPanel"),
         );
         document.sync_author(Some(&author), 23, None);
+        assert!(document.views.activate_titlebar_mode(UiAuthorMode::Preview));
+        assert!(document.views.toolbar_state().save_enabled);
         assert!(
             document
                 .views
-                .activate_titlebar_mode(crate::author_view::UiAuthorMode::Preview)
+                .activate_titlebar_action(UiAuthorToolbarAction::Save)
         );
+        assert!(matches!(document.views.drain_actions().as_slice(),
+            [crate::UiAuthorAction::Save { root, revision: 23 }] if *root == author.root));
+        assert_eq!(document.views.mode(), UiAuthorMode::Preview);
+        for (read_only, busy) in [(true, false), (false, true)] {
+            document.views.set_read_only(read_only);
+            document.views.set_busy(busy);
+            assert!(!document.views.toolbar_state().save_enabled);
+            assert!(
+                !document
+                    .views
+                    .activate_titlebar_action(UiAuthorToolbarAction::Save)
+            );
+            assert!(document.views.drain_actions().is_empty());
+        }
+    }
+
+    #[test]
+    fn document_canvas_occupies_full_content_and_receives_former_toolbar_region_input() {
+        let (root, document) = UiDocument::new_with_theme(
+            &Theme::dark(),
+            eui::FontAtlas::default_shared(),
+            eui::UiTextureAtlas::default_shared(),
+        );
+        let canvas = document.template.id("ui-author-canvas").unwrap();
+        let mut scene = eui::UiScene::from_boxed(root);
+        let size = math::Vec2::new(800., 600.);
         scene.update(size, eui::UiInput::default());
-        let bounds = scene.with_widget(save, |widget| widget.bounds()).unwrap();
+        assert_eq!(scene.root().id(), canvas);
+        assert_eq!(
+            scene.root().bounds(),
+            math::Rect::from_min_max(math::Vec2::ZERO, size)
+        );
         scene.update(
             size,
             eui::UiInput {
                 pointer: Some(eui::PointerState {
-                    position: (bounds.min + bounds.max) * 0.5,
+                    position: math::Vec2::new(24., 24.),
                     pressed: true,
                     released: false,
                 }),
@@ -149,59 +189,6 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(matches!(document.views.drain_actions().as_slice(),
-            [crate::UiAuthorAction::Save { root, revision: 23 }] if *root == author.root));
-        assert_eq!(
-            document.views.mode(),
-            crate::author_view::UiAuthorMode::Preview
-        );
-        for (read_only, busy) in [(true, false), (false, true)] {
-            document.views.set_read_only(read_only);
-            document.views.set_busy(busy);
-            assert!(
-                scene
-                    .with_widget_mut(save, |widget| widget
-                        .perform_semantics_action(save, &eui::SemanticsAction::Activate))
-                    .flatten()
-                    .is_none()
-            );
-            assert!(document.views.drain_actions().is_empty());
-        }
-    }
-
-    #[test]
-    fn declared_toolbar_preserves_four_local_cells_at_compact_widths() {
-        let (root, document) = UiDocument::new_with_theme(
-            &Theme::dark(),
-            eui::FontAtlas::default_shared(),
-            eui::UiTextureAtlas::default_shared(),
-        );
-        let toolbar = document.template.id("ui-author-toolbar").unwrap();
-        let buttons = [
-            "ui-tool-save",
-            "ui-tool-zoom-out",
-            "ui-tool-zoom-in",
-            "ui-tool-viewport",
-        ]
-        .map(|name| document.template.id(name).unwrap());
-        let mut scene = eui::UiScene::from_boxed(root);
-        for width in [338., 307., 240., 150.] {
-            let bounds = math::Rect::from_min_max(
-                math::Vec2::new(30., 20.),
-                math::Vec2::new(30. + width, 56.),
-            );
-            scene.with_widget_mut_preserving_structure(toolbar, |widget| {
-                widget.arrange_in_slot(bounds);
-            });
-            for id in buttons {
-                let cell = scene.with_widget(id, |widget| widget.bounds()).unwrap();
-                assert!(cell.min.x >= bounds.min.x && cell.max.x <= bounds.max.x);
-                assert_eq!(cell.height(), 36.);
-            }
-            let first = scene
-                .with_widget(buttons[0], |widget| widget.bounds())
-                .unwrap();
-            assert_eq!(first.width(), if width < 308. { width / 4. } else { 60. });
-        }
+        assert_eq!(scene.focused_widget(), Some(canvas));
     }
 }

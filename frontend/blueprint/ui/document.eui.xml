@@ -1,17 +1,1 @@
-<ViewportTools id="blueprint-document">
-  <Content><BlueprintCanvas id="blueprint-canvas"/></Content>
-  <ToolLayer>
-    <AnchorPanel id="blueprint-tool-layer">
-      <FloatingToolPanel id="blueprint-main-tools" slot-x="point(0, 12px)" slot-y="point(0, 12px)">
-        <EditToolbar id="blueprint-toolbar">
-          <WrapBox id="blueprint-toolbar-row" padding="4 4" spacing="4 4">
-            <EditToolbarButton id="blueprint-save" text="保存" icon-ref="cell/actions/save" on-click="blueprint-save"/>
-            <EditToolbarButton id="blueprint-undo" text="撤销" icon-ref="cell/actions/undo" on-click="blueprint-undo"/>
-            <EditToolbarButton id="blueprint-redo" text="重做" icon-ref="cell/actions/redo" on-click="blueprint-redo"/>
-            <EditToolbarButton id="blueprint-fit" text="适应视图" icon-ref="cell/editor/axis" on-click="blueprint-fit"/>
-          </WrapBox>
-        </EditToolbar>
-      </FloatingToolPanel>
-    </AnchorPanel>
-  </ToolLayer>
-</ViewportTools>
+<BlueprintCanvas id="blueprint-canvas"/>

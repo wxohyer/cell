@@ -1052,18 +1052,26 @@ fn content_tools(app: &CellEditor, asset: db::AssetId) -> (WidgetId, WidgetId, R
         "{}/{asset}",
         app.project_controller.current_project_id().unwrap()
     );
-    app.declarative.runtime().scene().with_widget(app.editor_documents.tabs, |w| {
-        let mut result = None;
-        w.visit_all_children(&mut |child| {
-            if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>() {
-                if let Some(page) = tabs.pages().iter().find(|p| p.key() == Some(&key)) {
-                    let tools = page.content().as_any().downcast_ref::<eui_components::ViewportTools>().expect("document root must be ViewportTools without an outer DockPanel gutter");
-                    result = Some((page.content().id(), tools.content_id(), page.content().bounds()));
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(app.editor_documents.tabs, |w| {
+            let mut result = None;
+            w.visit_all_children(&mut |child| {
+                if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>() {
+                    if let Some(page) = tabs.pages().iter().find(|p| p.key() == Some(&key)) {
+                        let content = page.content();
+                        let canvas = content
+                            .as_any()
+                            .downcast_ref::<eui_components::ViewportTools>()
+                            .map_or(content.id(), |tools| tools.content_id());
+                        result = Some((content.id(), canvas, content.bounds()));
+                    }
                 }
-            }
-        });
-        result.unwrap()
-    }).unwrap()
+            });
+            result.unwrap()
+        })
+        .unwrap()
 }
 
 #[test]
@@ -1102,16 +1110,28 @@ fn every_canvas_fills_its_viewport_and_floating_toolbar_input_does_not_reach_can
             .scene()
             .semantics_tree()
             .unwrap();
-        let control = find(&semantic_tree, label).expect("visible floating toolbar action");
+        let control = find(&semantic_tree, label).expect("visible editor toolbar action");
         let tool_owner = control.owner;
         let point = (control.bounds.min + control.bounds.max) * 0.5;
-        assert!(
-            point.x >= bounds.min.x
-                && point.x <= bounds.max.x
-                && point.y >= bounds.min.y
-                && point.y <= bounds.max.y,
-            "toolbar must float inside viewport"
-        );
+        if kind != HierarchyKind::Scene {
+            assert!(
+                point.y < bounds.min.y,
+                "UI and Blueprint tools belong to TitleBar"
+            );
+            assert!(
+                !editor
+                    .editor_documents
+                    .canvas_point_available(&editor.declarative, point)
+            );
+        } else {
+            assert!(
+                point.x >= bounds.min.x
+                    && point.x <= bounds.max.x
+                    && point.y >= bounds.min.y
+                    && point.y <= bounds.max.y,
+                "toolbar must float inside viewport"
+            );
+        }
         let mut collector = UiInputCollector::default();
         collector.pointer_moved(point);
         collector.primary_pressed();

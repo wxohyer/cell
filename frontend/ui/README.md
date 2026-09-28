@@ -29,16 +29,16 @@ Folding is presentation-only and keeps field IDs, values and command leases; roo
 widgets have no Slot group. The anchor picker shows the current preset icon and
 opens a three-column, four-row vector-icon grid. Custom anchors and mixed selections
 are displayed explicitly; selecting a preset still submits one existing layout command.
-The live [`ui/document.eui.xml`](ui/document.eui.xml) declares the three-layer
-document/AnchorPanel shell. The current canvas stays a typed leaf; the toolbar
-declares save, zoom out, zoom in and canvas size as four `UiAuthorTool` children
-under a small responsive layout widget, with 338×36 preferred geometry and compact
-icon cells. Their existing action indices (2–5), press-time activation and
-per-document IDs are retained. Design/preview mode is presented by the Host's
-TitleBar; `UiAuthorViews::mode` and `activate_titlebar_mode` use the same document
-state and preview interaction/clipboard lifecycle as the original mode buttons. The old
-monolithic `AuthorView` Toolbar branch has been removed; the bounded layout and
-button presentation now live in `author_toolbar` rather than the author canvas.
+The live [`ui/document.eui.xml`](ui/document.eui.xml) mounts the typed author canvas
+as the document root. The document has no local toolbar or floating tool hit region.
+The Host's TitleBar presents grouped mode, save/history and zoom/fit tools plus the canvas-size control. `UiAuthorViews::mode` and
+`activate_titlebar_mode` preserve the original preview interaction/clipboard
+lifecycle; `toolbar_state` projects the original save capability and canvas-size
+label. Typed `UiAuthorToolbarAction::{Save, ZoomOut, ZoomIn, CycleCanvasSize}` enters
+`activate_titlebar_action`, reusing the existing author action indices and state.
+Saving still queues one revision-bound `UiAuthorAction::Save`; zoom and canvas-size
+changes remain view operations. The retained `author_toolbar` factories are
+compatibility presentation only and are not mounted by the formal document.
 `document::UiDocument` owns the applied author revision and is the sole installer
 of its preview body/font patch. Sidebar rebinding and tab activation reuse that
 preview; dropping the document releases it even if sidebar handles remain.
@@ -50,3 +50,16 @@ The live Workbench hierarchy and component-library mount points are declared in
 [`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml) and
 [`ui/palette.eui.xml`](ui/palette.eui.xml) and contributed by this frontend's
 `REGISTRATION`; their complex tree/cards remain retained controls.
+
+The default canvas-size mode is `UiCanvasSizeMode::Fullscreen`: the author preview
+root receives the available author-canvas client size and resizes with its Host.
+This is a viewing mode, not operating-system fullscreen or stored root dimensions.
+The cycle retains fixed 800×600, 1024×768 and 390×844 frames before returning to
+Fullscreen. `canvas_size_mode` and `toolbar_state` expose the mode and display label.
+`zoom_factor` reports actual logical canvas scale (1.0 is 100%, one-to-one).
+`set_zoom_factor` accepts finite 0.1–8.0 scale, anchors the canvas center, and cancels
+view/author interaction candidates without a Project Command. `fit_canvas` centers
+the host-sized root or fixed viewing frame; a small fit may be below 10%. Explicit
+zoom persists through subsequent layout and resize; only an explicit fit changes it.
+All these choices are per-document view state and do not enter author serialization,
+revision, save format or history.

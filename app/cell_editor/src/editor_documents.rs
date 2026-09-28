@@ -843,16 +843,22 @@ impl EditorDocuments {
         ui.runtime()
             .scene()
             .with_widget(record.root, |w| {
-                let Some(tools) = w.as_any().downcast_ref::<eui_components::ViewportTools>() else {
-                    return false;
-                };
                 let contains = |r: math::Rect| {
                     point.x >= r.min.x
                         && point.x < r.max.x
                         && point.y >= r.min.y
                         && point.y < r.max.y
                 };
-                contains(w.bounds()) && !tools.tool_region_bounds().into_iter().any(contains)
+                contains(w.bounds())
+                    && match &record.surface {
+                        Surface::Ui(_) | Surface::Blueprint(_) => true,
+                        _ => w
+                            .as_any()
+                            .downcast_ref::<eui_components::ViewportTools>()
+                            .is_some_and(|tools| {
+                                !tools.tool_region_bounds().into_iter().any(contains)
+                            }),
+                    }
             })
             .unwrap_or(false)
     }
@@ -1606,7 +1612,7 @@ impl EditorDocuments {
             };
             let toolbar = match &record.surface {
                 Surface::Scene(SceneDocumentView { toolbar, .. }) => *toolbar,
-                Surface::Blueprint(document) => document.toolbar,
+                Surface::Blueprint(_) => continue,
                 Surface::Preview(document) => document.toolbar(),
                 _ => continue,
             };

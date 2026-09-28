@@ -736,6 +736,39 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/design",
+      "category": "editor",
+      "tags": [
+        "design",
+        "ui",
+        "layout",
+        "设计"
+      ],
+      "description": "界面设计：画布与铅笔",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/design.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/design.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/desktop",
       "category": "editor",
       "tags": [

@@ -9,11 +9,21 @@ public modules are `blueprint_actions`, `blueprint_surface`, `blueprint_palette`
 only where the host's existing integration tests require geometry inspection. Validate
 with `cargo test --locked -p blueprint_editor_frontend` and Cell Editor host tests.
 `document` mounts [`ui/document.eui.xml`](ui/document.eui.xml) into the existing
-Workbench UiScene. The template declares the retained canvas leaf, three-layer
-tool structure and local save/undo/redo/fit toolbar, and keeps command metadata per
-document. Runtime controls and status are presented by the Shell's TitleBar.
+Workbench UiScene. The document root is the retained canvas leaf.
+Document commands, view navigation controls and runtime status are presented by
+the Shell's TitleBar; the canvas has no duplicate floating toolbar.
 The Shell passes read-only capability/status values and keeps the sole
 ProjectSession and author command path.
+`BlueprintViews::zoom_factor` reports the last presented logical-pixel scale
+(1 means 100%, a 1:1 view). `set_zoom_factor` and `zoom_by` queue view navigation
+for the canvas's next input/frame, centered on the current canvas and limited to
+10%–800%; `requested_zoom_factor` distinguishes that pending intent from the
+presented value. After an accepted request the Host calls `invalidate_changed_views`
+on the retained scene; it projects navigation before any immediate render, while
+pending navigation also requests a frame until consumed. Pointer drafts are cancelled before navigation; accepted author
+commands and history remain owned by ProjectSession. Device zoom shares the same
+actual-scale limits. `fit_canvas` retains automatic fitting and may report less
+than 10% for a large graph.
 `blueprint_actions` re-exports the core `BlueprintEditKind` intent; the semantic
 target/argument mapping now lives in `editor/blueprint::author_commands` rather
 than the application controller. Canvas/palette still own the interaction Draft.

@@ -6,6 +6,7 @@ use crate::{inspector_transform::TransformDraft, scene_document_view::SceneCanva
 
 pub struct SceneInspectorWidgets {
     transform_inputs: [WidgetId; 9],
+    transform_visible: WidgetId,
     properties_tabs: WidgetId,
     write_buttons: [WidgetId; 4],
     import_button: WidgetId,
@@ -25,7 +26,6 @@ pub struct SceneInspectorWidgetState {
     pub write_enabled: [bool; 4],
     pub import_enabled: bool,
     pub selected_name: String,
-    pub mesh_summary: String,
     pub status: String,
     pub linked_scale: bool,
 }
@@ -51,6 +51,7 @@ impl SceneInspectorWidgets {
                 id("scene-scale-z")?,
             ],
             properties_tabs: id("scene-properties-tabs")?,
+            transform_visible: id("scene-transform-visible")?,
             write_buttons: [WidgetId::new_v4(); 4],
             import_button: WidgetId::new_v4(),
             scale_link: id("scene-scale-link")?,
@@ -68,6 +69,19 @@ impl SceneInspectorWidgets {
     }
 
     pub fn sync(&self, ui: &mut DeclarativeUi, state: SceneInspectorWidgetState) {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.transform_visible, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Visibility>()
+                    .unwrap()
+                    .set_visibility(if state.visible.is_some() {
+                        eui::WidgetVisibility::Visible
+                    } else {
+                        eui::WidgetVisibility::Collapsed
+                    });
+            });
         let palette = ui.theme().palette;
         ui.runtime_mut()
             .scene_mut()
@@ -148,7 +162,6 @@ impl SceneInspectorWidgets {
             });
         for (key, value) in [
             ("scene.selected-name", state.selected_name),
-            ("scene.mesh-summary", state.mesh_summary),
             ("scene.status", state.status),
         ] {
             ui.view_model_mut().insert(key.into(), UiValue::Text(value));

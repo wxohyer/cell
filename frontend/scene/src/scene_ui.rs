@@ -2,8 +2,7 @@
 //! The Host supplies an authorized read-only frame and executes typed decisions.
 use crate::{
     inspector_material::{
-        MaterialActionGate, MaterialBindingRows, MaterialDecision, MaterialEditState,
-        MaterialOption, MaterialTextStatus, MaterialTextSummary, MaterialWidgetIds, sync_widgets,
+        MaterialActionGate, MaterialDecision, MaterialEditState, MaterialOption, MaterialTextStatus,
     },
     inspector_transform::{
         SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
@@ -51,10 +50,8 @@ pub struct SceneUi {
     pub viewport: WidgetId,
     pub hierarchy: WidgetId,
     widgets: SceneInspectorWidgets,
-    material_ids: MaterialWidgetIds,
-    material_binding_rows: MaterialBindingRows,
+    components: crate::inspector_components::ComponentInspectors,
     material: MaterialEditState,
-    mesh_summary_cache: crate::inspector::MeshSummaryCache,
     transform: TransformEditState,
     pointer_down: bool,
     cancelled: bool,
@@ -73,10 +70,8 @@ impl SceneUi {
             viewport: WidgetId::new_v4(),
             hierarchy: id("scene-hierarchy")?,
             widgets: SceneInspectorWidgets::new(output)?,
-            material_ids: MaterialWidgetIds::new(output)?,
-            material_binding_rows: MaterialBindingRows::new(output)?,
+            components: crate::inspector_components::ComponentInspectors::new(output)?,
             material: MaterialEditState::default(),
-            mesh_summary_cache: Default::default(),
             transform: TransformEditState::default(),
             pointer_down: false,
             cancelled: false,
@@ -89,24 +84,26 @@ impl SceneUi {
         self.widgets.set_canvas_ids(ids);
     }
 
-    pub fn material_binding_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
-        self.material_binding_rows.outputs_mut()
+    pub fn inspector_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
+        self.components.outputs_mut()
     }
 
     pub fn material_summary_label_ids(&self) -> Option<(WidgetId, WidgetId)> {
-        self.material_binding_rows.label_ids()
+        self.components.label_ids()
     }
     pub fn material_pin_status_id(&self) -> Option<WidgetId> {
-        self.material_binding_rows.pin_status_id()
+        self.components.pin_status_id()
     }
 
     pub fn material_control_id(&self, name: &str) -> Option<WidgetId> {
-        let (material, pin) = self.material_binding_rows.control_ids()?;
-        match name {
-            "scene-material-select" => Some(material),
-            "scene-material-pin" => Some(pin),
-            _ => None,
-        }
+        self.components.control_id(None, name)
+    }
+    pub fn component_control_id(
+        &self,
+        component: cell_3d::document::SceneComponentId,
+        name: &str,
+    ) -> Option<WidgetId> {
+        self.components.control_id(Some(component), name)
     }
 
     pub fn sync(
@@ -118,7 +115,7 @@ impl SceneUi {
         self.preview_blocked = frame.preview_error.is_some();
         if self.preview_blocked {
             self.transform.block_preview(self.pointer_down);
-            self.material.block_preview(self.pointer_down);
+            self.components.block_preview(self.pointer_down);
         }
         let active = frame.active;
         // A pending write does not make the last accepted values disappear. Display and
@@ -158,7 +155,6 @@ impl SceneUi {
             .and_then(|snapshot| selected.and_then(|id| snapshot.scene.entities.get(&id)))
             .map(|entity| entity.name.clone())
             .unwrap_or_else(|| "请选择场景对象".into());
-        let mesh_summary = self.mesh_summary_cache.present(current, version, selected);
         self.widgets.sync(
             ui,
             SceneInspectorWidgetState {
@@ -185,7 +181,6 @@ impl SceneUi {
                     && !frame.pending_author
                     && !frame.residency_loading,
                 selected_name: name,
-                mesh_summary,
                 status: frame
                     .preview_error
                     .map_or_else(|| frame.scene_status.clone(), preview_failure_status),
@@ -222,30 +217,24 @@ impl SceneUi {
             ready,
             options,
         );
-        let changed = self.material.accept_context(context, self.pointer_down);
-        let presented = self.material.presented();
-        let text = MaterialTextSummary::from_presentation(
-            presented,
-            MaterialTextStatus {
-                preview_blocked: self.preview_blocked,
-                author_pending: frame.pending_author,
-                has_snapshot: snapshot.is_some(),
-                writable: frame.write_access,
+        self.components
+            .sync(
+                ui,
+                snapshot.filter(|_| frame.inspector_is_editor),
                 entity,
-                failure: failure.as_deref(),
-            },
-        );
-        self.material_binding_rows
-            .sync(ui, presented, changed, &text)
-            .expect("mounted Scene material summary rows");
-        sync_widgets(
-            ui,
-            self.material_ids,
-            presented,
-            changed,
-            !frame.residency_loading,
-            text,
-        );
+                context.as_ref(),
+                MaterialTextStatus {
+                    preview_blocked: self.preview_blocked,
+                    author_pending: frame.pending_author,
+                    has_snapshot: snapshot.is_some(),
+                    writable: frame.write_access,
+                    entity,
+                    failure: failure.as_deref(),
+                },
+                self.pointer_down,
+                !frame.residency_loading,
+            )
+            .expect("mounted per-component Inspector");
     }
 
     /// A queued action must retain the exact owner, slot and Catalog choices the user saw.
@@ -257,12 +246,7 @@ impl SceneUi {
     ) -> Option<MaterialDecision> {
         gate.preview_blocked = self.preview_blocked;
         gate.cancelled = self.cancelled;
-        self.material.action(
-            action,
-            self.material_ids
-                .action_ids(self.material_binding_rows.control_ids()),
-            gate,
-        )
+        self.components.action(action, gate)
     }
 
     pub fn submitted_transform(&self) -> Option<TransformDraft> {
@@ -275,7 +259,7 @@ impl SceneUi {
 
     pub fn cancel_for_execution(&mut self) {
         self.transform.cancel_for_execution();
-        self.material.cancel_for_execution();
+        self.components.cancel_for_execution();
         self.cancelled = true;
     }
 
@@ -288,7 +272,7 @@ impl SceneUi {
         let previously_down = self.pointer_down;
         self.pointer_down = input.primary_down;
         self.cancelled = input.cancel_requested || input.window_focused == Some(false);
-        self.material.begin_frame(
+        self.components.begin_frame(
             previously_down,
             input.primary_down,
             input.primary_released,

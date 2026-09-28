@@ -485,7 +485,11 @@ fn button_id(app: &CellEditor, name: &str) -> WidgetId {
         "scene-delete-button" => ids.write_buttons[2],
         "scene-save-button" => ids.write_buttons[3],
         "scene-import-button" => ids.import_button,
-        _ => app.declarative.output().id(name).unwrap(),
+        _ => app
+            .scene_ui
+            .material_control_id(name)
+            .or_else(|| app.declarative.output().id(name))
+            .unwrap(),
     }
 }
 

@@ -1,0 +1,24 @@
+<Collapse id="scene-component-group" class="ce-component-group" bordered="false" size="medium">
+  <CollapseItem key="component" label="Component" expanded="true">
+    <VBox class="ce-component-content">
+      <Typography id="scene-component-summary" class="ce-component-summary" variant="paragraph"/>
+      <Visibility id="scene-component-material" state="collapsed" slot-cross-align="stretch"><VBox padding="0" spacing="6">
+                <Label class="ce-material-heading" text="材质绑定"/>
+                <Label class="ce-material-state" id="scene-material-state"/>
+                <SizeBox id="scene-material-extent" height="270" padding="0"><TabView id="scene-material-tabs" class="ce-material-tabs" tab-bar="hidden" selected-key="empty">
+                  <Tab key="binding" title="材质槽"><VBox class="ce-material-content">
+                    <VBox class="ce-material-row"><Label class="ce-material-label" text="材质槽"/><Select id="scene-material-slot" class="ce-material-select" placeholder="选择材质槽" disabled="true" show-search="true"/></VBox>
+                    <VBox id="scene-material-binding-rows" padding="0" spacing="0"/>
+                  </VBox></Tab>
+                  <Tab key="legacy" title="启用材质覆盖"><VBox class="ce-material-content">
+                    <Label class="ce-material-note" text="启用后可为当前实例单独指定材质。"/>
+                    <Button id="scene-material-enable" class="ce-material-enable" text="升级场景格式" enabled="false"/>
+                    <Label class="ce-material-note" text="保留已保存内容与草稿备份。"/>
+                    <Label class="ce-material-note" text="旧撤销历史将归档。"/>
+                  </VBox></Tab>
+                  <Tab key="empty" title="材质状态"><Label class="ce-material-note" id="scene-material-empty"/></Tab>
+                </TabView></SizeBox>
+      </VBox></Visibility>
+    </VBox>
+  </CollapseItem>
+</Collapse>

@@ -94,10 +94,7 @@ fn material_action(app: &CellEditor, asset: db::AssetId) -> UiAction {
 
 fn enable_action(app: &CellEditor) -> UiAction {
     UiAction::new(
-        app.declarative
-            .output()
-            .id("scene-material-enable")
-            .unwrap(),
+        material_id(app, "scene-material-enable"),
         UiActionKind::Activated,
     )
 }
@@ -148,30 +145,39 @@ fn selected_slot(app: &CellEditor) -> String {
     app.declarative
         .runtime()
         .scene()
-        .with_widget(
-            app.declarative.output().id("scene-material-slot").unwrap(),
-            |widget| {
-                widget
-                    .as_any()
-                    .downcast_ref::<eui::Select>()
-                    .unwrap()
-                    .value()
-                    .unwrap()
-                    .to_owned()
-            },
-        )
+        .with_widget(material_id(app, "scene-material-slot"), |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .value()
+                .unwrap()
+                .to_owned()
+        })
         .unwrap()
 }
 
 #[test]
-fn prefab_inspector_mesh_summary_counts_projected_draws() {
+fn prefab_inspector_summary_belongs_to_the_prefab_component() {
     let fixture = fixture("PrefabMeshSummary");
-    let summary = scene_editor_frontend::inspector::mesh_summary(
-        fixture.app.project_controller.scene_snapshot(),
-        Some(fixture.first),
+    let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
+    let component = snapshot.scene.entities[&fixture.first]
+        .components
+        .iter()
+        .filter_map(|id| snapshot.scene.components.get(id))
+        .find(|component| {
+            matches!(
+                component.kind,
+                cell_3d::document::SceneComponentKind::PrefabInstance { .. }
+            )
+        })
+        .unwrap();
+    let summary = scene_editor_frontend::inspector::component_summary(snapshot, component);
+    assert_eq!(
+        scene_editor_frontend::inspector::component_name(&component.kind),
+        "PrefabInstance"
     );
-    assert!(summary.starts_with("Prefab 来源"), "{summary}");
-    assert!(summary.contains("渲染图元"), "{summary}");
+    assert!(summary.contains("渲染图元：2"), "{summary}");
 }
 
 #[test]
@@ -554,8 +560,23 @@ fn material_inspector_blocks_preview_busy_read_only_and_old_recovery_input() {
         (false, false, false)
     );
     assert!(
-        matches!(fixture.app.declarative.view_model().get("scene.material-state"),
-        Some(UiValue::Text(value)) if value.contains("只读"))
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(
+                material_id(&fixture.app, "scene-material-state"),
+                |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::Label>()
+                        .unwrap()
+                        .text()
+                        .contains("只读")
+                }
+            )
+            .unwrap()
     );
     let before = revision(&fixture.app);
     let action = material_action(&fixture.app, material);

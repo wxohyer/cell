@@ -10,6 +10,7 @@ pub mod effect_binding_view;
 pub mod hierarchy;
 pub mod hierarchy_intent;
 pub mod inspector;
+pub mod inspector_components;
 pub mod inspector_material;
 pub mod inspector_transform;
 pub mod inspector_widgets;

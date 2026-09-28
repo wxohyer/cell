@@ -27,6 +27,12 @@ The Host supplies only the authorized frame and keeps ProjectSession/Tab routing
 typed frontend factory. It owns toolbar command matching and cancels only the
 view interaction when the Host closes, prunes or switches projects; a submitted
 Project Command remains owned and drained by the Host.
+Scene Inspector follows the [component grouping rule](docs/inspector.md): one Collapse
+per actual component instance, titled with its component name. `inspector_components`
+mounts stable declarative groups and an independent material-slot presentation per
+renderer/Prefab component; resource snapshots and catalog choices remain shared.
+Read-only fallback fields stay within their owning component. Transform uses its
+existing dedicated editor; absent components never produce empty panels.
 The Scene Inspector's declarative Transform and material layout lives in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml) with its
 [`CSS`](ui/inspector.eui.css); the app injects its field values and
@@ -68,8 +74,8 @@ resolve to typed `MaterialDecision` values inside the frontend; the Shell passes
 the current authorization/version gate and submits any resulting author command.
 Material labels and inherited/effective/pin status text are projected by
 `MaterialTextSummary` in this frontend from authorized input supplied by the Shell.
-The read-only mesh/Gaussian summary cache likewise follows the authorized Scene
-and residency version in `inspector::MeshSummaryCache`.
+The read-only per-component summary cache follows the authorized Scene and residency
+version in `inspector_components`; `inspector` projects only one component at a time.
 The material Widget synchronization now lives in `inspector_material::sync_widgets`;
 the app supplies authorized read/status values and retains the one command submitter.
 `MaterialWidgetIds` also owns the current declarative IDs for its Tab, slot,

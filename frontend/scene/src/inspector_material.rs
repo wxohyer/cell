@@ -13,7 +13,7 @@ use editor_ui_shared::{
 };
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
-    UiSelectionKey, UiValue, WidgetId,
+    UiSelectionKey, WidgetId,
 };
 use scene_editor::SceneResourceSnapshot;
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue};
@@ -297,6 +297,9 @@ pub struct MaterialWidgetIds {
     pub tabs: WidgetId,
     pub slot: WidgetId,
     pub enable: WidgetId,
+    pub state: WidgetId,
+    pub empty: WidgetId,
+    pub extent: WidgetId,
 }
 
 impl MaterialWidgetIds {
@@ -311,6 +314,9 @@ impl MaterialWidgetIds {
             tabs: id("scene-material-tabs")?,
             slot: id("scene-material-slot")?,
             enable: id("scene-material-enable")?,
+            state: id("scene-material-state")?,
+            empty: id("scene-material-empty")?,
+            extent: id("scene-material-extent")?,
         })
     }
 
@@ -391,11 +397,29 @@ pub fn sync_widgets(
             }
             button.set_enabled(enabled && legacy && upgrade_available);
         });
-    for (key, value) in [
-        ("scene.material-state", text.state),
-        ("scene.material-empty", text.empty),
-    ] {
-        ui.view_model_mut().insert(key.into(), UiValue::Text(value));
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(ids.extent, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::SizeBox>()
+                .unwrap()
+                .set_height(Some(match mode {
+                    "binding" => 250.,
+                    "legacy" => 140.,
+                    _ => 32.,
+                }));
+        });
+    for (id, value) in [(ids.state, text.state), (ids.empty, text.empty)] {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Label>()
+                    .unwrap()
+                    .set_text(value);
+            });
     }
 }
 
@@ -652,6 +676,28 @@ impl MaterialEditState {
             }),
             None,
         )
+    }
+
+    /// Independent view selection for one component, sharing the authorized catalog.
+    pub fn component_context(
+        &self,
+        base: &MaterialContext,
+        component: cell_3d::document::SceneComponentId,
+    ) -> MaterialContext {
+        let mut context = base.clone();
+        context.slots = base
+            .slots
+            .iter()
+            .filter(|slot| slot.target.component() == component)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into();
+        context.selected = self
+            .selected_target
+            .as_ref()
+            .and_then(|target| context.slots.iter().position(|slot| &slot.target == target))
+            .or_else(|| (!context.slots.is_empty()).then_some(0));
+        context
     }
 
     pub fn accept_context(&mut self, context: Option<MaterialContext>, pointer_down: bool) -> bool {

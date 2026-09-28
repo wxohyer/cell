@@ -68,9 +68,17 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
     }
     for _ in 0..32 {
         if app.project_controller.has_pending_operation() {
-            let outcome = app
-                .project_controller
-                .complete_pending_for_test(Default::default());
+            // These opt-in GPU captures validate appearance, not latency. A cold
+            // temporary project can exceed the regular test helper's five-second
+            // budget while other builds contend for disk and CPU.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let outcome = loop {
+                if let Some(outcome) = app.project_controller.poll_async() {
+                    break outcome;
+                }
+                assert!(std::time::Instant::now() < deadline, "visual fixture task timed out");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            };
             assert!(outcome.error_code.is_none(), "{outcome:?}");
             app.apply_project_outcome(outcome);
         }
@@ -455,7 +463,9 @@ fn capture_scene_viewport_environment_gpu() {
         app.refresh_scene_ui();
         settle(&mut app, None);
         capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-model", "Imported cube above editor grid, real ProjectSession, ScenePreview and full Workbench.", true).await;
-        if std::env::var_os("CELL_TRANSFORM_INSPECTOR_ONLY").is_some() {
+        if std::env::var_os("CELL_TRANSFORM_INSPECTOR_ONLY").is_some()
+            || std::env::var_os("CELL_SCENE_INSPECTOR_ONLY").is_some()
+        {
             let result =
                 app.project_controller
                     .scene_set_transform(cell_3d::document::SceneTransform {
@@ -470,6 +480,16 @@ fn capture_scene_viewport_environment_gpu() {
                     });
             settle(&mut app, Some(result));
             capture(&mut app, &ctx, &info, "/tmp/cell-scene-transform-inspector", "Compact Transform Inspector with in-field axis labels, degree units and header controls.", false).await;
+            if std::env::var_os("CELL_SCENE_INSPECTOR_ONLY").is_some() {
+                let component = app.project_controller.scene_snapshot().unwrap().scene.components.values()
+                    .find(|component| matches!(component.kind, cell_3d::document::SceneComponentKind::PrefabInstance { .. }))
+                    .unwrap().id;
+                let group = app.scene_ui.component_control_id(component, "scene-component-group").unwrap();
+                app.declarative.runtime_mut().scene_mut().with_widget_mut(group, |widget| {
+                    widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap().set_active_keys(std::iter::empty::<&str>());
+                });
+                capture(&mut app, &ctx, &info, "/tmp/cell-scene-component-collapsed", "Only PrefabInstance collapsed; Transform and component identity retained.", false).await;
+            }
             let save = app.project_controller.scene_save();
             settle(&mut app, Some(save));
             eprintln!("Native Transform fixture: {}", _temporary.keep().display());

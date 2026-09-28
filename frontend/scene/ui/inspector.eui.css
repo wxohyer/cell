@@ -21,7 +21,7 @@
 
 /* Transform follows the Workbench palette with compact, equal-width XYZ fields. */
 .ce-scene-inspector-content { padding: 0; spacing: 8; }
-.ce-transform-group {
+.ce-transform-group, .ce-component-group {
   min-width: 0; header-height: 36; header-padding: 8 10; body-padding: 6 0;
   font-size: 13; arrow-size: 10; arrow-stroke-width: 1; arrow-gap: 10;
   icon-size: 16; icon-gap: 10; corner-radius: 0; border-width: 0;
@@ -47,3 +47,6 @@
   background: #00000000; background-hover: token(color.field); border-width: 0;
   color: token(color.muted);
 }
+
+.ce-component-content { padding: 6 10; spacing: 6; }
+.ce-component-summary { color: token(color.muted); font-size: 11; }

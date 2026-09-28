@@ -14,6 +14,12 @@ shared `eui_components` controls. Confirmed edits become one Host Project Comman
 with `cargo test --locked -p ui_editor_frontend` and the
 Cell Editor integration tests. The app's UI ProjectController adapter is still pending
 Shell slimming in M5; this crate must not grow a second author document or undo history.
+Inspector confirmations keep bounded per-field Pending / Rejected feedback. Same-frame
+Enter/blur duplicates are coalesced before dispatch; later Busy or stale candidates keep
+their text and require explicit reconfirmation, preserving the original lease. Completion
+must match the authoritative field projection (Slot values use the domain normalizer),
+not merely an unrelated revision change. Editor cancellation discards only the focused
+local candidate and preserves dispatched requests; Modal and Preview focus stay scoped.
 `inspector_schema` now projects basic widget, parent, multi-selection, parent Slot,
 Anchor preset and size-unit rows with stable keys and editor kinds. The fixed
 Inspector background remains a retained leaf to preserve the current Workbench

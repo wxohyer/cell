@@ -1,5 +1,5 @@
 //! Retained UI Inspector rows mounted in the Workbench's one UiScene.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use db::{AssetId, ProjectId};
 use editor_ui_shared::{ParsedTemplate, field_rows::FieldRowKey};
@@ -46,6 +46,30 @@ type Target = (ProjectId, AssetId, UiNodeId);
 mod groups;
 use groups::InspectorRowGroups;
 
+const MAX_SUBMISSION_FIELDS: usize = 128;
+
+#[derive(Clone, Debug)]
+pub enum UiInspectorDispatchResult {
+    Pending,
+    /// Dispatch finished (including a no-op or session-only acceptance).
+    /// This presentation signal is not a durable Project Applied receipt.
+    Completed,
+    Rejected(String),
+}
+
+struct PendingField {
+    revision: u64,
+    value: String,
+    baseline_error: Option<String>,
+    saw_busy: bool,
+}
+
+#[derive(Default)]
+struct FieldSubmission {
+    pending: Option<PendingField>,
+    rejected: Option<(String, String)>,
+}
+
 pub struct UiInspectorRows {
     container: WidgetId,
     rows: InspectorRowGroups,
@@ -55,7 +79,10 @@ pub struct UiInspectorRows {
     padding_visible: WidgetId,
     current: Vec<FieldRowKey<Target>>,
     draft_leases: BTreeMap<FieldRowKey<Target>, UiInspectorLease>,
-    submitted: Option<(FieldRowKey<Target>, u64, Option<String>)>,
+    submitted: BTreeMap<FieldRowKey<Target>, FieldSubmission>,
+    batch_submissions: BTreeMap<WidgetId, String>,
+    batch_lease: Option<UiInspectorLease>,
+    cancelled_blurs: BTreeSet<WidgetId>,
 }
 
 impl UiInspectorRows {
@@ -81,7 +108,10 @@ impl UiInspectorRows {
             padding_visible: id("ui-padding-visible")?,
             current: Vec::new(),
             draft_leases: BTreeMap::new(),
-            submitted: None,
+            submitted: BTreeMap::new(),
+            batch_submissions: BTreeMap::new(),
+            batch_lease: None,
+            cancelled_blurs: BTreeSet::new(),
         })
     }
 
@@ -141,15 +171,10 @@ impl UiInspectorRows {
                 }
             })?;
         self.current = desired;
+        self.finish_cancelled_blurs(ui);
         self.draft_leases
             .retain(|key, _| self.current.contains(key));
-        if self
-            .submitted
-            .as_ref()
-            .is_some_and(|(key, _, _)| !self.current.contains(key))
-        {
-            self.submitted = None;
-        }
+        self.submitted.retain(|key, _| self.current.contains(key));
         views.set_inspector_title_widget(None);
         let fields = snapshot
             .as_ref()
@@ -291,22 +316,65 @@ impl UiInspectorRows {
                         // Escape, lost window focus and an unfinished IME composition do not
                         // produce a Submitted action. Their transient text must not survive
                         // a later row reconciliation as if it were an accepted edit.
-                        let pending = self
-                            .submitted
-                            .as_ref()
-                            .is_some_and(|(item, _, _)| item == key);
-                        if !focused && !pending {
+                        let mut refresh_from_author = false;
+                        if let Some(submission) = self.submitted.get_mut(key) {
+                            if let Some(pending) = &mut submission.pending {
+                                pending.saw_busy |= snapshot.busy;
+                                if snapshot.busy {
+                                    // Track in-flight diagnostics so the same error from a
+                                    // previous attempt is distinguishable from this result.
+                                    pending.baseline_error = snapshot.error.clone();
+                                }
+                                if !snapshot.busy
+                                    && snapshot.error.is_some()
+                                    && snapshot.error != pending.baseline_error
+                                {
+                                    submission.rejected = Some((
+                                        pending.value.clone(),
+                                        format!(
+                                            "提交未被接受：{}；请重新确认",
+                                            snapshot.error.as_deref().unwrap()
+                                        ),
+                                    ));
+                                    submission.pending = None;
+                                } else if snapshot.revision != pending.revision && !snapshot.busy {
+                                    if matches_field_value(spec, &pending.value) {
+                                        refresh_from_author = true;
+                                    } else {
+                                        submission.rejected = Some((pending.value.clone(),
+                                            "作者修订已变化，但字段未匹配确认候选；请核对后重新确认".into()));
+                                    }
+                                    submission.pending = None;
+                                } else if !snapshot.busy && pending.saw_busy {
+                                    if matches_field_value(spec, &pending.value) {
+                                        refresh_from_author = true;
+                                    } else {
+                                        submission.rejected = Some((
+                                            pending.value.clone(),
+                                            "尚未观察到字段更新；请核对后重新确认".into(),
+                                        ));
+                                    }
+                                    submission.pending = None;
+                                }
+                            }
+                        }
+                        self.submitted
+                            .retain(|_, item| item.pending.is_some() || item.rejected.is_some());
+                        let submission = self.submitted.get(key);
+                        let retained_value = submission.and_then(|item| {
+                            item.rejected
+                                .as_ref()
+                                .map(|(value, _)| value.as_str())
+                                .or_else(|| {
+                                    item.pending.as_ref().map(|pending| pending.value.as_str())
+                                })
+                        });
+                        let rejection = submission.and_then(|item| {
+                            item.rejected.as_ref().map(|(_, error)| error.as_str())
+                        });
+                        if !focused && submission.is_none() {
                             self.draft_leases.remove(key);
                         }
-                        let settled = self.submitted.as_ref().is_some_and(
-                            |(submitted, revision, baseline_error)| {
-                                submitted == key
-                                    && (snapshot.revision != *revision
-                                        || (!snapshot.busy
-                                            && snapshot.error.is_some()
-                                            && snapshot.error != *baseline_error))
-                            },
-                        );
                         ui.runtime_mut()
                             .scene_mut()
                             .with_widget_mut_preserving_structure(id, |widget| {
@@ -326,25 +394,154 @@ impl UiInspectorRows {
                                 } else {
                                     ""
                                 });
-                                if ((!focused && !self.draft_leases.contains_key(key) && !pending)
-                                    || settled)
+                                if let Some(value) = retained_value {
+                                    if input.text() != value {
+                                        input.set_text(value);
+                                    }
+                                } else if ((!focused && !self.draft_leases.contains_key(key))
+                                    || refresh_from_author)
                                     && input.text() != display
                                 {
                                     input.set_text(display);
+                                }
+                                if let Some(error) = rejection {
+                                    input.set_error(error);
+                                } else if refresh_from_author {
+                                    input.clear_error();
                                 }
                                 input.set_read_only(!editing);
                             });
                         if spec.key == "widget.name" {
                             views.set_inspector_title_widget(Some(id));
                         }
-                        if settled {
-                            self.submitted = None;
-                        }
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// A batch is one Host frame, so Enter and blur cannot re-confirm the same
+    /// candidate twice even when the first dispatch fails synchronously.
+    pub fn begin_action_batch(&mut self, views: &UiAuthorViews) {
+        self.batch_submissions.clear();
+        self.batch_lease = views.inspector_snapshot().as_ref().map(lease);
+    }
+
+    /// Editor Input's semantic cancellation discards only the focused local
+    /// candidate. It neither cancels nor compensates any dispatched command.
+    pub fn cancel_focused_draft(&mut self, ui: &mut DeclarativeUi, views: &UiAuthorViews) -> bool {
+        if ui
+            .runtime()
+            .scene()
+            .overlay_manager()
+            .focus_scopes()
+            .next()
+            .is_some()
+        {
+            return false;
+        }
+        let Some(source) = ui.runtime().scene().focused_widget() else {
+            return false;
+        };
+        let Some(key) = self.rows.owner_for_widget(source).cloned() else {
+            return false;
+        };
+        if key.variant != "text-v1" || !self.current.contains(&key) {
+            return false;
+        }
+        let Some(snapshot) = views.inspector_snapshot() else {
+            return false;
+        };
+        let Some(spec) = snapshot.fields.iter().find(|field| field.key == key.field) else {
+            return false;
+        };
+        let pending = self.submitted.get_mut(&key).and_then(|submission| {
+            submission.rejected = None;
+            submission
+                .pending
+                .as_ref()
+                .map(|pending| pending.value.clone())
+        });
+        self.submitted
+            .retain(|_, item| item.pending.is_some() || item.rejected.is_some());
+        self.draft_leases.remove(&key);
+        let value = pending.unwrap_or_else(|| {
+            if spec.value == "多个值" {
+                String::new()
+            } else {
+                spec.value.clone()
+            }
+        });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(source, |widget| {
+                let input = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap();
+                input.set_text(value);
+                input.clear_error();
+                // Cancellation is not a second confirmation on the following blur.
+                input.set_submit_on_blur(false);
+            });
+        self.cancelled_blurs.insert(source);
+        if let Some(canvas) = views.canvas_widget_id(ui.runtime().scene()) {
+            ui.runtime_mut().scene_mut().request_focus(canvas);
+        }
+        true
+    }
+
+    /// Restore the declared blur policy after the input transaction consumed
+    /// the cancelled FocusOut, before the user can begin another edit frame.
+    pub fn finish_cancelled_blurs(&mut self, ui: &mut DeclarativeUi) {
+        self.cancelled_blurs.retain(|id| {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(*id, |widget| {
+                    let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() else {
+                        return false;
+                    };
+                    if input.is_focused() {
+                        true
+                    } else {
+                        // All mounted Inspector text templates declare submit-on-blur.
+                        // Restore it only after the cancelled focus transition ran.
+                        input.set_submit_on_blur(true);
+                        false
+                    }
+                })
+                .unwrap_or(false)
+        });
+    }
+
+    pub fn finish_dispatch(&mut self, source: WidgetId, result: UiInspectorDispatchResult) {
+        let Some(key) = self.rows.owner_for_widget(source) else {
+            return;
+        };
+        let Some(submission) = self.submitted.get_mut(key) else {
+            return;
+        };
+        match result {
+            UiInspectorDispatchResult::Pending => {
+                if let Some(pending) = &mut submission.pending {
+                    pending.saw_busy = true;
+                }
+            }
+            UiInspectorDispatchResult::Completed => {
+                submission.pending = None;
+            }
+            UiInspectorDispatchResult::Rejected(error) => {
+                if let Some(pending) = submission.pending.take() {
+                    submission.rejected =
+                        Some((pending.value, format!("{error}；尚未接受，请重新确认")));
+                } else if let Some((_, diagnostic)) = &mut submission.rejected {
+                    // A synchronous Host refresh may already have observed a
+                    // mismatch. Prefer its precise dispatch reason for this source.
+                    *diagnostic = format!("{error}；尚未接受，请重新确认");
+                }
+            }
+        }
     }
 
     pub fn handle_action(
@@ -365,6 +562,25 @@ impl UiInspectorRows {
         let Some(snapshot) = views.inspector_snapshot() else {
             return true;
         };
+        let mut current_nodes = if snapshot.selected_nodes.is_empty() {
+            vec![snapshot.selected]
+        } else {
+            snapshot.selected_nodes.clone()
+        };
+        current_nodes.sort();
+        current_nodes.dedup();
+        let mut mounted_nodes = key
+            .targets
+            .iter()
+            .map(|(_, _, node)| *node)
+            .collect::<Vec<_>>();
+        mounted_nodes.sort();
+        mounted_nodes.dedup();
+        if current_nodes != mounted_nodes {
+            // A same-frame selection switch can precede row reconciliation.
+            // The old Widget source must never acquire the new selection's lease.
+            return true;
+        }
         let Some(spec) = snapshot.fields.iter().find(|field| field.key == key.field) else {
             return true;
         };
@@ -373,9 +589,12 @@ impl UiInspectorRows {
                 value.clone()
             }
             (UiActionKind::ValueChanged, UiActionValue::Text(_)) if key.variant == "text-v1" => {
-                self.draft_leases
-                    .entry(key.clone())
-                    .or_insert_with(|| lease(&snapshot));
+                if let Some(submission) = self.submitted.get_mut(&key) {
+                    submission.rejected = None;
+                }
+                self.draft_leases.entry(key.clone()).or_insert_with(|| {
+                    self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot))
+                });
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
                     ui.runtime_mut()
                         .scene_mut()
@@ -409,35 +628,91 @@ impl UiInspectorRows {
             (UiActionKind::Activated, _) if key.variant == "toggle-v1" => String::new(),
             _ => return false,
         };
-        // Enter followed by blur must not submit the already confirmed value again.
-        // Besides redundant history, that would put the host into Busy just as the
-        // user clicks the next Inspector control.
-        if action.kind == UiActionKind::Submitted && value.trim() == spec.value.trim() {
-            self.draft_leases.remove(&key);
-            return true;
+        if action.kind == UiActionKind::Submitted {
+            if self.batch_submissions.get(&action.source) == Some(&value)
+                || self
+                    .submitted
+                    .get(&key)
+                    .and_then(|item| item.pending.as_ref())
+                    .is_some_and(|pending| pending.value == value)
+            {
+                return true;
+            }
+            self.batch_submissions.insert(action.source, value.clone());
+            let unchanged = if spec.key == "widget.text" {
+                value == spec.value
+            } else {
+                value.trim() == spec.value.trim()
+            };
+            if unchanged
+                && self
+                    .submitted
+                    .get(&key)
+                    .is_none_or(|item| item.pending.is_none())
+            {
+                self.draft_leases.remove(&key);
+                self.submitted.remove(&key);
+                return true;
+            }
+            if self.submitted.len() >= MAX_SUBMISSION_FIELDS && !self.submitted.contains_key(&key) {
+                if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::TextInput>()
+                                .unwrap()
+                                .set_error("待处理字段数量超过预算；此字段尚未接受");
+                        });
+                    ui.runtime_mut().scene_mut().request_focus(id);
+                }
+                return true;
+            }
         }
         let frozen = if action.kind == UiActionKind::Submitted {
             self.draft_leases
                 .remove(&key)
-                .unwrap_or_else(|| lease(&snapshot))
+                .unwrap_or_else(|| self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot)))
         } else {
             lease(&snapshot)
         };
-        match views.submit_inspector_field(frozen, &spec.key, &value) {
+        match views.submit_inspector_field(frozen.clone(), &spec.key, &value) {
             Ok(true) if action.kind == UiActionKind::Submitted => {
-                self.submitted = Some((key, snapshot.revision, snapshot.error.clone()));
+                let submission = self.submitted.entry(key.clone()).or_default();
+                submission.rejected = None;
+                submission.pending = Some(PendingField {
+                    revision: frozen.revision,
+                    value,
+                    baseline_error: snapshot.error.clone(),
+                    saw_busy: false,
+                });
+                if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::TextInput>()
+                                .unwrap()
+                                .clear_error();
+                        });
+                }
             }
             Ok(false) | Err(_) if action.kind == UiActionKind::Submitted => {
-                let error = if views
-                    .inspector_snapshot()
-                    .is_some_and(|current| current.revision != snapshot.revision)
-                {
-                    "编辑基线已变化，请重新确认".to_owned()
+                let error = if snapshot.busy {
+                    "项目正在处理前一笔修改；此字段尚未接受，请稍后重新确认".to_owned()
+                } else if !snapshot.editable {
+                    "当前界面不可编辑；此字段尚未接受".to_owned()
+                } else if frozen.revision != snapshot.revision {
+                    "编辑基线已变化；此字段尚未接受，请重新确认".to_owned()
                 } else if spec.key == "slot.item.margin" {
                     "请输入一个数或左、上、右、下四个逗号分隔的数；原值未变".to_owned()
                 } else {
-                    "字段格式或目标无效；原值未变".to_owned()
+                    "字段格式或目标无效；原值未变，请重新确认".to_owned()
                 };
+                self.submitted.entry(key.clone()).or_default().rejected =
+                    Some((value.clone(), error.clone()));
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
                     ui.runtime_mut()
                         .scene_mut()
@@ -455,6 +730,61 @@ impl UiInspectorRows {
         }
         true
     }
+}
+
+/// Compare field projections through the same pure Slot parser, including units,
+/// floating-point formatting and one-value margin expansion. Text stays exact.
+fn matches_field_value(spec: &UiInspectorFieldSpec, candidate: &str) -> bool {
+    if spec.value == candidate {
+        return true;
+    }
+    if let Some(key) = spec.key.strip_prefix("slot.") {
+        use ui_editor::layout_document::{StoredDockRegion, StoredSlot};
+        let bases = [
+            StoredSlot::from(eui::layout::OverlaySlot::default()),
+            StoredSlot::from(eui::layout::AnchorSlot::default()),
+            StoredSlot::from(eui::layout::LinearSlot::default()),
+            StoredSlot::grid(0, 0),
+            StoredSlot::Wrap {
+                item: Default::default(),
+            },
+            StoredSlot::dock(StoredDockRegion::Left),
+        ];
+        for base in bases {
+            if let (Some(actual), Some(requested)) = (
+                ui_editor::slot_inspector::parse_slot_field(base, key, &spec.value),
+                ui_editor::slot_inspector::parse_slot_field(base, key, candidate),
+            ) {
+                return actual == requested;
+            }
+        }
+        return false;
+    }
+    if spec.editor == UiInspectorEditorKind::Number {
+        return spec
+            .value
+            .parse::<f64>()
+            .ok()
+            .zip(candidate.trim().parse::<f64>().ok())
+            .is_some_and(|(actual, requested)| actual.is_finite() && actual == requested);
+    }
+    if spec.key == "container.cell_size" {
+        if spec.value.eq_ignore_ascii_case("auto") && candidate.trim().eq_ignore_ascii_case("auto")
+        {
+            return true;
+        }
+        let parse = |value: &str| {
+            value
+                .split_whitespace()
+                .map(str::parse::<f32>)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+        };
+        return parse(&spec.value)
+            .zip(parse(candidate))
+            .is_some_and(|(actual, requested)| actual.len() == 2 && actual == requested);
+    }
+    false
 }
 
 fn lease(snapshot: &crate::author_view::UiInspectorSnapshot) -> UiInspectorLease {
@@ -582,6 +912,491 @@ mod tests {
             .unwrap()
             .clone();
         rows.rows.row(&key).unwrap().id(name).unwrap()
+    }
+
+    fn text(ui: &DeclarativeUi, input: WidgetId) -> (String, Option<String>) {
+        ui.runtime()
+            .scene()
+            .with_widget(input, |widget| {
+                let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                (input.text().to_owned(), input.error().map(str::to_owned))
+            })
+            .unwrap()
+    }
+
+    fn confirm(
+        rows: &mut UiInspectorRows,
+        views: &UiAuthorViews,
+        ui: &mut DeclarativeUi,
+        input: WidgetId,
+        value: &str,
+    ) {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(input, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap()
+                    .set_text(value);
+            });
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text(value.into())),
+            views,
+            ui,
+        );
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text(value.into())),
+            views,
+            ui,
+        );
+    }
+
+    #[test]
+    fn continuous_confirmations_keep_busy_candidate_and_require_explicit_new_confirmation() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let name = control(&mut rows, "widget.name", "ui-row-text");
+        let content = control(&mut rows, "widget.text", "ui-row-text");
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, name, "Login Title");
+        rows.finish_dispatch(name, UiInspectorDispatchResult::Pending);
+        views.set_busy(true);
+        confirm(&mut rows, &views, &mut ui, content, "欢迎登录");
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(text(&ui, name).0, "Login Title");
+        let rejected = text(&ui, content);
+        assert_eq!(rejected.0, "欢迎登录");
+        assert!(rejected.1.unwrap().contains("尚未接受"));
+        let actions = views.drain_actions();
+        assert!(
+            matches!(actions.as_slice(), [crate::UiAuthorAction::SetProperty { revision: 7, property, .. }] if property == "name")
+        );
+        let mut after_name = (*original).clone();
+        after_name.nodes.get_mut(&node).unwrap().name = "Login Title".into();
+        views.set_document(Some(Arc::new(after_name.clone())), 8);
+        views.set_selection(Some(node));
+        views.set_busy(false);
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(text(&ui, content).0, "欢迎登录");
+        assert!(text(&ui, content).1.is_some());
+        assert!(
+            views.drain_actions().is_empty(),
+            "receipt does not retry a rejected candidate"
+        );
+        rows.begin_action_batch(&views);
+        // A new explicit confirmation uses a newly established lease, without
+        // rebasing the previous request or retrying it in the background.
+        rows.handle_action(
+            &UiAction::new(content, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("欢迎登录".into())),
+            &views,
+            &mut ui,
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperty { revision: 8, property, .. }] if property == "text")
+        );
+        after_name.nodes.get_mut(&node).unwrap().text = "欢迎登录".into();
+        views.set_document(Some(Arc::new(after_name)), 9);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(rows.submitted.is_empty());
+        assert_eq!(text(&ui, content), ("欢迎登录".into(), None));
+    }
+
+    #[test]
+    fn newer_busy_candidate_on_same_field_does_not_overwrite_already_sent_confirmation() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.text", "ui-row-text");
+        rows.begin_action_batch(&views);
+        confirm(
+            &mut rows,
+            &views,
+            &mut ui,
+            input,
+            "First accepted candidate",
+        );
+        rows.finish_dispatch(input, UiInspectorDispatchResult::Pending);
+        views.set_busy(true);
+        rows.begin_action_batch(&views);
+        confirm(
+            &mut rows,
+            &views,
+            &mut ui,
+            input,
+            "Second unaccepted candidate",
+        );
+        let key = rows
+            .current
+            .iter()
+            .find(|key| key.field == "widget.text")
+            .unwrap();
+        assert_eq!(
+            rows.submitted[key].pending.as_ref().unwrap().value,
+            "First accepted candidate"
+        );
+        assert_eq!(
+            rows.submitted[key].rejected.as_ref().unwrap().0,
+            "Second unaccepted candidate"
+        );
+        assert_eq!(views.drain_actions().len(), 1);
+        let mut after = (*original).clone();
+        after.nodes.get_mut(&node).unwrap().text = "First accepted candidate".into();
+        views.set_document(Some(Arc::new(after)), 8);
+        views.set_selection(Some(node));
+        views.set_busy(false);
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(text(&ui, input).0, "Second unaccepted candidate");
+        assert!(text(&ui, input).1.unwrap().contains("尚未接受"));
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn queued_old_row_never_adopts_a_new_selection_before_reconciliation() {
+        let (views, mut ui, mut rows, original, node, _) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.text", "ui-row-text");
+        let mut next = (*original).clone();
+        let other = UiLayoutNode::new("Button");
+        let other_id = other.id;
+        let slot = *next.layout(node).unwrap();
+        next.nodes
+            .get_mut(&next.root)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                child: other_id,
+                slot,
+            });
+        next.nodes.insert(other_id, other);
+        views.set_document(Some(Arc::new(next)), 8);
+        views.set_selection(Some(other_id));
+        rows.begin_action_batch(&views);
+        assert!(
+            rows.handle_action(
+                &UiAction::new(input, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Text("old field".into())),
+                &views,
+                &mut ui
+            )
+        );
+        assert!(views.drain_actions().is_empty());
+        assert!(rows.submitted.is_empty());
+    }
+
+    #[test]
+    fn conflict_receipt_does_not_replace_candidate_with_an_external_revision_value() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.text", "ui-row-text");
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, input, "My confirmed candidate");
+        rows.finish_dispatch(input, UiInspectorDispatchResult::Pending);
+        views.drain_actions();
+        views.set_busy(true);
+        views.set_error(Some("编辑 UI…".into()));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let mut external = (*original).clone();
+        external.nodes.get_mut(&node).unwrap().text = "Externally changed".into();
+        views.set_document(Some(Arc::new(external)), 8);
+        views.set_selection(Some(node));
+        views.set_busy(false);
+        views.set_error(Some("原基线冲突".into()));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(text(&ui, input).0, "My confirmed candidate");
+        assert!(text(&ui, input).1.unwrap().contains("原基线冲突"));
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn unrelated_revision_does_not_settle_a_nonmatching_field_candidate() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.text", "ui-row-text");
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, input, "Unsettled candidate");
+        rows.finish_dispatch(input, UiInspectorDispatchResult::Pending);
+        views.drain_actions();
+        views.set_document(Some(original), 8);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(text(&ui, input).0, "Unsettled candidate");
+        assert!(text(&ui, input).1.unwrap().contains("未匹配"));
+        rows.finish_dispatch(
+            input,
+            UiInspectorDispatchResult::Rejected("精确的原请求冲突".into()),
+        );
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(text(&ui, input).0, "Unsettled candidate");
+        assert!(text(&ui, input).1.unwrap().contains("精确的原请求冲突"));
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn slot_receipt_compares_normalized_candidate_instead_of_display_spelling() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "slot.item.margin", "ui-row-text");
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, input, "4.0");
+        let actions = views.drain_actions();
+        let [crate::UiAuthorAction::SetSlots { edits, .. }] = actions.as_slice() else {
+            panic!("expected one confirmed margin command");
+        };
+        let mut next = (*original).clone();
+        next.nodes.get_mut(&next.root).unwrap().children[0].slot = edits[0].1;
+        views.set_document(Some(Arc::new(next)), 8);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(rows.submitted.is_empty());
+        assert_eq!(text(&ui, input), ("4".into(), None));
+        assert!(matches_field_value(
+            &UiInspectorFieldSpec {
+                key: "slot.item.width".into(),
+                label: "宽度".into(),
+                value: "120px".into(),
+                editor: UiInspectorEditorKind::Length
+            },
+            "120"
+        ));
+    }
+
+    #[test]
+    fn same_frame_confirmation_keeps_original_lease_after_a_synchronous_first_result() {
+        let (views, mut ui, mut rows, original, node, _) = fixture("OverlayPanel");
+        let name = control(&mut rows, "widget.name", "ui-row-text");
+        let content = control(&mut rows, "widget.text", "ui-row-text");
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, name, "First");
+        views.drain_actions();
+        rows.finish_dispatch(name, UiInspectorDispatchResult::Completed);
+        let mut next = (*original).clone();
+        next.nodes.get_mut(&node).unwrap().name = "First".into();
+        views.set_document(Some(Arc::new(next)), 8);
+        views.set_selection(Some(node));
+        // These actions were produced in the same Input frame at revision 7.
+        confirm(&mut rows, &views, &mut ui, content, "Second");
+        assert!(views.drain_actions().is_empty());
+        assert!(text(&ui, content).1.unwrap().contains("基线"));
+        rows.begin_action_batch(&views);
+        rows.handle_action(
+            &UiAction::new(content, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("Second".into())),
+            &views,
+            &mut ui,
+        );
+        assert!(matches!(
+            views.drain_actions().as_slice(),
+            [crate::UiAuthorAction::SetProperty { revision: 8, .. }]
+        ));
+    }
+
+    #[test]
+    fn cancelling_rejected_field_restores_author_value_and_suppresses_cancelled_blur() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.text", "ui-row-text");
+        let other = control(&mut rows, "widget.name", "ui-row-text");
+        ui.runtime_mut().scene_mut().request_focus(input);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(360., 600.), Default::default());
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, input, "Rejected candidate");
+        views.drain_actions();
+        rows.finish_dispatch(
+            input,
+            UiInspectorDispatchResult::Rejected("Conflict".into()),
+        );
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(rows.cancel_focused_draft(&mut ui, &views));
+        ui.runtime_mut().scene_mut().request_focus(other);
+        let cancelled_frame = ui.runtime_mut().scene_mut().update(
+            Vec2::new(360., 600.),
+            eui::UiInput {
+                cancel: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            !cancelled_frame
+                .actions
+                .iter()
+                .any(|action| action.source == input && action.kind == UiActionKind::Submitted)
+        );
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(text(&ui, input), (original.nodes[&node].text.clone(), None));
+        assert!(rows.submitted.is_empty());
+        assert!(views.drain_actions().is_empty());
+        assert!(rows.cancelled_blurs.is_empty());
+        // The normal template policy resumes after that single cancelled blur.
+        ui.runtime_mut().scene_mut().request_focus(input);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(360., 600.), Default::default());
+        ui.runtime_mut().scene_mut().request_focus(other);
+        let ordinary_blur = ui
+            .runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(360., 600.), Default::default());
+        assert!(
+            ordinary_blur
+                .actions
+                .iter()
+                .any(|action| action.source == input && action.kind == UiActionKind::Submitted)
+        );
+    }
+
+    #[test]
+    fn cancel_does_not_drop_a_dispatched_pending_confirmation_or_its_late_result() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.text", "ui-row-text");
+        ui.runtime_mut().scene_mut().request_focus(input);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(360., 600.), Default::default());
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, input, "Dispatched candidate");
+        rows.finish_dispatch(input, UiInspectorDispatchResult::Pending);
+        views.set_busy(true);
+        assert!(rows.cancel_focused_draft(&mut ui, &views));
+        let key = rows
+            .current
+            .iter()
+            .find(|key| key.field == "widget.text")
+            .unwrap();
+        assert!(rows.submitted[key].pending.is_some());
+        assert_eq!(
+            views.drain_actions().len(),
+            1,
+            "cancel does not remove the original request"
+        );
+        let mut accepted = (*original).clone();
+        accepted.nodes.get_mut(&node).unwrap().text = "Dispatched candidate".into();
+        views.set_document(Some(Arc::new(accepted)), 8);
+        views.set_selection(Some(node));
+        views.set_busy(false);
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(rows.submitted.is_empty());
+        assert_eq!(text(&ui, input), ("Dispatched candidate".into(), None));
+        assert!(
+            views.drain_actions().is_empty(),
+            "cancel does not generate compensation"
+        );
+    }
+
+    #[test]
+    fn modal_focus_scope_keeps_inspector_cancel_from_stealing_its_focus() {
+        let (views, _, _, _, _, owner) = fixture("OverlayPanel");
+        let mut factories = eui::WidgetFactoryRegistry::new();
+        eui_components::register_declarative_factories(&mut factories).unwrap();
+        views.register_factories(&mut factories).unwrap();
+        let xml = format!(
+            "<OverlayPanel><TabView selected-key=\"ui\">{}</TabView><Modal id=\"blocking-modal\" visible=\"false\"><TextInput id=\"modal-input\"/></Modal></OverlayPanel>",
+            crate::INSPECTOR_TEMPLATE
+        );
+        let mut ui = DeclarativeUi::new_with_theme(
+            &xml,
+            crate::INSPECTOR_STYLES,
+            &factories,
+            BTreeMap::<String, UiValue>::new(),
+            Theme::dark(),
+            FontAtlas::default(),
+        )
+        .unwrap();
+        let mut rows = UiInspectorRows::new(ui.output()).unwrap();
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let modal = ui.output().id("blocking-modal").unwrap();
+        let modal_input = ui.output().id("modal-input").unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(modal, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Modal>()
+                    .unwrap()
+                    .set_visible(true)
+            });
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(600., 600.), Default::default());
+        ui.runtime_mut().scene_mut().request_focus(modal_input);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(600., 600.), Default::default());
+        assert!(
+            ui.runtime()
+                .scene()
+                .overlay_manager()
+                .focus_scopes()
+                .next()
+                .is_some()
+        );
+        assert!(!rows.cancel_focused_draft(&mut ui, &views));
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(modal_input));
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn same_pending_candidate_is_confirmed_once_before_author_receipt() {
+        let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.name", "ui-row-text");
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, input, "Confirmed once");
+        for _ in 0..2 {
+            rows.handle_action(
+                &UiAction::new(input, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Text("Confirmed once".into())),
+                &views,
+                &mut ui,
+            );
+        }
+        rows.begin_action_batch(&views);
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("Confirmed once".into())),
+            &views,
+            &mut ui,
+        );
+        assert_eq!(views.drain_actions().len(), 1);
+    }
+
+    #[test]
+    fn dispatch_failure_keeps_text_through_unfocus_and_later_revision_refresh() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.text", "ui-row-text");
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, input, "保留的确认候选");
+        views.drain_actions();
+        rows.finish_dispatch(
+            input,
+            UiInspectorDispatchResult::Rejected("原基线冲突".into()),
+        );
+        views.set_document(Some(original), 8);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(text(&ui, input).0, "保留的确认候选");
+        assert!(text(&ui, input).1.unwrap().contains("原基线冲突"));
+        assert!(views.drain_actions().is_empty());
+        views.set_selection(None);
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(rows.submitted.is_empty());
+        assert!(
+            !rows.handle_action(
+                &UiAction::new(input, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Text("旧候选".into())),
+                &views,
+                &mut ui
+            )
+        );
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn whitespace_text_is_a_meaningful_edit_and_not_trimmed_as_duplicate() {
+        let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.text", "ui-row-text");
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, input, "  ");
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperty { value: cell_semantics::SemanticValue::Text(value), .. }] if value == "  ")
+        );
     }
 
     #[test]
@@ -891,7 +1706,7 @@ mod tests {
             &mut ui,
         );
         assert!(views.drain_actions().is_empty());
-        assert!(rows.submitted.is_none());
+        assert!(rows.submitted.is_empty());
     }
 
     #[test]
@@ -942,7 +1757,7 @@ mod tests {
             Some("4".into())
         );
         assert!(
-            rows.submitted.is_some(),
+            !rows.submitted.is_empty(),
             "progress is not a completion receipt"
         );
         views.set_busy(false);
@@ -966,7 +1781,7 @@ mod tests {
                 .to_owned()),
             Some("4".into())
         );
-        assert!(rows.submitted.is_none());
+        assert!(rows.submitted.is_empty());
     }
 
     #[test]

@@ -15,7 +15,7 @@
 | 阶段 | 状态 | 当前证据与下一步 |
 | --- | --- | --- |
 | 0 基线与复现 | 基线完成，复现继续收敛 | E1 隔离项目回归已失败复现；E2 / E6 分别由相应阶段诊断，不预写根因。 |
-| 1 保存与连续提交 | 保存已完成自动验证，字段修复进行中 | Project 原子 SaveAll、Host 项目级路由与检查点独立入口通过；Native / Web 总体验收仍待阶段 8。 |
+| 1 保存与连续提交 | 已实现并通过自动验证 | 原子保存及字段确定结果反馈通过；Native Cmd+S 已核对，完整 Native / Web 总体验收仍待阶段 8。 |
 | 2 启动 / 命中 / AX | 待实施 | 当前只进行无用户作品写入的复现诊断。 |
 | 3 类型化属性 | 待实施 | 与 EUI 构造、领域校验、Inspector 一致映射。 |
 | 4 密码基础 | 待实施 | 真实输入与遮罩投影、语义保护。 |
@@ -44,6 +44,7 @@
 
 ### 阶段 1a：原子项目保存
 
+- `87468b92`：修复：项目保存原子发布全部作者文档并区分检查点。
 - 生产正式 SaveAll 冻结全部 dirty WorkingCopy，构造同一候选 / 正反 Diff，一次发布 Head。
   权限、引用、依赖、关系与发布失败沿原 ProjectSession / Adapter / 恢复合同验证。
 - 项目菜单与 Cmd/Ctrl+S 复用该入口；增加独立“创建检查点”。无 dirty 时不推进版本或历史。
@@ -59,3 +60,28 @@
 - 日志：`/tmp/cell-project-save-all-{full,feature-full,loopback,wasm,feature-wasm}.log`、
   `/tmp/cell-ai-stage1-{save,feature-save,command,menus,feature-mixed,wasm}.log`。
 - 这些结果证明自动与无窗口集成范围；当前没有宣称真实 Native / Web 操作或 MCP 接通通过。
+
+### 阶段 1b：连续字段确认与取消
+
+- 修复同帧多个确认入队后首项 Pending、后项 Busy 而展示状态被覆盖的问题。
+  Pending 与 Rejected 按字段有界保留；每项确认后派发并给原 source 返回即时结果。
+- 同帧与首次编辑基线被冻结，旧控件不能取得新 selection 的 lease；Enter / blur 同候选去重。
+  Busy / Conflict 保留输入并提示明确重新确认，不替换 revision、不自动重试。
+- 作者 revision 变化不等于字段完成，必须匹配实际候选；Slot 复用领域规范化比较。
+- Esc 只取消当前 Inspector 的本地 Draft / Rejected；已发 Pending 与迟到结果继续消费。
+  临时抑制取消产生的 blur 提交，恢复正常后续编辑；不抢 Modal / Preview 焦点。
+- `ui_editor_frontend --lib`：89 通过、1 ignored，含 26 个 Inspector 专项；
+  应用新增真实 Session 回归 5 项通过，包括同步 / 异步确认、取消、保存与重开。
+  原 TitleBar 专项 23 项通过。
+- 日志 `/tmp/cell-ai-stage1-inspector-{front,app}.log` 与 `/tmp/cell-ai-stage1-titlebar.log`。
+- 本阶段的异步展示仍保守核对字段 / 基线 / Busy / canonical 值，未伪称已有耐久 command-id 查询；
+  后续 AI 端点的 operation registry 继续单独实施。
+
+### 原生阶段 1 验证补充
+
+- 使用独立 `dev.cell.cell-editor.qa.a1` 开发包，通过真实原生文件菜单创建
+  `/private/tmp/cell-ai-qa-stage1.cell`，未写入用户工程。
+- 创建 UI、在 Inspector 确认根名称“项目保存核验”，保持属性输入焦点执行 Cmd+S；
+  状态条显示“已保存”，只读核对 Content/New UI.eui 的节点名称一致。
+- 该包第一次连接仍触发 timeoutReached，按已识别 Bundle ID 重连后获得完整控件树；
+  A1 首次 AX 就绪仍为阶段 2 诊断 / 修复项，不以重连成功冒充首次连接已关闭。

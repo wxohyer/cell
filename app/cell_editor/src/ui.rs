@@ -883,9 +883,20 @@ impl CellEditor {
     }
 
     fn process_author_actions(&mut self) -> bool {
+        self.dispatch_author_actions().0
+    }
+
+    fn dispatch_author_actions(
+        &mut self,
+    ) -> (
+        bool,
+        Option<ui_editor_frontend::inspector_rows::UiInspectorDispatchResult>,
+    ) {
         use crate::ui_author_view::UiAuthorAction;
+        use ui_editor_frontend::inspector_rows::UiInspectorDispatchResult;
         let actions = self.author_views.drain_actions();
         let changed = !actions.is_empty();
+        let mut dispatched = None;
         for action in actions {
             self.inspector_owner = InspectorOwner::Editor;
             let valid = |node, revision| {
@@ -972,9 +983,20 @@ impl CellEditor {
                 }
                 _ => crate::scene_ui::status("UI 文档或布局已变化，请重新操作"),
             };
+            dispatched = Some(
+                if outcome.error_code.is_some()
+                    || outcome.status == "UI 文档或布局已变化，请重新操作"
+                {
+                    UiInspectorDispatchResult::Rejected(outcome.status.clone())
+                } else if self.project_controller.has_pending_operation() {
+                    UiInspectorDispatchResult::Pending
+                } else {
+                    UiInspectorDispatchResult::Completed
+                },
+            );
             self.apply_project_outcome(outcome);
         }
-        changed
+        (changed, dispatched)
     }
 
     fn hierarchy_key(kind: crate::editor_registry::EditorKind) -> &'static str {
@@ -2893,6 +2915,8 @@ impl EuiApplication for CellEditor {
             self.handle_browser_action(action);
         }
         if input.cancel_requested() {
+            self.ui_inspector_rows
+                .cancel_focused_draft(&mut self.declarative, &self.author_views);
             let cancelled_rename = self
                 .declarative
                 .runtime_mut()
@@ -2934,6 +2958,8 @@ impl EuiApplication for CellEditor {
             .declarative
             .runtime_mut()
             .update_with_input(size, input);
+        self.ui_inspector_rows
+            .finish_cancelled_blurs(&mut self.declarative);
         let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);
         if cursor_visible || self.disconnect_cursor_visible {
             frame.cursor_icon = Some(if cursor_visible {
@@ -2988,6 +3014,8 @@ impl EuiApplication for CellEditor {
         if let Some(output) = self.scene_run_frame(&frame, size) {
             return output;
         }
+        self.ui_inspector_rows
+            .begin_action_batch(&self.author_views);
         let mut changed = self.declarative.capture_bindings(&frame);
         changed |= self.process_author_actions();
         for edit in self.blueprint_views.take_edit_actions() {
@@ -3043,6 +3071,14 @@ impl EuiApplication for CellEditor {
                 &mut self.declarative,
             ) {
                 ui_inspector_changed = true;
+                // Settle each explicit confirmation before admitting the next
+                // candidate. Later fields keep their original lease and receive
+                // Busy/conflict feedback instead of silently disappearing.
+                let (_, result) = self.dispatch_author_actions();
+                if let Some(result) = result {
+                    self.ui_inspector_rows
+                        .finish_dispatch(action.source, result);
+                }
                 changed = true;
                 continue;
             }

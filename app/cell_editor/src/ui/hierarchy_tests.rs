@@ -1148,3 +1148,6 @@ fn every_canvas_fills_its_viewport_and_floating_toolbar_input_does_not_reach_can
         assert!(!editor.project_controller.has_pending_operation());
     }
 }
+
+#[path = "inspector_submission_tests.rs"]
+mod inspector_submission_tests;

@@ -222,7 +222,7 @@ impl WorkbenchStyle {
             layout_control_icon: theme.palette.muted,
             layout_control_width: 26.0,
             layout_control_gap: 2.0,
-            layout_control_inset: 6.0,
+            layout_control_inset: 5.0,
             layout_control_corner_radius: theme.metrics.corner_radius.min(4.0),
         }
     }

@@ -56,7 +56,7 @@ EditorRegistry 按 AssetKind 路由：
 正式工作流都通过此应用组合；领域模型分别由 `blueprint_editor`、`ui_editor` 和 `scene_editor` 提供。
 
 TitleBar 主工具栏首期正在接入：中槽显示活动文档身份和 Blueprint 执行／终止、UI 设计／预览、
-Scene 正式运行／暂停／终止。应用标题栏为 48px，窄窗口缩略文档名、辅助状态和按钮文字，主要动作
+Scene 正式运行／暂停／终止。应用标题栏为 35px，窄窗口缩略文档名、辅助状态和按钮文字，主要动作
 保持可达；保存与历史仍由原入口处理。Scene 局部动画使用“预演”措辞，与正式运行会话区分。
 呈现与目标复核位于 [`titlebar_toolbar`](src/titlebar_toolbar.rs) 和 [`ui/titlebar`](src/ui/titlebar.rs)，
 领域状态仍在原 frontend／控制器中。规格、当前验证状态和平台验收要求见

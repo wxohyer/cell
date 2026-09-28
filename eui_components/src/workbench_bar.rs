@@ -50,7 +50,7 @@ impl WorkbenchTitleBarStyle {
             activity_bar_width: 48.0,
             control_width: 26.0,
             control_gap: 2.0,
-            control_inset: 6.0,
+            control_inset: 5.0,
             control_corner_radius: theme.metrics.corner_radius.min(4.0),
         }
     }
@@ -282,8 +282,8 @@ impl WorkbenchTitleBar {
         self.control_bounds = if self.controls_visible && height > 0.0 {
             let width = self.style.control_width.max(1.0);
             let gap = self.style.control_gap.max(0.0);
-            let y = self.bounds.min.y + 5.0;
-            let control_height = (height - 10.0).max(0.0);
+            let control_height = width.min((height - 8.0).max(0.0));
+            let y = self.bounds.min.y + (height - control_height) * 0.5;
             let right = self.bounds.max.x - 8.0;
             let leading_inset = self.style.leading_inset.max(0.0);
             let primary_x = if leading_inset > 0.0 {
@@ -432,11 +432,7 @@ impl Widget for WorkbenchTitleBar {
                         None,
                     );
                 }
-                let inset = self.style.control_inset.max(0.0);
-                let icon = Rect::from_min_max(
-                    bounds.min + Vec2::splat(inset),
-                    bounds.max - Vec2::splat(inset),
-                );
+                let icon = title_bar_control_icon_bounds(*bounds, self.style.control_inset);
                 render_layout_control_icon(
                     renderer,
                     layout_control_icon_geometry(
@@ -806,6 +802,12 @@ impl Widget for WorkbenchBottomBar {
     }
 }
 
+/// Keep the visual glyph square even when a host supplies a taller title bar.
+fn title_bar_control_icon_bounds(bounds: Rect, inset: f32) -> Rect {
+    let side = (bounds.width().min(bounds.height()) - 2.0 * inset.max(0.0)).clamp(0.0, 16.0);
+    Rect::from_center_size((bounds.min + bounds.max) * 0.5, Vec2::splat(side))
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct LayoutControlIconGeometry {
     pub outline: Rect,
@@ -1015,6 +1017,48 @@ mod tests {
         }
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
+        }
+    }
+
+    #[test]
+    fn title_bar_controls_and_icons_stay_square_when_bar_height_changes() {
+        for height in [35.0, 48.0, 64.0] {
+            let mut bar = WorkbenchTitleBar::new();
+            bar.layout(Vec2::new(20.0, 10.0), Vec2::new(1200.0, height));
+            for bounds in bar.control_bounds() {
+                assert_eq!(bounds.size(), Vec2::splat(26.0));
+                assert_eq!((bounds.min.y + bounds.max.y) * 0.5, 10.0 + height * 0.5);
+                let icon = title_bar_control_icon_bounds(*bounds, bar.style.control_inset);
+                assert_eq!(icon.size(), Vec2::splat(16.0));
+                assert_eq!((icon.min + icon.max) * 0.5, (bounds.min + bounds.max) * 0.5);
+                for edge in [
+                    WorkbenchBarEdge::Left,
+                    WorkbenchBarEdge::Bottom,
+                    WorkbenchBarEdge::Right,
+                ] {
+                    for expanded in [false, true] {
+                        let geometry = layout_control_icon_geometry(icon, edge, expanded);
+                        assert_eq!(geometry.outline.size(), Vec2::splat(16.0));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn title_bar_icon_fits_small_and_non_square_custom_control_bounds() {
+        for size in [
+            Vec2::new(26., 38.),
+            Vec2::new(38., 26.),
+            Vec2::new(14., 12.),
+            Vec2::splat(4.),
+        ] {
+            let bounds = Rect::from_center_size(Vec2::new(50., 60.), size);
+            let icon = title_bar_control_icon_bounds(bounds, 5.);
+            assert_eq!(icon.width(), icon.height());
+            assert!(icon.width() <= 16.);
+            assert!(icon.min.x >= bounds.min.x && icon.max.x <= bounds.max.x);
+            assert!(icon.min.y >= bounds.min.y && icon.max.y <= bounds.max.y);
         }
     }
 

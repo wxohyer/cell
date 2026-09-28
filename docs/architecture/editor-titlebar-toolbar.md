@@ -28,8 +28,8 @@ Scene 有两套独立生命周期：正式运行由 `SceneExecutionSession` 管�
 ## 2. 尺寸与响应式规则
 
 标题栏沿用 Cell Workbench 的主题 token、现有 Cell 图标和单行布局。应用 CSS 设置 TitleBar
-为 48 logical px；主操作控件以 32px 高为基线，宽屏工具组内容驱动、首选宽度上限约 560px。
-共享 Workbench 示例不因应用尺寸选择统一改成 48px。
+为 35 logical px；主操作控件以 28px 高为基线，宽屏工具组内容驱动、首选宽度上限约 560px。
+折叠按钮采用居中的26×26px命中框、16×16px图标；图标不随标题栏高度拉伸。
 
 `WorkbenchTitleBar` 先测量 LeadingSlot、平台窗口按钮保留区、TrailingSlot 和布局按钮，再计算
 实际可用区。Center 尽量按窗口中心摆放，并钳制到可用区；左右槽和平台按钮优先。
@@ -45,6 +45,16 @@ Web 按钮不模拟操作系统拖窗。Tooltip 与语义名称保留完整文�
 
 UI 局部工具条从 6 项缩为 4 项，首选尺寸从 450×36 调整为 338×36；不足 308px 时
 四项使用紧凑等分单元。原 action 索引 `2..5` 保留，模式索引 `0/1` 只供现有状态入口调用。
+
+### 紧凑尺寸验收修正（2026-09-28）
+
+此前48px标题栏让折叠控件的按钮矩形变成26×38px，图标直接跟随矩形绘制而被拉长。
+现在应用高度为35px，主操作行28px；折叠按钮命中框26×26px、图标16×16px居中。
+即使宿主自定义更高标题栏，图标也保持正方形；极小区域只等比例缩小。
+名称、状态及文档图标随控件高度居中，压缩模式单元宽度同步收紧为28px。
+
+定向回归：共享标题栏12项、应用高度与平台命中4项、标题栏动作12项通过；
+wasm32锁定编译检查通过。桌面应用已启动，最终视觉由用户验收。
 
 ## 3. 活动文档与失效动作
 
@@ -106,7 +116,7 @@ Scene 正式运行保留现有 `cancel_for_execution` / `cancel_scene_gestures` 
 | --- | --- |
 | 共享三槽测量、避让和拖窗命中 | [workbench_bar.rs](../../eui_components/src/workbench_bar.rs)：`WorkbenchTitleBar` |
 | 正式装配 center / trailing | [workbench.rs](../../eui_components/src/workbench.rs)：`set_command_center`、`set_title_action` |
-| 48px应用TitleBar、原菜单和壳布局 | [cell_editor.eui.xml](../../app/cell_editor/ui/cell_editor.eui.xml)、[CSS](../../app/cell_editor/ui/cell_editor.eui.css) |
+| 35px应用TitleBar、原菜单和壳布局 | [cell_editor.eui.xml](../../app/cell_editor/ui/cell_editor.eui.xml)、[CSS](../../app/cell_editor/ui/cell_editor.eui.css) |
 | 应用工具条呈现、单行压缩、稳定动作身份 | [titlebar_toolbar.rs](../../app/cell_editor/src/titlebar_toolbar.rs)：`TitlebarToolbar`、`ToolbarOwner`、`PrimaryAction` |
 | 当前模型投影与派发时复核 | [ui/titlebar.rs](../../app/cell_editor/src/ui/titlebar.rs)：`editor_titlebar_model`、`sync_editor_titlebar`、`handle_editor_titlebar_action` |
 | 页签／分屏目标与UI状态句柄 | [editor_documents.rs](../../app/cell_editor/src/editor_documents.rs)：`active_titlebar_document`、`active_ui_views` |
@@ -125,7 +135,7 @@ Scene 正式运行保留现有 `cancel_for_execution` / `cancel_scene_gestures` 
 
 | 阶段 | 当前状态与退出条件 |
 | --- | --- |
-| M0视觉与范围 | 已采用方向1；48px、首期三类动作、保存暂缓范围确定 |
+| M0视觉与范围 | 已采用方向1；验收反馈后采用35px、首期三类动作、保存暂缓范围确定 |
 | M1共享标题栏布局 | 已实现实际测量、左右避让、Slot约束和拖窗排除；共享布局及Grid指针、焦点、辅助技术回归通过 |
 | M2目标呈现与Blueprint | 已实现文档／分屏身份绑定与旧ID拒绝，状态更新保留控件；沿用原执行服务和图作者历史 |
 | M3UI模式与Scene正式运行 | 已实现UI模式隔离及原交互生命周期；Scene固定显示来源，失败仍可终止，退出恢复有效焦点 |

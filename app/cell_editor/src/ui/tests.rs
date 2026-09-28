@@ -33,6 +33,29 @@ fn mac_title_bar_layout_controls_are_interactive_not_window_drag_hits() {
 }
 
 #[test]
+fn editor_title_bar_uses_compact_workbench_height() {
+    use super::*;
+    let mut app = CellEditor::new();
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(1440., 900.), eui::UiInput::default());
+    let height = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.workbench, |w| {
+            w.as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .region_bounds(WorkbenchRegion::TitleBar)
+                .height()
+        })
+        .unwrap();
+    assert_eq!(height, 35.);
+}
+
+#[test]
 fn inspector_pages_fill_secondary_sidebar_without_outer_gutter() {
     use super::*;
     use eui::Widget;

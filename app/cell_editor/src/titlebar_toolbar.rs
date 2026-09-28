@@ -78,8 +78,8 @@ impl ActionButton {
         let style = self.button.style_mut();
         *style = eui::ButtonStyle::from_theme(&self.theme);
         style.font_size = 12.;
-        style.padding = Vec2::new(8., 6.);
-        style.min_size = Vec2::splat(32.);
+        style.padding = Vec2::new(8., 4.);
+        style.min_size = Vec2::splat(28.);
         style.border_width = 0.;
         style.shadow = None;
         style.normal.background = if self.presentation.selected {
@@ -306,7 +306,7 @@ impl Widget for TitlebarToolbar {
                     76.
                 })
             .min(560.),
-            32.,
+            28.,
         )
     }
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
@@ -320,8 +320,10 @@ impl Widget for TitlebarToolbar {
     }
     fn arrange_in_slot(&mut self, bounds: Rect) {
         self.bounds = bounds;
-        self.doc_icon
-            .layout(bounds.min + Vec2::new(0., 8.), Vec2::splat(16.));
+        self.doc_icon.layout(
+            bounds.min + Vec2::new(0., (bounds.height() - 16.) * 0.5),
+            Vec2::splat(16.),
+        );
         let width = bounds.width().max(0.);
         let gap = 4.;
         let count = self.buttons.len();
@@ -334,7 +336,7 @@ impl Widget for TitlebarToolbar {
             + gaps;
         let compact = width < labeled + 76.;
         let action_width = if compact {
-            count as f32 * 32. + gaps
+            count as f32 * 28. + gaps
         } else {
             labeled
         };
@@ -348,7 +350,7 @@ impl Widget for TitlebarToolbar {
         for button in &mut self.buttons {
             button.set_compact(compact);
             let desired = if compact {
-                ((width - gaps).max(0.) / count.max(1) as f32).min(32.)
+                ((width - gaps).max(0.) / count.max(1) as f32).min(28.)
             } else {
                 button.full_width()
             };
@@ -379,7 +381,7 @@ impl Widget for TitlebarToolbar {
                 Vec2::new(self.bounds.min.x + self.name_width, self.bounds.max.y),
             ));
             renderer.draw_text(
-                self.bounds.min + Vec2::new(24., 9.),
+                self.bounds.min + Vec2::new(24., (self.bounds.height() - 14.) * 0.5),
                 &text,
                 self.theme.palette.text,
                 12.,
@@ -403,7 +405,7 @@ impl Widget for TitlebarToolbar {
             renderer.draw_text(
                 Vec2::new(
                     self.bounds.max.x - self.status_width + 8.,
-                    self.bounds.min.y + 10.,
+                    self.bounds.min.y + (self.bounds.height() - 13.) * 0.5,
                 ),
                 &shorten(&self.model.status, self.status_width - 8.),
                 self.theme.palette.muted,

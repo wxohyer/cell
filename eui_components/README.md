@@ -6,6 +6,9 @@
 
 ## 当前组件
 
+- `AxisTripleField`：声明式 XYZ 组合输入；`labels="inside"` 把彩色轴标识放入
+  三个等宽 InputNumber，随父容器拉伸。默认仍在输入外显示标签。
+
 - `ImageViewport`：共享一个外部图像 ID 的可聚焦视口，输出左/右键拖拽、滚轮、点击和取消意图；
   4 逻辑像素拖拽阈值、越界捕获与释放由控件处理。相机、GPU 和领域编辑由宿主组合；
   声明式 `ImageViewport` 每次构建生成临时图像 ID，不能将 GPU 身份存入布局文档。

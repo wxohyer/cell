@@ -9,6 +9,8 @@ pub struct SceneInspectorWidgets {
     properties_tabs: WidgetId,
     write_buttons: [WidgetId; 4],
     import_button: WidgetId,
+    pub scale_link: WidgetId,
+    pub transform_menu: WidgetId,
 }
 
 pub struct SceneInspectorWidgetState {
@@ -25,6 +27,7 @@ pub struct SceneInspectorWidgetState {
     pub selected_name: String,
     pub mesh_summary: String,
     pub status: String,
+    pub linked_scale: bool,
 }
 
 impl SceneInspectorWidgets {
@@ -50,6 +53,8 @@ impl SceneInspectorWidgets {
             properties_tabs: id("scene-properties-tabs")?,
             write_buttons: [WidgetId::new_v4(); 4],
             import_button: WidgetId::new_v4(),
+            scale_link: id("scene-scale-link")?,
+            transform_menu: id("scene-transform-menu")?,
         })
     }
 
@@ -63,6 +68,30 @@ impl SceneInspectorWidgets {
     }
 
     pub fn sync(&self, ui: &mut DeclarativeUi, state: SceneInspectorWidgetState) {
+        let palette = ui.theme().palette;
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.scale_link, |widget| {
+                let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                button.set_enabled(state.enabled && state.ready && !state.submitted);
+                let color = if state.linked_scale {
+                    palette.accent
+                } else {
+                    palette.muted
+                };
+                if button.style().normal.text_color != color {
+                    button.style_mut().normal.text_color = color;
+                }
+            });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.transform_menu, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Dropdown>()
+                    .unwrap()
+                    .set_disabled(!state.enabled || !state.ready || state.submitted);
+            });
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut(self.properties_tabs, |widget| {

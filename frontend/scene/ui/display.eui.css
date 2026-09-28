@@ -1,3 +1,4 @@
+#scene-display-panel { arrow-size: 10; arrow-stroke-width: 1; }
 .scene-display-body { padding: 2 4; spacing: 4; }
 .scene-display-row { spacing: 6; }
 .scene-display-row-label { font-size: 11; min-width: 78; min-height: 28; color: #ffffff; }

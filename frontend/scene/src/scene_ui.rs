@@ -173,6 +173,7 @@ impl SceneUi {
                     && !self.preview_blocked,
                 ready,
                 submitted: self.transform.submitted.is_some(),
+                linked_scale: self.transform.linked_scale,
                 write_enabled: [
                     ready,
                     ready && frame.selected_prefab,
@@ -299,6 +300,19 @@ impl SceneUi {
     }
 
     pub fn transform_action(&mut self, action: &UiAction) -> bool {
+        if action.source == self.widgets.scale_link && action.kind == UiActionKind::Activated {
+            if self.transform.presented.is_some() && !self.preview_blocked && !self.cancelled {
+                self.transform.linked_scale = !self.transform.linked_scale;
+            }
+            return true;
+        }
+        if action.source == self.widgets.transform_menu && action.kind == UiActionKind::Activated {
+            if let UiActionValue::Text(part) = &action.value {
+                self.transform
+                    .reset(part, self.preview_blocked || self.cancelled);
+            }
+            return true;
+        }
         let Some(axis) = self.widgets.axis_for(action.source) else {
             return false;
         };

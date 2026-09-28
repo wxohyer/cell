@@ -74,6 +74,8 @@ impl TransformDraft {
 /// and a temporary display overlay live here.
 #[derive(Default)]
 pub struct TransformEditState {
+    /// Inspector preference only; never serialized into the author transform.
+    pub linked_scale: bool,
     pub draft: Option<TransformDraft>,
     pub submitted: Option<TransformDraft>,
     pub displayed: Option<TransformDraft>,
@@ -161,8 +163,40 @@ impl TransformEditState {
             .draft
             .filter(|draft| draft.version == frame.version && draft.entity == frame.entity)
             .unwrap_or(frame);
-        draft.set_value(axis, value);
+        if axis >= 6 && self.linked_scale {
+            let baseline = frame.transform.scale;
+            let ratio = value / baseline[axis - 6];
+            let scale = baseline.map(|component| component * ratio);
+            if !scale.iter().all(|value| value.is_finite()) {
+                return;
+            }
+            draft.transform.scale = scale;
+        } else {
+            draft.set_value(axis, value);
+        }
         self.draft = Some(draft);
+    }
+
+    pub fn reset(&mut self, part: &str, blocked: bool) {
+        if blocked || self.gesture_blocked || self.submitted.is_some() {
+            return;
+        }
+        let Some(mut draft) = self.frame else { return };
+        match part {
+            "reset-all" => draft.transform = SceneTransform::default(),
+            "reset-position" => draft.transform.translation = [0.; 3],
+            "reset-rotation" => draft.transform.rotation = SceneTransform::default().rotation,
+            "reset-scale" => draft.transform.scale = [1.; 3],
+            _ => return,
+        }
+        if draft.transform != draft.original {
+            self.draft = Some(TransformDraft::new(
+                draft.version,
+                draft.entity,
+                draft.transform,
+            ));
+            self.draft.as_mut().unwrap().original = draft.original;
+        }
     }
 
     pub fn take_confirmed(

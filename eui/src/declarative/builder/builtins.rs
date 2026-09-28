@@ -1480,6 +1480,12 @@ impl Builder<'_> {
         if let Some(format) = element.attribute("format") {
             input.set_format(format);
         }
+        if let Some(prefix) = element.attribute("prefix") {
+            input.set_prefix(prefix);
+        }
+        if let Some(suffix) = element.attribute("suffix") {
+            input.set_suffix(suffix);
+        }
         if let Some(value) = number(element, style, "value")? {
             input.set_value(f64::from(value));
         }
@@ -1499,6 +1505,9 @@ impl Builder<'_> {
                 "text-disabled",
                 "border-color",
                 "error-border",
+                "spinner-width",
+                "border-width",
+                "focus-ring-width",
                 "border-disabled",
                 "focus-ring-color",
                 "focus-border-color",
@@ -2542,6 +2551,7 @@ impl Builder<'_> {
                 "popup-min-width",
                 "popup-offset",
                 "arrow-size",
+                "chevron-size",
             ],
         ) {
             styles::apply_dropdown_style(element, style, dropdown.style_mut())?;

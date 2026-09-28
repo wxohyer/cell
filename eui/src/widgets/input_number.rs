@@ -1,7 +1,7 @@
 //! 可编辑数值控件，支持键盘输入、上下微调和最小/最大值约束。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
-use std::ops::Range;
+use std::{cell::Cell, ops::Range};
 use uuid::Uuid;
 
 use super::{
@@ -48,6 +48,10 @@ pub struct InputNumber {
     max: Option<f64>,
     step: f64,
     format: Option<String>,
+    prefix: String,
+    prefix_color: Option<Color32>,
+    suffix: String,
+    caret_rect: Cell<Option<Rect>>,
     hovered: Option<InputRegion>,
     active: Option<InputRegion>,
     dragging: bool,
@@ -99,6 +103,10 @@ impl InputNumber {
             max: None,
             step: 1.0,
             format: None,
+            prefix: String::new(),
+            prefix_color: None,
+            suffix: String::new(),
+            caret_rect: Cell::new(None),
             hovered: None,
             active: None,
             dragging: false,
@@ -177,6 +185,115 @@ impl InputNumber {
 
     pub fn format(&self) -> Option<&str> {
         self.format.as_deref()
+    }
+
+    /// Sets a fixed leading label column, independent of the numeric editing buffer.
+    /// An empty prefix removes the column. Its entire area retains field dragging.
+    pub fn set_prefix(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if self.prefix != text {
+            self.prefix = text;
+            self.caret_rect.set(None);
+            self.dirty = true;
+        }
+    }
+
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
+    /// Overrides the leading label color; disabled fields use the theme's disabled text.
+    pub fn set_prefix_color(&mut self, color: Color32) {
+        if self.prefix_color != Some(color) {
+            self.prefix_color = Some(color);
+            self.dirty = true;
+        }
+    }
+
+    /// Appends a display-only unit after the formatted number while not editing.
+    /// Units never participate in parsing, selection, or clipboard text.
+    pub fn set_suffix(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if self.suffix != text {
+            self.suffix = text;
+            self.dirty = true;
+        }
+    }
+
+    pub fn suffix(&self) -> &str {
+        &self.suffix
+    }
+
+    fn prefix_column_width(&self, measured_width: f32) -> f32 {
+        if self.prefix.is_empty() {
+            0.0
+        } else {
+            // X, Y and Z retain the same column even in proportional fonts.
+            measured_width.max(self.style.font_size) + 6.0
+        }
+    }
+
+    fn arrange_regions(&mut self, new_bounds: Rect, control_height: f32) {
+        self.caret_rect.set(None);
+        let origin = new_bounds.min;
+        if self.bounds != new_bounds {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
+
+        let new_control_bounds = Rect::from_min_max(
+            origin,
+            Vec2::new(new_bounds.max.x, origin.y + control_height),
+        );
+        if self.control_bounds != new_control_bounds {
+            self.control_bounds = new_control_bounds;
+            self.dirty = true;
+        }
+
+        let spinner_width = self.style.spinner_width.min(self.control_bounds.width());
+        let field_max_x =
+            (self.control_bounds.max.x - spinner_width).max(self.control_bounds.min.x);
+        let new_field_bounds = Rect::from_min_max(
+            Vec2::new(self.control_bounds.min.x, self.control_bounds.min.y),
+            Vec2::new(field_max_x, self.control_bounds.max.y),
+        );
+        if self.field_bounds != new_field_bounds {
+            self.field_bounds = new_field_bounds;
+            self.dirty = true;
+        }
+
+        if spinner_width > 0.0 && control_height > 0.0 {
+            let spinner_min_x = new_field_bounds.max.x;
+            let spinner_max_x = self.control_bounds.max.x;
+            let spinner_rect = Rect::from_min_max(
+                Vec2::new(spinner_min_x, self.control_bounds.min.y),
+                Vec2::new(spinner_max_x, self.control_bounds.max.y),
+            );
+            let half = spinner_rect.height() * 0.5;
+            self.increment_bounds = Rect::from_min_max(
+                spinner_rect.min,
+                Vec2::new(spinner_rect.max.x, spinner_rect.min.y + half),
+            );
+            self.decrement_bounds = Rect::from_min_max(
+                Vec2::new(spinner_rect.min.x, spinner_rect.min.y + half),
+                spinner_rect.max,
+            );
+        } else {
+            let collapsed = Rect::from_min_max(self.control_bounds.max, self.control_bounds.max);
+            self.increment_bounds = collapsed;
+            self.decrement_bounds = collapsed;
+        }
+
+        let clamped_cursor = self.cursor.min(self.edit_buffer.len());
+        if self.cursor != clamped_cursor {
+            self.cursor = clamped_cursor;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
+    }
+
+    fn is_editing(&self) -> bool {
+        self.focused && self.enabled && !self.read_only
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -306,7 +423,13 @@ impl InputNumber {
 
     fn sync_buffer_with_value(&mut self) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
-        self.edit_buffer = self.format_value();
+        // Display precision is not an edit. Enter/blur must round-trip the accepted
+        // value exactly until the user actually changes the numeric buffer.
+        self.edit_buffer = if self.is_editing() {
+            self.value.to_string()
+        } else {
+            self.format_value()
+        };
         self.cursor = self.edit_buffer.len();
         self.selection_anchor = None;
         self.dirty = true;
@@ -324,11 +447,27 @@ impl InputNumber {
                     1
                 }
             });
-        format!(
+        let mut text = format!(
             "{value:.decimals$}",
             value = self.value,
             decimals = decimals
-        )
+        );
+        if let Some((_, fraction)) = self
+            .format
+            .as_deref()
+            .and_then(|pattern| pattern.split_once('.'))
+            && fraction.chars().all(|ch| matches!(ch, '0' | '#'))
+            && let Some(dot) = text.find('.')
+        {
+            let required = fraction.trim_end_matches('#').len().min(decimals);
+            while text.len() > dot + 1 + required && text.ends_with('0') {
+                text.pop();
+            }
+            if text.ends_with('.') {
+                text.pop();
+            }
+        }
+        text
     }
 
     fn format_delta(&self, value: f64) -> String {
@@ -809,6 +948,7 @@ impl Widget for InputNumber {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.caret_rect.set(None);
         let preferred = self.preferred_size();
         let width = preferred.x.min(max_size.x).max(0.0);
         let error_height = self.error_height();
@@ -817,62 +957,23 @@ impl Widget for InputNumber {
         let control_available = (total_height - error_height).max(0.0);
         let control_height = control_available.min(control_height).max(0.0);
 
-        let new_bounds =
-            Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + total_height));
-        if self.bounds != new_bounds {
-            self.bounds = new_bounds;
-            self.dirty = true;
-        }
-
-        let new_control_bounds = Rect::from_min_max(
-            origin,
-            Vec2::new(origin.x + width, origin.y + control_height),
+        self.arrange_regions(
+            Rect::from_min_max(origin, origin + Vec2::new(width, total_height)),
+            control_height,
         );
-        if self.control_bounds != new_control_bounds {
-            self.control_bounds = new_control_bounds;
-            self.dirty = true;
-        }
+    }
 
-        let spinner_width = self.style.spinner_width.min(self.control_bounds.width());
-        let field_max_x =
-            (self.control_bounds.max.x - spinner_width).max(self.control_bounds.min.x);
-        let new_field_bounds = Rect::from_min_max(
-            Vec2::new(self.control_bounds.min.x, self.control_bounds.min.y),
-            Vec2::new(field_max_x, self.control_bounds.max.y),
-        );
-        if self.field_bounds != new_field_bounds {
-            self.field_bounds = new_field_bounds;
-            self.dirty = true;
-        }
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
 
-        if spinner_width > 0.0 && control_height > 0.0 {
-            let spinner_min_x = new_field_bounds.max.x;
-            let spinner_max_x = self.control_bounds.max.x;
-            let spinner_rect = Rect::from_min_max(
-                Vec2::new(spinner_min_x, self.control_bounds.min.y),
-                Vec2::new(spinner_max_x, self.control_bounds.max.y),
-            );
-            let half = spinner_rect.height() * 0.5;
-            self.increment_bounds = Rect::from_min_max(
-                spinner_rect.min,
-                Vec2::new(spinner_rect.max.x, spinner_rect.min.y + half),
-            );
-            self.decrement_bounds = Rect::from_min_max(
-                Vec2::new(spinner_rect.min.x, spinner_rect.min.y + half),
-                spinner_rect.max,
-            );
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        let error = if rect.height() >= self.style.size.y + self.error_height() {
+            self.error_height()
         } else {
-            let collapsed = Rect::from_min_max(self.control_bounds.max, self.control_bounds.max);
-            self.increment_bounds = collapsed;
-            self.decrement_bounds = collapsed;
-        }
-
-        let clamped_cursor = self.cursor.min(self.edit_buffer.len());
-        if self.cursor != clamped_cursor {
-            self.cursor = clamped_cursor;
-            self.dirty = true;
-        }
-        self.layout_dirty = false;
+            0.
+        };
+        self.arrange_regions(rect, (rect.height() - error).max(0.));
     }
 
     fn bounds(&self) -> Rect {
@@ -880,6 +981,7 @@ impl Widget for InputNumber {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        self.caret_rect.set(None);
         let mut border_color = if !self.enabled {
             self.style.border_disabled
         } else if self.focus_visible {
@@ -996,7 +1098,7 @@ impl Widget for InputNumber {
             );
         }
 
-        let text_rect = Rect::from_min_max(
+        let mut text_rect = Rect::from_min_max(
             Vec2::new(
                 self.field_bounds.min.x + self.style.padding.x,
                 self.field_bounds.min.y + self.style.padding.y,
@@ -1006,6 +1108,36 @@ impl Widget for InputNumber {
                 self.field_bounds.max.y - self.style.padding.y,
             ),
         );
+        if !self.prefix.is_empty() && text_rect.width() > 0.0 && text_rect.height() > 0.0 {
+            let prefix_size = estimate_text_size(&self.prefix, self.style.font_size);
+            let origin = Vec2::new(
+                text_rect.min.x,
+                text_rect.min.y + (text_rect.height() - prefix_size.y).max(0.0) * 0.5,
+            );
+            let prefix_layout =
+                renderer.layout_text(&self.prefix, self.style.font_size, origin, None);
+            let column = self.prefix_column_width(prefix_layout.bounds.width());
+            let prefix_clip = Rect::from_min_max(
+                text_rect.min,
+                Vec2::new(
+                    (text_rect.min.x + column - 6.0).min(text_rect.max.x),
+                    text_rect.max.y,
+                ),
+            );
+            renderer.push_clip(prefix_clip);
+            renderer
+                .draw_text_layout(
+                    &prefix_layout,
+                    if self.enabled {
+                        self.prefix_color.unwrap_or(text_color)
+                    } else {
+                        self.style.text_disabled
+                    },
+                )
+                .expect("same renderer layout");
+            renderer.pop_clip();
+            text_rect.min.x = (text_rect.min.x + column).min(text_rect.max.x);
+        }
         if text_rect.max.x > text_rect.min.x && text_rect.max.y > text_rect.min.y {
             let display_value = if self.focused {
                 self.edit_buffer.clone()
@@ -1039,6 +1171,18 @@ impl Widget for InputNumber {
                 .draw_text_layout(&text_layout, text_color)
                 .expect("same renderer layout");
 
+            if !self.is_editing() && !self.suffix.is_empty() {
+                let suffix_x =
+                    text_origin.x + text_layout.geometry.caret(display_value.len()).min.x;
+                renderer.draw_text(
+                    Vec2::new(suffix_x, text_origin.y),
+                    &self.suffix,
+                    text_color,
+                    self.style.font_size,
+                    None,
+                );
+            }
+
             if self.focused && self.drag_delta != 0.0 {
                 let delta_text = self.format_delta(self.drag_delta);
                 let delta_width = estimate_text_size(&delta_text, self.style.font_size * 0.85).x;
@@ -1069,6 +1213,7 @@ impl Widget for InputNumber {
                 );
                 let caret_rect = Rect::from_min_max(caret_min, caret_max);
                 renderer.draw_rect(caret_rect, Some(self.style.caret_color), None);
+                self.caret_rect.set(Some(caret_rect));
             }
             renderer.pop_clip();
         }
@@ -1093,6 +1238,10 @@ impl Widget for InputNumber {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+
+    fn ime_cursor_rect(&self) -> Option<Rect> {
+        self.is_editing().then(|| self.caret_rect.get()).flatten()
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
@@ -1456,6 +1605,204 @@ mod tests {
         input.set_format("");
         assert_eq!(input.format(), None);
         assert_eq!(input.edit_buffer, "12.3");
+    }
+
+    #[test]
+    fn formatted_focus_enter_and_blur_preserve_unedited_precision() {
+        for format in ["", "0.00", "%.0f"] {
+            let mut input = InputNumber::new();
+            input.set_format(format);
+            let original = 1.23456789012345_f64;
+            input.set_value(original);
+            let display = input.format_value();
+            assert_ne!(display, original.to_string());
+            assert_eq!(
+                input.update_interaction(EventState {
+                    focus: true,
+                    ..Default::default()
+                }),
+                InputNumberEvent::None
+            );
+            assert_eq!(input.edit_buffer, original.to_string());
+            assert_eq!(
+                input.update_interaction(EventState {
+                    focus: true,
+                    text_edit: Some(TextEditState {
+                        submit: true,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                InputNumberEvent::None
+            );
+            assert_eq!(
+                input.update_interaction(EventState::default()),
+                InputNumberEvent::None
+            );
+            assert_eq!(input.value().to_bits(), original.to_bits());
+            assert_eq!(input.edit_buffer, display);
+            input.set_read_only(true);
+            input.update_interaction(EventState {
+                focus: true,
+                ..Default::default()
+            });
+            assert_eq!(
+                input.edit_buffer, display,
+                "read-only focus retains display formatting"
+            );
+            input.update_interaction(EventState::default());
+            assert_eq!(input.value().to_bits(), original.to_bits());
+        }
+    }
+
+    #[test]
+    fn actual_text_edit_commits_full_precision_and_blur_restores_display_format() {
+        let mut input = InputNumber::new();
+        input.set_format("0.00");
+        input.set_value(1.23456789);
+        let edited = 9.87654321012345_f64;
+        let event = input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                select_all: true,
+                insert: Some(edited.to_string()),
+                submit: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(event, InputNumberEvent::Changed(edited));
+        assert_eq!(input.edit_buffer, edited.to_string());
+        assert_eq!(
+            input.update_interaction(EventState::default()),
+            InputNumberEvent::None
+        );
+        assert_eq!(input.value().to_bits(), edited.to_bits());
+        assert_eq!(input.edit_buffer, "9.88");
+    }
+
+    #[test]
+    fn optional_decimal_places_do_not_pad_transform_values() {
+        let mut input = InputNumber::new();
+        input.set_format("#.##");
+        for (value, expected) in [(0., "0"), (0.97, "0.97"), (25., "25"), (1.5, "1.5")] {
+            input.set_value(value);
+            assert_eq!(input.format_value(), expected);
+        }
+        input.set_format("0.0#");
+        input.set_value(25.);
+        assert_eq!(input.format_value(), "25.0");
+    }
+
+    #[test]
+    fn exact_slot_arranges_numeric_field_and_spinner_without_changing_preferred_size() {
+        let mut input = InputNumber::new();
+        let preferred = input.preferred_size();
+        let rect = Rect::from_min_max(Vec2::new(10., 20.), Vec2::new(220., 50.));
+        input.arrange_in_slot(rect);
+        assert_eq!(input.bounds(), rect);
+        assert_eq!(input.preferred_size(), preferred);
+        assert_eq!(input.increment_bounds.max.x, rect.max.x);
+        assert_eq!(input.decrement_bounds.max.y, rect.max.y);
+        input.style_mut().spinner_width = 0.;
+        input.set_error("Invalid number");
+        input.arrange_in_slot(rect);
+        assert_eq!(
+            input.field_bounds, rect,
+            "compact errors keep the input editable"
+        );
+    }
+
+    #[test]
+    fn decorations_stay_out_of_numeric_edits_and_clipboard() {
+        let mut input = InputNumber::new();
+        input.set_value(12.5);
+        input.set_format("0.00");
+        input.set_prefix("X");
+        input.set_prefix_color(Color32::from_rgb(220, 70, 70));
+        input.set_suffix("°");
+        assert_eq!(input.format_value(), "12.50");
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                select_all: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(input.selection_range(), Some(0..4));
+        assert_eq!(
+            input.clipboard_snapshot().unwrap().selected_text.as_deref(),
+            Some("12.5")
+        );
+        // Decoration updates must not replace a draft or invalidate its clipboard lease.
+        let revision = input.edit_revision;
+        input.set_prefix("Y");
+        input.set_suffix(" rad");
+        assert_eq!(input.edit_revision, revision);
+        let event = input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                insert: Some("-90.5".into()),
+                submit: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(event, InputNumberEvent::Changed(-90.5));
+        assert_eq!(input.edit_buffer, "-90.5");
+        assert_eq!(input.prefix(), "Y");
+        assert_eq!(input.suffix(), " rad");
+    }
+
+    #[test]
+    fn prefix_shifts_caret_and_ime_together_without_changing_field_hit_or_selection() {
+        let mut input = InputNumber::with_style(InputNumberStyle {
+            spinner_width: 0.0,
+            ..Default::default()
+        });
+        input.set_value(123.5);
+        input.layout(Vec2::new(20.0, 30.0), Vec2::new(220.0, 40.0));
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                select_all: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let render_caret = |input: &InputNumber| {
+            let mut font = FontAtlas::default();
+            let mut renderer = Renderer::new(&mut font, None);
+            input.render(&mut renderer);
+            input.ime_cursor_rect().unwrap()
+        };
+        let plain = render_caret(&input);
+        input.set_prefix("X");
+        input.set_suffix("°");
+        let decorated = render_caret(&input);
+        assert!(decorated.min.x >= plain.min.x + input.style.font_size + 6.0);
+        assert_eq!(decorated.min.y, plain.min.y);
+        assert_eq!(decorated.height(), plain.height());
+        assert_eq!(input.selection_range(), Some(0..5));
+        assert_eq!(
+            input.hit_test(Vec2::new(31.0, 40.0)),
+            Some(InputRegion::Field)
+        );
+        input.set_suffix("very long display-only unit");
+        assert_eq!(
+            render_caret(&input),
+            decorated,
+            "editing hides suffix without reserving its width"
+        );
+        input.set_prefix("");
+        assert_eq!(
+            render_caret(&input),
+            plain,
+            "removing prefix restores original text geometry"
+        );
+        input.set_enabled(false);
+        assert_eq!(input.ime_cursor_rect(), None);
     }
 
     #[test]

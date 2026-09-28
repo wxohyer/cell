@@ -91,6 +91,10 @@ Collapse 的展开箭头采用居中的 90° 折线。`CollapseItem` 保留单�
 也支持 `HeaderExtra` 与 `Content` 两个单子节点包装器：前者的 `start` 为必填的
 左侧预留宽度，`end` 为可选的右侧预留宽度。标题附加控件折叠后仍参与输入和绘制，
 点击它不会触发折叠；它与 `extra` 文本互斥。
+`arrow-stroke-width` 可独立调整箭头线宽；小箭头保留常规点击区域。Inspector
+使用 10px/1px 样式。InputNumber 支持精确 Slot 排列，以及仅用于显示的 `prefix`、
+`suffix`（例如度数符号）；数字编辑、复制与解析不含前后缀。`spinner-width: 0`
+隐藏步进按钮，键盘及拖动步进保持可用。
 
 Tree 的展开指示器和节点类型图标使用独立槽位；没有展开图标时沿用普通图标。
 Tab 页签切换、隐藏与移动保留图标和内容状态。`eui_components` 的 ActivityBar、SideBar、

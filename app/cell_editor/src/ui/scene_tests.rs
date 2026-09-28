@@ -834,6 +834,84 @@ fn rotation_and_scale_queued_input_cannot_retarget_on_selection_or_cancel() {
 }
 
 #[test]
+fn linked_scale_and_transform_reset_use_one_transaction_and_undo() {
+    let mut fixture = Fixture::new("TransformCompactControls");
+    let original = cell_3d::document::SceneTransform {
+        translation: [1., 2., 3.],
+        scale: [-2., 3., 4.],
+        ..Default::default()
+    };
+    let outcome = fixture.app.project_controller.scene_set_transform(original);
+    settle(&mut fixture.app, Some(outcome));
+    let before = revision(&fixture.app);
+    let link = UiAction::new(
+        fixture
+            .app
+            .declarative
+            .output()
+            .id("scene-scale-link")
+            .unwrap(),
+        UiActionKind::Activated,
+    );
+    queue_frame(&mut fixture.app, &Default::default(), vec![link]);
+    assert_eq!(revision(&fixture.app), before, "link is a view preference");
+    let value = transform_value(&fixture.app, "scene-scale-y", 6.);
+    queue_frame(&mut fixture.app, &Default::default(), vec![value]);
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+    assert_eq!(transform(&fixture.app, fixture.first).scale, [-4., 6., 8.]);
+    let menu = fixture
+        .app
+        .declarative
+        .output()
+        .id("scene-transform-menu")
+        .unwrap();
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![
+            UiAction::new(menu, UiActionKind::Activated)
+                .with_value(UiActionValue::Text("reset-scale".into())),
+        ],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 2);
+    assert_eq!(transform(&fixture.app, fixture.first).scale, [1.; 3]);
+    assert_eq!(
+        transform(&fixture.app, fixture.first).translation,
+        original.translation
+    );
+    undo(&mut fixture.app);
+    assert_eq!(transform(&fixture.app, fixture.first).scale, [-4., 6., 8.]);
+    let expected = transform(&fixture.app, fixture.first);
+    let saved = fixture.app.project_controller.scene_save();
+    settle(&mut fixture.app, Some(saved));
+    let scene = fixture.app.project_controller.active_scene_asset().unwrap();
+    let closed = fixture.app.project_controller.close_project();
+    settle(&mut fixture.app, Some(closed));
+    let reopened = fixture
+        .app
+        .project_controller
+        .open_project(ProjectSelection::NativePath(
+            fixture
+                ._temporary
+                .path()
+                .join("TransformCompactControls.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut fixture.app, Some(reopened));
+    let opened = fixture.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: scene.to_string(),
+        },
+    );
+    settle(&mut fixture.app, Some(opened));
+    assert_eq!(transform(&fixture.app, fixture.first), expected);
+}
+
+#[test]
 fn all_nine_transform_inputs_have_usable_arranged_geometry() {
     let mut fixture = Fixture::new("SceneTransformLayout");
     queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), vec![]);
@@ -868,6 +946,39 @@ fn all_nine_transform_inputs_have_usable_arranged_geometry() {
                 .all(|pair| (pair[0].min.y - pair[1].min.y).abs() < 1.)
         );
     }
+    let menu = fixture
+        .app
+        .declarative
+        .output()
+        .id("scene-transform-menu")
+        .unwrap();
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(menu, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Dropdown>()
+                .unwrap()
+                .set_open(true);
+        });
+    queue_frame(&mut fixture.app, &Default::default(), vec![]);
+    fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(menu, |widget| {
+            let dropdown = widget.as_any().downcast_ref::<eui::Dropdown>().unwrap();
+            let popup = dropdown.popup_bounds().unwrap();
+            assert!(
+                popup.min.y >= widget.bounds().max.y,
+                "menu must escape its compact header: {popup:?}"
+            );
+            assert!(popup.max.x <= SIZE.x && popup.max.y <= SIZE.y);
+        });
 }
 
 fn gizmo_action(app: &CellEditor, gesture: eui_components::ImageViewportGestureAction) -> UiAction {

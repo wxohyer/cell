@@ -243,7 +243,18 @@ pub fn register_declarative_factories(
     )?;
     let mut axes_descriptor = WidgetDescriptor::custom("AxisTripleField");
     axes_descriptor.child_policy = WidgetChildPolicy::Multiple;
-    registry.register_composite_descriptor(axes_descriptor, |context, element, _style| {
+    axes_descriptor.properties = vec!["labels".into()];
+    registry.register_composite_descriptor(axes_descriptor, |context, element, style| {
+        let inside = match element.attribute("labels").unwrap_or("outside") {
+            "inside" => true,
+            "outside" => false,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "AxisTripleField labels must be inside or outside",
+                ));
+            }
+        };
         let mut fields = [None, None, None];
         for region in &element.children {
             let index = match region.tag.as_str() {
@@ -258,10 +269,40 @@ pub fn register_declarative_factories(
         }
         let mut row = eui::HBox::new();
         row.set_padding(math::Vec2::ZERO);
-        row.set_spacing(4.);
+        row.set_spacing(
+            property(element, style, "spacing")
+                .map(|value| number(value, element, "spacing"))
+                .transpose()?
+                .unwrap_or(4.)
+                .max(0.),
+        );
         for (index, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
             let region = fields[index]
                 .ok_or_else(|| build_error(element, "AxisTripleField needs X, Y and Z"))?;
+            let color = match index {
+                0 => math::Color32::from_rgb(233, 117, 128),
+                1 => math::Color32::from_rgb(119, 194, 139),
+                _ => math::Color32::from_rgb(118, 171, 233),
+            };
+            if inside {
+                let mut field = context.build_widget(&region.children[0])?;
+                let input = field
+                    .as_any_mut()
+                    .downcast_mut::<eui::InputNumber>()
+                    .ok_or_else(|| build_error(region, "inside axis labels require InputNumber"))?;
+                input.set_prefix(axis);
+                input.set_prefix_color(color);
+                row.add_child_with_slot(
+                    field,
+                    eui::layout::LinearSlot {
+                        grow: 1.,
+                        cross_align: eui::layout::Align::Stretch,
+                        ..Default::default()
+                    },
+                )
+                .map_err(|error| build_error(region, error.to_string()))?;
+                continue;
+            }
             let mut axis_row = eui::HBox::new();
             axis_row.set_padding(math::Vec2::ZERO);
             axis_row.set_spacing(2.);
@@ -270,11 +311,7 @@ pub fn register_declarative_factories(
             style.font_size = 11.;
             style.padding = math::Vec2::new(1., 4.);
             style.min_size = Some(math::Vec2::new(14., 26.));
-            style.text_color = match index {
-                0 => math::Color32::from_rgb(233, 117, 128),
-                1 => math::Color32::from_rgb(119, 194, 139),
-                _ => math::Color32::from_rgb(118, 171, 233),
-            };
+            style.text_color = color;
             axis_row.push(label);
             axis_row.add_child(context.build_widget(&region.children[0])?);
             row.push(axis_row);
@@ -1738,6 +1775,35 @@ mod tests {
         )
         .unwrap();
         assert!(invalid.build(&StyleSheet::default(), &registry).is_err());
+    }
+
+    #[test]
+    fn embedded_axis_fields_share_available_width_and_keep_numeric_identity() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let mut output = UiDocument::parse(
+            r#"<AxisTripleField labels="inside">
+            <X><InputNumber id="x"/></X><Y><InputNumber id="y"/></Y><Z><InputNumber id="z"/></Z>
+        </AxisTripleField>"#,
+        )
+        .unwrap()
+        .build(&StyleSheet::default(), &registry)
+        .unwrap();
+        let mut root = output.take_root();
+        for width in [200., 300., 480.] {
+            root.arrange_in_slot(math::Rect::from_min_max(
+                math::Vec2::ZERO,
+                math::Vec2::new(width, 30.),
+            ));
+            let row = root.as_any().downcast_ref::<eui::HBox>().unwrap();
+            for (index, child) in row.children().iter().enumerate() {
+                let input = child.as_any().downcast_ref::<eui::InputNumber>().unwrap();
+                assert_eq!(input.prefix(), ["X", "Y", "Z"][index]);
+                assert_eq!(input.id(), output.id(["x", "y", "z"][index]).unwrap());
+                assert!((child.bounds().width() - (width - 8.) / 3.).abs() < 0.1);
+                assert_eq!(child.bounds().height(), 30.);
+            }
+        }
     }
 
     #[test]

@@ -31,6 +31,13 @@ The Scene Inspector's declarative Transform and material layout lives in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml) with its
 [`CSS`](ui/inspector.eui.css); the app injects its field values and
 routes input through the existing Scene adapter.
+Transform is a collapsible component with three compact XYZ rows. Axis labels stay
+inside the numeric fields, rotation has a display-only degree suffix, and values
+use up to two decimal places without reducing stored precision. The chain button
+toggles a presentation preference for proportional scale; updates use the gesture's
+initial ratio and confirm as one existing transform command. The header menu resets
+position, rotation, scale or the whole transform through that same command path.
+Inspector disclosures use a 10px, 1px-stroke chevron with the normal click target.
 The current Scene display settings form is declared in
 [`ui/display.eui.xml`](ui/display.eui.xml) and its
 [`CSS`](ui/display.eui.css); the frontend retains its field IDs and validates

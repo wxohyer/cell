@@ -19,8 +19,31 @@
   border-color: token(color.accent); color: token(color.text);
 }
 
-.ce-transform-heading { color: token(color.muted); font-size: 11; padding: 3 0; }
-.ce-transform-row { padding: 0; spacing: 8; }
-.ce-transform-input { width: 220; height: 26; padding: 3 6; font-size: 12; }
-.ce-transform-triplet { spacing: 4; }
-.ce-transform-triplet-input { width: 65; height: 26; padding: 3 3; font-size: 11; }
+/* Transform follows the Workbench palette with compact, equal-width XYZ fields. */
+.ce-scene-inspector-content { padding: 0; spacing: 8; }
+.ce-transform-group {
+  min-width: 0; header-height: 36; header-padding: 8 10; body-padding: 6 0;
+  font-size: 13; arrow-size: 10; arrow-stroke-width: 1; arrow-gap: 10;
+  icon-size: 16; icon-gap: 10; corner-radius: 0; border-width: 0;
+  background: token(color.surface); header-background: token(color.surface);
+  header-hover-background: token(color.elevated); body-background: token(color.surface);
+  color: token(color.text); icon-color: token(color.muted); arrow-color: token(color.muted);
+}
+.ce-transform-label, .ce-transform-caption { color: token(color.muted); font-size: 11; }
+.ce-transform-triplet { spacing: 6; }
+.ce-transform-triplet-input {
+  width: 58; height: 30; padding: 3 8; font-size: 12; spinner-width: 0;
+  border-width: 0; corner-radius: 5; background: token(color.canvas);
+  background-hover: token(color.field); background-focus: token(color.field);
+  color: token(color.text); focus-ring-width: 1;
+}
+.ce-transform-menu {
+  width: 28; height: 28; padding: 4 0; font-size: 18; chevron-size: 0; border-width: 0;
+  background: #00000000; hover-background: token(color.field); color: token(color.muted);
+  popup-min-width: 140; popup-item-height: 28; popup-font-size: 12;
+}
+.ce-transform-link {
+  min-width: 24; min-height: 24; padding: 2; font-size: 11;
+  background: #00000000; background-hover: token(color.field); border-width: 0;
+  color: token(color.muted);
+}

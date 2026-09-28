@@ -455,6 +455,26 @@ fn capture_scene_viewport_environment_gpu() {
         app.refresh_scene_ui();
         settle(&mut app, None);
         capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-model", "Imported cube above editor grid, real ProjectSession, ScenePreview and full Workbench.", true).await;
+        if std::env::var_os("CELL_TRANSFORM_INSPECTOR_ONLY").is_some() {
+            let result =
+                app.project_controller
+                    .scene_set_transform(cell_3d::document::SceneTransform {
+                        translation: [0., 0.97, 0.],
+                        rotation: math::core::quaternion_from_euler_xyz_f64([
+                            0.,
+                            25_f64.to_radians(),
+                            0.,
+                        ])
+                        .unwrap(),
+                        ..Default::default()
+                    });
+            settle(&mut app, Some(result));
+            capture(&mut app, &ctx, &info, "/tmp/cell-scene-transform-inspector", "Compact Transform Inspector with in-field axis labels, degree units and header controls.", false).await;
+            let save = app.project_controller.scene_save();
+            settle(&mut app, Some(save));
+            eprintln!("Native Transform fixture: {}", _temporary.keep().display());
+            return;
+        }
         let display = app.editor_documents.scene_display_ids_for_test().unwrap()["panel"];
         app.declarative
             .runtime_mut()

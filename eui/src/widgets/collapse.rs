@@ -279,6 +279,8 @@ pub struct CollapseStyle {
     pub font_size: f32,
     pub extra_font_size: f32,
     pub arrow_size: f32,
+    /// Logical-pixel stroke width of the disclosure chevron, independent of its hit area.
+    pub arrow_stroke_width: f32,
     pub arrow_gap: f32,
     pub icon_size: f32,
     pub icon_gap: f32,
@@ -308,6 +310,7 @@ impl CollapseStyle {
             font_size: 14.0,
             extra_font_size: 12.0,
             arrow_size: 14.0,
+            arrow_stroke_width: 1.5,
             arrow_gap: 8.0,
             icon_size: 16.0,
             icon_gap: 8.0,
@@ -692,9 +695,11 @@ impl Collapse {
                 origin.x + self.style.header_padding.x + self.style.arrow_size * 0.5,
                 cursor_y + header_height * 0.5,
             );
+            // Compact Inspector arrows keep the ordinary disclosure hit target.
+            let arrow_hit_radius = self.style.arrow_size.max(14.0) * 0.75;
             item.arrow_bounds = Rect::from_min_max(
-                arrow_center - Vec2::splat(self.style.arrow_size * 0.75),
-                arrow_center + Vec2::splat(self.style.arrow_size * 0.75),
+                arrow_center - Vec2::splat(arrow_hit_radius),
+                arrow_center + Vec2::splat(arrow_hit_radius),
             );
             item.extra_bounds = item.extra.as_deref().map(|text| {
                 let size = estimate_text_size(text, self.style.extra_font_size);
@@ -885,6 +890,8 @@ impl Widget for Collapse {
                     renderer,
                     item.arrow_bounds,
                     item.motion.value(),
+                    self.style.arrow_size,
+                    self.style.arrow_stroke_width,
                     if item.trigger == CollapseTrigger::Disabled {
                         self.style.disabled_text_color
                     } else {
@@ -1127,10 +1134,23 @@ fn arrow_points(bounds: Rect, progress: f32) -> [Vec2; 3] {
     ]
 }
 
-fn draw_arrow(renderer: &mut Renderer<'_>, bounds: Rect, progress: f32, color: Color32) {
+fn arrow_visual_bounds(hit_bounds: Rect, size: f32) -> Rect {
+    let center = (hit_bounds.min + hit_bounds.max) * 0.5;
+    let radius = Vec2::splat(size.max(0.0) * 0.75);
+    Rect::from_min_max(center - radius, center + radius)
+}
+
+fn draw_arrow(
+    renderer: &mut Renderer<'_>,
+    bounds: Rect,
+    progress: f32,
+    size: f32,
+    stroke_width: f32,
+    color: Color32,
+) {
     renderer.draw_polyline_aa(
-        &arrow_points(bounds, progress),
-        StrokeStyle::new(color, 1.5),
+        &arrow_points(arrow_visual_bounds(bounds, size), progress),
+        StrokeStyle::new(color, stroke_width.max(0.0)),
     );
 }
 
@@ -1459,6 +1479,46 @@ mod tests {
             .iter()
             .map(|index| mesh.vertices[*index as usize].color);
         assert!(colors.into_iter().all(|color| color == border_color));
+    }
+
+    #[test]
+    fn compact_disclosure_keeps_the_normal_icon_hit_target() {
+        let mut collapse = Collapse::with_style(CollapseStyle {
+            arrow_size: 10.0,
+            arrow_stroke_width: 1.0,
+            ..CollapseStyle::default()
+        });
+        let mut entry = item("compact", false);
+        entry.set_trigger(CollapseTrigger::Icon);
+        collapse.add_item(entry).unwrap();
+        collapse.layout(Vec2::ZERO, Vec2::new(320.0, 120.0));
+        let entry = collapse.item("compact").unwrap();
+        let center = (entry.arrow_bounds.min + entry.arrow_bounds.max) * 0.5;
+        assert_eq!(entry.arrow_bounds.size(), Vec2::splat(21.0));
+        let visual = arrow_visual_bounds(entry.arrow_bounds, 10.0);
+        assert_eq!(visual.size(), Vec2::splat(15.0));
+        let outer_hit = center + Vec2::new(9.0, 0.0);
+        assert!(!contains(visual, outer_hit));
+        assert!(entry.can_toggle_at(outer_hit));
+    }
+
+    #[test]
+    fn declarative_disclosure_stroke_is_configurable_without_changing_defaults() {
+        let document = crate::UiDocument::parse(
+            r#"<Collapse arrow-size="10" arrow-stroke-width="1"><CollapseItem key="a" label="A"><Label text="Value"/></CollapseItem></Collapse>"#,
+        ).unwrap();
+        let mut output = document
+            .build(
+                &crate::StyleSheet::default(),
+                &crate::WidgetFactoryRegistry::new(),
+            )
+            .unwrap();
+        let root = output.take_root();
+        let collapse = root.as_any().downcast_ref::<Collapse>().unwrap();
+        assert_eq!(collapse.style().arrow_size, 10.0);
+        assert_eq!(collapse.style().arrow_stroke_width, 1.0);
+        assert_eq!(CollapseStyle::default().arrow_size, 14.0);
+        assert_eq!(CollapseStyle::default().arrow_stroke_width, 1.5);
     }
 
     #[test]

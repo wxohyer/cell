@@ -708,6 +708,15 @@ pub(super) fn apply_input_number_style(
     if let Some(size) = size(element, style)? {
         target.size = size;
     }
+    if let Some(value) = number(element, style, "spinner-width")? {
+        target.spinner_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "focus-ring-width")? {
+        target.focus_ring_width = value.max(0.0);
+    }
     if let Some(value) = color(element, style, "background")?.flatten() {
         target.background_color = value;
         target.background_hover = value;
@@ -810,6 +819,9 @@ pub(super) fn apply_dropdown_style(
     }
     if let Some(value) = number(element, style, "arrow-size")? {
         target.arrow_size = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "chevron-size")? {
+        target.chevron_size = value.max(0.0);
     }
     Ok(())
 }
@@ -966,6 +978,9 @@ pub(super) fn apply_collapse_style(
     }
     if let Some(value) = number(element, style, "arrow-size")? {
         target.arrow_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "arrow-stroke-width")? {
+        target.arrow_stroke_width = value.max(0.0);
     }
     if let Some(value) = number(element, style, "arrow-gap")? {
         target.arrow_gap = value.max(0.0);
@@ -1885,11 +1900,15 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "font-size",
             "height",
             "padding",
+            "border-width",
+            "focus-ring-width",
+            "spinner-width",
             "text-disabled",
             "text-read-only",
             "width",
         ],
         "Dropdown" => &[
+            "chevron-size",
             "popup-background",
             "popup-border-color",
             "popup-color",
@@ -1964,6 +1983,7 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "arrow-color",
             "arrow-gap",
             "arrow-size",
+            "arrow-stroke-width",
             "background",
             "body-background",
             "body-padding",

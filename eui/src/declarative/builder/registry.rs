@@ -916,6 +916,9 @@ impl WidgetFactoryRegistry {
             Some(input_number_binding()),
             build_input_number,
             &[
+                "prefix",
+                "suffix",
+                "format",
                 "value",
                 "min",
                 "max",
@@ -1247,7 +1250,8 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "Label"
         | "TextInput"
         | "Slider"
-        | "Typography" => WidgetLayoutCapability::Slot,
+        | "Typography"
+        | "InputNumber" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
     };
     let child_slot = match tag {

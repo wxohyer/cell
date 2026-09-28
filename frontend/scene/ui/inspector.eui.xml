@@ -1,11 +1,35 @@
-              <Tab key="scene" title="场景属性"><ScrollView padding="0" horizontal-scroll="false"><Frame class="ce-side-page"><VBox class="ce-side-content">
+              <Tab key="scene" title="场景属性"><ScrollView padding="0" horizontal-scroll="false"><Frame class="ce-side-page"><VBox class="ce-side-content ce-scene-inspector-content">
                 <Label class="ce-primary-structure-title" bind="scene.selected-name"/>
-                <Label class="ce-transform-heading" text="局部位置（米）"/>
-                <AxisTripleField class="ce-transform-triplet"><X><InputNumber class="ce-transform-triplet-input" id="scene-position-x" value="0" step="0.1"/></X><Y><InputNumber class="ce-transform-triplet-input" id="scene-position-y" value="0" step="0.1"/></Y><Z><InputNumber class="ce-transform-triplet-input" id="scene-position-z" value="0" step="0.1"/></Z></AxisTripleField>
-                <Label class="ce-transform-heading" text="局部旋转 XYZ（度）"/>
-                <AxisTripleField class="ce-transform-triplet"><X><InputNumber class="ce-transform-triplet-input" id="scene-rotation-x" value="0" step="1"/></X><Y><InputNumber class="ce-transform-triplet-input" id="scene-rotation-y" value="0" step="1"/></Y><Z><InputNumber class="ce-transform-triplet-input" id="scene-rotation-z" value="0" step="1"/></Z></AxisTripleField>
-                <Label class="ce-transform-heading" text="局部缩放"/>
-                <AxisTripleField class="ce-transform-triplet"><X><InputNumber class="ce-transform-triplet-input" id="scene-scale-x" value="1" step="0.1"/></X><Y><InputNumber class="ce-transform-triplet-input" id="scene-scale-y" value="1" step="0.1"/></Y><Z><InputNumber class="ce-transform-triplet-input" id="scene-scale-z" value="1" step="0.1"/></Z></AxisTripleField>
+                <Collapse id="scene-transform-group" class="ce-transform-group" bordered="false" size="medium" slot-cross-align="stretch">
+                  <CollapseItem key="transform" label="Transform" icon-ref="cell/editor/axis" expanded="true">
+                    <HeaderExtra start="160" end="8"><SizeBox height="28" padding="0"><AnchorPanel>
+                      <SizeBox height="28" width="28" padding="0" slot-x="point(1, -28px)" slot-y="point(0, 0px)"><Dropdown id="scene-transform-menu" class="ce-transform-menu" label="⋯" placement="bottom-right">
+                        <MenuItem key="reset-all" label="重置变换"/>
+                        <MenuItem key="reset-position" label="重置位置"/>
+                        <MenuItem key="reset-rotation" label="重置旋转"/>
+                        <MenuItem key="reset-scale" label="重置缩放"/>
+                      </Dropdown></SizeBox>
+                    </AnchorPanel></SizeBox></HeaderExtra>
+                    <Content><VBox padding="0" spacing="9">
+                    <SizeBox height="30" padding="0" slot-cross-align="stretch"><AnchorPanel>
+                      <Label class="ce-transform-label" text="位置" slot-x="point(0, 10px)" slot-y="point(0, 7px)"/>
+                      <AxisTripleField class="ce-transform-triplet" labels="inside" slot-x="stretch(0, 1, 52px, 12px)" slot-y="stretch(0, 1, 0, 0)"><X><InputNumber class="ce-transform-triplet-input" id="scene-position-x" value="0" step="0.1" format="#.##"/></X><Y><InputNumber class="ce-transform-triplet-input" id="scene-position-y" value="0" step="0.1" format="#.##"/></Y><Z><InputNumber class="ce-transform-triplet-input" id="scene-position-z" value="0" step="0.1" format="#.##"/></Z></AxisTripleField>
+                    </AnchorPanel></SizeBox>
+                    <SizeBox height="30" padding="0" slot-cross-align="stretch"><AnchorPanel>
+                      <Label class="ce-transform-label" text="旋转" slot-x="point(0, 10px)" slot-y="point(0, 7px)"/>
+                      <AxisTripleField class="ce-transform-triplet" labels="inside" slot-x="stretch(0, 1, 52px, 12px)" slot-y="stretch(0, 1, 0, 0)"><X><InputNumber class="ce-transform-triplet-input" id="scene-rotation-x" value="0" step="1" format="#.##" suffix="°"/></X><Y><InputNumber class="ce-transform-triplet-input" id="scene-rotation-y" value="0" step="1" format="#.##" suffix="°"/></Y><Z><InputNumber class="ce-transform-triplet-input" id="scene-rotation-z" value="0" step="1" format="#.##" suffix="°"/></Z></AxisTripleField>
+                    </AnchorPanel></SizeBox>
+                    <SizeBox height="30" padding="0" slot-cross-align="stretch"><AnchorPanel>
+                      <Label class="ce-transform-label" text="缩放" slot-x="point(0, 10px)" slot-y="point(0, 7px)"/>
+                      <AxisTripleField class="ce-transform-triplet" labels="inside" slot-x="stretch(0, 1, 52px, 12px)" slot-y="stretch(0, 1, 0, 0)"><X><InputNumber class="ce-transform-triplet-input" id="scene-scale-x" value="1" step="0.1" format="#.##"/></X><Y><InputNumber class="ce-transform-triplet-input" id="scene-scale-y" value="1" step="0.1" format="#.##"/></Y><Z><InputNumber class="ce-transform-triplet-input" id="scene-scale-z" value="1" step="0.1" format="#.##"/></Z></AxisTripleField>
+                    </AnchorPanel></SizeBox>
+                    <SizeBox height="24" padding="0" slot-cross-align="stretch"><AnchorPanel>
+                      <Label class="ce-transform-caption" text="局部坐标" slot-x="point(0, 52px)" slot-y="point(0, 3px)"/>
+                      <Button id="scene-scale-link" class="ce-transform-link" text="" icon-ref="cell/editor/binding-link" slot-x="point(1, -36px)" slot-y="point(0, 0px)" slot-width="24px" slot-height="24px"/>
+                    </AnchorPanel></SizeBox>
+                    </VBox></Content>
+                  </CollapseItem>
+                </Collapse>
                 <Label id="scene-transform-hint" class="ce-muted" bind="scene.transform-hint"/>
                 <Label class="ce-material-note" bind="scene.mesh-summary"/>
                 <Label class="ce-material-heading" text="材质绑定"/>

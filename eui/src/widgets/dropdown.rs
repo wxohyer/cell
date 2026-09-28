@@ -670,6 +670,12 @@ impl Widget for Dropdown {
         self.set_available_bounds(viewport);
     }
 
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        // Dropdown menus are detached popups, including when their trigger is
+        // inside a compact Inspector header or a scrolled property row.
+        true
+    }
+
     fn render_overlay(&self, renderer: &mut Renderer) {
         self.render_popup(renderer);
     }

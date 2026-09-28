@@ -41,6 +41,7 @@ cargo test --locked --workspace --all-targets
 | `graphics/` | CPU 二维绘制协议、UI Mesh 与 SVG |
 | `icons/` | 图标源包、分类、稳定引用、注册与 SVG/PNG CPU 光栅化 |
 | `blueprint/` | 运行时图、节点语义、执行与调试 |
+| `blueprint_definition/` | 纯作者定义、稳定图/节点/Pin 身份与结构预算；不包含编辑器或运行状态 |
 | `db/` | 统一资源目录、内容寻址版本、工程文档模型、事务、历史与持久化 |
 | `input/` | 平台事件到语义 Action 的转换 |
 | `eui/` | 保留式 UI、布局、控件和事件传播 |

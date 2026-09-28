@@ -44,6 +44,85 @@ fn fixture() -> (tempfile::TempDir, ProjectController, AssetId) {
     settle(&mut controller);
     (temp, controller, asset)
 }
+
+#[test]
+fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() {
+    let (_temp, mut controller, asset) = fixture();
+    if controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .is_empty()
+    {
+        let context = controller.blueprint_edit_context().unwrap();
+        let result = controller.apply_blueprint_edit(BlueprintEditAction {
+            context,
+            kind: BlueprintEditKind::Create {
+                template: blueprint_editor::NodeTemplate::Text,
+                position: math::Vec2::ZERO,
+            },
+        });
+        assert!(result.error_code.is_none());
+        settle(&mut controller);
+    }
+    let before = controller
+        .blueprint_author
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .clone();
+    let old_key = controller.blueprint_key().unwrap();
+    let context = controller.blueprint_edit_context().unwrap();
+    let node = before.document.nodes[0].id;
+    let initial = controller.apply_blueprint_edit(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::SetProperty {
+            node,
+            name: "blueprint.title".into(),
+            value: SemanticValue::Text("已确认的 A 修改".into()),
+        },
+    });
+    assert!(initial.error_code.is_none());
+    let graph_b = blueprint_editor::GraphTarget::Definition {
+        definition: cell_id::SystemIdGenerator.generate(),
+        graph: cell_id::SystemIdGenerator.generate(),
+    };
+    assert!(controller.select_blueprint_graph_target(graph_b));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while controller.has_pending_operation() {
+        if let Some(outcome) = controller.poll_async() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(controller.blueprint_graph_target(), graph_b);
+    assert!(controller.blueprint_snapshot().is_none());
+    // Even a delayed successful read of A cannot install into B's view.
+    controller.apply_blueprint_event(BlueprintTaskEvent::Loaded {
+        key: old_key,
+        result: Ok(before),
+    });
+    assert!(controller.blueprint_snapshot().is_none());
+    assert!(controller.select_blueprint_graph_target(blueprint_editor::GraphTarget::LegacyMain));
+    controller.start_blueprint_refresh();
+    settle(&mut controller);
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .title,
+        "已确认的 A 修改"
+    );
+    assert_eq!(
+        controller.active_document(),
+        Some((asset, EditorKind::Blueprint))
+    );
+}
 fn semantic(
     controller: &mut ProjectController,
     kind: &str,

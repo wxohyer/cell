@@ -58,6 +58,7 @@ struct State {
     status: String,
     epoch: u64,
     context: Option<BlueprintEditContext>,
+    graph_owner: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
     author_context: Option<BlueprintEditContext>,
     applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
     rejected_generation: u64,
@@ -557,7 +558,13 @@ impl BlueprintViews {
         &self,
         receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
     ) {
+        let receipt = receipt.filter(|receipt| receipt.before.same_graph(receipt.after));
         let mut state = self.state.borrow_mut();
+        let receipt = receipt.filter(|receipt| {
+            state
+                .graph_owner
+                .is_none_or(|owner| owner == receipt.after.view_key())
+        });
         if state.applied_receipt != receipt {
             state.applied_receipt = receipt;
             state.epoch = state.epoch.wrapping_add(1);
@@ -741,6 +748,12 @@ impl BlueprintViews {
     /// Submission acknowledgement is separate from both busy state and graph delivery.
     pub fn move_submission_result(&self, action: &BlueprintEditAction, accepted: bool) {
         let mut s = self.state.borrow_mut();
+        if s.context
+            .or(s.author_context)
+            .is_some_and(|current| !current.same_graph(action.context))
+        {
+            return;
+        }
         s.pointer_submission_ack = Some((action.clone(), accepted));
         s.epoch = s.epoch.wrapping_add(1);
         s.wire_submission_result(action, accepted);
@@ -774,15 +787,29 @@ impl BlueprintViews {
         busy: bool,
     ) {
         let mut s = self.state.borrow_mut();
+        if context.is_some_and(|next| s.graph_owner.is_some_and(|old| next.view_key() != old)) {
+            if s.author_context
+                .is_some_and(|author| context.is_none_or(|next| !author.same_graph(next)))
+            {
+                s.author_context = None;
+            }
+            s.painted_canvas = None;
+            s.requested_zoom = None;
+            s.applied_receipt = None;
+            s.pointer_submission_ack = None;
+            s.field_select = None;
+            s.field_checkbox = None;
+            s.selected_wire = None;
+        }
+        if let Some(context) = context {
+            s.graph_owner = Some(context.view_key());
+        }
         // Busy and a temporarily unavailable command context invalidate input leases,
         // not the presentation of our already submitted edit. Inactive document hosts
         // explicitly pass read_only; a different identity always retires the overlay.
         if read_only
             || s.pending_move.as_ref().is_some_and(|pending| {
-                context.is_some_and(|current| {
-                    current.project != pending.context.project
-                        || current.asset != pending.context.asset
-                })
+                context.is_some_and(|current| !current.same_graph(pending.context))
             })
         {
             if s.pending_move.take().is_some() {
@@ -792,18 +819,15 @@ impl BlueprintViews {
         if s.pending_field.as_ref().is_some_and(|p| {
             read_only
                 || s.selected != Some(p.lease.node)
-                || context.is_some_and(|c| {
-                    c.project != p.lease.context.project || c.asset != p.lease.context.asset
-                })
+                || context.is_some_and(|c| !c.same_graph(p.lease.context))
         }) {
             s.pending_field = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if s.pending_wire.as_ref().is_some_and(|p| {
-            read_only
-                || context
-                    .is_some_and(|c| c.project != p.context.project || c.asset != p.context.asset)
-        }) {
+        if s.pending_wire
+            .as_ref()
+            .is_some_and(|p| read_only || context.is_some_and(|c| !c.same_graph(p.context)))
+        {
             s.pending_wire = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
@@ -1495,6 +1519,9 @@ struct View {
     pan: Vec2,
     pan_inertia: math::PanInertia,
     zoom: f32,
+    graph_view_key: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
+    graph_navigation:
+        std::collections::BTreeMap<crate::blueprint_actions::BlueprintGraphViewKey, (Vec2, f32)>,
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
     drag: Option<Vec2>,
     gesture: Option<Gesture>,
@@ -1538,6 +1565,7 @@ impl View {
         field_checkbox.set_enabled(false);
         let id = WidgetId::new_v4();
         state.borrow_mut().view_ids.push(id);
+        let graph_view_key = state.borrow().context.map(BlueprintEditContext::view_key);
         Self {
             id,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -1549,6 +1577,8 @@ impl View {
             pan: Vec2::ZERO,
             pan_inertia: math::PanInertia::default(),
             zoom: 1.,
+            graph_view_key,
+            graph_navigation: Default::default(),
             fitted: std::cell::Cell::new(None),
             drag: None,
             gesture: None,
@@ -1608,6 +1638,8 @@ impl View {
         self.gpu_presented.set(false);
         self.cancel_pointer_intents(true);
         self.state = state;
+        self.graph_view_key = None;
+        self.graph_navigation.clear();
         self.scroll = 0.;
         self.drag = None;
         self.gesture = None;
@@ -1619,8 +1651,9 @@ impl View {
         let s = self.state.borrow();
         let same_document = s
             .context
-            .map(|c| c.project == effect.context.project && c.asset == effect.context.asset)
-            .unwrap_or(s.busy && !s.read_only);
+            .or(s.author_context)
+            .map(|c| c.same_graph(effect.context))
+            .unwrap_or(s.graph_owner == Some(effect.context.view_key()) && s.busy && !s.read_only);
         let backed = s.pending_wire.as_ref().is_some_and(|pending| {
             pending.context == effect.context
                 && matches!(&pending.kind, BlueprintEditKind::Connect { from_node, from_pin, to_node, to_pin }
@@ -1742,10 +1775,9 @@ impl View {
                     && painted.bounds == frozen.bounds
                     && painted.origin == frozen.origin
                     && painted.scale == frozen.scale
-                    && painted.context.is_some_and(|context| {
-                        context.project == frozen.context.project
-                            && context.asset == frozen.context.asset
-                    })
+                    && painted
+                        .context
+                        .is_some_and(|context| context.same_graph(frozen.context))
             })
         })
     }
@@ -1761,8 +1793,7 @@ impl View {
         let owner = painted.context?;
         if painted.widget != self.id
             || painted.bounds != self.bounds
-            || owner.project != context.project
-            || owner.asset != context.asset
+            || !owner.same_graph(context)
             || !painted.scale.is_finite()
             || painted.scale <= 0.
         {
@@ -2570,7 +2601,55 @@ impl View {
         self.dirty = true;
     }
 
+    fn sync_graph_navigation(&mut self) {
+        if !matches!(self.kind, Kind::Canvas) {
+            return;
+        }
+        let key = self
+            .state
+            .borrow()
+            .context
+            .or(self.state.borrow().author_context)
+            .map(BlueprintEditContext::view_key);
+        // A temporary unavailable author context must not reset a busy camera.
+        let Some(key) = key else {
+            return;
+        };
+        if self.graph_view_key == Some(key) {
+            return;
+        }
+        if let Some(previous) = self.graph_view_key {
+            if self.graph_navigation.len() >= 128 && !self.graph_navigation.contains_key(&previous)
+            {
+                if let Some(oldest) = self.graph_navigation.keys().next().copied() {
+                    self.graph_navigation.remove(&oldest);
+                }
+            }
+            self.graph_navigation
+                .insert(previous, (self.pan, self.zoom));
+        }
+        (self.pan, self.zoom) = self
+            .graph_navigation
+            .get(&key)
+            .copied()
+            .unwrap_or((Vec2::ZERO, 1.));
+        self.graph_view_key = Some(key);
+        self.fitted.set(None);
+        self.pan_inertia.cancel();
+        self.state.borrow_mut().pan_inertia_active = false;
+        self.cancel_pointer_intents(true);
+        self.release_pointer_pending |= self.gesture.is_some() || self.drag.is_some();
+        self.gesture = None;
+        self.drag = None;
+        self.released_fusion = None;
+        self.last_value_click = None;
+        self.cancel_field();
+        self.clear_hover();
+        self.dirty = true;
+    }
+
     fn apply_requested_zoom(&mut self) {
+        self.sync_graph_navigation();
         if !matches!(self.kind, Kind::Canvas) {
             return;
         }
@@ -2974,6 +3053,7 @@ impl Widget for View {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn arrange_in_slot(&mut self, rect: Rect) {
+        self.sync_graph_navigation();
         if self.bounds != rect {
             self.bounds = rect;
             self.dirty = true;
@@ -4073,6 +4153,154 @@ impl Widget for View {
 mod tests {
     use super::*;
     use eui::PointerEventKind;
+    fn graph_target(byte: u8) -> blueprint_editor::GraphTarget {
+        blueprint_editor::GraphTarget::Definition {
+            definition: blueprint_editor::DefinitionId::from_bytes([77; 16]).unwrap(),
+            graph: blueprint_editor::GraphId::from_bytes([byte; 16]).unwrap(),
+        }
+    }
+    #[test]
+    fn graph_identity_switch_retires_submitted_overlays_zoom_and_old_receipts() {
+        let (views, mut scene, graph, node, second) = editable_fixture(Kind::Canvas);
+        let mut a = views.state.borrow().context.unwrap();
+        a.graph = graph_target(11);
+        views.set_edit_context(Some(a), false, false);
+        views.sync_author_snapshot(graph.clone(), a, Some(node), "a".into());
+        views.invalidate_changed_views(&mut scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let old_geometry = views.canvas_geometry().unwrap();
+        assert!(views.set_zoom_factor(2.));
+        let move_kind = BlueprintEditKind::Move {
+            node,
+            position: Vec2::new(50., 50.),
+        };
+        let field_kind = parse_field(graph.node(node).unwrap(), Field::Title, "draft").unwrap();
+        {
+            let mut state = views.state.borrow_mut();
+            state.pending_move = PendingMove::from_kind(a, &move_kind);
+            state.pending_move.as_mut().unwrap().accepted = true;
+            state.pending_field = Some(PendingField {
+                lease: FieldLease {
+                    context: a,
+                    node,
+                    field: Field::Title,
+                },
+                kind: field_kind,
+                value: "draft".into(),
+                accepted: true,
+            });
+            let output = graph.node(node).unwrap().pin_id(0).unwrap();
+            let input = graph.node(second).unwrap().pin_id(0).unwrap();
+            state.pending_wire = Some(PendingWire {
+                context: a,
+                kind: BlueprintEditKind::Connect {
+                    from_node: node,
+                    from_pin: output,
+                    to_node: second,
+                    to_pin: input,
+                },
+                accepted: true,
+            });
+        }
+        let b = BlueprintEditContext {
+            graph: graph_target(12),
+            ..a
+        };
+        // Busy may temporarily hide the command context, and delivery can precede it.
+        views.set_edit_context(None, false, true);
+        views.sync_author_snapshot(graph.clone(), b, Some(node), "b".into());
+        views.set_edit_context(Some(b), false, false);
+        views.move_submission_result(
+            &BlueprintEditAction {
+                context: a,
+                kind: move_kind,
+            },
+            true,
+        );
+        views.set_applied_receipt(Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+            before: a,
+            after: BlueprintEditContext {
+                document_revision: a.document_revision + 1,
+                ..a
+            },
+        }));
+        assert!(views.state.borrow().applied_receipt.is_none());
+        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.state.borrow().pending_field.is_none());
+        assert!(views.state.borrow().pending_wire.is_none());
+        assert!(views.state.borrow().pointer_submission_ack.is_none());
+        assert!(views.state.borrow().requested_zoom.is_none());
+        assert!(views.state.borrow().painted_canvas.is_none());
+        assert_eq!(views.state.borrow().author_context, Some(b));
+        views.invalidate_changed_views(&mut scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        assert_ne!(
+            views.canvas_geometry().unwrap().context,
+            old_geometry.context
+        );
+        assert_eq!(graph.node(node).unwrap().position, Vec2::new(40., 40.));
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn graph_identity_switch_cancels_pointer_and_restores_independent_navigation() {
+        let (views, mut scene, graph, node, _) = editable_fixture(Kind::Canvas);
+        let mut a = views.state.borrow().context.unwrap();
+        a.graph = graph_target(13);
+        views.set_edit_context(Some(a), false, false);
+        views.sync_author_snapshot(graph.clone(), a, Some(node), "a".into());
+        views.invalidate_changed_views(&mut scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene.with_widget_mut(scene.root().id(), |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.pan = Vec2::new(25., 18.);
+            view.zoom = 1.7;
+            view.publish_geometry();
+        });
+        let geometry = views.canvas_geometry().unwrap();
+        let down = geometry.origin
+            + (graph.node(node).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, down, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            down + Vec2::splat(20.),
+            PointerEventKind::Move,
+            false,
+        );
+        let b = BlueprintEditContext {
+            graph: graph_target(14),
+            ..a
+        };
+        views.set_edit_context(Some(b), false, false);
+        views.sync_author_snapshot(graph.clone(), b, Some(node), "b".into());
+        pointer_event(
+            &mut scene,
+            down + Vec2::splat(30.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!((view.pan, view.zoom), (Vec2::ZERO, 1.));
+        assert!(view.gesture.is_none());
+        views.set_edit_context(Some(a), false, false);
+        views.sync_author_snapshot(graph, a, Some(node), "a".into());
+        views.invalidate_changed_views(&mut scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!((view.pan, view.zoom), (Vec2::new(25., 18.), 1.7));
+    }
     #[test]
     fn wire_culling_includes_the_visible_feather_at_viewport_edges() {
         let mut view = View::new(Kind::Canvas, Default::default());
@@ -4118,6 +4346,7 @@ mod tests {
     fn edit_context() -> BlueprintEditContext {
         use cell_id::IdGeneratorExt;
         BlueprintEditContext {
+            graph: blueprint_editor::GraphTarget::LegacyMain,
             project: cell_id::SystemIdGenerator.generate(),
             asset: cell_id::SystemIdGenerator.generate(),
             project_revision: cell_project::ProjectRevision::new(1),

@@ -740,6 +740,7 @@ mod tests {
     use eui::PointerEventKind;
     fn context() -> (BlueprintEditContext, CanvasGeometry) {
         let context = BlueprintEditContext {
+            graph: blueprint_editor::GraphTarget::LegacyMain,
             project: cell_id::SystemIdGenerator.generate(),
             asset: cell_id::SystemIdGenerator.generate(),
             project_revision: cell_project::ProjectRevision::new(1),
@@ -880,6 +881,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn graph_switch_rejects_old_drop_and_mismatched_canvas_geometry() {
+        let palette = BlueprintPalette::new();
+        let (a, geometry) = context();
+        palette.set_context(Some(a), Some(geometry), true);
+        let mut row = Row::new(NodeTemplate::Float, palette.state.clone());
+        row.begin(Vec2::ZERO);
+        assert!(row.drag.is_some());
+        let b = BlueprintEditContext {
+            graph: blueprint_editor::GraphTarget::Definition {
+                definition: blueprint_editor::DefinitionId::from_bytes([9; 16]).unwrap(),
+                graph: blueprint_editor::GraphId::from_bytes([10; 16]).unwrap(),
+            },
+            ..a
+        };
+        palette.set_context(Some(b), Some(geometry), true);
+        row.finish(Vec2::ZERO);
+        assert!(palette.take_drops().is_empty());
+        assert!(row.intent().is_none());
+        palette.set_context(
+            Some(b),
+            Some(CanvasGeometry {
+                context: b,
+                ..geometry
+            }),
+            true,
+        );
+        assert_eq!(row.intent().unwrap().context, b);
+    }
     #[test]
     fn context_permission_and_availability_refresh_rows_without_layout() {
         let palette = BlueprintPalette::new();

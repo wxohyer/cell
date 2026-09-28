@@ -33,7 +33,12 @@ thread_local! {
     ).expect("valid Blueprint choice field");
 }
 
-type Target = (ProjectId, AssetId, blueprint_editor::NodeId);
+type Target = (
+    ProjectId,
+    AssetId,
+    blueprint_editor::GraphTarget,
+    blueprint_editor::NodeId,
+);
 
 pub struct BlueprintInspectorRows {
     container: WidgetId,
@@ -81,6 +86,7 @@ impl BlueprintInspectorRows {
                         [(
                             snapshot.context.project,
                             snapshot.context.asset,
+                            snapshot.context.graph,
                             snapshot.node,
                         )],
                         spec.key,
@@ -201,6 +207,16 @@ impl BlueprintInspectorRows {
         let Some(snapshot) = views.inspector_snapshot() else {
             return true;
         };
+        if key.targets
+            != vec![(
+                snapshot.context.project,
+                snapshot.context.asset,
+                snapshot.context.graph,
+                snapshot.node,
+            )]
+        {
+            return true;
+        }
         let Some(spec) = snapshot.fields.iter().find(|spec| spec.key == key.field) else {
             return true;
         };
@@ -357,6 +373,7 @@ mod tests {
         let node = graph.add_node(template, Vec2::new(10., 10.));
         let graph = Arc::new(graph);
         let context = BlueprintEditContext {
+            graph: blueprint_editor::GraphTarget::LegacyMain,
             project: ProjectId::from_bytes([1; 16]).unwrap(),
             asset: AssetId::from_bytes([2; 16]).unwrap(),
             project_revision: cell_project::ProjectRevision::new(1),
@@ -439,6 +456,28 @@ mod tests {
         assert!(graph.node(node).unwrap().enabled);
     }
 
+    #[test]
+    fn graph_switch_never_retargets_an_old_inspector_source_before_or_after_reconcile() {
+        let (views, mut ui, mut rows, graph, node, a) = fixture();
+        let title = control(&mut rows, "title", "blueprint-row-text");
+        let b = BlueprintEditContext {
+            graph: blueprint_editor::GraphTarget::Definition {
+                definition: blueprint_editor::DefinitionId::from_bytes([9; 16]).unwrap(),
+                graph: blueprint_editor::GraphId::from_bytes([10; 16]).unwrap(),
+            },
+            ..a
+        };
+        views.set_edit_context(Some(b), false, false);
+        views.sync_author_snapshot(graph, b, Some(node), "b".into());
+        let action = UiAction::new(title, UiActionKind::Submitted)
+            .with_value(UiActionValue::Text("old draft".into()));
+        assert!(rows.handle_action(&action, &views, &mut ui));
+        assert!(views.take_edit_actions().is_empty());
+        rows.sync(&mut ui, &views).unwrap();
+        assert_ne!(control(&mut rows, "title", "blueprint-row-text"), title);
+        assert!(!rows.handle_action(&action, &views, &mut ui));
+        assert!(views.take_edit_actions().is_empty());
+    }
     #[test]
     fn ordinary_author_revision_keeps_title_widget_and_edit_buffer() {
         let (views, mut ui, mut rows, graph, node, context) = fixture();

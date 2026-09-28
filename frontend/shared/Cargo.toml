@@ -5,6 +5,7 @@ edition = "2024"
 description = "Common presentation contracts for Cell editor frontends"
 
 [dependencies]
+cell_id = { workspace = true }
 eui = { path = "../../eui" }
 math = { path = "../../math" }
 input = { path = "../../input" }

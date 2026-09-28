@@ -17,6 +17,7 @@
     ],
     "math": [],
     "blueprint": [],
+    "blueprint_definition": ["cell_id"],
     "animation": [
       "math"
     ],
@@ -82,6 +83,7 @@
       "cell_graphics"
     ],
     "blueprint_editor": [
+      "blueprint_definition",
       "cell_core",
       "cell_id",
       "cell_semantics",

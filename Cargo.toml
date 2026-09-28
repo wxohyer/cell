@@ -13,6 +13,7 @@ members = [
     "graphics",
     "render",
     "blueprint",
+    "blueprint_definition",
     "editor/blueprint",
     "editor/ui",
     "editor/scene",
@@ -50,6 +51,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+blueprint_definition = { path = "blueprint_definition" }
 cell_3d = { path = "three_d" }
 cell_3d_tools = { path = "three_d_tools" }
 cell_graphics = { path = "graphics" }

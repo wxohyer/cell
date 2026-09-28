@@ -25,6 +25,8 @@ pub enum HierarchyKind {
 pub struct HierarchyContext {
     pub project: ProjectId,
     pub asset: AssetId,
+    /// Optional nested document identity (container, child); view lease only.
+    pub subdocument: Option<(cell_id::CellId, cell_id::CellId)>,
     pub project_revision: ProjectRevision,
     pub document_revision: u64,
 }
@@ -1169,6 +1171,7 @@ mod tests {
     use cell_id::IdGeneratorExt;
     fn context() -> HierarchyContext {
         HierarchyContext {
+            subdocument: None,
             project: cell_id::SystemIdGenerator.generate(),
             asset: cell_id::SystemIdGenerator.generate(),
             project_revision: ProjectRevision::new(1),

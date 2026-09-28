@@ -474,6 +474,7 @@ impl EditorDocuments {
                         views.sync_author_snapshot(
                             snapshot.document.clone(),
                             crate::blueprint_actions::BlueprintEditContext {
+                                graph: snapshot.graph,
                                 project: snapshot.project,
                                 asset: snapshot.asset,
                                 project_revision: snapshot.project_revision,

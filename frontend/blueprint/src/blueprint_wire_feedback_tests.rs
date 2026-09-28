@@ -19,6 +19,7 @@ fn fixture(connected: bool) -> Fixture {
     }
     let graph = Arc::new(graph);
     let context = BlueprintEditContext {
+        graph: blueprint_editor::GraphTarget::LegacyMain,
         project: cell_id::SystemIdGenerator.generate(),
         asset: cell_id::SystemIdGenerator.generate(),
         project_revision: cell_project::ProjectRevision::new(1),
@@ -462,4 +463,27 @@ fn memoized_hit_cannot_survive_a_disconnect_projection_or_a_new_snapshot() {
     assert!(cache.prepare(&Arc::new(graph), scale, None));
     assert!(cache.hit(point, None).is_none());
     assert_eq!(cache.queries, 4);
+}
+
+#[test]
+fn switching_graph_under_same_owner_retires_released_fusion_and_late_ack() {
+    let mut f = fixture(false);
+    let action = connect(&mut f);
+    assert!(view(&f).released_fusion.is_some());
+    let next = BlueprintEditContext {
+        graph: blueprint_editor::GraphTarget::Definition {
+            definition: blueprint_editor::DefinitionId::from_bytes([9; 16]).unwrap(),
+            graph: blueprint_editor::GraphId::from_bytes([10; 16]).unwrap(),
+        },
+        ..action.context
+    };
+    f.views.set_edit_context(Some(next), false, false);
+    assert!(!view(&f).released_fusion_valid(view(&f).released_fusion.unwrap()));
+    f.views.move_submission_result(&action, true);
+    assert!(f.views.state.borrow().pending_wire.is_none());
+    edit_view(&mut f, |view| {
+        view.update_frame(0., eui::MotionTheme::default());
+    });
+    assert!(view(&f).released_fusion.is_none());
+    assert!(f.graph.connections.is_empty());
 }

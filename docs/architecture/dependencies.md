@@ -30,6 +30,9 @@ python3 scripts/workspace_dependencies.py --check
 - 数学及其它基础模块不得让 `cell_core` 反向引用其类型；需要扩展值类型时由上层适配。
 - `blueprint` 不依赖 `blueprint_editor`；运行时语义不能引用画布表现类型。
 - `blueprint_editor` 不拥有窗口、surface 或平台主循环。
+- `blueprint_definition → cell_id` 用于保留领域持久身份，纯定义只另依赖 serde。
+  `blueprint_editor → blueprint_definition` 用于编辑投影、校验与编译输入，不建立第二份作者正文。
+  `frontend_shared → cell_id` 用于容器/子文档视图租约；共享层不解释 Blueprint 领域类型。
 - 正式 crate 的 normal/dev/build 和平台条件依赖均不得指向 `app/*`、`arena/*`、`examples/*`。
 - `eui_components` 可以依赖 `eui` 和 `math`，不得依赖 `eui_winit`、领域服务、
   `app/*` 或 `arena/*`；领域数据由应用适配为组件 ViewModel。

@@ -132,7 +132,7 @@ fn same_node(a: &BlueprintNode, b: &BlueprintNode) -> bool {
         && (0..a.pin_count()).all(|index| a.pin_id(index) == b.pin_id(index))
 }
 fn same_owner(a: BlueprintEditContext, b: BlueprintEditContext) -> bool {
-    a.project == b.project && a.asset == b.asset
+    a.same_graph(b)
 }
 
 impl View {

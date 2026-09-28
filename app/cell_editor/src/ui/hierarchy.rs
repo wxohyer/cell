@@ -11,6 +11,7 @@ impl CellEditor {
                 (self.project_controller.active_scene_asset() == Some(s.scene_asset)
                     && self.project_controller.scene_error().is_none())
                 .then_some(HierarchyContext {
+                    subdocument: None,
                     project: s.project,
                     asset: s.scene_asset,
                     project_revision: s.project_revision,
@@ -21,6 +22,7 @@ impl CellEditor {
                 let s = self.project_controller.ui_snapshot()?;
                 s.document.as_ref()?;
                 Some(HierarchyContext {
+                    subdocument: None,
                     project: s.project,
                     asset: s.asset,
                     project_revision: s.project_revision,
@@ -31,6 +33,12 @@ impl CellEditor {
                 self.project_controller
                     .blueprint_edit_context()
                     .map(|c| HierarchyContext {
+                        subdocument: match c.graph {
+                            blueprint_editor::GraphTarget::LegacyMain => None,
+                            blueprint_editor::GraphTarget::Definition { definition, graph } => {
+                                Some((definition.into_raw(), graph.into_raw()))
+                            }
+                        },
                         project: c.project,
                         asset: c.asset,
                         project_revision: c.project_revision,

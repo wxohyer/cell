@@ -142,6 +142,24 @@ impl BlueprintProjectAdapter {
         request: &SemanticActionRequest,
         confirmed: &SemanticDiff,
     ) -> Option<BlueprintEditor> {
+        self.replay_confirmed_property_for_graph(
+            asset,
+            crate::GraphTarget::LegacyMain,
+            revision,
+            baseline,
+            request,
+            confirmed,
+        )
+    }
+    pub fn replay_confirmed_property_for_graph(
+        &self,
+        asset: AssetId,
+        graph: crate::GraphTarget,
+        revision: u64,
+        baseline: &BlueprintEditor,
+        request: &SemanticActionRequest,
+        confirmed: &SemanticDiff,
+    ) -> Option<BlueprintEditor> {
         if request.operation.as_str() != "blueprint.property_set"
             || request.expected_revision != Some(revision)
             || argument_text(request, "blueprint.property_name").ok()? == "blueprint.arguments"
@@ -149,17 +167,31 @@ impl BlueprintProjectAdapter {
             return None;
         }
         let node = target_node(request).ok()?;
-        if request.target != node_semantic_ref(asset, node) {
+        if request.target != crate::node_semantic_ref(asset.into_raw(), graph, node) {
             return None;
         }
         let registry = BlueprintNodeRegistry::new();
-        let before = BlueprintSemanticAdapter::new(asset.into_raw(), revision, baseline, &registry)
-            .node_family_snapshot(node)?;
-        let mut projected = baseline.clone();
-        apply_semantic_request(&mut projected, &registry, request).ok()?;
-        projected.selected_node = None;
-        let after = BlueprintSemanticAdapter::new(
+        let before = BlueprintSemanticAdapter::new_for_graph(
             asset.into_raw(),
+            graph,
+            revision,
+            baseline,
+            &registry,
+        )
+        .node_family_snapshot(node)?;
+        let mut projected = baseline.clone();
+        apply_semantic_request_for_graph(
+            &mut projected,
+            &registry,
+            asset.into_raw(),
+            graph,
+            request,
+        )
+        .ok()?;
+        projected.selected_node = None;
+        let after = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            graph,
             revision.checked_add(1)?,
             &projected,
             &registry,
@@ -227,7 +259,8 @@ impl BlueprintProjectAdapter {
                 != SemanticRef::document_path(
                     semantic_name("blueprint.graph"),
                     asset.into_raw(),
-                    cell_semantics::SemanticPath::new("graph/main").expect("static path"),
+                    cell_semantics::SemanticPath::new(crate::GraphTarget::LegacyMain.graph_path())
+                        .expect("static path"),
                 )
             {
                 return Err(invalid_request("Blueprint graph target identity is stale"));
@@ -342,12 +375,7 @@ impl BlueprintProjectAdapter {
 }
 
 fn node_semantic_ref(asset: AssetId, node: NodeId) -> SemanticRef {
-    SemanticRef::document_path(
-        semantic_name("blueprint.node"),
-        asset.into_raw(),
-        cell_semantics::SemanticPath::new(format!("graph/main/node/{node}"))
-            .expect("persistent node ID path"),
-    )
+    crate::node_semantic_ref(asset.into_raw(), crate::GraphTarget::LegacyMain, node)
 }
 
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
@@ -626,6 +654,112 @@ pub(crate) fn apply_semantic_request(
     registry: &BlueprintNodeRegistry,
     request: &SemanticActionRequest,
 ) -> Result<(), ProjectCommandError> {
+    let SemanticIdentity::DocumentPath { document, .. } = request.target.identity else {
+        return Err(invalid_request("Blueprint target must use a document path"));
+    };
+    apply_semantic_request_for_graph(
+        editor,
+        registry,
+        document,
+        crate::GraphTarget::LegacyMain,
+        request,
+    )
+}
+
+/// Shared pure author reducer for one explicitly scoped graph. Publication belongs to its owner Adapter.
+pub fn apply_semantic_request_for_graph(
+    editor: &mut BlueprintEditor,
+    registry: &BlueprintNodeRegistry,
+    document: cell_id::CellId,
+    graph: crate::GraphTarget,
+    request: &SemanticActionRequest,
+) -> Result<(), ProjectCommandError> {
+    fn check(
+        reference: &SemanticRef,
+        document: cell_id::CellId,
+        graph: crate::GraphTarget,
+    ) -> Result<(), ProjectCommandError> {
+        let scope = crate::parse_graph_target(reference)
+            .map(|(owner, target)| (owner, target))
+            .or_else(|| {
+                crate::parse_node_target(reference).map(|(owner, target, _)| (owner, target))
+            })
+            .or_else(|| {
+                crate::parse_pin_target(reference).map(|(owner, target, _, _)| (owner, target))
+            });
+        if scope != Some((document, graph)) {
+            return Err(invalid_request(
+                "Blueprint reference belongs to another graph or document",
+            ));
+        }
+        Ok(())
+    }
+    fn arguments(
+        value: &SemanticValue,
+        document: cell_id::CellId,
+        graph: crate::GraphTarget,
+        depth: usize,
+        count: &mut usize,
+    ) -> Result<(), ProjectCommandError> {
+        *count += 1;
+        if depth > 64 || *count > 32768 {
+            return Err(invalid_request("Blueprint argument scope budget exceeded"));
+        }
+        match value {
+            SemanticValue::Reference(reference) => check(reference, document, graph)?,
+            SemanticValue::List(values) => {
+                for value in values {
+                    arguments(value, document, graph, depth + 1, count)?;
+                }
+            }
+            SemanticValue::Object(values) => {
+                for value in values.values() {
+                    arguments(value, document, graph, depth + 1, count)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    check(&request.target, document, graph)?;
+    if request.dry_run {
+        return Err(invalid_request("dry-run cannot enter the author reducer"));
+    }
+    let correct_target = match request.operation.as_str() {
+        "blueprint.node_create"
+        | "blueprint.nodes_move"
+        | "blueprint.nodes_delete"
+        | "blueprint.nodes_duplicate"
+        | "blueprint.fragment_paste" => crate::parse_graph_target(&request.target).is_some(),
+        "blueprint.node_move"
+        | "blueprint.node_clone"
+        | "blueprint.node_delete"
+        | "blueprint.property_set" => crate::parse_node_target(&request.target).is_some(),
+        "blueprint.pin_connect" | "blueprint.pin_disconnect" => {
+            crate::parse_pin_target(&request.target).is_some()
+        }
+        _ => false,
+    };
+    if !correct_target {
+        return Err(invalid_request(
+            "Blueprint operation does not match its target kind",
+        ));
+    }
+    let mut count = 0;
+    for value in request.arguments.values() {
+        arguments(value, document, graph, 0, &mut count)?;
+    }
+    let mut candidate = editor.clone();
+    apply_scoped_reducer(&mut candidate, registry, request)?;
+    *editor = candidate;
+    Ok(())
+}
+
+fn apply_scoped_reducer(
+    editor: &mut BlueprintEditor,
+    registry: &BlueprintNodeRegistry,
+    request: &SemanticActionRequest,
+) -> Result<(), ProjectCommandError> {
     match request.operation.as_str() {
         "blueprint.node_create" => {
             let kind = argument_text(request, "blueprint.node_kind")?;
@@ -856,7 +990,7 @@ fn argument_nodes(
     editor: &BlueprintEditor,
     request: &SemanticActionRequest,
 ) -> Result<Vec<NodeId>, ProjectCommandError> {
-    let SemanticIdentity::DocumentPath { document, .. } = &request.target.identity else {
+    let Some((document, graph)) = crate::parse_graph_target(&request.target) else {
         return Err(invalid_request(
             "Blueprint graph target must use a document path",
         ));
@@ -880,12 +1014,7 @@ fn argument_nodes(
             ));
         };
         let id = ref_node(reference)?;
-        let expected = SemanticRef::document_path(
-            semantic_name("blueprint.node"),
-            *document,
-            cell_semantics::SemanticPath::new(format!("graph/main/node/{id}"))
-                .map_err(adapter_error)?,
-        );
+        let expected = crate::node_semantic_ref(document, graph, id);
         if reference.as_ref() != &expected || editor.node(id).is_none() {
             return Err(invalid_request(
                 "Blueprint node reference is stale or belongs to another document",
@@ -966,33 +1095,14 @@ fn target_pin(request: &SemanticActionRequest) -> Result<(NodeId, String), Proje
 }
 
 fn ref_node(reference: &SemanticRef) -> Result<NodeId, ProjectCommandError> {
-    let path = reference_path(reference)?;
-    let segments = path.split('/').collect::<Vec<_>>();
-    if segments.len() == 4 && segments[..3] == ["graph", "main", "node"] {
-        return segments[3]
-            .parse()
-            .map_err(|_| invalid_request("invalid Blueprint node reference"));
-    }
-    Err(invalid_request("target is not a Blueprint node"))
+    crate::parse_node_target(reference)
+        .map(|(_, _, node)| node)
+        .ok_or_else(|| invalid_request("target is not a complete Blueprint node"))
 }
-
 fn ref_pin(reference: &SemanticRef) -> Result<(NodeId, String), ProjectCommandError> {
-    let path = reference_path(reference)?;
-    let segments = path.split('/').collect::<Vec<_>>();
-    if segments.len() == 6 && segments[..3] == ["graph", "main", "node"] && segments[4] == "pin" {
-        let node = segments[3]
-            .parse()
-            .map_err(|_| invalid_request("invalid Blueprint pin node"))?;
-        return Ok((node, segments[5].to_owned()));
-    }
-    Err(invalid_request("target is not a Blueprint pin"))
-}
-
-fn reference_path(reference: &SemanticRef) -> Result<&str, ProjectCommandError> {
-    match &reference.identity {
-        SemanticIdentity::DocumentPath { path, .. } => Ok(path.as_str()),
-        _ => Err(invalid_request("Blueprint target must use a document path")),
-    }
+    crate::parse_pin_target(reference)
+        .map(|(_, _, node, pin)| (node, pin.to_string()))
+        .ok_or_else(|| invalid_request("target is not a complete Blueprint pin"))
 }
 
 fn pin_index(
@@ -1042,26 +1152,8 @@ struct BlueprintDocument {
     connections: Vec<StoredBlueprintConnection>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct StoredBlueprintNode {
-    id: NodeId,
-    template: NodeTemplate,
-    title: String,
-    position: [f32; 2],
-    size: [f32; 2],
-    enabled: bool,
-    property: NodeProperty,
-    format_text_arguments: usize,
-    pins: Vec<crate::BlueprintPinId>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct StoredBlueprintConnection {
-    from_node: NodeId,
-    from_pin: crate::BlueprintPinId,
-    to_node: NodeId,
-    to_pin: crate::BlueprintPinId,
-}
+type StoredBlueprintNode = crate::NodeData;
+type StoredBlueprintConnection = crate::ConnectionData;
 
 #[cfg(test)]
 mod contract_tests {

@@ -158,43 +158,9 @@ pub(crate) fn validate_coordinate(value: f64) -> Result<(), ProjectCommandError>
 }
 
 fn validate_node(node: &BlueprintNode) -> Result<(), ProjectCommandError> {
-    validate_coordinate(f64::from(node.position.x))?;
-    validate_coordinate(f64::from(node.position.y))?;
-    for size in [node.size.x, node.size.y] {
-        validate_coordinate(f64::from(size))?;
-        if size <= 0. {
-            return Err(invalid("Blueprint node dimensions must be positive"));
-        }
-    }
-    if (node.template == NodeTemplate::FormatText && !(1..=8).contains(&node.format_text_arguments))
-        || (node.template != NodeTemplate::FormatText && node.format_text_arguments != 1)
-    {
-        return Err(invalid(
-            "Blueprint fragment has an invalid dynamic pin count",
-        ));
-    }
-    let default = BlueprintNode::new(node.id, node.template, Vec2::ZERO);
-    if std::mem::discriminant(&default.property) != std::mem::discriminant(&node.property) {
-        return Err(invalid(
-            "Blueprint fragment property does not match its template",
-        ));
-    }
-    let finite = match &node.property {
-        NodeProperty::Float(value) => value.is_finite(),
-        NodeProperty::Duration(value) => blueprint::execution::checked_duration(*value).is_ok(),
-        NodeProperty::PrintString(settings) => {
-            blueprint::execution::checked_duration(settings.duration).is_ok()
-        }
-        NodeProperty::Color(value) => value.iter().all(|component| component.is_finite()),
-        NodeProperty::Vector(value) => value.iter().all(|component| component.is_finite()),
-        _ => true,
-    };
-    if !finite {
-        return Err(invalid(
-            "Blueprint fragment contains an invalid numeric property",
-        ));
-    }
-    Ok(())
+    crate::NodeData::from(node)
+        .validate()
+        .map_err(|error| invalid(error.to_string()))
 }
 
 fn decode_fragment(payload: &str) -> Result<BlueprintEditor, ProjectCommandError> {

@@ -6,6 +6,7 @@
 
 pub mod author_commands;
 mod fragment;
+pub mod graph_address;
 pub mod inspector_schema;
 mod model;
 mod project_adapter;
@@ -16,11 +17,22 @@ pub use fragment::copy_blueprint_fragment;
 pub use model::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintNodeId, BlueprintPinId,
     CanvasView, CompileError, CompiledBlueprint, ConnectionError, NodeCategory, NodeId,
-    NodeProperty, NodeTemplate, PinDefinition, PinDirection, PinType, PrintStringColor,
-    PrintStringProperty, RunState,
+    NodeProperty, NodeTemplate, NodeTemplateGeometry, PinDefinition, PinDirection, PinType,
+    PrintStringColor, PrintStringProperty, RunState, compile_definition_graph, compile_graph_data,
 };
-pub use project_adapter::BlueprintProjectAdapter;
+pub use project_adapter::{BlueprintProjectAdapter, apply_semantic_request_for_graph};
 pub use semantics::{
     BlueprintEditSession, BlueprintNodeDefinition, BlueprintNodeRegistry, BlueprintPortDefinition,
     BlueprintSemanticAdapter, NodeIntent,
+};
+
+pub use blueprint_definition::{
+    BehaviorSlot, BindingId, BlueprintDefinition, ConnectionData, DefinitionError, DefinitionId,
+    DefinitionLimits, GraphAddress, GraphData, GraphDefinition, GraphId, GraphTarget, NodeData,
+    PinDataType,
+};
+
+pub use graph_address::{
+    graph_semantic_ref, node_semantic_ref, parse_graph_target, parse_node_target, parse_pin_target,
+    pin_semantic_ref,
 };

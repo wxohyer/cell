@@ -6,8 +6,8 @@
 
 | 阶段 | 状态 | 提交 |
 | --- | --- | --- |
-| M0 公开接口与合同 | 已完成 | 本阶段提交 |
-| M1 纯定义与地址 | 未开始 | — |
+| M0 公开接口与合同 | 已完成 | `ea69c1c0` |
+| M1 纯定义与地址 | 已完成 | 本阶段提交 |
 | M2 资源内嵌与持久操作 | 未开始 | — |
 | M3 运行内核与会话 | 未开始 | — |
 | M4 UI 交互 | 未开始 | — |
@@ -42,3 +42,12 @@
 - 文档、受影响文件 rustfmt、diff --check、依赖政策检查通过。
 
 M0 没有宣称浏览器运行通过。扩大 wasm all-targets 时，已有 Native-only 测试缺少隔离/pollster/Desktop 类型；新增 Web 用例单独编译通过。旧项目仅只读打开且未通过可写 Host 补齐 project.view 时，入口查询明确 PermissionDenied，不在读取中赋权。
+
+## M1 实现与证据
+
+- 新增纯 `blueprint_definition`，仅依赖 cell_id/serde；抽取原 17 类模板、属性、Node/Pin/Connection，保留原 ID 与旧 schema 2 编码。纯 Definition、GraphData 与泛型 BehaviorSlot 校验身份、连接和预算，未完成图可保存。
+- 图级语义请求、AuthorPlan、EditSession、回执重放与编译门面接受显式 GraphTarget；旧 graph/main 与 Definition/Graph 路径严格区分，完整身份校验不猜测路径后缀。
+- 前端快照、Inspector、Palette、连线、层级和 TitleBar 视图租约包含完整所属图；导航缓存按图隔离且限制 128 项。切图取消旧 Draft/视图输入，已接受作者写入仍消费，迟到结果不覆盖新图。
+- 测试：纯定义/Blueprint Editor 共 58 passed；Blueprint 前端 154 passed/1 既有 GPU ignored；共享前端 19 passed；App 蓝图定向 41 passed/7 既有 ignored。补充 App 回归证明 A 写入后切 B 不丢确认结果、切回 A 可读持久值；双图 scoped Session 不互相命中。
+- 编译：纯定义、Blueprint Editor/前端与 Cell Editor 的 wasm 库检查通过；Cell Editor Native tests 编译通过。日志 `/tmp/embedded-m1-*.log`。
+- 文档、受影响文件 rustfmt、diff --check 和依赖政策检查通过。M1 未进行新的 Native/Web 视觉验收；这是作者身份与定义抽取阶段，UI/Scene 内嵌持久化及运行闭环在后续阶段完成。

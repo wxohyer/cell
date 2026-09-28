@@ -17,6 +17,7 @@ fn fixture() -> (
     graph.connect(a, 0, b, 0).unwrap();
     let graph = Arc::new(graph);
     let context = BlueprintEditContext {
+        graph: blueprint_editor::GraphTarget::LegacyMain,
         project: cell_id::SystemIdGenerator.generate(),
         asset: cell_id::SystemIdGenerator.generate(),
         project_revision: cell_project::ProjectRevision::new(1),

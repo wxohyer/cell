@@ -103,6 +103,7 @@ impl CellEditor {
     fn blueprint_target(&self) -> Option<BlueprintRunTarget> {
         let snapshot = self.project_controller.blueprint_snapshot()?;
         Some(BlueprintRunTarget {
+            graph: snapshot.graph,
             project: snapshot.project,
             asset: snapshot.asset,
             project_revision: snapshot.project_revision,
@@ -200,6 +201,7 @@ impl CellEditor {
                 if !self.project_controller.has_pending_operation() {
                     if let Some(snapshot) = self.project_controller.blueprint_snapshot() {
                         let target = BlueprintRunTarget {
+                            graph: snapshot.graph,
                             project: snapshot.project,
                             asset: snapshot.asset,
                             project_revision: snapshot.project_revision,

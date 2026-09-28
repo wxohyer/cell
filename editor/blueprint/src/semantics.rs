@@ -4,9 +4,9 @@ use cell_id::CellId;
 use cell_semantics::{
     ActionRisk, ActionStatus, SemanticActionDescriptor, SemanticActionRequest,
     SemanticActionResult, SemanticDiagnostic, SemanticDiff, SemanticName, SemanticNode,
-    SemanticOrigin, SemanticParameter, SemanticPath, SemanticProperty, SemanticProvider,
-    SemanticProviderError, SemanticQuery, SemanticRef, SemanticRelation, SemanticSeverity,
-    SemanticSnapshot, SemanticState, SemanticValue, SemanticValueKind, SemanticValueSchema,
+    SemanticOrigin, SemanticParameter, SemanticProperty, SemanticProvider, SemanticProviderError,
+    SemanticQuery, SemanticRef, SemanticRelation, SemanticSeverity, SemanticSnapshot,
+    SemanticState, SemanticValue, SemanticValueKind, SemanticValueSchema,
 };
 
 use crate::{
@@ -77,6 +77,7 @@ pub struct BlueprintNodeRegistry {
 
 pub struct BlueprintEditSession {
     document: CellId,
+    graph: crate::GraphTarget,
     revision: u64,
     editor: BlueprintEditor,
     registry: BlueprintNodeRegistry,
@@ -84,8 +85,17 @@ pub struct BlueprintEditSession {
 
 impl BlueprintEditSession {
     pub fn new(document: CellId, revision: u64, editor: BlueprintEditor) -> Self {
+        Self::new_for_graph(document, crate::GraphTarget::LegacyMain, revision, editor)
+    }
+    pub fn new_for_graph(
+        document: CellId,
+        graph: crate::GraphTarget,
+        revision: u64,
+        editor: BlueprintEditor,
+    ) -> Self {
         Self {
             document,
+            graph,
             revision,
             editor,
             registry: BlueprintNodeRegistry::new(),
@@ -105,7 +115,13 @@ impl BlueprintEditSession {
     }
 
     fn adapter(&self) -> BlueprintSemanticAdapter<'_> {
-        BlueprintSemanticAdapter::new(self.document, self.revision, &self.editor, &self.registry)
+        BlueprintSemanticAdapter::new_for_graph(
+            self.document,
+            self.graph,
+            self.revision,
+            &self.editor,
+            &self.registry,
+        )
     }
 }
 
@@ -133,13 +149,20 @@ impl SemanticProvider for BlueprintEditSession {
         if validation.status != ActionStatus::Validated || request.dry_run {
             return Ok(validation);
         }
-        let before = self.adapter().complete_snapshot();
-        crate::project_adapter::apply_semantic_request(&mut self.editor, &self.registry, request)
-            .map_err(|error| SemanticProviderError::Provider(error.to_string()))?;
-        self.revision = self
+        let next_revision = self
             .revision
             .checked_add(1)
             .ok_or_else(|| SemanticProviderError::Provider("revision overflow".into()))?;
+        let before = self.adapter().complete_snapshot();
+        crate::project_adapter::apply_semantic_request_for_graph(
+            &mut self.editor,
+            &self.registry,
+            self.document,
+            self.graph,
+            request,
+        )
+        .map_err(|error| SemanticProviderError::Provider(error.to_string()))?;
+        self.revision = next_revision;
         let after = self.adapter().complete_snapshot();
         Ok(SemanticActionResult {
             request_id: request.request_id,
@@ -297,6 +320,7 @@ fn node_definition(template: NodeTemplate) -> BlueprintNodeDefinition {
 /// transactions own the commit boundary.
 pub struct BlueprintSemanticAdapter<'a> {
     document: CellId,
+    graph: crate::GraphTarget,
     revision: u64,
     editor: &'a BlueprintEditor,
     registry: &'a BlueprintNodeRegistry,
@@ -309,8 +333,24 @@ impl<'a> BlueprintSemanticAdapter<'a> {
         editor: &'a BlueprintEditor,
         registry: &'a BlueprintNodeRegistry,
     ) -> Self {
+        Self::new_for_graph(
+            document,
+            crate::GraphTarget::LegacyMain,
+            revision,
+            editor,
+            registry,
+        )
+    }
+    pub fn new_for_graph(
+        document: CellId,
+        graph: crate::GraphTarget,
+        revision: u64,
+        editor: &'a BlueprintEditor,
+        registry: &'a BlueprintNodeRegistry,
+    ) -> Self {
         Self {
             document,
+            graph,
             revision,
             editor,
             registry,
@@ -318,14 +358,14 @@ impl<'a> BlueprintSemanticAdapter<'a> {
     }
 
     pub fn graph_ref(&self) -> SemanticRef {
-        document_ref(self.document, "graph/main", "blueprint.graph")
+        crate::graph_semantic_ref(self.document, self.graph)
     }
 
     fn all_nodes(&self) -> Vec<SemanticNode> {
         let graph_ref = self.graph_ref();
         let mut nodes = vec![self.graph_node(graph_ref.clone())];
         for node in &self.editor.nodes {
-            let node_ref = node_ref(self.document, node.id);
+            let node_ref = crate::node_semantic_ref(self.document, self.graph, node.id);
             nodes.push(self.node_snapshot(node, graph_ref.clone(), node_ref.clone()));
             for (index, port) in node.pins().into_iter().enumerate() {
                 nodes.push(self.port_snapshot(node, index, port, node_ref.clone()));
@@ -347,7 +387,7 @@ impl<'a> BlueprintSemanticAdapter<'a> {
     /// edits; structural Format Text edits still use the full graph snapshot.
     pub(crate) fn node_family_snapshot(&self, id: NodeId) -> Option<SemanticSnapshot> {
         let node = self.editor.node(id)?;
-        let reference = node_ref(self.document, id);
+        let reference = crate::node_semantic_ref(self.document, self.graph, id);
         let mut snapshot = SemanticSnapshot::new(self.domain(), self.revision);
         snapshot
             .nodes
@@ -395,7 +435,7 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             origin: Some(SemanticOrigin {
                 source_kind: semantic_name("editor.blueprint_graph"),
                 document: Some(self.document),
-                path: Some("graph/main".into()),
+                path: Some(self.graph.graph_path()),
                 span: None,
             }),
         }
@@ -486,7 +526,7 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             origin: Some(SemanticOrigin {
                 source_kind: semantic_name("editor.blueprint_node"),
                 document: Some(self.document),
-                path: Some(format!("graph/main/node/{}", node.id)),
+                path: Some(self.graph.node_path(node.id)),
                 span: None,
             }),
         }
@@ -499,8 +539,9 @@ impl<'a> BlueprintSemanticAdapter<'a> {
         port: crate::PinDefinition,
         parent: SemanticRef,
     ) -> SemanticNode {
-        let reference = port_ref(
+        let reference = crate::pin_semantic_ref(
             self.document,
+            self.graph,
             node.id,
             node.pin_id(index).expect("validated persistent pin"),
         );
@@ -525,7 +566,12 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             relations.push(SemanticRelation {
                 kind: semantic_name("blueprint.connected_to"),
                 source: reference.clone(),
-                target: port_ref(self.document, connection.to_node, target_port),
+                target: crate::pin_semantic_ref(
+                    self.document,
+                    self.graph,
+                    connection.to_node,
+                    target_port,
+                ),
                 label: None,
             });
         }
@@ -574,7 +620,10 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             origin: Some(SemanticOrigin {
                 source_kind: semantic_name("editor.blueprint_pin"),
                 document: Some(self.document),
-                path: Some(format!("graph/main/node/{}/pin/{}", node.id, port.id)),
+                path: Some(self.graph.pin_path(
+                    node.id,
+                    node.pin_id(index).expect("validated persistent pin"),
+                )),
                 span: None,
             }),
         }
@@ -1026,30 +1075,6 @@ fn validate_arguments(
         return Some(format!("未知参数 {name}"));
     }
     None
-}
-
-fn document_ref(document: CellId, path: &str, kind: &str) -> SemanticRef {
-    SemanticRef::document_path(
-        semantic_name(kind),
-        document,
-        SemanticPath::new(path).expect("built-in Blueprint semantic paths are valid"),
-    )
-}
-
-fn node_ref(document: CellId, node: NodeId) -> SemanticRef {
-    document_ref(
-        document,
-        &format!("graph/main/node/{node}"),
-        "blueprint.node",
-    )
-}
-
-fn port_ref(document: CellId, node: NodeId, port: crate::BlueprintPinId) -> SemanticRef {
-    document_ref(
-        document,
-        &format!("graph/main/node/{node}/pin/{port}"),
-        "blueprint.pin",
-    )
 }
 
 fn reference_path(reference: &SemanticRef) -> Option<&str> {

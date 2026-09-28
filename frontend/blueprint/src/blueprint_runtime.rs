@@ -11,6 +11,7 @@ use std::time::Duration;
 pub struct BlueprintRunTarget {
     pub project: ProjectId,
     pub asset: AssetId,
+    pub graph: blueprint_editor::GraphTarget,
     pub project_revision: ProjectRevision,
     pub document_revision: u64,
 }
@@ -195,6 +196,7 @@ mod tests {
 
     fn target() -> BlueprintRunTarget {
         BlueprintRunTarget {
+            graph: blueprint_editor::GraphTarget::LegacyMain,
             project: cell_id::SystemIdGenerator.generate(),
             asset: cell_id::SystemIdGenerator.generate(),
             project_revision: ProjectRevision::new(7),
@@ -305,6 +307,29 @@ mod tests {
     }
 
     #[test]
+    fn switching_definition_graph_under_same_asset_cancels_waiting_run() {
+        let mut a = target();
+        a.graph = blueprint_editor::GraphTarget::Definition {
+            definition: blueprint_editor::DefinitionId::from_bytes([9; 16]).unwrap(),
+            graph: blueprint_editor::GraphId::from_bytes([10; 16]).unwrap(),
+        };
+        let b = BlueprintRunTarget {
+            graph: blueprint_editor::GraphTarget::Definition {
+                definition: blueprint_editor::DefinitionId::from_bytes([9; 16]).unwrap(),
+                graph: blueprint_editor::GraphId::from_bytes([11; 16]).unwrap(),
+            },
+            ..a
+        };
+        let mut run = BlueprintRunState::default();
+        run.start(a, &print_graph(Some(1.), &[message("stale")]))
+            .unwrap();
+        assert!(run.synchronize_target(Some(b)));
+        run.tick(5.);
+        assert!(!run.is_running());
+        assert!(run.take_screen_messages().is_empty());
+    }
+
+    #[test]
     fn identity_revision_and_close_invalidate_pending_execution() {
         let key = target();
         for current in [
@@ -323,6 +348,13 @@ mod tests {
             }),
             Some(BlueprintRunTarget {
                 document_revision: 4,
+                ..key
+            }),
+            Some(BlueprintRunTarget {
+                graph: blueprint_editor::GraphTarget::Definition {
+                    definition: blueprint_editor::DefinitionId::from_bytes([9; 16]).unwrap(),
+                    graph: blueprint_editor::GraphId::from_bytes([10; 16]).unwrap(),
+                },
                 ..key
             }),
         ] {

@@ -13,6 +13,7 @@ pub(crate) enum ToolbarOwner {
     Document {
         project: db::ProjectId,
         asset: db::AssetId,
+        graph: Option<blueprint_editor::GraphTarget>,
         kind: EditorKind,
         root: WidgetId,
         group: Option<String>,
@@ -1219,6 +1220,7 @@ mod tests {
     fn model(count: usize) -> ToolbarModel {
         ToolbarModel {
             owner: ToolbarOwner::Document {
+                graph: None,
                 project: db::ProjectId::from_bytes([1; 16]).unwrap(),
                 asset: db::AssetId::from_bytes([2; 16]).unwrap(),
                 kind: EditorKind::Scene,

@@ -31,6 +31,7 @@ fn fixture() -> (
     views.sync(Some(graph.clone()), Some(first), "fixture".into());
     views.set_edit_context(
         Some(BlueprintEditContext {
+            graph: blueprint_editor::GraphTarget::LegacyMain,
             project: cell_id::SystemIdGenerator.generate(),
             asset: cell_id::SystemIdGenerator.generate(),
             project_revision: cell_project::ProjectRevision::new(1),

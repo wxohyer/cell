@@ -59,6 +59,7 @@ pub enum BlueprintEditKind {
 }
 
 pub struct BlueprintAuthorPlan {
+    pub graph: crate::GraphTarget,
     pub target: SemanticRef,
     pub operation: &'static str,
     pub arguments: BTreeMap<SemanticName, SemanticValue>,
@@ -103,17 +104,19 @@ impl BlueprintAuthorPlan {
         document: &BlueprintEditor,
         kind: BlueprintEditKind,
     ) -> Result<Option<Self>, BlueprintPlanError> {
-        let node_ref = |node: NodeId| {
-            blueprint_ref(asset, "blueprint.node", format!("graph/main/node/{node}"))
-        };
+        Self::from_kind_for_graph(asset, crate::GraphTarget::LegacyMain, document, kind)
+    }
+    pub fn from_kind_for_graph(
+        asset: AssetId,
+        graph: crate::GraphTarget,
+        document: &BlueprintEditor,
+        kind: BlueprintEditKind,
+    ) -> Result<Option<Self>, BlueprintPlanError> {
+        let node_ref = |node: NodeId| crate::node_semantic_ref(asset.into_raw(), graph, node);
         let pin_ref = |node: NodeId, pin: BlueprintPinId| {
-            blueprint_ref(
-                asset,
-                "blueprint.pin",
-                format!("graph/main/node/{node}/pin/{pin}"),
-            )
+            crate::pin_semantic_ref(asset.into_raw(), graph, node, pin)
         };
-        let graph_ref = || blueprint_ref(asset, "blueprint.graph", "graph/main".into());
+        let graph_ref = || crate::graph_semantic_ref(asset.into_raw(), graph);
         let mut arguments = BTreeMap::new();
         let (target, operation, label) = match kind {
             BlueprintEditKind::Create { template, position } => {
@@ -287,6 +290,7 @@ impl BlueprintAuthorPlan {
             BlueprintEditKind::Save => return Ok(None),
         };
         Ok(Some(Self {
+            graph,
             target,
             operation,
             arguments,

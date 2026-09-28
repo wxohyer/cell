@@ -426,10 +426,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "blueprint_definition"
+version = "0.1.0"
+dependencies = [
+ "cell_id",
+ "serde",
+]
+
+[[package]]
 name = "blueprint_editor"
 version = "0.1.0"
 dependencies = [
  "blueprint",
+ "blueprint_definition",
  "cell_core",
  "cell_id",
  "cell_permission",

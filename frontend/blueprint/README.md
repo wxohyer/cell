@@ -45,3 +45,18 @@ Disconnect mode paints only the registered icon on a transparent background.
 Compatible Pin wire fusion has a narrow bright rim and bounded colored glow;
 its SDF geometry and GPU paint share the same radii, while hit testing and
 command submission remain independent.
+
+## Graph identity
+
+The Host supplies `BlueprintEditContext.graph: GraphTarget` and the matching
+`BlueprintRunTarget.graph`. `LegacyMain` is the explicit old-document target;
+`Definition { definition, graph }` identifies a specific definition graph.
+Canvas, Inspector rows, palette drops, pending edits and delayed execution retain
+that complete identity. A same-asset graph switch retires old input, geometry,
+zoom requests and presentation receipts; already dispatched Project results remain
+owned and consumed by the Host.
+
+`BlueprintEditContext::view_key()` exposes the project/asset/graph navigation key.
+Canvas pan/zoom preferences are locally retained per key (bounded to 128 entries),
+without author Revision or history changes. Host user-state persistence can use
+the same key. No graph switch creates or rewrites an author definition.

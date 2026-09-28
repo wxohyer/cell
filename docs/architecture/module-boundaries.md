@@ -27,6 +27,7 @@
 | `eui_winit` | EUI 桌面窗口、InputFrame、帧调度、IME 和 GPU 提交装配 | Widget 语义和应用业务状态 |
 | `render` | GPU 上下文、UI、图集、规范三维资源预览和绘制流程 | 工程持久化和编辑器业务规则 |
 | `blueprint_editor` | 可视图状态、选择、连接校验和运行时图编译 | 平台事件循环和 GPU surface |
+| `blueprint_definition` | 纯作者 DTO、稳定 Definition/Graph/Node/Pin ID 与结构预算 | Project、Widget、运行状态、图编译 |
 | `ui_editor` | UI 作者文档、稳定 Widget ID、层级、属性、绑定和编码 | Workbench 布局、平台事件循环和 GPU surface |
 | `cell_3d` | Scene/Prefab 与静态资源文档、稳定 ID、纯校验和只读实例展开 | 项目写入、编辑器、GPU、来源格式 SDK |
 | `cell_3d_tools` | 三维来源 bytes/resolver 转换、预算和身份 sidecar、逐块 Sink 输出 | 项目/Catalog/Head、原生文件系统、UI、GPU |

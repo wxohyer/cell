@@ -26,7 +26,7 @@
 
 ## 依赖
 
-`blueprint_editor` 依赖 `blueprint`、`math`、`cell_id`、`cell_semantics`、`cell_project` 等共享契约；
+`blueprint_editor` 依赖 `blueprint_definition`、`blueprint`、`math`、`cell_id`、`cell_semantics`、`cell_project` 等共享契约；
 准确依赖和 feature 以 Cargo.toml 为准。`blueprint` 不得反向依赖 `blueprint_editor`。
 
 作者节点和 Pin 使用类型化 UUID，schema 2 的连线保存持久 Pin 引用；
@@ -82,7 +82,7 @@ Format Text 参数数改变保留存续输入与输出 Pin 身份；减少参数
 动态 Pin 身份和片段内部连线；外部连线不进入片段。项目/资产来源与系统剪贴板传输由调用方
 封装，领域片段本身不依赖源文档在粘贴时仍然存在。
 
-以下图级 Action 均以当前资产的 `blueprint.graph` / `graph/main` 为完整 target，
+以下图级 Action 均以当前资产与图身份组成的 `blueprint.graph` 为完整 target，
 经原有 Project Command / Adapter 一次生成候选、一次历史和完整 Diff：
 
 | 操作 | 参数 |
@@ -101,3 +101,16 @@ Format Text 参数数改变保留存续输入与输出 Pin 身份；减少参数
 
 无窗口回归见 `tests/fragment.rs` 与 `tests/project_session.rs`，覆盖全模板与动态 Pin、
 复制后删除源节点、批量原子性、重复生成新身份、一次 Undo/Redo 以及保存重开。
+
+## 纯定义与图身份
+
+持久 Node/Pin/Connection、模板和属性 DTO 由 [blueprint_definition](../../blueprint_definition/README.md)
+拥有，原导入路径继续 re-export，`bpnode`/`bppin` UUID 和 schema 2 编码保持兼容。
+`BlueprintEditor::to_graph_data/from_graph_data` 是纯图与编辑投影的边界；
+`compile_graph_data` / `compile_definition_graph` 保留本模块的编译职责。
+
+`GraphTarget::LegacyMain` 只对应旧 `graph/main`；新定义用 DefinitionId + GraphId，
+节点路径为 `behavior/<definition>/graphs/<graph>/nodes/<node>`。AuthorPlan、语义适配与
+EditSession 均接受显式图目标，校验完整身份；不按路径末尾的节点 ID 猜测目标。
+项目 Controller 与前端视图租约包含项目、所属资产和图目标，迟到回执仍由项目消费，
+不能安装到已切换的图。资源内嵌持久格式在 M2 接入，M1 不将旧 schema 2 当新格式使用。

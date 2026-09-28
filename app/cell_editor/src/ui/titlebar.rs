@@ -315,6 +315,8 @@ impl CellEditor {
                 _ => None,
             },
             owner: ToolbarOwner::Document {
+                graph: (kind == EditorKind::Blueprint)
+                    .then(|| self.project_controller.blueprint_graph_target()),
                 project,
                 asset,
                 kind,

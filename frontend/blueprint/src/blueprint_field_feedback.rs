@@ -90,9 +90,7 @@ impl View {
         }
         let confirmed = s
             .context
-            .filter(|c| {
-                c.project == field.context.project && c.asset == field.context.asset && !s.busy
-            })
+            .filter(|c| c.same_graph(field.context) && !s.busy)
             .and_then(|context| {
                 let node = s.document.as_ref()?.node(field.node)?;
                 let kind = parse_field(node, field.field, self.field_input.text()).ok()?;
@@ -169,6 +167,7 @@ mod tests {
         let node = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
         let graph = Arc::new(graph);
         let context = BlueprintEditContext {
+            graph: blueprint_editor::GraphTarget::LegacyMain,
             project: cell_id::SystemIdGenerator.generate(),
             asset: cell_id::SystemIdGenerator.generate(),
             project_revision: cell_project::ProjectRevision::new(1),

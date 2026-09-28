@@ -1,0 +1,538 @@
+use serde::{Deserialize, Serialize};
+
+const BEGIN_PLAY_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "then",
+    "",
+    PinType::Flow,
+    PinDirection::Output,
+)];
+const BRANCH_PINS: [PinDefinition; 4] = [
+    PinDefinition::new("exec", "", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("condition", "条件", PinType::Boolean, PinDirection::Input),
+    PinDefinition::new("true", "True", PinType::Flow, PinDirection::Output),
+    PinDefinition::new("false", "False", PinType::Flow, PinDirection::Output),
+];
+const FLOAT_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Number,
+    PinDirection::Output,
+)];
+const BOOLEAN_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Boolean,
+    PinDirection::Output,
+)];
+const INTEGER_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Integer,
+    PinDirection::Output,
+)];
+const STRING_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::String,
+    PinDirection::Output,
+)];
+const TEXT_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Text,
+    PinDirection::Output,
+)];
+const NAME_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Name,
+    PinDirection::Output,
+)];
+const COLOR_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Color,
+    PinDirection::Output,
+)];
+const VECTOR_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Vector,
+    PinDirection::Output,
+)];
+const OBJECT_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Object,
+    PinDirection::Output,
+)];
+const MATH_PINS: [PinDefinition; 3] = [
+    PinDefinition::new("a", "A", PinType::Number, PinDirection::Input),
+    PinDefinition::new("b", "B", PinType::Number, PinDirection::Input),
+    PinDefinition::new("result", "结果", PinType::Number, PinDirection::Output),
+];
+const PRINT_PINS: [PinDefinition; 8] = [
+    PinDefinition::new("exec", "", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("value", "In String", PinType::String, PinDirection::Input),
+    PinDefinition::new(
+        "print_to_screen",
+        "Print to Screen",
+        PinType::Boolean,
+        PinDirection::Input,
+    ),
+    PinDefinition::new(
+        "print_to_log",
+        "Print to Log",
+        PinType::Boolean,
+        PinDirection::Input,
+    ),
+    PinDefinition::new(
+        "text_color",
+        "Text Color",
+        PinType::Color,
+        PinDirection::Input,
+    ),
+    PinDefinition::new("duration", "Duration", PinType::Number, PinDirection::Input),
+    PinDefinition::new("key", "Key", PinType::Name, PinDirection::Input),
+    PinDefinition::new("then", "", PinType::Flow, PinDirection::Output),
+];
+const DELAY_PINS: [PinDefinition; 3] = [
+    PinDefinition::new("exec", "执行", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("duration", "时长", PinType::Number, PinDirection::Input),
+    PinDefinition::new("completed", "完成", PinType::Flow, PinDirection::Output),
+];
+const FORMAT_TEXT_PINS: [PinDefinition; 10] = [
+    PinDefinition::new("format", "Format", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg0", "{0}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg1", "{1}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg2", "{2}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg3", "{3}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg4", "{4}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg5", "{5}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg6", "{6}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg7", "{7}", PinType::String, PinDirection::Input),
+    PinDefinition::new("out", "Result", PinType::String, PinDirection::Output),
+];
+const APPEND_PINS: [PinDefinition; 3] = [
+    PinDefinition::new("a", "A", PinType::String, PinDirection::Input),
+    PinDefinition::new("b", "B", PinType::String, PinDirection::Input),
+    PinDefinition::new("out", "Return Value", PinType::String, PinDirection::Output),
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NodeCategory {
+    Events,
+    Flow,
+    Data,
+    Math,
+    Utilities,
+}
+
+impl NodeCategory {
+    pub const ALL: [Self; 5] = [
+        Self::Events,
+        Self::Flow,
+        Self::Data,
+        Self::Math,
+        Self::Utilities,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Events => "事件",
+            Self::Flow => "流程控制",
+            Self::Data => "数据",
+            Self::Math => "数学",
+            Self::Utilities => "工具",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeTemplate {
+    BeginPlay,
+    Branch,
+    Boolean,
+    Integer,
+    Float,
+    String,
+    Text,
+    Name,
+    Color,
+    Vector,
+    Object,
+    Add,
+    Multiply,
+    PrintString,
+    Delay,
+    FormatText,
+    Append,
+}
+
+impl NodeTemplate {
+    pub const ALL: [Self; 17] = [
+        Self::BeginPlay,
+        Self::Branch,
+        Self::Boolean,
+        Self::Integer,
+        Self::Float,
+        Self::String,
+        Self::Text,
+        Self::Name,
+        Self::Color,
+        Self::Vector,
+        Self::Object,
+        Self::Add,
+        Self::Multiply,
+        Self::PrintString,
+        Self::Delay,
+        Self::FormatText,
+        Self::Append,
+    ];
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::BeginPlay => "Event BeginPlay",
+            Self::Branch => "分支",
+            Self::Boolean => "布尔常量",
+            Self::Integer => "整数常量",
+            Self::Float => "浮点常量",
+            Self::String => "字符串常量",
+            Self::Text => "文本常量",
+            Self::Name => "名称常量",
+            Self::Color => "颜色常量",
+            Self::Vector => "向量常量",
+            Self::Object => "对象引用",
+            Self::Add => "浮点 + 浮点",
+            Self::Multiply => "浮点 × 浮点",
+            Self::PrintString => "Print String",
+            Self::Delay => "延迟",
+            Self::FormatText => "Format Text",
+            Self::Append => "Append",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::BeginPlay => "蓝图开始运行时触发",
+            Self::Branch => "根据布尔值选择执行路径",
+            Self::Boolean => "提供 true 或 false",
+            Self::Integer => "提供一个 64 位整数",
+            Self::Float => "提供一个浮点数值",
+            Self::String => "提供可拼接的字符串",
+            Self::Text => "提供面向显示和本地化的文本",
+            Self::Name => "提供轻量标识名称",
+            Self::Color => "提供 RGBA 颜色",
+            Self::Vector => "提供 XYZ 三维向量",
+            Self::Object => "提供对象引用标识符",
+            Self::Add => "将两个数值相加",
+            Self::Multiply => "将两个数值相乘",
+            Self::PrintString => "向屏幕和运行日志输出调试字符串",
+            Self::Delay => "等待指定秒数后继续执行",
+            Self::FormatText => "使用 {0}、{1}… 格式化文本",
+            Self::Append => "串接两个字符串",
+        }
+    }
+
+    pub const fn category(self) -> NodeCategory {
+        match self {
+            Self::BeginPlay => NodeCategory::Events,
+            Self::Branch => NodeCategory::Flow,
+            Self::Boolean
+            | Self::Integer
+            | Self::Float
+            | Self::String
+            | Self::Text
+            | Self::Name
+            | Self::Color
+            | Self::Vector
+            | Self::Object => NodeCategory::Data,
+            Self::Add | Self::Multiply => NodeCategory::Math,
+            Self::PrintString | Self::Delay | Self::FormatText | Self::Append => {
+                NodeCategory::Utilities
+            }
+        }
+    }
+
+    pub const fn default_size_array(self) -> [f32; 2] {
+        match self {
+            Self::BeginPlay => [210.0, 112.0],
+            Self::Branch => [220.0, 166.0],
+            Self::Boolean
+            | Self::Integer
+            | Self::Float
+            | Self::String
+            | Self::Text
+            | Self::Name
+            | Self::Color
+            | Self::Vector
+            | Self::Object => [200.0, 118.0],
+            Self::Add | Self::Multiply => [210.0, 152.0],
+            Self::PrintString => [240.0, 250.0],
+            Self::Delay => [210.0, 142.0],
+            Self::FormatText => [230.0, 170.0],
+            Self::Append => [210.0, 142.0],
+        }
+    }
+
+    pub fn pins(self) -> &'static [PinDefinition] {
+        match self {
+            Self::BeginPlay => &BEGIN_PLAY_PINS,
+            Self::Branch => &BRANCH_PINS,
+            Self::Boolean => &BOOLEAN_PINS,
+            Self::Integer => &INTEGER_PINS,
+            Self::Float => &FLOAT_PINS,
+            Self::String => &STRING_PINS,
+            Self::Text => &TEXT_PINS,
+            Self::Name => &NAME_PINS,
+            Self::Color => &COLOR_PINS,
+            Self::Vector => &VECTOR_PINS,
+            Self::Object => &OBJECT_PINS,
+            Self::Add | Self::Multiply => &MATH_PINS,
+            Self::PrintString => &PRINT_PINS,
+            Self::Delay => &DELAY_PINS,
+            Self::FormatText => &FORMAT_TEXT_PINS,
+            Self::Append => &APPEND_PINS,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PinDirection {
+    Input,
+    Output,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PinType {
+    Flow,
+    Boolean,
+    Integer,
+    Number,
+    String,
+    Text,
+    Color,
+    Name,
+    Vector,
+    Object,
+    Any,
+}
+
+impl PinType {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Flow => "执行",
+            Self::Boolean => "布尔",
+            Self::Integer => "整数",
+            Self::Number => "浮点",
+            Self::String => "字符串",
+            Self::Text => "文本",
+            Self::Color => "颜色",
+            Self::Name => "名称",
+            Self::Vector => "向量",
+            Self::Object => "对象",
+            Self::Any => "任意",
+        }
+    }
+
+    pub fn accepts(self, other: Self) -> bool {
+        self == other
+            || matches!(self, Self::Any)
+            || matches!(other, Self::Any)
+            || matches!(
+                (self, other),
+                (
+                    Self::String,
+                    Self::Number
+                        | Self::Integer
+                        | Self::Boolean
+                        | Self::Name
+                        | Self::Text
+                        | Self::Vector
+                        | Self::Object
+                ) | (Self::Text, Self::String)
+                    | (Self::Number, Self::Integer)
+                    | (Self::Integer, Self::Number)
+            )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PinDefinition {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub data_type: PinType,
+    pub direction: PinDirection,
+}
+
+impl PinDefinition {
+    pub const fn new(
+        id: &'static str,
+        label: &'static str,
+        data_type: PinType,
+        direction: PinDirection,
+    ) -> Self {
+        Self {
+            id,
+            label,
+            data_type,
+            direction,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "value")]
+pub enum NodeProperty {
+    Float(f64),
+    Integer(i64),
+    Text(String),
+    Boolean(bool),
+    Color([f32; 4]),
+    Vector([f64; 3]),
+    Object(String),
+    Duration(f64),
+    PrintString(PrintStringProperty),
+    None,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrintStringColor {
+    Cyan,
+    Yellow,
+    Red,
+    White,
+}
+
+impl PrintStringColor {
+    pub const fn rgba(self) -> [f32; 4] {
+        match self {
+            Self::Cyan => [0.0, 0.66, 1.0, 1.0],
+            Self::Yellow => [1.0, 0.82, 0.2, 1.0],
+            Self::Red => [1.0, 0.22, 0.25, 1.0],
+            Self::White => [1.0, 1.0, 1.0, 1.0],
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Cyan => "青色",
+            Self::Yellow => "黄色",
+            Self::Red => "红色",
+            Self::White => "白色",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Cyan => Self::Yellow,
+            Self::Yellow => Self::Red,
+            Self::Red => Self::White,
+            Self::White => Self::Cyan,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PrintStringProperty {
+    pub text: String,
+    pub print_to_screen: bool,
+    pub print_to_log: bool,
+    pub color: PrintStringColor,
+    pub duration: f64,
+    pub key: String,
+}
+
+impl Default for PrintStringProperty {
+    fn default() -> Self {
+        Self {
+            text: "Hello Cell".into(),
+            print_to_screen: true,
+            print_to_log: true,
+            color: PrintStringColor::Cyan,
+            duration: 2.0,
+            key: String::new(),
+        }
+    }
+}
+
+impl PrintStringProperty {
+    pub fn display_summary(&self) -> String {
+        format!(
+            "screen={} log={} duration={:.1}s color={} key={}",
+            self.print_to_screen,
+            self.print_to_log,
+            self.duration,
+            self.color.label(),
+            if self.key.is_empty() {
+                "None"
+            } else {
+                &self.key
+            }
+        )
+    }
+}
+
+impl NodeProperty {
+    pub fn display_value(&self) -> String {
+        match self {
+            Self::Float(value) => value.to_string(),
+            Self::Integer(value) => value.to_string(),
+            Self::Text(value) => value.clone(),
+            Self::Boolean(value) => value.to_string(),
+            Self::Color(value) => {
+                format!(
+                    "R {} G {} B {} A {}",
+                    value[0], value[1], value[2], value[3]
+                )
+            }
+            Self::Vector(value) => format!("X {} Y {} Z {}", value[0], value[1], value[2]),
+            Self::Object(value) => value.clone(),
+            Self::Duration(value) => format!("{value} s"),
+            Self::PrintString(settings) => settings.text.clone(),
+            Self::None => "—".into(),
+        }
+    }
+
+    pub fn for_template(template: NodeTemplate) -> Self {
+        match template {
+            NodeTemplate::Boolean => Self::Boolean(true),
+            NodeTemplate::Integer => Self::Integer(1),
+            NodeTemplate::Float => Self::Float(1.0),
+            NodeTemplate::String => Self::Text("Hello Cell".into()),
+            NodeTemplate::Text => Self::Text("Hello Cell".into()),
+            NodeTemplate::Name => Self::Text("None".into()),
+            NodeTemplate::Color => Self::Color([1.0, 1.0, 1.0, 1.0]),
+            NodeTemplate::Vector => Self::Vector([0.0, 0.0, 0.0]),
+            NodeTemplate::Object => Self::Object("None".into()),
+            NodeTemplate::PrintString => Self::PrintString(PrintStringProperty::default()),
+            NodeTemplate::FormatText => Self::Text("Value: {0}".into()),
+            NodeTemplate::Branch => Self::Boolean(true),
+            NodeTemplate::Delay => Self::Duration(0.2),
+            _ => Self::None,
+        }
+    }
+}
+
+/// Dynamic pin inventory, shared by author DTOs and editor projections.
+pub fn node_pin(
+    template: NodeTemplate,
+    arguments: usize,
+    index: usize,
+) -> Option<&'static PinDefinition> {
+    if template == NodeTemplate::FormatText {
+        if index == 0 {
+            Some(&FORMAT_TEXT_PINS[0])
+        } else if index <= arguments {
+            FORMAT_TEXT_PINS.get(index)
+        } else if index == arguments + 1 {
+            Some(&FORMAT_TEXT_PINS[9])
+        } else {
+            None
+        }
+    } else {
+        template.pins().get(index)
+    }
+}

@@ -827,6 +827,13 @@ impl CellEditor {
 
 fn blueprint_context(context: HierarchyContext) -> crate::blueprint_actions::BlueprintEditContext {
     crate::blueprint_actions::BlueprintEditContext {
+        graph: match context.subdocument {
+            None => blueprint_editor::GraphTarget::LegacyMain,
+            Some((definition, graph)) => blueprint_editor::GraphTarget::Definition {
+                definition: blueprint_editor::DefinitionId::from_raw(definition),
+                graph: blueprint_editor::GraphId::from_raw(graph),
+            },
+        },
         project: context.project,
         asset: context.asset,
         project_revision: context.project_revision,

@@ -118,3 +118,13 @@
 - `eui --lib` 557 通过、1 ignored；受影响 `cell_editor` / `eui_components --all-targets` 检查及 wasm 通过。
 - 日志 `/tmp/eui-author-foundations-{delivery,callers,wasm-final}.log`。
 - Native IME、AX 与 Web 输入属于后续实际运行门禁；系统自动填充、完整字体管理和多权重 CJK 后置。
+
+### 阶段 6a：后台完成唤醒基础
+
+- ProjectTaskHost 增加可替换完成通知，Native / Web 事件入队后在锁外唤醒 Host；
+  不引入 UI 依赖，不更换 worker，也不提前释放直到 poll 才清除的 pending 门禁。
+- Native 任务 panic 转错误回执并通知，通知 panic 保留已发布结果及 worker；
+  替换回调时旧资源锁外析构，支持回调重入 poll / 移除自身。
+- 专项 11 项通过；cell_project wasm 检查及修改文件格式通过。
+- 日志 `/tmp/project-task-waker-{final,wasm-final}.log`。
+- 实际遮挡窗口 Host 服务与端点运行将在应用装配阶段单列验收，不以此宣称运行通过。

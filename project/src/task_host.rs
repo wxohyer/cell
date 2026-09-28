@@ -1,15 +1,17 @@
 //! Platform scheduling for project futures.
 
-use std::{fmt, future::Future, marker::PhantomData};
+use std::{
+    fmt,
+    future::Future,
+    marker::PhantomData,
+    sync::{Arc, Mutex},
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
     collections::VecDeque,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
 };
 #[cfg(target_arch = "wasm32")]
 use std::{
@@ -48,6 +50,24 @@ pub type NativeProjectTask = Box<dyn FnOnce() + Send + 'static>;
 pub type NativeProjectTaskSpawner =
     Arc<dyn Fn(&str, NativeProjectTask) -> std::io::Result<()> + Send + Sync + 'static>;
 
+/// UI-neutral notification that a queued result is ready to consume.
+/// The callback may request a frame or poll; it is never called with a host lock held.
+pub type ProjectTaskCompletionWaker = Arc<dyn Fn() + Send + Sync + 'static>;
+
+type CompletionWakerSlot = Arc<Mutex<Option<ProjectTaskCompletionWaker>>>;
+
+fn notify_completion(slot: &CompletionWakerSlot) {
+    let callback = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    if let Some(callback) = callback {
+        // Notification failure must not discard an already published result or
+        // terminate the native worker that owns future session tasks.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback()));
+    }
+}
+
 /// One asynchronous scheduling API for native and browser project work.
 ///
 /// The factory is moved first and creates its possibly non-`Send` future inside the owning
@@ -66,6 +86,7 @@ pub struct ProjectTaskHost<E> {
     events: Rc<RefCell<VecDeque<Result<E, ProjectTaskHostError>>>>,
     #[cfg(target_arch = "wasm32")]
     pending: Rc<Cell<bool>>,
+    completion_waker: CompletionWakerSlot,
     marker: PhantomData<E>,
 }
 
@@ -91,8 +112,25 @@ impl<E: 'static> ProjectTaskHost<E> {
             events: Rc::new(RefCell::new(VecDeque::new())),
             #[cfg(target_arch = "wasm32")]
             pending: Rc::new(Cell::new(false)),
+            completion_waker: Arc::new(Mutex::new(None)),
             marker: PhantomData,
         }
+    }
+
+    /// Replaces or removes the completion notification without changing the
+    /// executor or pending gate. In-flight work observes the callback installed
+    /// when its completion notification runs. No notification is emitted for an empty
+    /// queue, a Busy dispatch, or an immediate spawn failure.
+    pub fn set_completion_waker(&self, waker: Option<ProjectTaskCompletionWaker>) {
+        let previous = {
+            let mut slot = self
+                .completion_waker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::replace(&mut *slot, waker)
+        };
+        // Captured callback resources may have re-entrant destructors as well.
+        drop(previous);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -102,6 +140,7 @@ impl<E: 'static> ProjectTaskHost<E> {
             pending: Arc::new(AtomicBool::new(false)),
             spawner,
             worker: Mutex::new(None),
+            completion_waker: Arc::new(Mutex::new(None)),
             marker: PhantomData,
         }
     }
@@ -151,17 +190,21 @@ impl<E: Send + 'static> ProjectTaskHost<E> {
         }
         let events = Arc::clone(&self.events);
         let pending = Arc::clone(&self.pending);
+        let completion_waker = Arc::clone(&self.completion_waker);
         let task: NativeProjectTask = Box::new(move || {
             let mut pending = PendingGuard::new(pending);
             let event = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 pollster::block_on(factory())
             }))
             .map_err(|payload| ProjectTaskHostError::Panicked(panic_message(payload)));
-            let mut queue = events
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            queue.push_back(event);
-            pending.retain_until_poll();
+            {
+                let mut queue = events
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                queue.push_back(event);
+                pending.retain_until_poll();
+            }
+            notify_completion(&completion_waker);
         });
         if let Err(error) = self.send_to_worker(task) {
             self.pending.store(false, Ordering::Release);
@@ -231,9 +274,11 @@ impl<E: 'static> ProjectTaskHost<E> {
             return Ok(ProjectTaskDispatch::Busy);
         }
         let events = Rc::clone(&self.events);
+        let completion_waker = Arc::clone(&self.completion_waker);
         wasm_bindgen_futures::spawn_local(async move {
             let event = factory().await;
             events.borrow_mut().push_back(Ok(event));
+            notify_completion(&completion_waker);
         });
         Ok(ProjectTaskDispatch::Pending)
     }
@@ -398,5 +443,187 @@ mod tests {
         };
         assert_eq!(event.unwrap(), 42);
         assert!(!host.is_pending());
+    }
+    #[test]
+    fn completion_callback_can_poll_and_remove_itself_without_host_locks() {
+        let host = Arc::new(ProjectTaskHost::<u32>::new());
+        let weak = Arc::downgrade(&host);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        host.set_completion_waker(Some(Arc::new(move || {
+            let host = weak.upgrade().unwrap();
+            assert!(
+                host.events.try_lock().is_ok(),
+                "callback retained event lock"
+            );
+            assert!(
+                host.completion_waker.try_lock().is_ok(),
+                "callback retained waker lock"
+            );
+            let event = host
+                .poll()
+                .expect("result is published before notification");
+            host.set_completion_waker(None);
+            sender.send(event).unwrap();
+        })));
+        host.dispatch(|| async { 42 }).unwrap();
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap(),
+            42
+        );
+        assert!(!host.is_pending());
+        assert!(host.poll().is_none());
+    }
+
+    #[test]
+    fn callback_installation_and_removal_apply_to_in_flight_work() {
+        let host = ProjectTaskHost::<u32>::new();
+        let (gate_sender, gate_receiver) = std::sync::mpsc::channel();
+        host.dispatch(move || async move {
+            gate_receiver.recv().unwrap();
+            7
+        })
+        .unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        host.set_completion_waker(Some(Arc::new(move || {
+            sender.send(()).unwrap();
+        })));
+        gate_sender.send(()).unwrap();
+        receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            host.is_pending(),
+            "notification cannot consume the pending gate"
+        );
+        assert_eq!(host.poll().unwrap().unwrap(), 7);
+
+        let notifications = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&notifications);
+        host.set_completion_waker(Some(Arc::new(move || {
+            count.fetch_add(1, Ordering::AcqRel);
+        })));
+        let (gate_sender, gate_receiver) = std::sync::mpsc::channel();
+        host.dispatch(move || async move {
+            gate_receiver.recv().unwrap();
+            9
+        })
+        .unwrap();
+        host.set_completion_waker(None);
+        gate_sender.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let event = loop {
+            if let Some(event) = host.poll() {
+                break event;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        assert_eq!(event.unwrap(), 9);
+        assert_eq!(notifications.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn task_panic_publishes_a_wakeable_failure() {
+        let host = ProjectTaskHost::<u32>::new();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        host.set_completion_waker(Some(Arc::new(move || {
+            sender.send(()).unwrap();
+        })));
+        host.dispatch(|| async { panic!("task panic wakes controller") })
+            .unwrap();
+        receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(host.is_pending());
+        assert!(
+            matches!(host.poll(), Some(Err(ProjectTaskHostError::Panicked(message))) if message == "task panic wakes controller")
+        );
+        assert!(!host.is_pending());
+    }
+
+    #[test]
+    fn callback_panic_keeps_published_result_and_worker_reusable() {
+        let host = ProjectTaskHost::<std::thread::ThreadId>::new();
+        let fail_once = Arc::new(AtomicBool::new(true));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        host.set_completion_waker(Some(Arc::new(move || {
+            sender.send(()).unwrap();
+            if fail_once.swap(false, Ordering::AcqRel) {
+                panic!("notification failure");
+            }
+        })));
+        let mut threads = Vec::new();
+        for _ in 0..2 {
+            host.dispatch(|| async { std::thread::current().id() })
+                .unwrap();
+            receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(host.is_pending());
+            threads.push(host.poll().unwrap().unwrap());
+        }
+        assert_eq!(threads[0], threads[1]);
+    }
+
+    #[test]
+    fn empty_busy_and_spawn_failed_hosts_do_not_emit_spurious_notifications() {
+        let notifications = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&notifications);
+        let host = ProjectTaskHost::<u32>::with_spawner(Arc::new(|_, _| {
+            Err(std::io::Error::other("spawn failure"))
+        }));
+        host.set_completion_waker(Some(Arc::new(move || {
+            count.fetch_add(1, Ordering::AcqRel);
+        })));
+        assert!(host.poll().is_none());
+        assert!(matches!(
+            host.dispatch(|| async { 1 }),
+            Err(ProjectTaskHostError::SpawnFailed(_))
+        ));
+        assert!(!host.is_pending());
+        assert_eq!(notifications.load(Ordering::Acquire), 0);
+
+        let host = ProjectTaskHost::<u32>::new();
+        let (gate_sender, gate_receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        host.set_completion_waker(Some(Arc::new(move || {
+            sender.send(()).unwrap();
+        })));
+        host.dispatch(move || async move {
+            gate_receiver.recv().unwrap();
+            2
+        })
+        .unwrap();
+        assert!(matches!(
+            host.dispatch(|| async { 3 }),
+            Ok(ProjectTaskDispatch::Busy)
+        ));
+        assert!(receiver.try_recv().is_err());
+        gate_sender.send(()).unwrap();
+        receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(host.poll().unwrap().unwrap(), 2);
+        assert!(receiver.try_recv().is_err());
+    }
+    #[test]
+    fn replacing_waker_drops_callback_resources_after_unlocking() {
+        struct Probe(
+            std::sync::Weak<ProjectTaskHost<u32>>,
+            std::sync::mpsc::Sender<()>,
+        );
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                let host = self.0.upgrade().unwrap();
+                assert!(
+                    host.completion_waker.try_lock().is_ok(),
+                    "captured resource dropped under host lock"
+                );
+                self.1.send(()).unwrap();
+            }
+        }
+        let host = Arc::new(ProjectTaskHost::<u32>::new());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let probe = Probe(Arc::downgrade(&host), sender);
+        host.set_completion_waker(Some(Arc::new(move || {
+            let _keep_capture = &probe;
+        })));
+        host.set_completion_waker(None);
+        receiver.recv_timeout(Duration::from_secs(2)).unwrap();
     }
 }

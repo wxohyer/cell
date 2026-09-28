@@ -11,6 +11,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         mut change: ProjectChangeSet,
         context: &OperationContext,
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
+        self.validate_entrypoint_change(principal, &change)?;
         if !self
             .domain_adapters
             .iter()
@@ -39,6 +40,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         new_objects: &BTreeMap<BlobId, Vec<u8>>,
         context: &OperationContext,
     ) -> Result<crate::domain_relations::ProjectRelationEvidence, ProjectCommandError> {
+        self.validate_entrypoint_transition(&self.state, candidate)?;
         if !self
             .domain_adapters
             .iter()

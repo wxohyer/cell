@@ -61,6 +61,18 @@ Desktop/Web 共用资源会话实现和其绑定 Principal，先检查 `asset.vi
 核验读取前后的权威 Head，可用于打开缓存视图前的授权预检；Host 在预检返回后的安全调度点仍须
 复核项目／实例身份和原版本。查询为异步，不能以可信缓存 Catalog 或 Unsupported 错误冒充授权成功。
 
+`query_entrypoint(ProjectEntrypointQuery { project, expected_revision, role })` 从当前
+ResourceState 读取一个入口，返回确切项目版本、`policy_generation`、授权 metadata 与
+已注册类型政策；不读取打开时缓存的 Manifest。查询先校验 `project.view`，非空目标再
+校验 `asset.view`，跨目标错误保持 code 并隐藏未知资产身份。Desktop/Web 共用该端口；
+Remote 未实现时明确 Unsupported。本机可写 Host 的既有权限 bootstrap 补充
+`project.view`，Deny 优先；仅只读打开的旧项目若尚未具备该权限，查询明确拒绝。
+
+组合层通过 `register_entrypoint_policy(ProjectEntrypointPolicy { role, allowed_kinds })`
+声明不可变入口政策。相同声明幂等；改变只推进本机会话 epoch/policy_generation，
+使旧 prepared 失效，不推进作品 revision/dirty/history。`main` 非空设置必须有政策；
+清空允许。类型校验统一覆盖准备、发布与历史候选，不允许通过 Undo/Restore 绕过。
+
 查询协议版本为 `ASSET_QUERY_SCHEMA_VERSION`（1），默认页长 256，范围 1–4096；
 按 AssetId 稳定排序，可按最多 64 个 AssetKind 过滤。单响应最多 2 MiB，cursor 最多 1024 bytes，
 一次最多扫描 100,000 资产并限制估计策略匹配工作量；超预算明确拒绝，不返回截断权威结果。

@@ -26,6 +26,11 @@ struct Receipt {
     state: OperationState,
     changed: Instant,
 }
+struct Tombstone {
+    generation: u64,
+    terminal_at: Instant,
+    summary: Value,
+}
 struct Prepared {
     bytes: usize,
     generation: u64,
@@ -64,6 +69,7 @@ pub struct Automation {
     grant: String,
     generation: u64,
     receipts: HashMap<String, Receipt>,
+    tombstones: HashMap<String, Tombstone>,
     prepared: HashMap<String, Prepared>,
     tx: SyncSender<Completion>,
     rx: Receiver<Completion>,
@@ -81,6 +87,7 @@ impl Automation {
             grant: uuid::Uuid::new_v4().to_string(),
             generation: 0,
             receipts: HashMap::new(),
+            tombstones: HashMap::new(),
             prepared: HashMap::new(),
             tx,
             rx,
@@ -112,10 +119,11 @@ impl Automation {
         self.prepared
             .retain(|_, v| v.created.elapsed() < Duration::from_secs(300));
         self.receipts.retain(|_, v| {
-            matches!(v.state, OperationState::Pending)
-                || matches!(&v.state, OperationState::Failed{error} if matches!(error.code.as_str(),"unknown"|"recovery_required"|"faulted_session"|"storage_unavailable"|"transport"))
-                || v.changed.elapsed() < Duration::from_secs(600)
+            !is_acknowledgeable(&v.state)
+                || v.changed.elapsed() < Duration::from_secs(TOMBSTONE_TTL_SECONDS)
         });
+        self.tombstones
+            .retain(|_, v| v.terminal_at.elapsed() < Duration::from_secs(TOMBSTONE_TTL_SECONDS));
         while let Ok(completion) = self.rx.try_recv() {
             self.in_flight = false;
             self.mutating = false;
@@ -317,12 +325,14 @@ impl Automation {
         ctx: &HostContext<'_>,
         _view: &mut dyn FnMut(ViewIntent) -> Reply,
     ) -> Reply {
-        if uuid::Uuid::parse_str(&envelope.request_id).is_err() {
-            return Err(BridgeError::new(
-                "invalid_request",
-                "request_id must be a UUID correlation ID",
-            ));
-        }
+        let request_id = uuid::Uuid::parse_str(&envelope.request_id)
+            .map_err(|_| {
+                BridgeError::new(
+                    "invalid_request",
+                    "request_id must be a UUID correlation ID",
+                )
+            })?
+            .to_string();
         if envelope.version != PROTOCOL_VERSION {
             return Err(BridgeError::unsupported("protocol version mismatch"));
         }
@@ -346,21 +356,42 @@ impl Automation {
         match envelope.request {
             Request::Attach => unreachable!(),
             Request::State => Ok(ctx.state.clone()),
-            Request::Capabilities => Ok(host_capabilities(ctx)),
-            Request::Operation { operation } => Ok(match self.receipts.get(&operation) {
-                Some(receipt) if receipt.generation == ctx.session_generation => {
-                    json!({"operation":operation,"session_generation":receipt.generation,"receipt":receipt.state})
-                }
-                Some(_) => {
-                    return Err(BridgeError::new(
-                        "instance_changed",
-                        "receipt belongs to a retired project grant; do not replay",
-                    ));
-                }
-                None => {
-                    json!({"operation":operation,"receipt":OperationState::Unknown,"retry_safe":false})
-                }
-            }),
+            Request::Capabilities => {
+                let mut capabilities = host_capabilities(ctx);
+                capabilities["schemas"] = super::schema::bundle();
+                Ok(capabilities)
+            }
+            Request::OperationAck { operation } => {
+                self.acknowledge(&canonical_operation_id(&operation), ctx.session_generation)
+            }
+            Request::Operation { operation } => {
+                let operation = canonical_operation_id(&operation);
+                Ok(match self.receipts.get(&operation) {
+                    Some(receipt) if receipt.generation == ctx.session_generation => {
+                        json!({"operation":operation,"session_generation":receipt.generation,"receipt":receipt.state})
+                    }
+                    Some(_) => {
+                        return Err(BridgeError::new(
+                            "instance_changed",
+                            "receipt belongs to a retired project grant; do not replay",
+                        ));
+                    }
+                    None => match self.tombstones.get(&operation) {
+                        Some(tomb) if tomb.generation == ctx.session_generation => {
+                            json!({"operation":operation,"session_generation":tomb.generation,"receipt":OperationState::Acknowledged{summary:tomb.summary.clone()},"retry_safe":false})
+                        }
+                        Some(_) => {
+                            return Err(BridgeError::new(
+                                "instance_changed",
+                                "receipt belongs to a retired project grant; do not replay",
+                            ));
+                        }
+                        None => {
+                            json!({"operation":operation,"receipt":OperationState::Unknown,"retry_safe":false})
+                        }
+                    },
+                })
+            }
             Request::View { intent } => {
                 if matches!(
                     intent,
@@ -371,7 +402,7 @@ impl Automation {
                         "use the declared preview protocol method",
                     ));
                 }
-                self.start_view(intent, "editor.view_intent", envelope.request_id, ctx)
+                self.start_view(intent, "editor.view_intent", request_id, ctx)
             }
             Request::PreviewObserve {
                 expected_generation,
@@ -380,7 +411,7 @@ impl Automation {
                     expected_generation,
                 },
                 "preview.observe",
-                envelope.request_id,
+                request_id,
                 ctx,
             ),
             Request::PreviewPerform {
@@ -398,12 +429,59 @@ impl Automation {
                         action,
                     },
                     "preview.perform",
-                    envelope.request_id,
+                    request_id,
                     ctx,
                 )
             }
-            request => self.start_project(request, envelope.request_id, ctx),
+            request => self.start_project(request, request_id, ctx),
         }
+    }
+    fn acknowledge(&mut self, operation: &str, generation: u64) -> Reply {
+        if let Some(tomb) = self.tombstones.get(operation) {
+            if tomb.generation != generation {
+                return Err(BridgeError::new(
+                    "instance_changed",
+                    "operation belongs to a retired project grant",
+                ));
+            }
+            return Ok(
+                json!({"operation":operation,"acknowledged":true,"session_generation":generation}),
+            );
+        }
+        let Some(receipt) = self.receipts.get(operation) else {
+            return Err(BridgeError::new(
+                "unknown",
+                "operation expired or was not observed; acknowledgement cannot authorize a retry",
+            ));
+        };
+        if receipt.generation != generation {
+            return Err(BridgeError::new(
+                "instance_changed",
+                "operation belongs to a retired project grant",
+            ));
+        }
+        if !is_acknowledgeable(&receipt.state) {
+            return Err(BridgeError::new(
+                "not_terminal",
+                "pending or uncertain outcomes cannot be acknowledged",
+            ));
+        }
+        // Admission reserves this capacity before the task starts; acknowledgement cannot
+        // deadlock behind a full tombstone budget and does not produce a new receipt.
+        let receipt = self
+            .receipts
+            .remove(operation)
+            .expect("checked original receipt");
+        let summary = terminal_summary(&receipt.state);
+        self.tombstones.insert(
+            operation.to_owned(),
+            Tombstone {
+                generation,
+                terminal_at: receipt.changed,
+                summary,
+            },
+        );
+        Ok(json!({"operation":operation,"acknowledged":true,"session_generation":generation}))
     }
     fn start_view(
         &mut self,
@@ -412,7 +490,7 @@ impl Automation {
         request_id: String,
         ctx: &HostContext<'_>,
     ) -> Reply {
-        if self.receipts.contains_key(&request_id) {
+        if self.receipts.contains_key(&request_id) || self.tombstones.contains_key(&request_id) {
             return Err(BridgeError::new(
                 "already_submitted",
                 "query the original operation instead of replaying",
@@ -425,7 +503,8 @@ impl Automation {
                 "Host has an active project operation",
             ));
         }
-        if self.receipts.len() >= MAX_OPERATIONS
+        if self.receipts.len() + self.tombstones.len() >= MAX_TOMBSTONES
+            || self.receipts.len() >= MAX_OPERATIONS
             || self.receipts.values().map(|v| v.bytes).sum::<usize>() + MAX_RESULT_BYTES
                 > MAX_RECEIPT_BYTES
         {
@@ -511,7 +590,7 @@ impl Automation {
         request_id: String,
         ctx: &HostContext<'_>,
     ) -> Reply {
-        if self.receipts.contains_key(&request_id) {
+        if self.receipts.contains_key(&request_id) || self.tombstones.contains_key(&request_id) {
             return Err(BridgeError::new(
                 "already_submitted",
                 "request ID exists; query original operation instead of replaying",
@@ -524,7 +603,8 @@ impl Automation {
                 "host has an active project operation",
             ));
         }
-        if self.receipts.len() >= MAX_OPERATIONS
+        if self.receipts.len() + self.tombstones.len() >= MAX_TOMBSTONES
+            || self.receipts.len() >= MAX_OPERATIONS
             || self.receipts.values().map(|v| v.bytes).sum::<usize>() + MAX_RESULT_BYTES
                 > MAX_RECEIPT_BYTES
         {
@@ -541,6 +621,7 @@ impl Automation {
             Request::Catalog { .. } => ("project.catalog", false),
             Request::Query { .. } => ("document.query", false),
             Request::Discover { .. } => ("capabilities.discover", false),
+            Request::Entrypoint { .. } => ("project.entrypoint", false),
             Request::Prepare { command, .. } => (command_operation(command), false),
             Request::Apply { .. } => ("command.apply", true),
             Request::SaveAll { .. } => ("project.save_all", true),
@@ -639,6 +720,76 @@ impl Automation {
         )
     }
 }
+fn canonical_operation_id(value: &str) -> String {
+    uuid::Uuid::parse_str(value)
+        .map(|id| id.to_string())
+        .unwrap_or_else(|_| value.to_owned())
+}
+fn is_uncertain_code(code: &str) -> bool {
+    matches!(
+        code,
+        "unknown" | "recovery_required" | "faulted_session" | "storage_unavailable" | "transport"
+    )
+}
+fn is_acknowledgeable(state: &OperationState) -> bool {
+    match state {
+        OperationState::Completed { result } => {
+            // A resolved future can still report an indeterminate durable write through
+            // ProjectCommandResult::Rejected diagnostics. Completion alone is not certainty.
+            !result
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(is_uncertain_code)
+                && !result
+                    .get("diagnostics")
+                    .and_then(Value::as_array)
+                    .is_some_and(|items| {
+                        items.iter().any(|item| {
+                            item.get("code")
+                                .and_then(Value::as_str)
+                                .is_some_and(is_uncertain_code)
+                        })
+                    })
+        }
+        OperationState::Failed { error } => !is_uncertain_code(&error.code),
+        OperationState::Pending | OperationState::Unknown | OperationState::Acknowledged { .. } => {
+            false
+        }
+    }
+}
+fn terminal_summary(state: &OperationState) -> Value {
+    match state {
+        OperationState::Completed { result } => {
+            let mut summary = json!({"state":"completed"});
+            // Only bounded scalar command metadata, never query bodies, secrets or prepared handles.
+            for key in ["command_id", "status", "revision"] {
+                if let Some(value) = result
+                    .get(key)
+                    .filter(|v| v.is_u64() || v.as_str().is_some_and(|s| s.len() <= 128))
+                {
+                    summary[key] = value.clone();
+                }
+            }
+            if let Some(command) = result
+                .get("review")
+                .and_then(|v| v.get("command_id"))
+                .and_then(Value::as_str)
+                .filter(|s| s.len() <= 128)
+            {
+                summary["command_id"] = json!(command);
+            }
+            if encode_bounded(&summary, MAX_TOMBSTONE_SUMMARY_BYTES).is_err() {
+                json!({"state":"completed"})
+            } else {
+                summary
+            }
+        }
+        OperationState::Failed { error } => {
+            json!({"state":"failed","code":error.code.chars().take(64).filter(|ch|ch.is_ascii_alphanumeric()||*ch=='_').collect::<String>()})
+        }
+        _ => unreachable!("summary only for definite terminal states"),
+    }
+}
 fn observation_asset(state: &Value) -> Option<db::AssetId> {
     serde_json::from_value(state.get("active_view")?.get("asset")?.clone()).ok()
 }
@@ -685,6 +836,7 @@ fn command_operation(command: &cell_project::ProjectCommand) -> &'static str {
         DuplicateAssets { .. } => "command.prepare.duplicate",
         CommitWorkingCopy { .. } => "document.save",
         SaveAll => "project.save_all",
+        SetEntrypoint { .. } => "command.prepare.set_entrypoint",
         _ => "command.prepare.unsupported",
     }
 }
@@ -738,7 +890,8 @@ fn validate_command(command: &cell_project::ProjectCommand) -> Result<(), Bridge
         | MoveEntries { .. }
         | DuplicateAssets { .. }
         | CommitWorkingCopy { .. }
-        | SaveAll => Ok(()),
+        | SaveAll
+        | SetEntrypoint { .. } => Ok(()),
         _ => Err(BridgeError::unsupported(
             "use a declared bounded operation; filesystem, migrations and lifecycle commands are unavailable",
         )),
@@ -750,6 +903,9 @@ fn run(
     prepared: Option<ProjectPreparedCommand>,
 ) -> Finished {
     let result: Reply = match request {
+        Request::Entrypoint { query } => pollster::block_on(session.query_entrypoint(query))
+            .map(|v| serde_json::to_value(v).unwrap())
+            .map_err(Into::into),
         Request::Catalog { query } => pollster::block_on(session.query_assets(query))
             .map(|v| serde_json::to_value(v).unwrap())
             .map_err(Into::into),
@@ -1538,5 +1694,552 @@ mod behavior_policy_tests {
             )]),
         );
         assert_eq!(validate_command(&paste).unwrap_err().code, "unsupported");
+    }
+}
+
+#[cfg(test)]
+mod acknowledgement_tests {
+    use super::*;
+    use cell_id::IdGeneratorExt;
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectCommand, ProjectCreateRequest, ProjectEntryRef,
+        ProjectLocator, ProjectRevision, ProjectStoreProvider,
+    };
+    fn fixture() -> (tempfile::TempDir, ProjectSessionHandle, Automation) {
+        let temp = tempfile::tempdir().unwrap();
+        let session = pollster::block_on(
+            DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"))
+                .create_project(ProjectCreateRequest {
+                    name: "Ack".into(),
+                    locator: Some(ProjectLocator::DesktopPath(temp.path().join("Ack.cell"))),
+                }),
+        )
+        .unwrap();
+        (temp, session, Automation::start(Arc::new(|| {})).unwrap())
+    }
+    fn context(session: &ProjectSessionHandle, generation: u64) -> HostContext<'_> {
+        HostContext {
+            session: Some(session.clone()),
+            session_generation: generation,
+            state: json!({}),
+            busy: false,
+            authorize: &|_, _| true,
+        }
+    }
+    fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Reply {
+        let envelope = Envelope {
+            version: PROTOCOL_VERSION,
+            instance: app.instance().instance.clone(),
+            request_id: uuid::Uuid::new_v4().to_string(),
+            grant: Some(app.grant.clone()),
+            request,
+        };
+        app.dispatch(envelope, &context(session, 0), &mut |_| Ok(json!({})))
+    }
+    fn run(
+        app: &mut Automation,
+        session: &ProjectSessionHandle,
+        request: Request,
+    ) -> (String, Value) {
+        let start = dispatch(app, session, request).unwrap();
+        let id = start["operation"].as_str().unwrap().to_owned();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.pump(context(session, 0), &mut |_| Ok(json!({})));
+            let result = dispatch(
+                app,
+                session,
+                Request::Operation {
+                    operation: id.clone(),
+                },
+            )
+            .unwrap();
+            if result["receipt"]["state"] != "pending" {
+                assert_eq!(result["receipt"]["state"], "completed", "{result}");
+                return (id, result["receipt"]["result"].clone());
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    }
+    fn ack(app: &mut Automation, session: &ProjectSessionHandle, id: &str) {
+        let result = dispatch(
+            app,
+            session,
+            Request::OperationAck {
+                operation: id.into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(result["acknowledged"], true);
+    }
+    #[test]
+    fn acknowledge_releases_payload_is_idempotent_and_keeps_original_deadline() {
+        let (_temp, session, mut app) = fixture();
+        let id = uuid::Uuid::new_v4().to_string();
+        let terminal_at = Instant::now() - Duration::from_secs(599);
+        app.receipts.insert(id.clone(),Receipt{bytes:100000,generation:0,state:OperationState::Completed{result:json!({"command_id":"projectcmd:original","status":"applied","revision":7,"secret_payload":"removed","prepared":"not-returned"})},changed:terminal_at});
+        ack(&mut app, &session, &id);
+        assert!(!app.receipts.contains_key(&id));
+        assert_eq!(app.tombstones[&id].terminal_at, terminal_at);
+        ack(&mut app, &session, &id);
+        assert_eq!(app.tombstones[&id].terminal_at, terminal_at);
+        assert_eq!(app.receipts.len(), 0);
+        let lookup = dispatch(
+            &mut app,
+            &session,
+            Request::Operation {
+                operation: id.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(lookup["receipt"]["state"], "acknowledged");
+        assert!(!lookup.to_string().contains("secret_payload"));
+        assert!(!lookup.to_string().contains("not-returned"));
+        app.tombstones.get_mut(&id).unwrap().terminal_at =
+            Instant::now() - Duration::from_secs(601);
+        app.pump(context(&session, 0), &mut |_| Ok(json!({})));
+        assert_eq!(
+            dispatch(&mut app, &session, Request::Operation { operation: id }).unwrap()["receipt"]
+                ["state"],
+            "unknown"
+        );
+    }
+    #[test]
+    fn pending_unknown_and_uncertain_outcomes_cannot_be_acknowledged() {
+        let (_temp, session, mut app) = fixture();
+        let mut states = vec![OperationState::Pending, OperationState::Unknown];
+        for code in [
+            "unknown",
+            "recovery_required",
+            "faulted_session",
+            "storage_unavailable",
+            "transport",
+        ] {
+            states.push(OperationState::Failed {
+                error: BridgeError::new(code, "not definite"),
+            });
+        }
+        for (index, state) in states.into_iter().enumerate() {
+            let id = index.to_string();
+            app.receipts.insert(
+                id.clone(),
+                Receipt {
+                    bytes: 0,
+                    generation: 0,
+                    state,
+                    changed: Instant::now(),
+                },
+            );
+            assert_eq!(
+                dispatch(
+                    &mut app,
+                    &session,
+                    Request::OperationAck {
+                        operation: id.clone()
+                    }
+                )
+                .unwrap_err()
+                .code,
+                "not_terminal"
+            );
+            assert!(app.receipts.contains_key(&id));
+        }
+        assert!(app.tombstones.is_empty());
+    }
+    #[test]
+    fn encoded_rejected_project_results_with_recovery_diagnostics_cannot_ack_or_expire() {
+        let (_temp, session, mut app) = fixture();
+        let history = cell_project::ProjectHistoryState::default();
+        for (index, code) in [
+            cell_project::ProjectErrorCode::RecoveryRequired,
+            cell_project::ProjectErrorCode::FaultedSession,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let result = cell_project::ProjectCommandResult {
+                command_id: cell_id::SystemIdGenerator.generate(),
+                status: cell_project::ProjectCommandStatus::Rejected,
+                revision: ProjectRevision::INITIAL,
+                diff: cell_project::ProjectDiff::empty(ProjectRevision::INITIAL, history),
+                history,
+                diagnostics: vec![cell_project::ProjectDiagnostic::new(
+                    code,
+                    "recover before determining write outcome",
+                )],
+            };
+            let encoded = serde_json::to_value(result).unwrap();
+            assert_eq!(encoded["status"], "rejected");
+            let id = format!("recovery_{index}");
+            app.receipts.insert(
+                id.clone(),
+                Receipt {
+                    bytes: 0,
+                    generation: 0,
+                    state: OperationState::Completed { result: encoded },
+                    changed: Instant::now() - Duration::from_secs(601),
+                },
+            );
+            assert_eq!(
+                dispatch(
+                    &mut app,
+                    &session,
+                    Request::OperationAck {
+                        operation: id.clone()
+                    }
+                )
+                .unwrap_err()
+                .code,
+                "not_terminal"
+            );
+        }
+        for code in ["unknown", "transport", "storage_unavailable"] {
+            let id = format!("diagnostic_{code}");
+            app.receipts.insert(
+                id.clone(),
+                Receipt {
+                    bytes: 0,
+                    generation: 0,
+                    state: OperationState::Completed {
+                        result: json!({"status":"rejected","diagnostics":[{"code":code}]}),
+                    },
+                    changed: Instant::now() - Duration::from_secs(601),
+                },
+            );
+            assert_eq!(
+                dispatch(&mut app, &session, Request::OperationAck { operation: id })
+                    .unwrap_err()
+                    .code,
+                "not_terminal"
+            );
+        }
+        app.pump(context(&session, 0), &mut |_| Ok(json!({})));
+        assert_eq!(app.receipts.len(), 5);
+        assert!(app.tombstones.is_empty());
+        let safe = OperationState::Completed {
+            result: json!({"status":"rejected","diagnostics":[{"code":"permission_denied"}]}),
+        };
+        assert!(is_acknowledgeable(&safe));
+    }
+    #[test]
+    fn tombstones_reject_old_ids_across_generations_without_disclosing_payload() {
+        let (_temp, session, mut app) = fixture();
+        let id = uuid::Uuid::new_v4().to_string();
+        app.receipts.insert(
+            id.clone(),
+            Receipt {
+                bytes: 0,
+                generation: 0,
+                state: OperationState::Completed {
+                    result: json!({"revision":99,"secret":"hidden"}),
+                },
+                changed: Instant::now(),
+            },
+        );
+        ack(&mut app, &session, &id);
+        app.pump(context(&session, 1), &mut |_| Ok(json!({})));
+        for request in [
+            Request::Operation {
+                operation: id.clone(),
+            },
+            Request::OperationAck {
+                operation: id.clone(),
+            },
+        ] {
+            let envelope = Envelope {
+                version: PROTOCOL_VERSION,
+                instance: app.instance().instance.clone(),
+                request_id: uuid::Uuid::new_v4().to_string(),
+                grant: Some(app.grant.clone()),
+                request,
+            };
+            let error = app
+                .dispatch(envelope, &context(&session, 1), &mut |_| Ok(json!({})))
+                .unwrap_err();
+            assert_eq!(error.code, "instance_changed");
+            assert!(!error.message.contains("hidden"));
+        }
+        let envelope = Envelope {
+            version: PROTOCOL_VERSION,
+            instance: app.instance().instance.clone(),
+            request_id: id.clone(),
+            grant: Some(app.grant.clone()),
+            request: Request::Catalog {
+                query: cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+            },
+        };
+        assert_eq!(
+            app.dispatch(envelope, &context(&session, 1), &mut |_| Ok(json!({})))
+                .unwrap_err()
+                .code,
+            "already_submitted"
+        );
+        assert!(!app.has_work());
+    }
+    #[test]
+    fn admission_reserves_tombstones_and_backpressure_cannot_block_existing_ack() {
+        let (_temp, session, mut app) = fixture();
+        for index in 0..MAX_TOMBSTONES - 1 {
+            app.tombstones.insert(
+                index.to_string(),
+                Tombstone {
+                    generation: 0,
+                    terminal_at: Instant::now(),
+                    summary: json!({}),
+                },
+            );
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        app.receipts.insert(
+            id.clone(),
+            Receipt {
+                bytes: 0,
+                generation: 0,
+                state: OperationState::Completed { result: json!({}) },
+                changed: Instant::now(),
+            },
+        );
+        assert_eq!(
+            dispatch(
+                &mut app,
+                &session,
+                Request::Catalog {
+                    query: cell_project::ProjectAssetQuery::new(session.manifest().project_id)
+                }
+            )
+            .unwrap_err()
+            .code,
+            "budget_exceeded"
+        );
+        ack(&mut app, &session, &id);
+        assert_eq!(app.tombstones.len(), MAX_TOMBSTONES);
+        assert!(app.receipts.is_empty());
+    }
+    #[test]
+    fn uuid_aliases_cannot_replay_acked_operations_and_summary_is_bounded() {
+        let (_temp, session, mut app) = fixture();
+        let id = uuid::Uuid::new_v4().to_string();
+        app.receipts.insert(id.clone(),Receipt{bytes:0,generation:0,state:OperationState::Completed{result:json!({"status":"\n".repeat(128),"command_id":"\r".repeat(128),"private":"payload"})},changed:Instant::now()});
+        ack(&mut app, &session, &id);
+        assert!(encode_bounded(&app.tombstones[&id].summary, MAX_TOMBSTONE_SUMMARY_BYTES).is_ok());
+        let envelope = Envelope {
+            version: PROTOCOL_VERSION,
+            instance: app.instance().instance.clone(),
+            request_id: id.to_uppercase(),
+            grant: Some(app.grant.clone()),
+            request: Request::Catalog {
+                query: cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+            },
+        };
+        assert_eq!(
+            app.dispatch(envelope, &context(&session, 0), &mut |_| Ok(json!({})))
+                .unwrap_err()
+                .code,
+            "already_submitted"
+        );
+        assert_eq!(
+            dispatch(
+                &mut app,
+                &session,
+                Request::OperationAck {
+                    operation: id.to_uppercase()
+                }
+            )
+            .unwrap()["acknowledged"],
+            true
+        );
+    }
+    #[test]
+    fn bridge_entrypoint_query_and_prepared_write_use_registered_policy_and_original_revision() {
+        let (_temp, session, mut app) = fixture();
+        session
+            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::layout_authoring()))
+            .unwrap();
+        session
+            .register_entrypoint_policy(cell_project::ProjectEntrypointPolicy {
+                role: "main".into(),
+                allowed_kinds: vec![db::AssetKind::Custom("ui".into())],
+            })
+            .unwrap();
+        let revision = pollster::block_on(session.query_assets(
+            cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+        ))
+        .unwrap()
+        .project_revision;
+        let created = pollster::block_on(session.execute_command_at_revision(
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                name: "Main".into(),
+                kind: db::AssetKind::Custom("ui".into()),
+            },
+            "建立入口测试".into(),
+            revision,
+        ))
+        .unwrap();
+        assert_eq!(created.status, cell_project::ProjectCommandStatus::Applied);
+        let asset = pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(
+            session.manifest().project_id,
+        )))
+        .unwrap()
+        .assets[0]
+            .asset;
+        let (id, review) = run(
+            &mut app,
+            &session,
+            Request::Prepare {
+                command: ProjectCommand::SetEntrypoint {
+                    role: "main".into(),
+                    asset: Some(asset),
+                },
+                label: "公开命令设置main".into(),
+                expected_revision: created.revision,
+            },
+        );
+        ack(&mut app, &session, &id);
+        let (id, result) = run(
+            &mut app,
+            &session,
+            Request::Apply {
+                prepared: review["prepared"].as_str().unwrap().to_owned(),
+            },
+        );
+        ack(&mut app, &session, &id);
+        assert_eq!(result["status"], "applied");
+        let (id, entry) = run(
+            &mut app,
+            &session,
+            Request::Entrypoint {
+                query: cell_project::ProjectEntrypointQuery {
+                    project: session.manifest().project_id,
+                    expected_revision: ProjectRevision::new(result["revision"].as_u64().unwrap()),
+                    role: "main".into(),
+                },
+            },
+        );
+        ack(&mut app, &session, &id);
+        assert_eq!(
+            entry["entry"]["asset"],
+            serde_json::to_value(asset).unwrap()
+        );
+        assert_eq!(entry["project_revision"], result["revision"]);
+        assert_eq!(entry["policy"]["allowed_kinds"], json!([{"custom":"ui"}]));
+    }
+    #[test]
+    fn five_hundred_query_prepare_apply_cycles_with_ack_keep_active_slots_free() {
+        let (_temp, session, mut app) = fixture();
+        session
+            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::layout_authoring()))
+            .unwrap();
+        let revision = pollster::block_on(session.query_assets(
+            cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+        ))
+        .unwrap()
+        .project_revision;
+        let created = pollster::block_on(session.execute_command_at_revision(
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                name: "Counter".into(),
+                kind: db::AssetKind::Custom("ui".into()),
+            },
+            "建立ack压力测试资源".into(),
+            revision,
+        ))
+        .unwrap();
+        assert_eq!(created.status, cell_project::ProjectCommandStatus::Applied);
+        let asset = pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(
+            session.manifest().project_id,
+        )))
+        .unwrap()
+        .assets[0]
+            .asset;
+        let mut consumed = None;
+        for index in 0..500 {
+            let (query_id, query) = run(
+                &mut app,
+                &session,
+                Request::Query {
+                    query: cell_project::ProjectDomainQuery::new(asset),
+                },
+            );
+            ack(&mut app, &session, &query_id);
+            let target: cell_semantics::SemanticRef =
+                serde_json::from_value(query["snapshot"]["nodes"][0]["reference"].clone()).unwrap();
+            let request = cell_semantics::SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target,
+                operation: "ui.properties_set".parse().unwrap(),
+                arguments: std::collections::BTreeMap::from([(
+                    "ui.edits".parse().unwrap(),
+                    cell_semantics::SemanticValue::List(vec![
+                        cell_semantics::SemanticValue::Object(std::collections::BTreeMap::from([
+                            (
+                                "ui.node".parse().unwrap(),
+                                cell_semantics::SemanticValue::Reference(Box::new(
+                                    serde_json::from_value(
+                                        query["snapshot"]["nodes"][0]["reference"].clone(),
+                                    )
+                                    .unwrap(),
+                                )),
+                            ),
+                            (
+                                "ui.property_name".parse().unwrap(),
+                                cell_semantics::SemanticValue::Text("name".into()),
+                            ),
+                            (
+                                "ui.property_value".parse().unwrap(),
+                                cell_semantics::SemanticValue::Text(format!("iteration_{index}")),
+                            ),
+                        ])),
+                    ]),
+                )]),
+                expected_revision: Some(query["document_revision"].as_u64().unwrap()),
+                dry_run: false,
+            };
+            let (prepared_id, review) = run(
+                &mut app,
+                &session,
+                Request::Prepare {
+                    command: ProjectCommand::ApplySemanticAction { asset, request },
+                    label: format!("连续确认第{index}次"),
+                    expected_revision: ProjectRevision::new(
+                        query["project_revision"].as_u64().unwrap(),
+                    ),
+                },
+            );
+            let handle = review["prepared"].as_str().unwrap().to_owned();
+            ack(&mut app, &session, &prepared_id);
+            let (applied_id, applied) = run(
+                &mut app,
+                &session,
+                Request::Apply {
+                    prepared: handle.clone(),
+                },
+            );
+            assert_eq!(applied["status"], "applied");
+            ack(&mut app, &session, &applied_id);
+            consumed = Some(handle);
+            assert!(app.receipts.is_empty());
+            assert!(app.prepared.is_empty());
+            let results = app.take_completed_results();
+            assert_eq!(results.len(), 1);
+        }
+        assert_eq!(app.tombstones.len(), 1500);
+        assert_eq!(
+            dispatch(
+                &mut app,
+                &session,
+                Request::Apply {
+                    prepared: consumed.unwrap()
+                }
+            )
+            .unwrap_err()
+            .code,
+            "unknown"
+        );
     }
 }

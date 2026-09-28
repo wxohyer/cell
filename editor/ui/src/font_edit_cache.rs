@@ -406,7 +406,7 @@ mod tests {
             SemanticValue::Text("27.5".into()),
             SemanticValue::Text("token(typography.title-3-size)".into()),
             SemanticValue::Null,
-            SemanticValue::Text("0".into()),
+            SemanticValue::Text("1".into()),
         ]
         .into_iter()
         .enumerate()
@@ -432,16 +432,51 @@ mod tests {
         assert_eq!(stats.full_decodes, 1);
         assert_eq!(stats.sparse_edits, 4);
         assert_eq!(stats.copied_nodes, 4);
-        for value in ["garbage", "NaN", "token(not-a-real-token)"] {
+        let hash = db::BlobId::for_bytes(&bytes);
+        let cached_before_rejection = adapter.font_cache.get(hash).unwrap();
+        for value in [
+            "0",
+            "-1",
+            "garbage",
+            "NaN",
+            "inf",
+            "token(not-a-real-token)",
+        ] {
             let request = action(asset, ids[0], 4, SemanticValue::Text(value.into()));
             let expected =
                 super::super::layout_adapter::apply(&adapter, asset, &bytes, 4, &request);
             let actual = adapter.apply_action(asset, &bytes, 4, &request);
-            assert_eq!(actual.is_err(), expected.is_err(), "value {value}");
-            if let (Ok(actual), Ok(expected)) = (actual, expected) {
-                assert_eq!(actual, expected);
-            }
+            assert!(
+                expected.is_err(),
+                "full adapter accepted invalid font-size {value}"
+            );
+            assert!(
+                actual.is_err(),
+                "sparse adapter accepted invalid font-size {value}"
+            );
+            let cached_after_rejection = adapter.font_cache.get(hash).unwrap();
+            assert!(
+                Arc::ptr_eq(&cached_before_rejection, &cached_after_rejection),
+                "rejected font-size {value} replaced the valid cached root"
+            );
+            assert_eq!(
+                cached_after_rejection.encode().unwrap(),
+                bytes,
+                "rejected font-size {value} changed the cached document"
+            );
         }
+        let after_rejection = adapter.font_edit_stats();
+        assert_eq!(after_rejection.full_decodes, stats.full_decodes);
+        assert_eq!(after_rejection.sparse_edits, stats.sparse_edits);
+        assert_eq!(after_rejection.copied_nodes, stats.copied_nodes);
+        assert_eq!(after_rejection.full_encodes, stats.full_encodes);
+        // A rejected candidate must not poison the next edit on the same frozen bytes/revision.
+        let valid = action(asset, ids[0], 4, SemanticValue::Text("32".into()));
+        let expected =
+            super::super::layout_adapter::apply(&adapter, asset, &bytes, 4, &valid).unwrap();
+        let actual = adapter.apply_action(asset, &bytes, 4, &valid).unwrap();
+        assert_eq!(actual, expected);
+        adapter.decode_layout(&actual.bytes).unwrap();
         let mut foreign = action(asset, ids[0], 4, SemanticValue::Text("32".into()));
         foreign.target = widget_ref(SequenceIdGenerator::new(552_000).generate(), ids[0]);
         assert!(adapter.apply_action(asset, &bytes, 4, &foreign).is_err());

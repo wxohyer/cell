@@ -8,6 +8,9 @@ pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_OPERATIONS: usize = 128;
 pub const MAX_PREPARED: usize = 32;
+pub const MAX_TOMBSTONES: usize = 4096;
+pub const TOMBSTONE_TTL_SECONDS: u64 = 600;
+pub const MAX_TOMBSTONE_SUMMARY_BYTES: usize = 512;
 pub const MAX_RECEIPT_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_PREPARED_BYTES: usize = 32 * 1024 * 1024;
 
@@ -73,6 +76,12 @@ pub enum Request {
     },
     Operation {
         operation: String,
+    },
+    OperationAck {
+        operation: String,
+    },
+    Entrypoint {
+        query: cell_project::ProjectEntrypointQuery,
     },
     SaveAll {
         expected_revision: ProjectRevision,
@@ -242,10 +251,12 @@ pub enum OperationState {
     Pending,
     Completed { result: Value },
     Failed { error: BridgeError },
+    Acknowledged { summary: Value },
     Unknown,
 }
 pub fn capabilities() -> Value {
-    serde_json::json!({"protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["editor.state","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform"],"limits":{"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":false})
+    let value = serde_json::json!({"protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["editor.state","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform"],"limits":{"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":false});
+    value
 }
 
 #[cfg(test)]

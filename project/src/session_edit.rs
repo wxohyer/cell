@@ -233,6 +233,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     Ok(prepared) => prepared,
                     Err(error) => return self.edit_failure(command, history_error(error)),
                 };
+                if let Err(error) = self.validate_entrypoint_transition(&self.state, &candidate) {
+                    return self.edit_failure(command, error);
+                }
                 let recovery_frame = PendingRecoveryFrame::from_author_transition(
                     next_seq,
                     command.command_id,
@@ -287,6 +290,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 };
                 if let Err(error) = moved {
                     return self.edit_failure(command, history_error(error));
+                }
+                if let Err(error) = self.validate_entrypoint_transition(&self.state, &candidate) {
+                    return self.edit_failure(command, error);
                 }
                 let recovery_frame = PendingRecoveryFrame::from_author_transition(
                     next_seq,

@@ -1,5 +1,6 @@
 mod automation_port;
 mod browser_port;
+mod entrypoints;
 mod project_save;
 mod read_tasks;
 mod resource_packages;
@@ -4096,6 +4097,15 @@ fn browser_entry(source_id: &str, entry_key: impl Into<String>) -> ProjectBrowse
 }
 
 fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), String> {
+    if let Err(error) = session.register_entrypoint_policy(entrypoints::main_entrypoint_policy()) {
+        if !(error.code() == ProjectSessionErrorCode::Unsupported
+            && session
+                .access_mode()
+                .is_ok_and(|mode| mode == ProjectAccessMode::ReadOnly))
+        {
+            return Err(error.to_string());
+        }
+    }
     let registered = match session.registered_domain_names() {
         Ok(names) => names,
         Err(error)

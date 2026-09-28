@@ -222,6 +222,20 @@ pub trait ProjectSessionQueryPort {
         })
     }
 
+    /// Current authority, not the opening Manifest cache. Remote must declare support.
+    fn query_entrypoint(
+        &self,
+        _query: crate::ProjectEntrypointQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectEntrypointView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query entrypoint",
+                "provider does not support current entrypoint queries",
+            ))
+        })
+    }
+
     fn manifest(&self) -> &ProjectManifest;
 
     fn access_mode(&self) -> Result<crate::ProjectAccessMode, ProjectSessionPortError> {
@@ -257,6 +271,18 @@ pub trait ProjectSessionQueryPort {
 
 /// Domain adapter registration owned by the application composition root.
 pub trait ProjectSessionAdapterPort {
+    /// Immutable declarations from the trusted composition root, never an author operation.
+    fn register_entrypoint_policy(
+        &self,
+        _policy: crate::ProjectEntrypointPolicy,
+    ) -> Result<(), ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "register entrypoint policy",
+            "provider does not support local entrypoint policies",
+        ))
+    }
+
     fn register_domain_adapter(
         &self,
         adapter: Arc<dyn ProjectDomainAdapter>,

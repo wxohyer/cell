@@ -1,0 +1,110 @@
+//! GUI entrance settings use the same revisioned ProjectCommand as Agent/CLI.
+use super::*;
+
+pub(crate) fn main_entrypoint_policy() -> cell_project::ProjectEntrypointPolicy {
+    cell_project::ProjectEntrypointPolicy {
+        role: "main".into(),
+        allowed_kinds: vec![
+            AssetKind::Blueprint,
+            AssetKind::Scene,
+            AssetKind::Custom("ui".into()),
+        ],
+    }
+}
+
+impl ProjectController {
+    fn selected_entrypoint_asset(&self, entries: &[ProjectBrowserEntryRef]) -> Option<AssetId> {
+        let [entry] = entries else { return None };
+        let snapshot = self
+            .resolve_entry_snapshot(entry, ProjectControllerErrorCode::StaleEntry)
+            .ok()?;
+        let ProjectEntryRef::Asset { id } = snapshot.key else {
+            return None;
+        };
+        let ProjectEntryKind::Asset { asset_kind } = snapshot.kind else {
+            return None;
+        };
+        main_entrypoint_policy()
+            .allowed_kinds
+            .contains(&asset_kind)
+            .then_some(id)
+    }
+
+    pub fn can_set_main_entrypoint(&self, entries: &[ProjectBrowserEntryRef]) -> bool {
+        self.can_modify_project() && self.selected_entrypoint_asset(entries).is_some()
+    }
+
+    pub fn set_selected_main_entrypoint(
+        &mut self,
+        entries: &[ProjectBrowserEntryRef],
+    ) -> ProjectControllerOutcome {
+        let Some(asset) = self.selected_entrypoint_asset(entries) else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请选择当前项目的 Blueprint、UI 或 Scene 资源",
+            );
+        };
+        self.set_main_entrypoint(Some(asset))
+    }
+
+    pub fn clear_main_entrypoint(&mut self) -> ProjectControllerOutcome {
+        self.set_main_entrypoint(None)
+    }
+
+    fn set_main_entrypoint(&mut self, asset: Option<AssetId>) -> ProjectControllerOutcome {
+        if !self.can_modify_project() {
+            return scene_controller_error(
+                if self.has_pending_operation() {
+                    ProjectSessionErrorCode::Busy
+                } else {
+                    ProjectSessionErrorCode::ReadOnly
+                },
+                "项目当前不能修改主入口",
+            );
+        }
+        let Some(session) = self.session.clone() else {
+            return scene_controller_error(ProjectSessionErrorCode::NotFound, "请先打开项目");
+        };
+        let snapshot = match session.current_explorer_snapshot() {
+            Ok(value) if value.project_id == session.manifest().project_id => value,
+            Ok(_) => {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "入口项目已切换",
+                );
+            }
+            Err(error) => return scene_port_outcome(error),
+        };
+        let revision = cell_project::ProjectRevision::new(snapshot.generation);
+        let label = if asset.is_some() {
+            "设置项目主入口"
+        } else {
+            "清空项目主入口"
+        }
+        .to_owned();
+        let pending = format!("{label}…");
+        self.dispatch_task(
+            move || async move {
+                match session
+                    .execute_command_at_revision(
+                        ProjectCommand::SetEntrypoint {
+                            role: "main".into(),
+                            asset,
+                        },
+                        label.clone(),
+                        revision,
+                    )
+                    .await
+                {
+                    Ok(result) => ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label,
+                        effects: CommandCompletionEffects::default(),
+                    },
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                }
+            },
+            pending,
+        )
+    }
+}

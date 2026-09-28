@@ -45,6 +45,8 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 | `prepare` | `command.prepare` | `command, label, expected_revision`；不写，返回 operation ID |
 | `apply` | `command.apply` | `prepared`；消费原 opaque plan 一次，返回 operation ID |
 | `operation` / `wait` | `operation.get` / `operation.wait` | `operation`，wait 可指定 `timeout_ms`（0–30000） |
+| `ack` | `operation.ack` | 消费已读的确定终态；直接响应，不再产生新的回执 |
+| `entrypoint` | `project.entrypoint` | `query: { project, expected_revision, role }`，当前状态与授权类型政策 |
 | `saveall` / `save` | `project.save_all` / `document.save` | 原 `expected_revision`，单文档另带 `asset` |
 | `undo` / `redo` | `history.undo` / `history.redo` | 原 `expected_revision`，完整项目写 grant |
 | `view` | `editor.view_intent` | 明确 asset 的激活、设计/预览、fit、实际倍率 |
@@ -75,6 +77,13 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 获取，不从 UI 展示字符串猜测。语义修改须保留 `SemanticActionRequest.expected_revision`
 及完整 `SemanticRef`；请求中的 ProjectRevision 与作者 document revision 是不同基线。
 
+`request {"method":"capabilities"}` 返回完整 `schemas`，包括正式 ProjectCommand、
+Bridge 支持的 prepare 子集、SemanticValue、SemanticRef、typed ID 前缀和 Slot 的
+原始/类型化编码。MCP `command.prepare.inputSchema` 内含同一 `$defs`。
+schema 描述编码，实际目标 affordance、领域规则、权限与版本仍由正式 Session 校验。
+`SetEntrypoint` 已通过 prepare/apply 发布；当前 main 政策由可信组合根注册，不能由代理改写。
+编辑器文件菜单可将选中的 Blueprint/UI/Scene 设为主入口或清空主入口。
+
 schema 3 的单内容容器支持公开 `ui.widget_replace_content`：目标为发现结果中带此
 affordance 的 Frame 等内容容器，参数仅为 `ui.widget_kind` 和可选 `ui.name`。它删除
 旧内容整棵子树并创建新内容，一次事务与历史；不会暴露无子节点的中间态。控件类型和
@@ -100,6 +109,13 @@ feature 会话存在 unpublished edits 时，普通 durable prepare 按正式契
 `operation`，先查询该 ID；Unknown/过期/InstanceChanged 都不能证明之前未执行。
 切项目后旧回执不向新的 grant 披露作者内容，但 Host 仍消费原项目已成功的结果。
 CLI 查询 Failed/Unknown 或 rejected/conflict/unsupported 结果时返回非零退出码；pending 为已交接请求。
+
+调用者读取完整终态并保存需要的结果后，通过 `operation.ack` 释放响应和活跃槽。
+原 ID 保留独立 tombstone，get 返回 `acknowledged` 摘要及 `retry_safe:false`；重复 ack
+幂等，不能恢复已释放正文。Pending/Unknown，以及 Failed 或 Completed diagnostics
+中带不确定写结果的回执不可 ack/过期。tombstone 按原终态时间保留 600 秒，ack 不延长。
+同 startup 的旧 ID 在保留期内仍不能重提交，跨 generation 不披露原 payload。
+期满后的 Unknown 不表示之前未执行，不能据此重放。
 
 ## MCP stdio 配置
 
@@ -137,6 +153,9 @@ notifications/initialized、ping、tools/list、tools/call。JSON-RPC 每行一�
 
 请求最多 4 MiB、完整响应最多 16 MiB、监听并发客户端 8、请求队列 32、后台 Session 任务 1、
 operation registry 128（总回执预算 64 MiB，开始任务前预留完整响应空间）、prepared handles 32（总 review 预算 32 MiB）。Prepared 5 分钟过期，确定终态回执保留 10 分钟。
+ack 的 tombstone 不占这 128 个活跃槽，独立上限 4096 个、摘要最多 512 bytes；
+任务入场为未来 tombstone 预留位置，容量不足施加背压。客户端应及时消费已知终态，
+不能以重启、未知结果重放或无限提高预算代替回执管理。
 Pending 及尚不确定的写结果不被自动淘汰，容量满明确拒绝新任务。Diff 超预算不得分页截断为
 “完整 Diff”；准备先拒绝过大 review。等待最多 30 秒，超时仅返回当前回执而非重放写入。
 

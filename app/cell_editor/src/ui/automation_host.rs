@@ -411,6 +411,7 @@ fn authorize_delegation(
     if matches!(
         operation,
         "project.catalog"
+            | "project.entrypoint"
             | "document.query"
             | "capabilities.discover"
             | "editor.view_intent"
@@ -428,6 +429,7 @@ fn authorize_delegation(
                 | "command.prepare.delete"
                 | "command.prepare.move"
                 | "command.prepare.duplicate"
+                | "command.prepare.set_entrypoint"
                 | "command.apply"
                 | "project.save_all"
                 | "document.save"
@@ -453,6 +455,7 @@ fn authorize_delegation(
                     | "project.resource.move"
                     | "project.resource.duplicate"
                     | "project.resource.restore"
+                    | "project.resource.set_entrypoint"
             )
     })
 }
@@ -474,6 +477,7 @@ mod delegation_tests {
     fn explicit_write_opt_in_and_known_operations_are_required() {
         let scope: ScopePath = "project/p1".parse().unwrap();
         assert!(authorize_delegation("project.catalog", &[], None, false));
+        assert!(authorize_delegation("project.entrypoint", &[], None, false));
         assert!(!authorize_delegation(
             "command.apply",
             &[],
@@ -505,6 +509,25 @@ mod delegation_tests {
     fn every_requirement_must_fit_typed_project_scope_and_capability_subset() {
         let scope: ScopePath = "project/p1".parse().unwrap();
         let allowed = requirement("project.domain.edit", "project/p1/asset/a1");
+        assert!(authorize_delegation(
+            "command.prepare.set_entrypoint",
+            &[
+                requirement("project.resource.set_entrypoint", "project/p1"),
+                requirement("asset.view", "project/p1/asset/old"),
+                requirement("asset.view", "project/p1/asset/new")
+            ],
+            Some(&scope),
+            true,
+        ));
+        assert!(!authorize_delegation(
+            "command.prepare.set_entrypoint",
+            &[
+                requirement("project.resource.set_entrypoint", "project/p1"),
+                requirement("asset.view", "project/p2/asset/old")
+            ],
+            Some(&scope),
+            true,
+        ));
         assert!(authorize_delegation(
             "command.apply",
             std::slice::from_ref(&allowed),

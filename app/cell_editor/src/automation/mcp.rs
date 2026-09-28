@@ -34,14 +34,14 @@ fn tool(
     required: &[&str],
     read_only: bool,
 ) -> Value {
-    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read_only && name!="editor.view_intent","destructiveHint":matches!(name,"command.apply"|"history.undo"|"history.redo"|"project.save_all"|"document.save"),"idempotentHint":read_only,"openWorldHint":false}})
+    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read_only && name!="editor.view_intent","destructiveHint":matches!(name,"command.apply"|"history.undo"|"history.redo"|"project.save_all"|"document.save"),"idempotentHint":read_only || name=="operation.ack","openWorldHint":false}})
 }
 pub fn tools() -> Value {
     let revision = json!({"type":"integer","minimum":0,"description":"Exact project_revision from the authorized query; never replaced with latest."});
     let asset = json!({"type":"string","description":"Typed AssetId from project.catalog."});
     let semantic_query = json!({"type":"object","properties":{"scope":{"type":["object","null"],"description":"Complete SemanticRef from the current snapshot; null selects the document."},"kinds":{"type":"array","items":{"type":"string"},"uniqueItems":true},"include_descendants":{"type":"boolean"},"cursor":{"type":["string","null"]},"limit":{"type":["integer","null"],"minimum":1,"maximum":4096}},"required":["scope","kinds","include_descendants","cursor","limit"],"additionalProperties":false,"default":serde_json::to_value(cell_semantics::SemanticQuery::default()).unwrap()});
     let domain_query = json!({"type":"object","description":"Exact current ProjectDomainQuery. Use its schema_version and the shown SemanticQuery default; no baseline is silently filled in.","properties":{"schema_version":{"type":"integer","const":cell_semantics::SEMANTIC_SCHEMA_VERSION},"asset":asset,"query":semantic_query},"required":["schema_version","asset","query"],"additionalProperties":false});
-    json!([
+    let mut tools = json!([
         tool(
             "editor.instances",
             "List running same-user editor instances.",
@@ -106,6 +106,20 @@ pub fn tools() -> Value {
             true
         ),
         tool(
+            "operation.ack",
+            "Acknowledge one definite terminal receipt and release its response. Pending/uncertain outcomes cannot be acknowledged. Idempotent; keeps a bounded same-startup tombstone without extending the original terminal TTL.",
+            json!({"operation":{"type":"string","format":"uuid"}}),
+            &["operation"],
+            false
+        ),
+        tool(
+            "project.entrypoint",
+            "Read one current authorized entrypoint and its registered type policy at the exact project revision; does not use cached Manifest.",
+            json!({"query":{"type":"object","properties":{"project":{"type":"string"},"expected_revision":revision,"role":{"type":"string","pattern":"^[A-Za-z0-9_.-]{1,128}$"}},"required":["project","expected_revision","role"],"additionalProperties":false}}),
+            &["query"],
+            true
+        ),
+        tool(
             "operation.wait",
             "Wait at most 30 seconds for an existing operation, without replaying it.",
             json!({"operation":{"type":"string"},"timeout_ms":{"type":"integer","minimum":0,"maximum":30000}}),
@@ -161,7 +175,14 @@ pub fn tools() -> Value {
             &[],
             true
         )
-    ])
+    ]);
+    tools
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|tool| tool["name"] == "command.prepare")
+        .unwrap()["inputSchema"] = super::schema::command_input();
+    tools
 }
 pub fn wait_operation(instance: &Instance, operation: &str, timeout_ms: u64) -> Reply {
     if timeout_ms > 30000 {
@@ -224,6 +245,8 @@ fn call(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         "command.prepare" => "prepare",
         "command.apply" => "apply",
         "operation.get" => "operation",
+        "operation.ack" => "operation_ack",
+        "project.entrypoint" => "entrypoint",
         "project.save_all" => "save_all",
         "document.save" => "save_document",
         "history.undo" | "history.redo" => "history",
@@ -406,7 +429,7 @@ mod tests {
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[0]["error"]["code"], -32000);
         assert_eq!(messages[1]["result"]["protocolVersion"], MCP_VERSION);
-        assert_eq!(messages[2]["result"]["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(messages[2]["result"]["tools"].as_array().unwrap().len(), 19);
         assert_eq!(messages[3]["error"]["code"], -32700);
     }
     #[test]

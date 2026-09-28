@@ -11,6 +11,8 @@
               <MenuItem key="file.import-project" icon-ref="cell/navigation/folder-open" label="导入项目…"/>
               <MenuItem key="file.save-project" icon-ref="cell/actions/save" label="保存项目" extra="Ctrl+S"/>
               <MenuItem key="file.create-checkpoint" icon-ref="cell/actions/save" label="创建检查点"/>
+              <MenuItem key="file.set-main-entrypoint" label="将选中资源设为主入口"/>
+              <MenuItem key="file.clear-main-entrypoint" label="清空项目主入口"/>
               <MenuItem key="file.import-glb" icon-ref="cell/actions/add" label="导入 GLB…"/>
               <MenuDivider/>
               <MenuItem key="file.new-blueprint" icon-ref="cell/resources/blueprint-scene" label="创建蓝图" extra="Ctrl+Alt+B"/>

@@ -73,7 +73,10 @@ fn budget() -> ProjectCommandError {
 }
 
 // Bound before allocation, including JSON escaping of long strings and policy claims.
-fn bounded_json<T: Serialize>(value: &T, maximum: usize) -> Result<Vec<u8>, ProjectCommandError> {
+pub(super) fn bounded_json<T: Serialize>(
+    value: &T,
+    maximum: usize,
+) -> Result<Vec<u8>, ProjectCommandError> {
     struct Buffer {
         bytes: Vec<u8>,
         maximum: usize,

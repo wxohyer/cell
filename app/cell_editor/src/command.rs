@@ -26,6 +26,8 @@ pub enum CellEditorCommand {
     ImportGlb,
     SaveProject,
     CreateCheckpoint,
+    SetMainEntrypoint,
+    ClearMainEntrypoint,
     NewBlueprint,
     NewUi,
     NewScene,
@@ -56,6 +58,8 @@ impl CellEditorCommand {
             Self::ImportGlb => "file.import-glb",
             Self::SaveProject => "file.save-project",
             Self::CreateCheckpoint => "file.create-checkpoint",
+            Self::SetMainEntrypoint => "file.set-main-entrypoint",
+            Self::ClearMainEntrypoint => "file.clear-main-entrypoint",
             Self::NewBlueprint => "file.new-blueprint",
             Self::NewUi => "file.new-ui",
             Self::NewScene => "file.new-scene",
@@ -86,6 +90,8 @@ impl CellEditorCommand {
             Self::ImportGlb => "导入 GLB…",
             Self::SaveProject => "保存项目",
             Self::CreateCheckpoint => "创建检查点",
+            Self::SetMainEntrypoint => "将选中资源设为主入口",
+            Self::ClearMainEntrypoint => "清空项目主入口",
             Self::NewBlueprint => "创建蓝图",
             Self::NewUi => "创建 UI",
             Self::NewScene => "创建场景",
@@ -125,6 +131,8 @@ impl CellEditorCommand {
             Self::SelectAll => Some("CmdOrCtrl+A"),
             Self::Delete
             | Self::CreateCheckpoint
+            | Self::SetMainEntrypoint
+            | Self::ClearMainEntrypoint
             | Self::ImportProject
             | Self::ImportGlb
             | Self::Rename
@@ -157,6 +165,8 @@ impl CellEditorCommand {
             Self::SelectAll => Some("Ctrl+A"),
             Self::ImportImages
             | Self::CreateCheckpoint
+            | Self::SetMainEntrypoint
+            | Self::ClearMainEntrypoint
             | Self::ImportProject
             | Self::ImportGlb
             | Self::ImportGaussian
@@ -176,6 +186,8 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::ImportGlb,
     CellEditorCommand::SaveProject,
     CellEditorCommand::CreateCheckpoint,
+    CellEditorCommand::SetMainEntrypoint,
+    CellEditorCommand::ClearMainEntrypoint,
     CellEditorCommand::NewBlueprint,
     CellEditorCommand::NewUi,
     CellEditorCommand::NewScene,
@@ -340,6 +352,10 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::NewScene
             | CellEditorCommand::ImportImages
             | CellEditorCommand::ImportGaussian => project.can_modify_project(),
+            CellEditorCommand::SetMainEntrypoint => {
+                project.can_set_main_entrypoint(&context.selected_entries)
+            }
+            CellEditorCommand::ClearMainEntrypoint => project.can_modify_project(),
             CellEditorCommand::Undo => project.can_undo(),
             CellEditorCommand::Redo => project.can_redo(),
             CellEditorCommand::Cut => {
@@ -380,6 +396,10 @@ impl CellEditorCommandRegistry {
             }
             CellEditorCommand::SaveProject => project.save_project(),
             CellEditorCommand::CreateCheckpoint => project.create_checkpoint(),
+            CellEditorCommand::SetMainEntrypoint => {
+                project.set_selected_main_entrypoint(&context.selected_entries)
+            }
+            CellEditorCommand::ClearMainEntrypoint => project.clear_main_entrypoint(),
             CellEditorCommand::ImportProject => {
                 return CellEditorCommandExecution::NeedsProjectImport;
             }

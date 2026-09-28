@@ -1135,7 +1135,7 @@ fn validate_name(name: &str) -> Result<(), ProjectCommandError> {
     }
 }
 
-fn validate_entrypoint_role(role: &str) -> Result<(), ProjectCommandError> {
+pub(crate) fn validate_entrypoint_role(role: &str) -> Result<(), ProjectCommandError> {
     if !role.is_empty()
         && role.len() <= 128
         && role

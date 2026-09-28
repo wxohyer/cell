@@ -1,6 +1,6 @@
 # 资源内嵌蓝图与应用运行会话设计
 
-> 状态：设计提案，待评审；未实施。核对基线：`interractive / e36049ade3baf2b5cf7ee4579eed8eaed83903be`，2026-09-29。本文的拟议类型、命令和目录不是当前 API。
+> 状态：2026-09-29 用户已批准编码实施，按 M0–M7 每阶段一个中文提交推进。设计核对基线：`interractive / e36049ade3baf2b5cf7ee4579eed8eaed83903be`；实现接续文档提交 `210a2386`。本文的拟议类型、命令和目录只有在相应阶段记录完成后才是当前 API。
 
 需求来源为[《审查蓝图入口设计》对话](https://chatgpt.com/c/6aba4f29-b718-83ea-9bfb-248ed936dd5e)中的用户需求及方案。原方案审查 `main / ef8f438c`；本次重新核对当前工作区，并纳入已经完成的[公开 Command 界面创作验收](../development/four-stroke-ui-public-command-report-2026-09-28.md)。实施拆分见[实施计划](../development/embedded-blueprint-implementation-plan-2026-09-29.md)。
 

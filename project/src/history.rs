@@ -28,6 +28,9 @@ mod recovery_split_tests;
 #[path = "relation_publication_tests.rs"]
 mod relation_publication_tests;
 
+#[path = "entrypoint.rs"]
+mod entrypoint;
+pub use entrypoint::{ProjectEntrypointPolicy, ProjectEntrypointQuery, ProjectEntrypointView};
 #[path = "asset_query.rs"]
 mod asset_query;
 #[path = "author_read.rs"]
@@ -82,6 +85,8 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     state: ProjectResourceState,
     revision: ProjectRevision,
     state_epoch: u64,
+    entrypoint_policy_generation: u64,
+    entrypoint_policies: std::collections::BTreeMap<String, ProjectEntrypointPolicy>,
     edit_session: ProjectEditSessionId,
     edit_seq: u64,
     saved_through_seq: u64,
@@ -170,6 +175,8 @@ where
             state,
             revision: ProjectRevision::INITIAL,
             state_epoch: 0,
+            entrypoint_policy_generation: 0,
+            entrypoint_policies: Default::default(),
             edit_session: SystemIdGenerator.generate(),
             edit_seq: 0,
             saved_through_seq: 0,
@@ -220,6 +227,8 @@ where
             state: stored.state,
             revision: stored.revision,
             state_epoch: 0,
+            entrypoint_policy_generation: 0,
+            entrypoint_policies: Default::default(),
             edit_session: SystemIdGenerator.generate(),
             edit_seq: 0,
             saved_through_seq: 0,

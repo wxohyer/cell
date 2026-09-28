@@ -5,6 +5,7 @@ use cell_permission::{
 use db::{ProjectId, ResourceCatalog};
 
 pub(crate) const LOCAL_RESOURCE_CAPABILITIES: &[&str] = &[
+    "project.view",
     "asset.view",
     "project.resource.reconcile",
     "project.migrate",

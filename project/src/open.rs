@@ -268,6 +268,44 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         })
     }
 
+    fn query_entrypoint(
+        &self,
+        query: crate::ProjectEntrypointQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectEntrypointView> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .as_ref()
+                .ok_or_else(|| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Unsupported,
+                        "query entrypoint",
+                        "unmanaged project has no authoritative entrypoint state",
+                    )
+                })?
+                .try_lock()
+                .map_err(|error| match error {
+                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "query entrypoint",
+                        "resource session is busy",
+                    ),
+                    std::sync::TryLockError::Poisoned(_) => {
+                        desktop_port_error("query entrypoint", DesktopProjectCommandError::Poisoned)
+                    }
+                })?;
+            pollster::block_on(resource.query_entrypoint(&self.principal, &query)).map_err(
+                |error| {
+                    ProjectSessionPortError::from_command(
+                        "query entrypoint",
+                        error.code,
+                        error.message,
+                    )
+                },
+            )
+        })
+    }
+
     fn query_assets(
         &self,
         request: crate::ProjectAssetQuery,
@@ -377,6 +415,41 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
 }
 
 impl ProjectSessionAdapterPort for DesktopProjectSession {
+    fn register_entrypoint_policy(
+        &self,
+        policy: crate::ProjectEntrypointPolicy,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.resource
+            .as_ref()
+            .ok_or_else(|| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "register entrypoint policy",
+                    "unmanaged project has no entrypoint state",
+                )
+            })?
+            .try_lock()
+            .map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "register entrypoint policy",
+                    "resource session is busy",
+                ),
+                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                    "register entrypoint policy",
+                    DesktopProjectCommandError::Poisoned,
+                ),
+            })?
+            .register_entrypoint_policy(policy)
+            .map_err(|error| {
+                ProjectSessionPortError::from_command(
+                    "register entrypoint policy",
+                    error.code,
+                    error.message,
+                )
+            })
+    }
+
     fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
         self.resource
             .as_ref()

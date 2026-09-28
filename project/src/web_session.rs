@@ -186,6 +186,36 @@ impl ProjectSessionQueryPort for WebProjectSession {
         })
     }
 
+    fn query_entrypoint(
+        &self,
+        query: crate::ProjectEntrypointQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectEntrypointView> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("query entrypoint", error))?;
+            let view = resource
+                .query_entrypoint(&self.principal, &query)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "query entrypoint",
+                        error.code,
+                        error.message,
+                    )
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "query entrypoint",
+                    "external project generation changed",
+                ));
+            }
+            Ok(view)
+        })
+    }
+
     fn query_assets(
         &self,
         request: crate::ProjectAssetQuery,
@@ -275,6 +305,29 @@ impl ProjectSessionQueryPort for WebProjectSession {
 }
 
 impl ProjectSessionAdapterPort for WebProjectSession {
+    fn register_entrypoint_policy(
+        &self,
+        policy: crate::ProjectEntrypointPolicy,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.resource
+            .try_borrow_mut()
+            .map_err(|_| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "register entrypoint policy",
+                    "resource session is busy",
+                )
+            })?
+            .register_entrypoint_policy(policy)
+            .map_err(|error| {
+                ProjectSessionPortError::from_command(
+                    "register entrypoint policy",
+                    error.code,
+                    error.message,
+                )
+            })
+    }
+
     fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
         self.resource
             .try_borrow()

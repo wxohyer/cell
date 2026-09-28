@@ -6,6 +6,7 @@ pub mod mcp;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod native;
 pub mod protocol;
+pub mod schema;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub use engine::{Automation, CompletedProjectResult, HostContext};
 #[cfg(all(unix, not(target_arch = "wasm32")))]

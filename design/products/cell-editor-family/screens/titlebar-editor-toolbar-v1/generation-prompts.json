@@ -1,0 +1,32 @@
+{
+  "date": "2026-09-28",
+  "status": "concept-not-implementation",
+  "tool": "built-in image_gen.imagegen",
+  "target_dimensions": "1586x992",
+  "reference": "../scene-editor-workspace-v1.png",
+  "additional_inspected_reference": "../blueprint-editor-workspace-v1.png",
+  "base_prompt": "Create realistic production-quality desktop professional editor UI concept. Target dimensions exactly 1586 x 992, matching the attached Cell Workbench design reference. Current date anchor 2026-09-28; show no dates. Preserve Cell dark design language: background #0C1015, titlebar #171C23, panels #151A21, viewport #28323D, cyan accent #3FB2FF, 1px subtle separators, restrained 4px corners, SF/Inter-like readable type. This is a focused toolbar migration proposal for the existing editor, NOT a new product. Keep the reference's existing main workbench structure with macOS traffic lights at far left, small Cell Editor title, left hierarchy, central 3D grid and selected cube, right Transform Inspector, bottom Project assets, document tabs under titlebar. Retain local scene transform/navigation tools at viewport edge. Do not duplicate the primary play toolbar inside viewport. No new features, no metrics cards, no gradients/glass, no extra marketing text, no device bezel, no comparison panels. Preserve familiar Cell asset icons and compact professional density while simplifying body content to keep attention on the TitleBar. Typography sharp and legible Chinese labels. One image one coherent concept, no written option numbers or annotations on the image. The key edit is a SINGLE ROW titlebar 48px high containing central active-editor toolbar; center controls must have 28-32px comfortable hit regions and generous blank drag areas on both sides. Left/right titlebar controls never overlap center. Main Scene tab named 'Main.scene' is active, adjacent inactive tabs 'Logic.blueprint' and 'Panel.eui'; cyan active indicator. Treat all current canvas and Inspector content as grounding only. All document context in toolbar refers to Main.scene, not another tab.",
+  "variants": [
+    {
+      "display_order": 1,
+      "direction": "Context-first inline toolbar",
+      "image": "context-first.png",
+      "actual_dimensions": "1586x992",
+      "suffix": "Distinct direction name: Context-first inline toolbar. Center the entire compound group in the WINDOW titlebar, x roughly 570 to 1040. Layout: a small scene-type icon and 'Main.scene' context label, thin separator, cyan-accent main '运行' button with triangle icon, muted pause icon, square stop icon, three-dot overflow. Context label has NO dropdown arrow because it is identity display, not switching the target. Flat inline group, no large enclosing card. Primary action is Run. No save/undo/redo controls inside this phase-one center group. Right side titlebar has compact search icon and three workbench-layout toggle icons. Left area shows macOS traffic lights and small 'Cell Editor' title. At least 56px of uninterrupted blank titlebar each side of center for dragging. Highlight which Scene tab is active using subtle cyan underline. Show active Scene editor not running, pause and stop visibly disabled but remain in place. Preserve the supplied screenshot's professional hierarchy but remove any obsolete separate transport bar; body tools are transform/navigation only. Do not copy reference's 'Scene/Game' pretend features; use tabs Main.scene, Logic.blueprint, Panel.eui."
+    },
+    {
+      "display_order": 2,
+      "direction": "Transport-first center cluster",
+      "image": "transport-first.png",
+      "actual_dimensions": "1585x992",
+      "suffix": "Distinct direction name: Transport-first center cluster. Make the transport controls alone occupy the exact WINDOW center in the TitleBar, with fixed three equal 32px controls: cyan play triangle, muted pause bars, muted stop square. Immediately below no second transport row; all must fit the one top titlebar row. Place active scope identity '场景 · Main.scene' as compact muted text to the left of the center group, offset rather than enclosing with it. A small three-dot menu follows the transport group. This differs structurally from an inline long action bar: its center anchor remains at the play cluster and the file label is secondary. Generous left/right empty drag region. Left macOS traffic lights and 'Cell Editor'. Right search icon and three workbench-layout toggles. No enclosing pill, no multilevel app headers. Reference same Cell workspace, selected cube and Transform inspector. No save/undo/redo icons in phase-one titlebar group. Single-frame calm stopped state; play is the primary action, pause and stop disabled. The header should feel precise, professional, fixed-position playback controls, while viewport retains local transform/navigation tools."
+    },
+    {
+      "display_order": 3,
+      "direction": "Compact action menu",
+      "image": "compact-overflow.png",
+      "actual_dimensions": "1586x992",
+      "suffix": "Distinct direction name: Compact action menu. Use a very compact window-centered titlebar control group approx 300px wide: scene icon, short file name 'Main.scene', cyan '运行' primary button, a persistent stop square (disabled), and a three-dot overflow button. Show the overflow OPEN as a tasteful small dark menu anchored below the button, covering only a small upper part of viewport. Menu entries '暂停', '保存当前文档', '更多命令…' with pause disabled in this stopped state; show no delete or schema migration action as a primary entry. This is a focused design of narrow-width overflow behavior. No long row of icons or transport controls elsewhere. Context label is identity, not a dropdown. Retain full reference shell (document tabs, hierarchy, scene grid and cube, Inspector) but the main point is compact active-editor toolbar with explicit overflow. Right titlebar search and workbench layout icons remain at right, left traffic lights and Cell Editor name. Generous empty native drag areas on both sides. One concept only, no inset or multiple state boards."
+    }
+  ]
+}

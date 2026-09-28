@@ -10,11 +10,11 @@
   <EditToolbarButton id="scene-delete" text="删除选中" icon-ref="cell/actions/trash" on-click="scene-delete"/>
   <EditToolbarButton id="scene-save" text="保存场景" icon-ref="cell/actions/save" on-click="scene-save"/>
   <EditToolbarButton id="scene-next-clip" text="片段：无" icon-ref="cell/actions/step-over" on-click="scene-next-clip"/>
-  <EditToolbarButton id="scene-play" text="播放动画" icon-ref="cell/actions/play" on-click="scene-play"/>
-  <EditToolbarButton id="scene-pause" text="暂停动画" icon-ref="cell/actions/pause" on-click="scene-pause"/>
+  <EditToolbarButton id="scene-play" text="预演动画" icon-ref="cell/actions/play" on-click="scene-play"/>
+  <EditToolbarButton id="scene-pause" text="暂停预演" icon-ref="cell/actions/pause" on-click="scene-pause"/>
   <EditToolbarButton id="scene-step" text="后一帧" icon-ref="cell/actions/step-over" on-click="scene-step"/>
   <EditToolbarButton id="scene-step-back" text="前一帧" icon-ref="cell/actions/step-over" on-click="scene-step-back"/>
-  <EditToolbarButton id="scene-stop" text="停止" icon-ref="cell/actions/stop" on-click="scene-stop"/>
+  <EditToolbarButton id="scene-stop" text="停止预演" icon-ref="cell/actions/stop" on-click="scene-stop"/>
   <EditToolbarButton id="effect-import" text="导入特效" icon-ref="cell/actions/add" on-click="effect-import"/>
   <EditToolbarButton id="effect-enable" text="升级特效格式" icon-ref="cell/navigation/refresh" on-click="effect-enable"/>
   <EditToolbarButton id="effect-bindings" text="特效绑定" icon-ref="cell/resources/model" on-click="effect-bindings"/>

@@ -102,25 +102,20 @@ mod tests {
         for name in ["ui-author-canvas", "ui-author-toolbar", "ui-main-tools"] {
             assert_ne!(first.template.id(name), second.template.id(name));
         }
-        for name in [
-            "ui-tool-design",
-            "ui-tool-preview",
-            "ui-tool-save",
-            "ui-tool-viewport",
-        ] {
+        for name in ["ui-tool-save", "ui-tool-viewport"] {
             assert_ne!(first.template.id(name), second.template.id(name));
         }
     }
 
     #[test]
-    fn declarative_tool_button_activates_on_press_without_editing_the_document() {
-        let (root, document) = UiDocument::new_with_theme(
+    fn local_save_retains_author_revision_and_titlebar_mode_has_no_local_duplicate() {
+        let (root, mut document) = UiDocument::new_with_theme(
             &Theme::dark(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
         );
-        let preview = document.template.id("ui-tool-preview").unwrap();
-        let design = document.template.id("ui-tool-design").unwrap();
+        assert!(document.template.id("ui-tool-design").is_none());
+        assert!(document.template.id("ui-tool-preview").is_none());
         let save = document.template.id("ui-tool-save").unwrap();
         let mut scene = eui::UiScene::from_boxed(root);
         let size = math::Vec2::new(800., 600.);
@@ -130,15 +125,23 @@ mod tests {
                 .with_widget(save, |widget| widget.is_enabled())
                 .unwrap()
         );
-        let bounds = scene
-            .with_widget(preview, |widget| widget.bounds())
-            .unwrap();
-        let point = (bounds.min + bounds.max) * 0.5;
+        let author = LayoutDocument::new(
+            "Panel",
+            ui_editor::layout_document::UiLayoutNode::new("CanvasPanel"),
+        );
+        document.sync_author(Some(&author), 23, None);
+        assert!(
+            document
+                .views
+                .activate_titlebar_mode(crate::author_view::UiAuthorMode::Preview)
+        );
+        scene.update(size, eui::UiInput::default());
+        let bounds = scene.with_widget(save, |widget| widget.bounds()).unwrap();
         scene.update(
             size,
             eui::UiInput {
                 pointer: Some(eui::PointerState {
-                    position: point,
+                    position: (bounds.min + bounds.max) * 0.5,
                     pressed: true,
                     released: false,
                 }),
@@ -146,21 +149,28 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(!document.views.is_design_mode());
-        assert!(document.views.drain_actions().is_empty());
-        assert!(
-            scene
-                .with_widget_mut(design, |widget| {
-                    widget.perform_semantics_action(design, &eui::SemanticsAction::Activate)
-                })
-                .flatten()
-                .is_some()
+        assert!(matches!(document.views.drain_actions().as_slice(),
+            [crate::UiAuthorAction::Save { root, revision: 23 }] if *root == author.root));
+        assert_eq!(
+            document.views.mode(),
+            crate::author_view::UiAuthorMode::Preview
         );
-        assert!(document.views.is_design_mode());
+        for (read_only, busy) in [(true, false), (false, true)] {
+            document.views.set_read_only(read_only);
+            document.views.set_busy(busy);
+            assert!(
+                scene
+                    .with_widget_mut(save, |widget| widget
+                        .perform_semantics_action(save, &eui::SemanticsAction::Activate))
+                    .flatten()
+                    .is_none()
+            );
+            assert!(document.views.drain_actions().is_empty());
+        }
     }
 
     #[test]
-    fn declared_toolbar_preserves_six_cells_at_current_compact_widths() {
+    fn declared_toolbar_preserves_four_local_cells_at_compact_widths() {
         let (root, document) = UiDocument::new_with_theme(
             &Theme::dark(),
             eui::FontAtlas::default_shared(),
@@ -168,8 +178,6 @@ mod tests {
         );
         let toolbar = document.template.id("ui-author-toolbar").unwrap();
         let buttons = [
-            "ui-tool-design",
-            "ui-tool-preview",
             "ui-tool-save",
             "ui-tool-zoom-out",
             "ui-tool-zoom-in",
@@ -177,7 +185,7 @@ mod tests {
         ]
         .map(|name| document.template.id(name).unwrap());
         let mut scene = eui::UiScene::from_boxed(root);
-        for width in [450., 419., 240., 150.] {
+        for width in [338., 307., 240., 150.] {
             let bounds = math::Rect::from_min_max(
                 math::Vec2::new(30., 20.),
                 math::Vec2::new(30. + width, 56.),
@@ -193,7 +201,7 @@ mod tests {
             let first = scene
                 .with_widget(buttons[0], |widget| widget.bounds())
                 .unwrap();
-            assert_eq!(first.width(), if width < 420. { width / 6. } else { 56. });
+            assert_eq!(first.width(), if width < 308. { width / 4. } else { 60. });
         }
     }
 }

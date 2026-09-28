@@ -3842,7 +3842,9 @@ impl ProjectController {
         if !self.has_pending_operation() {
             return initial;
         }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        // Full host regressions render multiple workbenches while worker IO is queued.
+        // Keep a bounded wait without treating CPU contention as a failed transaction.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             if let Some(outcome) = self.poll_async() {
                 return outcome;

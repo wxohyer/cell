@@ -1,4 +1,8 @@
-use eui::{EventState, Renderer, StrokeStyle, Widget, WidgetId, WidgetInvalidation, WidgetRef};
+use eui::layout::LayoutSupport;
+use eui::{
+    EventState, HitTestBehavior, LayoutConstraints, Renderer, StrokeStyle, Widget, WidgetId,
+    WidgetInvalidation, WidgetRef,
+};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -179,6 +183,13 @@ impl WorkbenchTitleBar {
     }
 
     pub(crate) fn command_bounds(&self) -> Rect {
+        if let Some(center) = &self.center {
+            return center.bounds();
+        }
+        self.fallback_command_bounds()
+    }
+
+    fn fallback_command_bounds(&self) -> Rect {
         if self.bounds.height() <= 0.0 {
             return zero_rect();
         }
@@ -247,7 +258,7 @@ impl WorkbenchTitleBar {
 
     pub(crate) fn is_interactive_region(&self, position: Vec2) -> bool {
         rect_contains(self.bounds, position)
-            && (rect_contains(self.command_bounds(), position)
+            && ((self.center.is_none() && rect_contains(self.command_bounds(), position))
                 || self
                     .leading
                     .as_ref()
@@ -255,7 +266,7 @@ impl WorkbenchTitleBar {
                 || self
                     .center
                     .as_ref()
-                    .is_some_and(|slot| rect_contains(slot.bounds(), position))
+                    .is_some_and(|slot| slot_contains_interaction(slot.as_ref(), position))
                 || self
                     .trailing
                     .as_ref()
@@ -290,24 +301,28 @@ impl WorkbenchTitleBar {
         } else {
             [zero_rect(); 3]
         };
-        let command = self.command_bounds();
         let controls_left = if self.controls_visible {
             self.control_bounds[1].min.x - 8.0
         } else {
             self.bounds.max.x - 8.0
         };
-        if let Some(center) = &mut self.center {
-            center.layout(command.min, command.size());
-        }
+        let slots_left = if self.controls_visible && height > 0.0 {
+            self.control_bounds[0].max.x + 8.0
+        } else {
+            self.bounds.min.x + self.style.leading_inset.max(0.0) + 12.0
+        };
+        // Keep the legacy search presentation when no real center is supplied.
+        // A real center uses the space remaining after both side slots are measured.
+        let has_center = self.center.is_some();
         if let Some(trailing) = &mut self.trailing {
-            let preferred = trailing.preferred_size();
-            let size = Vec2::new(
-                preferred
-                    .x
-                    .min((controls_left - self.bounds.min.x).max(0.0) * 0.4),
-                preferred.y.min(height.max(0.0)),
-            );
-            trailing.layout(
+            let available = if has_center {
+                (controls_left - slots_left).max(0.0)
+            } else {
+                (controls_left - self.bounds.min.x).max(0.0) * 0.4
+            };
+            let size = measured_slot_size(trailing.as_ref(), Vec2::new(available, height));
+            arrange_title_slot(
+                trailing.as_mut(),
                 Vec2::new(
                     controls_left - size.x,
                     self.bounds.min.y + (height - size.y).max(0.0) * 0.5,
@@ -316,25 +331,38 @@ impl WorkbenchTitleBar {
             );
         }
         if let Some(leading) = &mut self.leading {
-            let left = if self.controls_visible && height > 0.0 {
-                self.control_bounds[0].max.x + 8.0
-            } else {
-                self.bounds.min.x + self.style.leading_inset.max(0.0) + 12.0
-            };
-            let right = if self.center.is_some() {
-                command.min.x - 8.0
-            } else if let Some(trailing) = &self.trailing {
+            let left = slots_left;
+            let right = if let Some(trailing) = &self.trailing {
                 trailing.bounds().min.x - 8.0
             } else {
                 controls_left
             };
-            let preferred = leading.preferred_size();
-            let size = Vec2::new(
-                preferred.x.min((right - left).max(0.0)),
-                preferred.y.min(height.max(0.0)),
-            );
-            leading.layout(
+            let size =
+                measured_slot_size(leading.as_ref(), Vec2::new((right - left).max(0.0), height));
+            arrange_title_slot(
+                leading.as_mut(),
                 Vec2::new(left, self.bounds.min.y + (height - size.y).max(0.0) * 0.5),
+                size,
+            );
+        }
+        let left = self
+            .leading
+            .as_ref()
+            .map_or(slots_left, |slot| slot.bounds().max.x + 8.0)
+            .min(controls_left);
+        let right = self
+            .trailing
+            .as_ref()
+            .map_or(controls_left, |slot| slot.bounds().min.x - 8.0)
+            .max(left);
+        if let Some(center) = &mut self.center {
+            let size =
+                measured_slot_size(center.as_ref(), Vec2::new((right - left).max(0.0), height));
+            let x = (self.bounds.min.x + (self.bounds.width() - size.x) * 0.5)
+                .clamp(left, (right - size.x).max(left));
+            arrange_title_slot(
+                center.as_mut(),
+                Vec2::new(x, self.bounds.min.y + (height - size.y).max(0.0) * 0.5),
                 size,
             );
         }
@@ -430,7 +458,12 @@ impl Widget for WorkbenchTitleBar {
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
-        if self.layout_dirty {
+        if self.layout_dirty
+            || [&self.leading, &self.center, &self.trailing]
+                .into_iter()
+                .flatten()
+                .any(|slot| slot.invalidation().needs_layout())
+        {
             WidgetInvalidation::Layout
         } else if self.is_dirty() {
             WidgetInvalidation::Paint
@@ -852,6 +885,39 @@ pub(crate) fn render_layout_control_icon(
     }
 }
 
+fn measured_slot_size(slot: &dyn Widget, available: Vec2) -> Vec2 {
+    if !slot.visibility().participates_in_layout() {
+        return Vec2::ZERO;
+    }
+    let constraints = LayoutConstraints::loose(available);
+    constraints.constrain(slot.measure(constraints))
+}
+
+fn arrange_title_slot(slot: &mut dyn Widget, origin: Vec2, size: Vec2) {
+    if slot.layout_support() == LayoutSupport::Slot {
+        slot.arrange_in_slot(Rect::from_min_max(origin, origin + size));
+    } else {
+        slot.layout(origin, size);
+    }
+}
+
+fn slot_contains_interaction(slot: &dyn Widget, position: Vec2) -> bool {
+    if !slot.visibility().is_visible() || !rect_contains(slot.bounds(), position) {
+        return false;
+    }
+    match slot.hit_test_behavior() {
+        HitTestBehavior::SelfAndChildren => true,
+        HitTestBehavior::None => false,
+        HitTestBehavior::ChildrenOnly => {
+            let mut contains = false;
+            slot.visit_children(&mut |child| {
+                contains |= slot_contains_interaction(child, position);
+            });
+            contains
+        }
+    }
+}
+
 fn rect_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + width, y + height))
 }
@@ -861,7 +927,12 @@ fn zero_rect() -> Rect {
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+    rect.width() > 0.0
+        && rect.height() > 0.0
+        && point.x >= rect.min.x
+        && point.x <= rect.max.x
+        && point.y >= rect.min.y
+        && point.y <= rect.max.y
 }
 
 #[cfg(test)]
@@ -869,6 +940,193 @@ mod tests {
     use eui::Label;
 
     use super::*;
+
+    struct SlotProbe {
+        id: WidgetId,
+        bounds: Rect,
+        measured: Vec2,
+        child: Option<Box<SlotProbe>>,
+        layout_dirty: bool,
+    }
+
+    impl SlotProbe {
+        fn new(width: f32, height: f32) -> Self {
+            Self {
+                id: Uuid::new_v4(),
+                bounds: zero_rect(),
+                measured: Vec2::new(width, height),
+                child: None,
+                layout_dirty: false,
+            }
+        }
+    }
+
+    impl Widget for SlotProbe {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            // Deliberately differs from measure to detect preferred-size shortcuts.
+            Vec2::new(2000.0, 200.0)
+        }
+        fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+            constraints.constrain(self.measured)
+        }
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + max_size);
+            if let Some(child) = &mut self.child {
+                child.layout(
+                    origin,
+                    LayoutConstraints::loose(max_size).constrain(child.measured),
+                );
+            }
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, _renderer: &mut Renderer) {}
+        fn is_dirty(&self) -> bool {
+            self.layout_dirty
+        }
+        fn invalidation(&self) -> WidgetInvalidation {
+            if self.layout_dirty {
+                WidgetInvalidation::Layout
+            } else {
+                WidgetInvalidation::Clean
+            }
+        }
+        fn mark_clean(&mut self) {
+            self.layout_dirty = false;
+        }
+        fn hit_test_behavior(&self) -> HitTestBehavior {
+            if self.child.is_some() {
+                HitTestBehavior::ChildrenOnly
+            } else {
+                HitTestBehavior::SelfAndChildren
+            }
+        }
+        fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+            if let Some(child) = &self.child {
+                visitor(child.as_ref());
+            }
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn title_bar_real_center_uses_measure_and_window_center() {
+        let mut bar = WorkbenchTitleBar::new();
+        bar.set_center(Some(Box::new(SlotProbe::new(160.0, 32.0))));
+        bar.layout(Vec2::new(30.0, 10.0), Vec2::new(1440.0, 48.0));
+        let center = bar.center().unwrap().bounds();
+        assert_eq!(center.size(), Vec2::new(160.0, 32.0));
+        assert_eq!((center.min + center.max) * 0.5, Vec2::new(750.0, 34.0));
+        // This point was inside the old 480px fallback, but is now empty background.
+        assert!(bar.is_drag_region(Vec2::new(570.0, 34.0)));
+        assert_eq!(bar.command_bounds(), center);
+    }
+
+    #[test]
+    fn title_bar_center_shifts_only_when_side_content_requires_it() {
+        for (leading_width, trailing_width) in [(540.0, 50.0), (50.0, 480.0)] {
+            let mut bar = WorkbenchTitleBar::new();
+            bar.set_leading(Some(Box::new(SlotProbe::new(leading_width, 28.0))));
+            bar.set_center(Some(Box::new(SlotProbe::new(300.0, 32.0))));
+            bar.set_trailing(Some(Box::new(SlotProbe::new(trailing_width, 28.0))));
+            bar.layout(Vec2::ZERO, Vec2::new(1200.0, 48.0));
+            let center = bar.center().unwrap().bounds();
+            assert_eq!(center.width(), 300.0);
+            assert!(center.min.x >= bar.leading().unwrap().bounds().max.x + 8.0);
+            assert!(center.max.x <= bar.trailing().unwrap().bounds().min.x - 8.0);
+            assert!(bar.trailing().unwrap().bounds().max.x < bar.control_bounds()[1].min.x);
+            if leading_width > trailing_width {
+                assert_eq!(center.min.x, bar.leading().unwrap().bounds().max.x + 8.0);
+            } else {
+                assert_eq!(center.max.x, bar.trailing().unwrap().bounds().min.x - 8.0);
+            }
+        }
+    }
+
+    #[test]
+    fn title_bar_large_center_is_bounded_in_narrow_windows() {
+        for width in [180.0, 300.0, 900.0] {
+            let mut bar = WorkbenchTitleBar::new();
+            bar.set_leading(Some(Box::new(SlotProbe::new(24.0, 28.0))));
+            bar.set_center(Some(Box::new(SlotProbe::new(1400.0, 100.0))));
+            bar.set_trailing(Some(Box::new(SlotProbe::new(24.0, 28.0))));
+            bar.layout(Vec2::ZERO, Vec2::new(width, 35.0));
+            let center = bar.center().unwrap().bounds();
+            assert!(center.min.x >= bar.leading().unwrap().bounds().max.x + 8.0);
+            assert!(center.max.x <= bar.trailing().unwrap().bounds().min.x - 8.0);
+            assert_eq!(center.height(), 35.0);
+            assert_eq!(center.min.y, 0.0);
+            assert!(center.width() >= 0.0);
+        }
+    }
+
+    #[test]
+    fn title_bar_assigns_exact_slot_to_large_button() {
+        let mut bar = WorkbenchTitleBar::new();
+        let mut button = eui::Button::new("Run");
+        button.style_mut().min_size = Vec2::new(900.0, 70.0);
+        bar.set_center(Some(Box::new(button)));
+        bar.layout(Vec2::ZERO, Vec2::new(300.0, 35.0));
+        let center = bar.center().unwrap().bounds();
+        assert_eq!(center.height(), 35.0);
+        assert_eq!(center.min.x, bar.control_bounds()[0].max.x + 8.0);
+        assert_eq!(center.max.x, bar.control_bounds()[1].min.x - 8.0);
+    }
+
+    #[test]
+    fn title_bar_fallback_keeps_legacy_search_size_and_drag_exclusion() {
+        let mut bar = WorkbenchTitleBar::new();
+        bar.layout(Vec2::new(30.0, 10.0), Vec2::new(1200.0, 35.0));
+        assert_eq!(bar.command_bounds(), rect_xywh(426.0, 16.0, 408.0, 23.0));
+        assert!(!bar.is_drag_region(Vec2::new(630.0, 27.5)));
+        bar.set_center(Some(Box::new(SlotProbe::new(100.0, 28.0))));
+        bar.layout(Vec2::new(30.0, 10.0), Vec2::new(1200.0, 35.0));
+        assert!(bar.is_drag_region(Vec2::new(460.0, 27.5)));
+    }
+
+    #[test]
+    fn title_bar_transparent_center_only_excludes_actual_children() {
+        let mut probe = SlotProbe::new(300.0, 32.0);
+        probe.child = Some(Box::new(SlotProbe::new(32.0, 32.0)));
+        let mut bar = WorkbenchTitleBar::new();
+        bar.set_center(Some(Box::new(probe)));
+        bar.layout(Vec2::ZERO, Vec2::new(1200.0, 48.0));
+        assert!(!bar.is_drag_region(Vec2::new(466.0, 24.0)));
+        assert!(bar.is_drag_region(Vec2::new(600.0, 24.0)));
+        for control in bar.control_bounds() {
+            assert!(!bar.is_drag_region((control.min + control.max) * 0.5));
+        }
+    }
+
+    #[test]
+    fn title_bar_child_measure_changes_propagate_layout_invalidation() {
+        let mut bar = WorkbenchTitleBar::new();
+        bar.set_center(Some(Box::new(SlotProbe::new(160.0, 32.0))));
+        bar.layout(Vec2::ZERO, Vec2::new(1200.0, 48.0));
+        bar.mark_clean();
+        assert_eq!(bar.invalidation(), WidgetInvalidation::Clean);
+        let child = bar
+            .center
+            .as_mut()
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<SlotProbe>()
+            .unwrap();
+        child.measured.x = 220.0;
+        child.layout_dirty = true;
+        assert_eq!(bar.invalidation(), WidgetInvalidation::Layout);
+        bar.layout(Vec2::ZERO, Vec2::new(1200.0, 48.0));
+        assert_eq!(bar.center().unwrap().bounds().width(), 220.0);
+    }
 
     #[test]
     fn title_bar_slots_avoid_center_and_system_layout_controls() {

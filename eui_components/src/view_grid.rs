@@ -2,11 +2,11 @@ mod restore;
 pub use restore::ViewGridRestoreError;
 
 use eui::{
-    CursorIcon, EventContext, IconRef, IconRequestCollector, OverlayDescriptor,
+    CursorIcon, EventContext, FocusOrigin, IconRef, IconRequestCollector, OverlayDescriptor,
     OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, PointerButton, PointerEventKind,
     Renderer, StrokeStyle, TabId, TabPage, TabStyle, TabView, Theme, UiActionKind, UiActionValue,
-    UiDockRegion, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId,
-    WidgetInvalidation, WidgetRef,
+    UiDockRegion, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, UiSelectionKey,
+    Widget, WidgetId, WidgetInvalidation, WidgetRef,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use serde::{Deserialize, Serialize};
@@ -976,6 +976,18 @@ impl WorkbenchViewGrid {
         true
     }
 
+    /// Focused group identity without cloning the document layout.
+    pub fn active_group_key(&self) -> Option<&str> {
+        self.active_group.as_deref()
+    }
+
+    /// Selected view within the currently active group.
+    pub fn active_view_key(&self) -> Option<&str> {
+        self.groups[self.group_index(self.active_group_key()?)?]
+            .tabs
+            .active_key()
+    }
+
     pub fn snapshot(&self) -> WorkbenchViewGridState {
         WorkbenchViewGridState {
             layout: self.root.as_ref().map(ViewLayoutNode::snapshot),
@@ -1216,6 +1228,32 @@ impl WorkbenchViewGrid {
         self.groups.iter().position(|group| group.tabs.id() == id)
     }
 
+    fn emit_group_activation(&mut self, index: usize, ctx: &mut EventContext<'_>) {
+        let group = &self.groups[index];
+        if self.active_group.as_deref() == Some(group.key.as_str()) {
+            return;
+        }
+        let selection = group.tabs.active_key().map(str::to_owned);
+        let selected_index = group
+            .tabs
+            .pages()
+            .iter()
+            .position(|page| Some(page.id()) == group.tabs.active())
+            .unwrap_or(0);
+        self.active_group = Some(group.key.clone());
+        self.dirty = true;
+        ctx.request_paint();
+        if let Some(key) = selection {
+            ctx.emit_action_value(
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection {
+                    index: selected_index,
+                    key: Some(UiSelectionKey::Text(key)),
+                },
+            );
+        }
+    }
+
     fn view_location(&self, key: &str) -> Option<(usize, TabId)> {
         self.groups
             .iter()
@@ -1323,7 +1361,6 @@ impl WorkbenchViewGrid {
                 let Some((_, tab)) = self.groups[group_index].tabs.tab_at(position) else {
                     return ViewDragOutcome::None;
                 };
-                self.active_group = Some(self.groups[group_index].key.clone());
                 self.view_drag_candidate = Some(ViewDragCandidate {
                     group: self.groups[group_index].key.clone(),
                     tab,
@@ -1731,6 +1768,22 @@ impl Widget for WorkbenchViewGrid {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Capture
+            && let UiEventKind::Focus(focus) = &event.kind
+            && focus.kind == UiFocusEventKind::In
+        {
+            // UiScene announces pointer focus before PointerDown. The pointer
+            // path below handles group activation and inactive-tab selection,
+            // so this focus hop must not activate the old selected tab first.
+            if focus.origin != FocusOrigin::Pointer
+                && let Some(index) = self.groups.iter().position(|group| {
+                    group.tabs.id() == ctx.target() || ctx.path().contains(&group.tabs.id())
+                })
+            {
+                self.emit_group_activation(index, ctx);
+            }
+            return;
+        }
         if matches!(
             &event.kind,
             UiEventKind::Key(key) if key.key == UiKey::Escape
@@ -1747,6 +1800,51 @@ impl Widget for WorkbenchViewGrid {
         };
         if pointer.button != PointerButton::Primary {
             return;
+        }
+        // Group activation is a semantic selection even when its selected tab
+        // does not change. Capture catches clicks consumed by content controls.
+        // An inactive tab already emits its own SelectionChanged on release.
+        if matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target)
+            && pointer.kind == PointerEventKind::Down
+            && !self
+                .splitters
+                .iter()
+                .any(|splitter| rect_contains(splitter.hit, pointer.position))
+            && let Some(index) = self.groups.iter().position(|group| {
+                group.bounds.width() > 0.0
+                    && group.bounds.height() > 0.0
+                    && rect_contains(group.bounds, pointer.position)
+            })
+            && self.active_group.as_deref() != Some(self.groups[index].key.as_str())
+        {
+            let group = &self.groups[index];
+            let tab_will_select = group
+                .tabs
+                .tab_at(pointer.position)
+                .is_some_and(|(_, tab)| group.tabs.active() != Some(tab));
+            if !tab_will_select && group.tabs.close_button_at(pointer.position).is_none() {
+                self.emit_group_activation(index, ctx);
+            }
+        }
+        if ctx.phase() == UiEventPhase::Bubble
+            && pointer.kind == PointerEventKind::Up
+            && self.view_drag.is_none()
+            && let Some(index) = self.group_index_by_tabs(ctx.target())
+            && self.groups[index]
+                .tabs
+                .close_button_at(pointer.position)
+                .is_none()
+            && self.groups[index]
+                .tabs
+                .tab_at(pointer.position)
+                .is_some_and(|(_, tab)| self.groups[index].tabs.active() == Some(tab))
+            && self.active_group.as_deref() != Some(self.groups[index].key.as_str())
+        {
+            // The tab's selection action already names this view; only mirror
+            // its group here, without producing a second selection action.
+            self.active_group = Some(self.groups[index].key.clone());
+            self.dirty = true;
+            ctx.request_paint();
         }
         let view_drag_owns_pointer = self.view_drag.is_some()
             || (self.view_drag_candidate.is_some()
@@ -2242,7 +2340,9 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use eui::{Label, PointerState, UiInput, UiScene};
+    use eui::{
+        Label, PointerState, SemanticsAction, SemanticsActionRequest, UiInput, UiRuntime, UiScene,
+    };
 
     use super::*;
 
@@ -2430,6 +2530,319 @@ mod tests {
         assert!(grid.split_group("main", "right", ViewDropDirection::Right, 0.5));
         assert!(grid.add_view("right", view("c")));
         grid
+    }
+
+    fn click_selection_actions(scene: &mut UiScene, position: Vec2) -> Vec<eui::UiAction> {
+        let size = Vec2::new(900.0, 600.0);
+        let mut actions = scene
+            .update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position,
+                        pressed: true,
+                        released: false,
+                    }),
+                    pointer_pressed: true,
+                    ..UiInput::default()
+                },
+            )
+            .actions;
+        actions.extend(
+            scene
+                .update(
+                    size,
+                    UiInput {
+                        pointer: Some(PointerState {
+                            position,
+                            pressed: false,
+                            released: true,
+                        }),
+                        ..UiInput::default()
+                    },
+                )
+                .actions,
+        );
+        actions.retain(|action| action.kind == UiActionKind::SelectionChanged);
+        actions
+    }
+
+    fn focusable_group_runtime() -> (UiRuntime, WidgetId, WidgetId, WidgetId) {
+        let first = eui::Button::new("First content");
+        let first_id = first.id();
+        let second = eui::Button::new("Second content");
+        let second_id = second.id();
+        let mut grid = WorkbenchViewGrid::new();
+        grid.add_group("main");
+        grid.add_view("main", WorkbenchView::new("a", "a", Box::new(first)));
+        grid.split_group("main", "right", ViewDropDirection::Right, 0.5);
+        grid.add_view("right", WorkbenchView::new("b", "b", Box::new(second)));
+        grid.set_active_view("main", "a");
+        let grid_id = grid.id();
+        let mut runtime = UiRuntime::new(UiScene::new(grid));
+        let size = Vec2::new(900.0, 600.0);
+        runtime.update(size);
+        runtime.focus_widget(first_id);
+        runtime.update(size);
+        assert_eq!(runtime.scene().focused_widget(), Some(first_id));
+        (runtime, grid_id, first_id, second_id)
+    }
+
+    #[test]
+    fn focus_widget_in_another_group_emits_one_grid_selection() {
+        let (mut runtime, grid_id, _, second_id) = focusable_group_runtime();
+        runtime.focus_widget(second_id);
+        let frame = runtime.update(Vec2::new(900.0, 600.0));
+        let selection = frame
+            .actions
+            .iter()
+            .filter(|action| action.kind == UiActionKind::SelectionChanged)
+            .collect::<Vec<_>>();
+        assert_eq!(selection.len(), 1);
+        assert_eq!(selection[0].source, grid_id);
+        assert!(matches!(
+            &selection[0].value,
+            UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "b"
+        ));
+        assert_eq!(runtime.scene().focused_widget(), Some(second_id));
+        let grid = runtime
+            .scene()
+            .root()
+            .as_any()
+            .downcast_ref::<WorkbenchViewGrid>()
+            .unwrap();
+        assert_eq!(grid.active_group_key(), Some("right"));
+        assert_eq!(grid.active_view_key(), Some("b"));
+        runtime.focus_widget(second_id);
+        assert!(
+            runtime
+                .update(Vec2::new(900.0, 600.0))
+                .actions
+                .iter()
+                .all(|action| action.kind != UiActionKind::SelectionChanged)
+        );
+    }
+
+    #[test]
+    fn accessibility_activation_of_selected_tab_in_another_group_emits_one_grid_selection() {
+        let (mut runtime, grid_id, _, _) = focusable_group_runtime();
+        let (tab, tabs_id) = runtime
+            .scene()
+            .with_widget(grid_id, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                let group = &grid.groups[grid.group_index("right").unwrap()];
+                (group.view_id("b").unwrap().as_uuid(), group.tabs.id())
+            })
+            .unwrap();
+        runtime.perform_semantics_action(SemanticsActionRequest {
+            target: tab,
+            action: SemanticsAction::Activate,
+        });
+        let frame = runtime.update(Vec2::new(900.0, 600.0));
+        let selection = frame
+            .actions
+            .iter()
+            .filter(|action| action.kind == UiActionKind::SelectionChanged)
+            .collect::<Vec<_>>();
+        assert_eq!(selection.len(), 1);
+        assert_eq!(selection[0].source, grid_id);
+        assert!(matches!(
+            &selection[0].value,
+            UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "b"
+        ));
+        assert_eq!(runtime.scene().focused_widget(), Some(tabs_id));
+        assert_eq!(
+            runtime
+                .scene()
+                .root()
+                .as_any()
+                .downcast_ref::<WorkbenchViewGrid>()
+                .unwrap()
+                .active_view_key(),
+            Some("b")
+        );
+        runtime.perform_semantics_action(SemanticsActionRequest {
+            target: tab,
+            action: SemanticsAction::Activate,
+        });
+        assert!(
+            runtime
+                .update(Vec2::new(900.0, 600.0))
+                .actions
+                .iter()
+                .all(|action| action.kind != UiActionKind::SelectionChanged)
+        );
+    }
+
+    #[test]
+    fn accessibility_activation_of_inactive_tab_leaves_only_current_grid_selection_valid() {
+        let (mut runtime, grid_id, _, _) = focusable_group_runtime();
+        let tab = runtime
+            .scene_mut()
+            .with_widget_mut(grid_id, |widget| {
+                let grid = widget
+                    .as_any_mut()
+                    .downcast_mut::<WorkbenchViewGrid>()
+                    .unwrap();
+                grid.add_view("right", view("next"));
+                grid.set_active_view("right", "b");
+                grid.set_active_view("main", "a");
+                let group = &grid.groups[grid.group_index("right").unwrap()];
+                group.view_id("next").unwrap().as_uuid()
+            })
+            .unwrap();
+        runtime.update(Vec2::new(900.0, 600.0));
+        runtime.perform_semantics_action(SemanticsActionRequest {
+            target: tab,
+            action: SemanticsAction::Activate,
+        });
+        let frame = runtime.update(Vec2::new(900.0, 600.0));
+        let grid = runtime
+            .scene()
+            .root()
+            .as_any()
+            .downcast_ref::<WorkbenchViewGrid>()
+            .unwrap();
+        assert_eq!(grid.active_group_key(), Some("right"));
+        assert_eq!(grid.active_view_key(), Some("next"));
+        let selection = frame
+            .actions
+            .iter()
+            .filter(|action| action.kind == UiActionKind::SelectionChanged)
+            .collect::<Vec<_>>();
+        assert_eq!(selection.len(), 2);
+        // Accessibility commits owner focus before selecting its inactive tab.
+        // The application's Grid-source identity guard rejects this old key.
+        assert_eq!(selection[0].source, grid_id);
+        assert!(matches!(
+            &selection[0].value,
+            UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key != grid.active_view_key().unwrap()
+        ));
+        assert_ne!(selection[1].source, grid_id);
+        assert!(matches!(
+            &selection[1].value,
+            UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "next"
+        ));
+    }
+
+    #[test]
+    fn clicking_selected_tab_in_another_group_emits_one_grid_selection() {
+        let mut grid = WorkbenchViewGrid::new();
+        grid.add_group("main");
+        grid.add_view("main", view("a"));
+        grid.split_group("main", "right", ViewDropDirection::Right, 0.5);
+        grid.add_view("right", view("b"));
+        grid.set_active_view("main", "a");
+        let id = grid.id();
+        let mut scene = UiScene::new(grid);
+        scene.update(Vec2::new(900.0, 600.0), UiInput::default());
+        let position = scene
+            .with_widget(id, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                let group = &grid.groups[grid.group_index("right").unwrap()];
+                let rect = group.tabs.tab_bounds(group.view_id("b").unwrap()).unwrap();
+                (rect.min + rect.max) * 0.5
+            })
+            .unwrap();
+        let actions = click_selection_actions(&mut scene, position);
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].source, id);
+        assert_eq!(
+            actions[0].value,
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text("b".into())),
+            }
+        );
+        let grid = scene
+            .root()
+            .as_any()
+            .downcast_ref::<WorkbenchViewGrid>()
+            .unwrap();
+        assert_eq!(grid.active_group_key(), Some("right"));
+        assert_eq!(grid.active_view_key(), Some("b"));
+        assert!(click_selection_actions(&mut scene, position).is_empty());
+    }
+
+    #[test]
+    fn clicking_consuming_content_in_another_group_activates_its_view_once() {
+        let mut grid = WorkbenchViewGrid::new();
+        grid.add_group("main");
+        grid.add_view("main", view("a"));
+        grid.split_group("main", "right", ViewDropDirection::Right, 0.5);
+        let button = eui::Button::new("Content control");
+        let button_id = button.id();
+        grid.add_view("right", WorkbenchView::new("b", "b", Box::new(button)));
+        grid.set_active_view("main", "a");
+        let id = grid.id();
+        let mut scene = UiScene::new(grid);
+        scene.update(Vec2::new(900.0, 600.0), UiInput::default());
+        let position = scene
+            .with_widget(button_id, |widget| {
+                let rect = widget.bounds();
+                (rect.min + rect.max) * 0.5
+            })
+            .unwrap();
+        let actions = click_selection_actions(&mut scene, position);
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].source, id);
+        assert!(matches!(
+            &actions[0].value,
+            UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "b"
+        ));
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<WorkbenchViewGrid>()
+                .unwrap()
+                .active_view_key(),
+            Some("b")
+        );
+        assert!(click_selection_actions(&mut scene, position).is_empty());
+    }
+
+    #[test]
+    fn selecting_inactive_tab_in_another_group_does_not_duplicate_tab_selection() {
+        let mut grid = two_group_grid();
+        grid.add_view("right", view("d"));
+        grid.set_active_view("right", "c");
+        grid.set_active_view("main", "a");
+        let id = grid.id();
+        let mut scene = UiScene::new(grid);
+        scene.update(Vec2::new(900.0, 600.0), UiInput::default());
+        let (position, tab_id) = scene
+            .with_widget(id, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                let group = &grid.groups[grid.group_index("right").unwrap()];
+                let rect = group.tabs.tab_bounds(group.view_id("d").unwrap()).unwrap();
+                ((rect.min + rect.max) * 0.5, group.tabs.id())
+            })
+            .unwrap();
+        let main_tabs = scene
+            .with_widget(id, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                grid.groups[grid.group_index("main").unwrap()].tabs.id()
+            })
+            .unwrap();
+        let mut runtime = UiRuntime::new(scene);
+        runtime.focus_widget(main_tabs);
+        runtime.update(Vec2::new(900.0, 600.0));
+        let scene = runtime.scene_mut();
+        let actions = click_selection_actions(scene, position);
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].source, tab_id);
+        assert!(matches!(
+            &actions[0].value,
+            UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "d"
+        ));
+        let grid = scene
+            .root()
+            .as_any()
+            .downcast_ref::<WorkbenchViewGrid>()
+            .unwrap();
+        assert_eq!(grid.active_group_key(), Some("right"));
+        assert_eq!(grid.active_view_key(), Some("d"));
     }
 
     #[test]

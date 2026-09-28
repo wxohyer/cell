@@ -55,6 +55,13 @@ EditorRegistry 按 AssetKind 路由：
 切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。Blueprint、UI 和 Scene 的
 正式工作流都通过此应用组合；领域模型分别由 `blueprint_editor`、`ui_editor` 和 `scene_editor` 提供。
 
+TitleBar 主工具栏首期正在接入：中槽显示活动文档身份和 Blueprint 执行／终止、UI 设计／预览、
+Scene 正式运行／暂停／终止。应用标题栏为 48px，窄窗口缩略文档名、辅助状态和按钮文字，主要动作
+保持可达；保存与历史仍由原入口处理。Scene 局部动画使用“预演”措辞，与正式运行会话区分。
+呈现与目标复核位于 [`titlebar_toolbar`](src/titlebar_toolbar.rs) 和 [`ui/titlebar`](src/ui/titlebar.rs)，
+领域状态仍在原 frontend／控制器中。规格、当前验证状态和平台验收要求见
+[TitleBar 主工具栏实施说明](../../docs/architecture/editor-titlebar-toolbar.md)。
+
 Project Browser 默认作为 Bottom Panel 的 `Project` View，初始高度约 280 logical px。左侧
 Source Tree 与右侧 Asset View 可分别显隐；两者同显时 Tree 只显示目录，Asset View 显示当前目录
 直接子项。面包屑和前进/后退维护目录导航，Tiles/List 共用选择。最大化由 Workbench 扩展同一个

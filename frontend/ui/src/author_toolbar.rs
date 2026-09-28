@@ -1,4 +1,4 @@
-//! Six declaratively declared UI editor tools with the current compact layout.
+//! Local save and canvas tools; presentation mode lives in the TitleBar.
 use crate::author_view::State;
 use cell_icons::IconRef;
 use editor_ui_shared::input_intent as editor_input;
@@ -18,7 +18,7 @@ pub(super) struct AuthorToolbar {
 
 impl AuthorToolbar {
     pub(super) fn new(children: Vec<eui::WidgetRef>, state: Rc<RefCell<State>>) -> Self {
-        assert_eq!(children.len(), 6);
+        assert_eq!(children.len(), 4);
         Self {
             id: WidgetId::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -38,7 +38,7 @@ impl Widget for AuthorToolbar {
         self.bounds
     }
     fn preferred_size(&self) -> Vec2 {
-        Vec2::new(450., 36.)
+        Vec2::new(338., 36.)
     }
     fn layout_support(&self) -> LayoutSupport {
         LayoutSupport::Slot
@@ -52,11 +52,11 @@ impl Widget for AuthorToolbar {
             self.dirty = true;
         }
         let width = rect.width().max(0.);
-        let compact = width < 420.;
-        let positions = [0., 56., 112., 172., 204., 236., width];
+        let compact = width < 308.;
+        let positions = [0., 60., 92., 124., width];
         for (index, child) in self.children.iter_mut().enumerate() {
             let (start, end) = if compact {
-                (index as f32 * width / 6., (index + 1) as f32 * width / 6.)
+                (index as f32 * width / 4., (index + 1) as f32 * width / 4.)
             } else {
                 (positions[index], positions[index + 1])
             };
@@ -268,19 +268,6 @@ impl Widget for AuthorToolButton {
                 &label,
                 tint,
                 12.,
-                None,
-            );
-        }
-        if self.index == if state.toolbar_is_design() { 0 } else { 1 } {
-            renderer.draw_rect(
-                Rect::from_min_max(
-                    Vec2::new(self.bounds.min.x + 4., self.bounds.max.y - 2.),
-                    Vec2::new(
-                        (self.bounds.max.x - 4.).max(self.bounds.min.x + 4.),
-                        self.bounds.max.y,
-                    ),
-                ),
-                Some(Color32::from_rgb(86, 157, 255)),
                 None,
             );
         }

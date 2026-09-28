@@ -29,6 +29,7 @@ mod clock_tests;
 struct Record {
     asset: AssetId,
     root: WidgetId,
+    title: String,
     surface: Surface,
 }
 pub use scene_editor_frontend::scene_document_view::SceneCanvasIds;
@@ -278,7 +279,7 @@ impl EditorDocuments {
                         }
                         grid.add_view(
                             &group,
-                            WorkbenchView::new(key, title, content)
+                            WorkbenchView::new(key, title.clone(), content)
                                 .with_icon(icon)
                                 .closable(true),
                         )
@@ -290,6 +291,7 @@ impl EditorDocuments {
                         Record {
                             asset,
                             root,
+                            title,
                             surface,
                         },
                     );
@@ -394,6 +396,9 @@ impl EditorDocuments {
             controller.clear_model_preview();
         }
         for (key, record) in &mut self.records {
+            if let Some((_, title, _)) = catalog.iter().find(|(id, _, _)| *id == record.asset) {
+                record.title.clone_from(title);
+            }
             match &mut record.surface {
                 Surface::Preview(document) => document.sync(
                     ui,
@@ -569,6 +574,50 @@ impl EditorDocuments {
                 },
             );
         }
+    }
+
+    pub(crate) fn active_titlebar_document(
+        &self,
+        ui: &DeclarativeUi,
+    ) -> Option<(
+        ProjectId,
+        AssetId,
+        EditorKind,
+        WidgetId,
+        Option<String>,
+        String,
+    )> {
+        let active = self.active.as_ref()?;
+        let record = self.records.get(active)?;
+        let kind = match record.surface {
+            Surface::Scene(_) => EditorKind::Scene,
+            Surface::Ui(_) => EditorKind::Ui,
+            Surface::Blueprint(_) => EditorKind::Blueprint,
+            _ => return None,
+        };
+        let (group, grid_view) = ui
+            .runtime()
+            .scene()
+            .with_widget(self.tabs, |w| {
+                w.as_any().downcast_ref::<WorkbenchViewGrid>().map(|g| {
+                    (
+                        g.active_group_key().map(str::to_owned),
+                        g.active_view_key().map(str::to_owned),
+                    )
+                })
+            })
+            .flatten()?;
+        if grid_view.as_ref() != Some(active) {
+            return None;
+        }
+        Some((
+            self.project?,
+            record.asset,
+            kind,
+            record.root,
+            group,
+            record.title.clone(),
+        ))
     }
 
     pub fn active_ui_views(&self) -> Option<UiAuthorViews> {
@@ -1712,6 +1761,12 @@ impl EditorDocuments {
                 .runtime()
                 .scene()
                 .with_widget(self.tabs, |w| {
+                    if action.source == self.tabs {
+                        return action.kind == UiActionKind::SelectionChanged
+                            && w.as_any()
+                                .downcast_ref::<WorkbenchViewGrid>()
+                                .is_some_and(|grid| grid.active_view_key() == Some(key.as_str()));
+                    }
                     let mut valid = false;
                     w.visit_all_children(&mut |child| {
                         if child.id() == action.source {

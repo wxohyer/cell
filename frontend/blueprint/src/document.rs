@@ -15,12 +15,13 @@ thread_local! {
 pub struct BlueprintDocument {
     pub views: BlueprintViews,
     pub toolbar: WidgetId,
-    status: WidgetId,
     commands: Vec<(WidgetId, &'static str)>,
     template: TemplateInstance,
 }
 
 pub struct BlueprintToolbarState<'a> {
+    // Runtime fields remain compatible with the Host's presentation snapshot.
+    // Runtime controls and status are presented by the window TitleBar.
     pub active: bool,
     pub ready: bool,
     pub running: bool,
@@ -54,8 +55,6 @@ impl BlueprintDocument {
             "blueprint-save",
             "blueprint-undo",
             "blueprint-redo",
-            "blueprint-run",
-            "blueprint-stop",
             "blueprint-fit",
         ] {
             let id = template.id(command).expect("declared Blueprint command");
@@ -63,7 +62,6 @@ impl BlueprintDocument {
             commands.push((id, command));
         }
         let toolbar_id = template.id("blueprint-toolbar").unwrap();
-        let status_id = template.id("blueprint-run-status").unwrap();
         let root = template.take_root();
         assert!(root.as_any().is::<eui_components::ViewportTools>());
         (
@@ -71,7 +69,6 @@ impl BlueprintDocument {
             Self {
                 views,
                 toolbar: toolbar_id,
-                status: status_id,
                 commands,
                 template,
             },
@@ -99,8 +96,6 @@ impl BlueprintDocument {
         for &(id, command) in &self.commands {
             let enabled = match command {
                 "blueprint-fit" => true,
-                "blueprint-run" => state.ready && !state.running,
-                "blueprint-stop" => state.active && state.running,
                 "blueprint-save" => state.ready && state.writable && state.dirty,
                 "blueprint-undo" => state.ready && state.writable && state.can_undo,
                 "blueprint-redo" => state.ready && state.writable && state.can_redo,
@@ -115,20 +110,6 @@ impl BlueprintDocument {
                     }
                 });
         }
-        let text = if state.active && !state.run_status.is_empty() {
-            state.run_status
-        } else {
-            "未运行"
-        };
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.status, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Label>()
-                    .unwrap()
-                    .set_text(text);
-            });
     }
 }
 
@@ -142,8 +123,20 @@ mod tests {
         let (right_root, right) = BlueprintDocument::new();
         assert_ne!(left_root.id(), right_root.id());
         assert_ne!(left.toolbar, right.toolbar);
-        assert_eq!(left.commands.len(), 6);
+        assert_eq!(
+            left.commands
+                .iter()
+                .map(|(_, command)| *command)
+                .collect::<Vec<_>>(),
+            vec![
+                "blueprint-save",
+                "blueprint-undo",
+                "blueprint-redo",
+                "blueprint-fit"
+            ]
+        );
         for &(id, command) in &left.commands {
+            assert_ne!(Some(id), right.template.id(command));
             assert_eq!(
                 left.command_for(&UiAction::new(id, UiActionKind::Activated)),
                 Some(command)
@@ -153,5 +146,18 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn document_toolbar_leaves_runtime_controls_to_the_titlebar() {
+        let (_, document) = BlueprintDocument::new();
+        for name in ["blueprint-run", "blueprint-stop", "blueprint-run-status"] {
+            assert_eq!(document.template.id(name), None);
+        }
+        let fit = document.template.id("blueprint-fit").unwrap();
+        assert_eq!(
+            document.command_for(&UiAction::new(fit, UiActionKind::ValueChanged)),
+            None
+        );
     }
 }

@@ -350,9 +350,79 @@ fn slot_value(raw: &Value) -> Value {
     }
     scalar("text", raw.clone())
 }
+/// Declarative ABI inventory. Actual supported operations come from the runtime Host.
+fn program_inventory() -> Value {
+    use blueprint_editor::NodeTemplate;
+    let specs = blueprint::builtin_operation_specs();
+    let registry = blueprint_editor::BlueprintNodeRegistry::new();
+    let templates: Vec<_> = registry.definitions().iter().map(|d| {
+        let configuration = match d.template {
+            NodeTemplate::GetVariable | NodeTemplate::SetVariable | NodeTemplate::EventParameter
+            | NodeTemplate::GetBinding | NodeTemplate::EmitEvent | NodeTemplate::WaitEvent
+            | NodeTemplate::CallFunction | NodeTemplate::CallTask => Some(json!({
+                "property":"blueprint.symbol", "value_kind":"reference",
+                "discovery":"Read the node blueprint.symbol_schema, query the referenced definition/entry graph and choose a matching complete SemanticRef. Never construct a choice from UUID text."})),
+            NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => Some(json!({
+                "property":"blueprint.host_signature", "value_kind":"object",
+                "discovery":"Read blueprint.host_signature_schema then the referenced behavior.host_operations catalog. Select matching kind and exact operation/version.",
+                "example":{"kind":"object","value":{"blueprint.host_operation":{"kind":"text","value":"runtime.log"},"blueprint.host_version":{"kind":"integer","value":1}}}})),
+            NodeTemplate::Convert => Some(json!({"property":"blueprint.conversion_type", "value_kind":"text", "choices_property":"blueprint.conversion_choices"})),
+            NodeTemplate::Compare => Some(json!({"property":"blueprint.comparison", "value_kind":"text", "choices_property":"blueprint.comparison_choices"})),
+            NodeTemplate::Return => Some(json!({"discovery":"Output pins derive from the current entry interface. Query current node pins after interface changes."})),
+            _ => None,
+        };
+        json!({"template":d.template,"kind":d.kind,"label":d.label,"description":d.description,
+            "intent":d.intent.label(),"category":d.category.label(),"aliases":d.aliases,
+            "requires_definition_context":d.template.requires_definition_context(),
+            "dynamic_signature":d.template.has_dynamic_signature(),"configuration":configuration,
+            "ports":d.ports.iter().map(|p| json!({"key":p.key,"label":p.label,"type":p.data_type,"direction":p.direction})).collect::<Vec<_>>()})
+    }).collect();
+    let parameter = |p: &blueprint::HostParameter| {
+        use blueprint::{ObjectKind as K, ValueType as T};
+        let ty = match p.ty {
+            T::Int => "integer",
+            T::Float => "number",
+            T::Bool => "boolean",
+            T::Str => "string",
+            T::Text => "text",
+            T::Color => "color",
+            T::Name => "name",
+            T::Vector => "vector",
+            T::Object => "object",
+            T::Handle => "handle",
+            T::Resource => "resource",
+            T::None => "none",
+            T::Any => "any",
+        };
+        let kind = p.object_kind.map(|k| match k {
+            K::UiInstance => "ui_instance",
+            K::UiWidget => "ui_widget",
+            K::SceneInstance => "scene_instance",
+            K::PrefabInstance => "prefab_instance",
+            K::Entity => "entity",
+            K::Component => "component",
+            K::Animator => "animator",
+        });
+        json!({"name":p.name,"type":ty,"object_kind":kind})
+    };
+    let budget = blueprint::ExecutionLimits::default();
+    json!({
+        "runtime_id_prefixes":{"run":blueprint::RunId::PREFIX,"owner":blueprint::OwnerId::PREFIX,"instance":blueprint::BehaviorInstanceId::PREFIX,"invocation":blueprint::InvocationId::PREFIX,"task":blueprint::TaskId::PREFIX,"frame":blueprint::FrameId::PREFIX,"host_task":blueprint::HostTaskId::PREFIX},
+        "author_templates":templates,
+        "builtin_host_operation_specs":specs.iter().map(|s|json!({"operation":s.operation.identifier(),"version":s.version,"kind":s.kind,"inputs":s.inputs.iter().map(&parameter).collect::<Vec<_>>(),"outputs":s.outputs.iter().map(&parameter).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+        "host_author_inventory":blueprint_editor::behavior::host_operation_inventory(&specs).expect("formal built-in Host signatures"),
+        "host_support":{"catalog_is_runtime_availability":false,"status":"declaration_only", "requirement":"Compiler and runtime must validate the exact typed operation/version/kind/signature against the actual registered Host. UI/Scene/Animator business Hosts are implemented in subsequent M4-M6 stages; a declared ABI is not an implemented operation."},
+        "author_route":{"create":"ApplySemanticAction / blueprint.node_create using the discovered graph affordance and template kind", "configure":"ApplySemanticAction / blueprint.property_set with blueprint.property_name: Text and blueprint.property_value: SemanticValue on the complete node reference", "refresh":"After successful configuration, query new pins and complete identities before blueprint.connect; dynamic signatures are authoritative and incompatible existing edges cause NeedsRebind, never silently removed.", "receipt":"prepare, review, apply then operation.ack for each determinate terminal receipt"},
+        "compatibility":{"program_features_minimum_project_epoch":9,"embedded_behavior_minimum_project_epoch":8,"ui_schema_version":4,"blueprint_schema_version":3,"scene_schema_version":6,"legacy":"The original 17 templates retain LegacyMain support. Definition declarations and M3 program templates require definition context; no silent format upgrade. Use formal domain migration review when NeedsMigration is returned."},
+        "execution_budget":{"steps_per_invocation":budget.steps,"call_depth":budget.depth,"retained_bytes_per_invocation":budget.retained_bytes,"single_value_bytes":budget.value_bytes,"scope":"Shared across Yield, suspension, resume and child calls; scheduler slices never reset these limits."},
+        "value_identity":"Live object handles carry run/owner/object category/generation; resource values carry frozen project/resource/version identity. Object or UUID strings are not live handles. Bindings resolve inside the registered instance.",
+        "runtime_contract":"Effects require flow activation; query and variable reads invalidate on state epoch. Functions may Yield but cannot suspend; tasks/handlers may wait. Private variables and lifecycle events are owner scoped, cross-instance events require an exported interface. No runtime author document mutation."
+    })
+}
 pub fn bundle() -> Value {
     let limits = blueprint_editor::DefinitionLimits::default();
     let mut bundle = json!({"$defs":defs(),"supported_prepare_commands":prepare_tags(),"semantic_schema_version":cell_semantics::SEMANTIC_SCHEMA_VERSION,"asset_query_schema_version":cell_project::ASSET_QUERY_SCHEMA_VERSION,"slot_argument_definition":"SlotValueStoredSlot","typed_id_prefixes":{"project":db::ProjectId::PREFIX,"asset":db::AssetId::PREFIX,"asset_revision":db::AssetRevisionId::PREFIX,"ui_node":ui_editor::UiNodeId::PREFIX,"blueprint_node":blueprint_editor::BlueprintNodeId::PREFIX,"blueprint_pin":blueprint_editor::BlueprintPinId::PREFIX,"blueprint_definition":blueprint_editor::DefinitionId::PREFIX,"blueprint_graph":blueprint_editor::GraphId::PREFIX,"blueprint_binding":blueprint_editor::BindingId::PREFIX,"blueprint_variable":blueprint_editor::VariableId::PREFIX,"blueprint_event":blueprint_editor::EventId::PREFIX,"blueprint_export":blueprint_editor::ExportId::PREFIX,"blueprint_port":blueprint_editor::PortId::PREFIX,"blueprint_handler":blueprint_editor::HandlerId::PREFIX,"semantic_request":cell_semantics::SemanticRequestId::PREFIX,"semantic_session":cell_semantics::SemanticSessionId::PREFIX,"checkpoint":db::ProjectCheckpointId::PREFIX},"author_semantic_request":{"expected_revision":"required exact document revision, not null","dry_run":false},"slot_rules":{"units":"pixels use logical pixels; percent/fraction/anchor/pivot values are normalized 0..1","margin_order":["left","top","right","bottom"],"array_limits":"min/max are width,height pairs; null means no maximum","cross_fields":"max >= min; stretched anchor min < max and corresponding item length Auto; Dock Center uses pixels 0, min 0, max null, resizable false; Slot kind must match parent child policy"},"behavior_argument_definitions":{"behavior.value":"BehaviorAuthorValueArgument","behavior.inputs":"BehaviorPortArguments","behavior.outputs":"BehaviorPortArguments","behavior.resource":"BehaviorResourceArgument"},"behavior_budget":{"graphs":limits.graphs,"nodes":limits.nodes,"connections":limits.connections,"text_bytes":limits.text_bytes,"declarations":limits.declarations,"ports":limits.ports},"validation":"Wire shapes do not replace domain validation, authorization, policy, revision or layout compatibility."});
+    bundle["blueprint_program"] = program_inventory();
     bundle["behavior_operation_schema"] =
         serde_json::to_value(blueprint_editor::behavior::behavior_operation_schema())
             .expect("formal shared behavior schema");
@@ -649,6 +719,161 @@ mod behavior_wire_tests {
         assert_eq!(
             schema["behavior_operation_schema"],
             serde_json::to_value(blueprint_editor::behavior::behavior_operation_schema()).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod program_inventory_tests {
+    use super::*;
+    #[test]
+    fn formal_templates_and_abi_specs_are_complete_but_not_availability_claims() {
+        let inventory = bundle()["blueprint_program"].clone();
+        let registry = blueprint_editor::BlueprintNodeRegistry::new();
+        let templates = inventory["author_templates"].as_array().unwrap();
+        assert_eq!(templates.len(), registry.definitions().len());
+        assert_eq!(templates.len(), 37);
+        for definition in registry.definitions() {
+            let template = serde_json::to_value(definition.template).unwrap();
+            let published = templates
+                .iter()
+                .find(|t| t["template"] == template)
+                .unwrap();
+            assert_eq!(published["kind"], json!(definition.kind));
+            assert_eq!(
+                published["dynamic_signature"],
+                definition.template.has_dynamic_signature()
+            );
+            assert_eq!(
+                published["requires_definition_context"],
+                definition.template.requires_definition_context()
+            );
+            assert_eq!(
+                published["ports"].as_array().unwrap().len(),
+                definition.ports.len()
+            );
+        }
+        let specs = blueprint::builtin_operation_specs();
+        let published = inventory["builtin_host_operation_specs"]
+            .as_array()
+            .unwrap();
+        assert_eq!(published.len(), specs.len());
+        assert_eq!(published.len(), blueprint::HostOperation::ALL.len());
+        for spec in &specs {
+            let row = published
+                .iter()
+                .find(|r| r["operation"] == spec.operation.identifier())
+                .unwrap();
+            assert_eq!(row["version"], spec.version);
+            assert_eq!(row["kind"], json!(spec.kind));
+            assert_eq!(row["inputs"].as_array().unwrap().len(), spec.inputs.len());
+            assert_eq!(row["outputs"].as_array().unwrap().len(), spec.outputs.len());
+            for (input, formal) in row["inputs"].as_array().unwrap().iter().zip(&spec.inputs) {
+                assert_eq!(input["name"], formal.name);
+                assert_eq!(input["object_kind"].is_null(), formal.object_kind.is_none());
+            }
+        }
+        assert_eq!(
+            inventory["host_author_inventory"],
+            serde_json::to_value(
+                blueprint_editor::behavior::host_operation_inventory(&specs).unwrap()
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            inventory["host_support"]["catalog_is_runtime_availability"],
+            false
+        );
+        assert_eq!(inventory["host_support"]["status"], "declaration_only");
+        assert_eq!(
+            inventory["runtime_id_prefixes"]["run"],
+            blueprint::RunId::PREFIX
+        );
+        assert_eq!(
+            inventory["runtime_id_prefixes"]["host_task"],
+            blueprint::HostTaskId::PREFIX
+        );
+        assert_eq!(
+            inventory["compatibility"]["program_features_minimum_project_epoch"],
+            9
+        );
+        let budget = blueprint::ExecutionLimits::default();
+        assert_eq!(
+            inventory["execution_budget"]["steps_per_invocation"],
+            budget.steps
+        );
+        assert_eq!(inventory["execution_budget"]["call_depth"], budget.depth);
+        assert_eq!(
+            inventory["execution_budget"]["retained_bytes_per_invocation"],
+            budget.retained_bytes
+        );
+        assert_eq!(
+            inventory["execution_budget"]["single_value_bytes"],
+            budget.value_bytes
+        );
+    }
+    #[test]
+    fn dynamic_host_selection_is_a_namespaced_semantic_value_and_flow_mode_is_explicit() {
+        let inventory = program_inventory();
+        let templates = inventory["author_templates"].as_array().unwrap();
+        let host = templates
+            .iter()
+            .find(|v| v["template"] == "host_command")
+            .unwrap();
+        let value: cell_semantics::SemanticValue =
+            serde_json::from_value(host["configuration"]["example"].clone()).unwrap();
+        assert!(matches!(value, cell_semantics::SemanticValue::Object(_)));
+        assert_eq!(
+            host["configuration"]["property"],
+            "blueprint.host_signature"
+        );
+        let variable = templates
+            .iter()
+            .find(|v| v["template"] == "get_variable")
+            .unwrap();
+        assert_eq!(variable["configuration"]["value_kind"], "reference");
+        assert!(
+            variable["configuration"]["discovery"]
+                .as_str()
+                .unwrap()
+                .contains("complete SemanticRef")
+        );
+        let specs = inventory["builtin_host_operation_specs"]
+            .as_array()
+            .unwrap();
+        let transform = specs
+            .iter()
+            .find(|v| v["operation"] == "scene.set_transform")
+            .unwrap();
+        assert!(
+            transform["inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "rotation_euler_degrees" && p["type"] == "vector")
+        );
+        let ui = specs
+            .iter()
+            .find(|v| v["operation"] == "ui.set_text")
+            .unwrap();
+        assert!(
+            ui["inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["type"] == "handle" && p["object_kind"] == "ui_widget")
+        );
+        let create = specs
+            .iter()
+            .find(|v| v["operation"] == "ui.create")
+            .unwrap();
+        assert_eq!(create["kind"], "task");
+        assert!(
+            create["inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["type"] == "resource")
         );
     }
 }

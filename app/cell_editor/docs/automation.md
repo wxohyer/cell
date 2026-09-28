@@ -171,12 +171,65 @@ owner 的 `behavior.host_events`；不要从展示文字或源码猜 `onClick` �
 图尚未完成或不可执行不等于无法保存，运行能力仍有独立阶段门禁。
 
 领域需要先迁移时，执行独立 `domain.migration.prepare` 并审阅全量 review，再消费原票据。
-目标格式为 Project epoch 8、UI 4、Blueprint 3、Scene 6；迁移可以涉及 saved/dirty、历史和退休资产
+当前程序作者模式迁移目标为 Project epoch 9、UI 4、Blueprint 3、Scene 6（旧内嵌行为最低 epoch 8）；迁移可以涉及 saved/dirty、历史和退休资产
 闭包，所选 assets 只是正式 Project 处理器的输入，不能假设全部修改范围仅为选中项。
 备份、检查点、两次发布与历史屏障是正式迁移的一部分，不伪装为“迁移加创建处理器的一次 Undo”。
 迁移结果确定后重新查询新基线，再建立行为请求。票据不可由 JSON 或作者 bytes 伪造。Migration handles 最多 4 个、总计划估算预算 256 MiB、
 有效期 300 秒；完整 review 最大 8 MiB，超预算拒绝而不是截断。prepare 为后台纯准备，
 apply 纳入 Host 作者 Busy；票据在原 instance/session/generation 及读取版本范围内一次消费。
+
+## M3 模板、Host ABI 与动态 Pin 发现
+
+CLI `capabilities` / MCP `editor.capabilities` 回应的 `schemas.blueprint_program` 发布 37 个正式作者模板，包含 template/kind、
+意图、说明、静态端口、Definition 上下文要求、动态签名标记与配置属性。
+目录直接来自 `BlueprintNodeRegistry`；`builtin_host_operation_specs` 来自运行内核的
+`builtin_operation_specs()`，完整列出 operation/version/kind 及参数、结果类型和 object_kind。
+`host_author_inventory` 是同一目录的 namespaced SemanticValue 投影，可与宿主的
+`behavior.host_operations` 核对。Handle 与冻结 Resource 的类型不同，UUID/Text/Object
+不得冒充实时对象；实时对象还校验 run/owner、对象类别及 generation。
+
+这些 ABI 是声明目录。M3 运行内核已执行类型化调用、预算和等待协议，具体 UI、Scene、
+Animator 业务 Host 按 M4–M6 接入；运行时必须再次验证实际注册的 operation/version/kind
+及完整签名。目录出现一个 operation 不表示当前应用已实现它。
+
+配置动态节点的正式流程：
+
+1. 用 `document.query` / `capabilities.discover` 获取当前 Graph 的完整 Reference 和创建 affordance；
+   `blueprint.node_create` 的模板参数使用发现返回的 kind。
+2. 查询创建后的 Node。变量、事件、Binding、接口节点读取 `blueprint.symbol_schema`，
+   按其中 declaration_scope、allowed_kinds 和 entry_graph 查询相应正式声明，选择完整 Reference。
+   不能只拿最后一段 UUID 文本构造选择值。Host 节点读 `blueprint.host_signature_schema`，
+   再读其 catalog_owner 的 `behavior.host_operations`，匹配 query/command/task 与精确版本。
+3. 在完整 Node Reference 上提交 `blueprint.property_set`；参数
+   `blueprint.property_name` 为 Text，`blueprint.property_value` 为下表的 SemanticValue。
+4. review 后 apply；重新查询当前 Pin 身份再连接。签名变更不会静默删除旧连接；
+   `NeedsRebind` 时先通过正式命令移除不兼容连接，再配置并重建连接。
+5. 每次确定终态仍需 `operation.ack`；未确定的写入不确认、不重试。
+
+| 属性 | value 及选择来源 |
+| --- | --- |
+| `blueprint.symbol` | Reference；当前 Definition 中相应 Variable/Event/Binding/Interface/Port 的完整身份。 |
+| `blueprint.host_signature` | Object；两个 namespaced 字段 `blueprint.host_operation: Text` 和 `blueprint.host_version: Integer`，使用宿主正式目录中匹配 mode 的项。 |
+| `blueprint.conversion_type` | Text；从当前 Node 的 `blueprint.conversion_choices` 读取。 |
+| `blueprint.comparison` | Text；从 `blueprint.comparison_choices` 读取全部 6 种比较方式。 |
+
+例：若正式目录声明当前 HostCommand 可选择 `runtime.log` v1，property_value 编码为：
+
+```json
+{"kind":"object","value":{"blueprint.host_operation":{"kind":"text","value":"runtime.log"},"blueprint.host_version":{"kind":"integer","value":1}}}
+```
+
+配置后动态 Host Pin 使用参数名；事件、接口与返回 Pin 携带稳定 PortId。
+`Return` 输出从当前入口接口派生，无需自己指定 Pin/Port ID。以上选择校验与 GUI 共用
+正式作者 helper，仍只通过 Project Command 修改作者状态，自由 on/bind 属性继续禁止。
+
+M3 新程序特性最低 Project epoch **9**；旧内嵌行为格式仍最低 epoch 8，UI4/Blueprint3/Scene6
+文档版本不变。启用程序作者模式的 Adapter 开启/迁移目标是 epoch 9；旧 17 模板的 LegacyMain
+兼容入口保留，不能静默升级格式。收到 NeedsMigration 时先走正式迁移 review。
+`execution_budget` 来自执行内核：每次 invocation 最多 100,000 步、64 层调用、累计 16 MiB、
+单值 1 MiB；Yield、等待/恢复和子调用共享同一预算，不因调度切片重置。
+函数可 Yield，但不能挂起；handler/task 可 Delay/WaitEvent/HostTask，Host 结果冻结注入，
+恢复不会重复调用外部操作。变量和私有生命周期事件限定自身实例；跨实例事件需公开接口。
 
 ## MCP stdio 配置
 

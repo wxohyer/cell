@@ -94,7 +94,12 @@ impl BlueprintPaint {
         origin: Vec2,
         scale: f32,
     ) -> Option<Rect> {
-        if matches!(node.property, blueprint_editor::NodeProperty::None) {
+        use blueprint_editor::inspector_schema::Field;
+        if matches!(node.property, blueprint_editor::NodeProperty::None)
+            || !blueprint_editor::inspector_schema::fields(node)
+                .iter()
+                .any(|field| matches!(field.field, Field::Value | Field::PrintText))
+        {
             return None;
         }
         let min = origin + position * scale;
@@ -575,7 +580,7 @@ impl BlueprintPaint {
                     draw_zoomed_text(
                         renderer,
                         Vec2::new(center.x + 10.0 * scale, label_y),
-                        pin.label,
+                        pin.label.as_ref(),
                         Color32::from_rgb(184, 191, 202),
                         12.0,
                         scale,
@@ -587,7 +592,7 @@ impl BlueprintPaint {
                     draw_zoomed_text(
                         renderer,
                         Vec2::new(center.x - 10.0 * scale - approximate_width, label_y),
-                        pin.label,
+                        pin.label.as_ref(),
                         Color32::from_rgb(184, 191, 202),
                         12.0,
                         scale,
@@ -716,6 +721,8 @@ pub fn pin_color(data_type: PinType) -> Color32 {
         PinType::Vector => Color32::from_rgb(225, 170, 41),
         PinType::Object => Color32::from_rgb(71, 126, 219),
         PinType::Any => Color32::from_rgb(82, 176, 230),
+        PinType::Handle => Color32::from_rgb(166, 120, 226),
+        PinType::Resource => Color32::from_rgb(220, 172, 87),
     }
 }
 
@@ -736,6 +743,22 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         NodeTemplate::PrintString => Color32::from_rgb(98, 61, 124),
         NodeTemplate::Delay => Color32::from_rgb(118, 82, 37),
         NodeTemplate::FormatText | NodeTemplate::Append => Color32::from_rgb(53, 103, 138),
+        NodeTemplate::GetVariable | NodeTemplate::SetVariable => Color32::from_rgb(37, 111, 101),
+        NodeTemplate::SelfValue | NodeTemplate::OwnerValue | NodeTemplate::GetBinding => {
+            Color32::from_rgb(47, 76, 129)
+        }
+        NodeTemplate::EventParameter | NodeTemplate::EmitEvent => Color32::from_rgb(142, 40, 49),
+        NodeTemplate::WaitEvent => Color32::from_rgb(118, 82, 37),
+        NodeTemplate::Yield | NodeTemplate::Return => Color32::from_rgb(52, 71, 94),
+        NodeTemplate::Convert
+        | NodeTemplate::Compare
+        | NodeTemplate::Subtract
+        | NodeTemplate::Divide
+        | NodeTemplate::Not => Color32::from_rgb(42, 97, 112),
+        NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {
+            Color32::from_rgb(53, 103, 138)
+        }
+        NodeTemplate::CallFunction | NodeTemplate::CallTask => Color32::from_rgb(98, 61, 124),
     };
     if enabled {
         color

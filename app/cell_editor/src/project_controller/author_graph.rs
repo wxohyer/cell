@@ -2,6 +2,12 @@
 //! This module never encodes or publishes an asset.
 use blueprint_editor::{BlueprintDefinition, BlueprintEditor, DefinitionLimits, GraphTarget};
 use cell_project::{ProjectSessionErrorCode, ProjectSessionPortError};
+use std::sync::Arc;
+pub(super) struct AuthorGraphProjection {
+    pub graph: GraphTarget,
+    pub editor: BlueprintEditor,
+    pub definition: Option<Arc<BlueprintDefinition>>,
+}
 
 fn error(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSessionPortError {
     ProjectSessionPortError::new(code, "owner graph projection", message)
@@ -10,14 +16,31 @@ pub(super) fn decode_owner_graph(
     domain: &str,
     bytes: &[u8],
     requested: Option<GraphTarget>,
-) -> Result<(GraphTarget, BlueprintEditor), ProjectSessionPortError> {
+) -> Result<AuthorGraphProjection, ProjectSessionPortError> {
     let invalid = |e: cell_project::ProjectCommandError| {
         error(ProjectSessionErrorCode::InvalidRequest, e.to_string())
     };
     match domain {
-        "cell.blueprint" => blueprint_editor::BlueprintProjectAdapter::new()
-            .decode_graph(bytes, requested)
-            .map_err(invalid),
+        "cell.blueprint" => {
+            let adapter = blueprint_editor::BlueprintProjectAdapter::new();
+            let (graph, editor) = adapter.decode_graph(bytes, requested).map_err(invalid)?;
+            let definition = if matches!(graph, GraphTarget::Definition { .. }) {
+                Some(Arc::new(
+                    adapter
+                        .decode_definition(bytes)
+                        .map_err(invalid)?
+                        .behavior
+                        .definition,
+                ))
+            } else {
+                None
+            };
+            Ok(AuthorGraphProjection {
+                graph,
+                editor,
+                definition,
+            })
+        }
         "cell.ui" => {
             let document = ui_editor::UiProjectAdapter::layout_authoring()
                 .decode_layout(bytes)
@@ -55,7 +78,7 @@ pub(super) fn decode_owner_graph(
 fn project_definition(
     definition: &BlueprintDefinition,
     requested: Option<GraphTarget>,
-) -> Result<(GraphTarget, BlueprintEditor), ProjectSessionPortError> {
+) -> Result<AuthorGraphProjection, ProjectSessionPortError> {
     definition
         .validate(DefinitionLimits::default())
         .map_err(|e| error(ProjectSessionErrorCode::InvalidRequest, format!("{e:?}")))?;
@@ -83,11 +106,12 @@ fn project_definition(
     })?;
     let editor = BlueprintEditor::from_graph_data(data)
         .map_err(|e| error(ProjectSessionErrorCode::InvalidRequest, format!("{e:?}")))?;
-    Ok((
-        GraphTarget::Definition {
+    Ok(AuthorGraphProjection {
+        graph: GraphTarget::Definition {
             definition: definition.id,
             graph,
         },
         editor,
-    ))
+        definition: Some(Arc::new(definition.clone())),
+    })
 }

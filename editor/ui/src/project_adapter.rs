@@ -276,13 +276,18 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
-        if self.create_behavior { 8 } else { 3 }
+        if self.create_behavior { 9 } else { 3 }
     }
 
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         let value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
         if value["schema_version"].as_u64() == Some(4) {
-            Ok(8)
+            let document = self.decode_layout(bytes)?;
+            Ok(document
+                .behavior
+                .as_ref()
+                .map(|behavior| blueprint_editor::required_behavior_epoch(&behavior.definition))
+                .unwrap_or(8))
         } else {
             Ok(3)
         }

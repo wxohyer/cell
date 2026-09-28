@@ -8,6 +8,7 @@ use blueprint_editor_frontend::blueprint_paint;
 use blueprint_editor_frontend::blueprint_palette;
 use blueprint_editor_frontend::blueprint_runtime;
 use blueprint_editor_frontend::blueprint_surface;
+pub mod application_run;
 pub mod automation;
 mod command;
 mod editor_documents;
@@ -15,6 +16,8 @@ mod editor_input;
 mod editor_registry;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
+pub mod run_compile;
+pub mod run_input;
 mod titlebar_toolbar;
 use scene_editor_frontend::effect_binding_dialog;
 mod effect_file_picker;

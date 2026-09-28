@@ -1,0 +1,793 @@
+use crate::{bridge::RuntimeHost, events::QueuedEvent, session::validate_arguments, *};
+use blueprint::*;
+use blueprint_definition::EventId;
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    time::Duration,
+};
+
+pub(crate) struct RuntimeTask {
+    pub vm: ProgramInvocation,
+    pub scope: InvocationScope,
+}
+pub(crate) struct ReadyWork {
+    pub task: TaskId,
+    pub resume: Option<ResumePayload>,
+}
+pub(crate) struct Waiter {
+    pub task: TaskId,
+    pub target: InstanceHandle,
+    pub event: EventId,
+    pub barrier: u64,
+    pub order: u64,
+}
+#[derive(Clone, Debug)]
+pub struct TaskCompletion {
+    pub scope: InvocationScope,
+    pub values: NamedValues,
+}
+#[derive(Default)]
+pub(crate) struct Scheduler {
+    pub tasks: BTreeMap<TaskId, RuntimeTask>,
+    pub ready: BTreeMap<OwnerId, VecDeque<ReadyWork>>,
+    pub active: BTreeMap<OwnerId, TaskId>,
+    pub fair: VecDeque<OwnerId>,
+    pub scheduled: BTreeSet<OwnerId>,
+    pub waiters: Vec<Waiter>,
+    pub timers: BTreeMap<(Duration, u64), TaskId>,
+    pub host_tickets: BTreeMap<HostTaskHandle, TaskId>,
+    pub order: u64,
+    pub completed: VecDeque<TaskCompletion>,
+}
+impl Scheduler {
+    pub fn ready_count(&self) -> usize {
+        self.ready.values().map(VecDeque::len).sum()
+    }
+    pub fn mark_ready(&mut self, owner: OwnerId) {
+        if self.scheduled.insert(owner) {
+            self.fair.push_back(owner);
+        }
+    }
+    pub fn enqueue(&mut self, owner: OwnerId, work: ReadyWork) {
+        self.ready.entry(owner).or_default().push_back(work);
+        self.mark_ready(owner);
+    }
+    pub fn next_order(&mut self) -> RuntimeResult<u64> {
+        self.order = self.order.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::Budget, "scheduler sequence exhausted")
+        })?;
+        Ok(self.order)
+    }
+}
+impl RunSession {
+    pub fn start(
+        &mut self,
+        instance: InstanceHandle,
+        entry: EntryKey,
+        arguments: NamedValues,
+    ) -> RuntimeResult<TaskId> {
+        self.ensure_open()?;
+        let record = self.instance(instance)?;
+        if self.owners.get(self.run, instance.owner)?.state != OwnerState::Ready {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::NotReady,
+                "owner must be mounted before invocation",
+            ));
+        }
+        let definition = record.program.entries.get(&entry).ok_or_else(|| {
+            RuntimeError::new(
+                RuntimeErrorKind::UnknownEntry,
+                "entry is not in the frozen program",
+            )
+        })?;
+        validate_arguments(&definition.inputs, &arguments)?;
+        if self.scheduler.tasks.len() >= self.limits.tasks
+            || self.scheduler.ready_count() >= self.limits.ready_items
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "task/ready capacity exceeded",
+            ));
+        }
+        let task = SystemIdGenerator.generate();
+        let scope = InvocationScope {
+            run: self.run,
+            owner: instance.owner,
+            instance,
+            invocation: SystemIdGenerator.generate(),
+            task,
+        };
+        let vm = ProgramInvocation::new(
+            record.program.clone(),
+            entry,
+            scope,
+            arguments,
+            self.execution_limits,
+        )
+        .map_err(|e| RuntimeError::new(RuntimeErrorKind::Protocol, e))?;
+        if self
+            .live_bytes()
+            .checked_add(vm.retained_bytes())
+            .is_none_or(|n| n > self.limits.live_bytes)
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "invocation allocation exceeds session capacity",
+            ));
+        }
+        self.scheduler.tasks.insert(task, RuntimeTask { vm, scope });
+        self.scheduler
+            .enqueue(instance.owner.owner, ReadyWork { task, resume: None });
+        Ok(task)
+    }
+    pub fn start_startup(&mut self, instance: InstanceHandle) -> RuntimeResult<Vec<TaskId>> {
+        let entries = self.instance(instance)?.program.startup.clone();
+        if self
+            .scheduler
+            .tasks
+            .len()
+            .checked_add(entries.len())
+            .is_none_or(|n| n > self.limits.tasks)
+            || self
+                .scheduler
+                .ready_count()
+                .checked_add(entries.len())
+                .is_none_or(|n| n > self.limits.ready_items)
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "startup fanout exceeds capacity",
+            ));
+        }
+        let mut tasks = Vec::new();
+        for entry in entries {
+            match self.start(instance, entry, Default::default()) {
+                Ok(task) => tasks.push(task),
+                Err(error) => {
+                    for task in &tasks {
+                        self.scheduler.tasks.remove(task);
+                    }
+                    if let Some(queue) = self.scheduler.ready.get_mut(&instance.owner.owner) {
+                        queue.retain(|work| !tasks.contains(&work.task));
+                    }
+                    if self
+                        .scheduler
+                        .ready
+                        .get(&instance.owner.owner)
+                        .is_none_or(|queue| queue.is_empty())
+                        && !self.scheduler.active.contains_key(&instance.owner.owner)
+                    {
+                        self.scheduler
+                            .fair
+                            .retain(|owner| *owner != instance.owner.owner);
+                        self.scheduler.scheduled.remove(&instance.owner.owner);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(tasks)
+    }
+    fn dispatch_event(&mut self, event: QueuedEvent) -> RuntimeResult<()> {
+        let record = self.instance(event.target)?;
+        let mut handlers = record
+            .program
+            .handlers
+            .iter()
+            .filter(|h| h.event == event.event)
+            .cloned()
+            .collect::<Vec<_>>();
+        handlers.sort_by_key(|h| h.order);
+        let mut waiters = self
+            .scheduler
+            .waiters
+            .iter()
+            .filter(|w| {
+                w.target == event.target && w.event == event.event && event.sequence > w.barrier
+            })
+            .map(|w| (w.order, w.task))
+            .collect::<Vec<_>>();
+        waiters.sort_by_key(|w| w.0);
+        let fanout = handlers
+            .len()
+            .checked_add(waiters.len())
+            .ok_or_else(|| RuntimeError::new(RuntimeErrorKind::Budget, "fanout overflow"))?;
+        if self
+            .scheduler
+            .tasks
+            .len()
+            .checked_add(handlers.len())
+            .is_none_or(|n| n > self.limits.tasks)
+            || self
+                .scheduler
+                .ready_count()
+                .checked_add(fanout)
+                .is_none_or(|n| n > self.limits.ready_items)
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "complete event fanout cannot fit; no partial delivery",
+            ));
+        }
+        // Prepare every new VM before removing subscriptions or publishing queue work.
+        let mut prepared = Vec::new();
+        for handler in handlers {
+            let entry = record.program.entries.get(&handler.entry).ok_or_else(|| {
+                RuntimeError::new(RuntimeErrorKind::UnknownEntry, "handler entry missing")
+            })?;
+            validate_arguments(&entry.inputs, &event.values)?;
+            let task = SystemIdGenerator.generate();
+            let scope = InvocationScope {
+                run: self.run,
+                owner: event.target.owner,
+                instance: event.target,
+                invocation: SystemIdGenerator.generate(),
+                task,
+            };
+            let vm = ProgramInvocation::new(
+                record.program.clone(),
+                handler.entry,
+                scope,
+                event.values.as_ref().clone(),
+                self.execution_limits,
+            )
+            .map_err(|e| RuntimeError::new(RuntimeErrorKind::Protocol, e))?;
+            prepared.push((task, RuntimeTask { vm, scope }));
+        }
+        let bytes = prepared
+            .iter()
+            .map(|(_, task)| task.vm.retained_bytes())
+            .fold(0usize, usize::saturating_add)
+            .saturating_add(waiters.len().saturating_mul(event.bytes));
+        if self
+            .live_bytes()
+            .checked_add(bytes)
+            .is_none_or(|n| n > self.limits.live_bytes)
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "complete fanout allocation exceeds session capacity",
+            ));
+        }
+        let wake: BTreeSet<_> = waiters.iter().map(|(_, task)| *task).collect();
+        self.scheduler.waiters.retain(|w| !wake.contains(&w.task));
+        for (task, vm) in prepared {
+            self.scheduler.tasks.insert(task, vm);
+            self.scheduler
+                .enqueue(event.target.owner.owner, ReadyWork { task, resume: None });
+        }
+        for (_, task) in waiters {
+            if let Some(record) = self.scheduler.tasks.get(&task) {
+                let owner = record.scope.owner.owner;
+                self.scheduler.enqueue(
+                    owner,
+                    ReadyWork {
+                        task,
+                        resume: Some(ResumePayload::Event {
+                            event: event.event,
+                            target: event.target,
+                            values: event.values.as_ref().clone(),
+                        }),
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+    pub fn complete_host_task(
+        &mut self,
+        ticket: HostTaskHandle,
+        result: Result<HostValues, String>,
+    ) -> RuntimeResult<()> {
+        self.instance(ticket.instance)?;
+        let bytes = match &result {
+            Ok(values) => values.iter().try_fold(0usize, |n, (key, value)| {
+                n.checked_add(key.len())
+                    .and_then(|n| n.checked_add(crate::events::value_bytes(value).ok()?))
+                    .ok_or_else(|| {
+                        RuntimeError::new(RuntimeErrorKind::Budget, "host completion size overflow")
+                    })
+            })?,
+            Err(message) => message.len(),
+        };
+        if bytes > self.limits.event_bytes
+            || self
+                .live_bytes()
+                .checked_add(bytes)
+                .is_none_or(|n| n > self.limits.live_bytes)
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "host completion payload exceeds queue budget",
+            ));
+        }
+        if let Ok(values) = &result {
+            for value in values.values() {
+                if let Value::Resource(resource) = value {
+                    self.validate_resource(*resource)?;
+                }
+                if let Value::Handle(handle) = value {
+                    self.validate_handle(*handle)?;
+                }
+            }
+        }
+        let task = *self.scheduler.host_tickets.get(&ticket).ok_or_else(|| {
+            RuntimeError::new(
+                RuntimeErrorKind::InvalidHandle,
+                "late, consumed or foreign host ticket",
+            )
+        })?;
+        if self.scheduler.ready_count() >= self.limits.ready_items {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "host completion queue full",
+            ));
+        }
+        self.scheduler.host_tickets.remove(&ticket);
+        let owner = self
+            .scheduler
+            .tasks
+            .get(&task)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    RuntimeErrorKind::InvalidHandle,
+                    "host completion task is gone",
+                )
+            })?
+            .scope
+            .owner
+            .owner;
+        self.scheduler.enqueue(
+            owner,
+            ReadyWork {
+                task,
+                resume: Some(ResumePayload::HostTask { ticket, result }),
+            },
+        );
+        Ok(())
+    }
+    pub fn tick_clock(
+        &mut self,
+        clock: &dyn RuntimeClock,
+        host: &mut dyn HostDispatcher,
+    ) -> RuntimeResult<TickReport> {
+        let now = clock.now();
+        let elapsed = match self.last_clock {
+            Some(before) => now.checked_sub(before).ok_or_else(|| {
+                RuntimeError::new(RuntimeErrorKind::Clock, "clock moved backwards")
+            })?,
+            None => Duration::ZERO,
+        };
+        self.last_clock = Some(now);
+        self.tick(elapsed, host)
+    }
+    pub fn tick(
+        &mut self,
+        elapsed: Duration,
+        host: &mut dyn HostDispatcher,
+    ) -> RuntimeResult<TickReport> {
+        self.ensure_open()?;
+        let mut report = TickReport::default();
+        let mut tick_allocated = 0usize;
+        if self.state == RunState::Paused {
+            return Ok(report);
+        }
+        self.active_time = self
+            .active_time
+            .checked_add(elapsed)
+            .ok_or_else(|| RuntimeError::new(RuntimeErrorKind::Clock, "active clock overflow"))?;
+        let due = self
+            .scheduler
+            .timers
+            .range(..=(self.active_time, u64::MAX))
+            .map(|(key, task)| (*key, *task))
+            .collect::<Vec<_>>();
+        for (key, task) in due {
+            if self.scheduler.ready_count() >= self.limits.ready_items {
+                break;
+            }
+            self.scheduler.timers.remove(&key);
+            if let Some(record) = self.scheduler.tasks.get(&task) {
+                self.scheduler.enqueue(
+                    record.scope.owner.owner,
+                    ReadyWork {
+                        task,
+                        resume: Some(ResumePayload::DelayElapsed),
+                    },
+                );
+            }
+        }
+        for _ in 0..self.limits.events_per_tick {
+            let Some(event) = self.events.pop() else {
+                break;
+            };
+            report.dispatched_events += 1;
+            let target = event.target;
+            if let Err(error) = self.dispatch_event(event) {
+                let fatal = error.kind == RuntimeErrorKind::Budget;
+                self.diagnose(error);
+                self.record_instance_fault(target, fatal, host);
+                report.faults += 1;
+            }
+        }
+        while report.steps < (self.limits.frame_steps as u64) {
+            let Some(owner) = self.scheduler.fair.pop_front() else {
+                break;
+            };
+            self.scheduler.scheduled.remove(&owner);
+            let task_id = if let Some(task) = self.scheduler.active.get(&owner) {
+                *task
+            } else {
+                let Some(work) = self
+                    .scheduler
+                    .ready
+                    .get_mut(&owner)
+                    .and_then(VecDeque::pop_front)
+                else {
+                    continue;
+                };
+                let Some(task) = self.scheduler.tasks.get_mut(&work.task) else {
+                    continue;
+                };
+                if let Some(payload) = work.resume {
+                    if let Err(message) = task.vm.resume(payload) {
+                        let mut error = RuntimeError::new(RuntimeErrorKind::Protocol, message);
+                        error.scope = Some(task.scope);
+                        self.diagnose(error);
+                        self.scheduler.tasks.remove(&work.task);
+                        report.faults += 1;
+                        if self
+                            .scheduler
+                            .ready
+                            .get(&owner)
+                            .is_some_and(|queue| !queue.is_empty())
+                        {
+                            self.scheduler.mark_ready(owner);
+                        }
+                        continue;
+                    }
+                }
+                self.scheduler.active.insert(owner, work.task);
+                work.task
+            };
+            let Some(mut task) = self.scheduler.tasks.remove(&task_id) else {
+                self.scheduler.active.remove(&owner);
+                continue;
+            };
+            if self.instance(task.scope.instance).is_err() {
+                self.scheduler.active.remove(&owner);
+                continue;
+            }
+            let slice = (self.limits.owner_slice_steps.min(
+                self.limits
+                    .frame_steps
+                    .saturating_sub(report.steps as usize),
+            ))
+            .min(u32::MAX as usize) as u32;
+            let before_bytes = self.live_bytes().saturating_add(task.vm.retained_bytes());
+            let mut result = {
+                let mut bridge = RuntimeHost {
+                    session: self,
+                    dispatcher: host,
+                };
+                task.vm.step(&mut bridge, slice)
+            };
+            let after_bytes = self.live_bytes().saturating_add(task.vm.retained_bytes());
+            tick_allocated =
+                tick_allocated.saturating_add(after_bytes.saturating_sub(before_bytes));
+            if after_bytes > self.limits.live_bytes
+                || tick_allocated > self.limits.allocation_bytes_per_tick
+            {
+                let mut bridge = RuntimeHost {
+                    session: self,
+                    dispatcher: host,
+                };
+                task.vm.cancel(&mut bridge);
+                result.state = InvocationState::Faulted(
+                    "session live allocation or per-tick allocation limit exceeded".into(),
+                );
+            }
+            report.steps += u64::from(result.steps_consumed.max(1));
+            match result.state {
+                InvocationState::Ready | InvocationState::Yielded => {
+                    report.yielded += 1;
+                    self.scheduler.tasks.insert(task_id, task);
+                    self.scheduler.mark_ready(owner);
+                }
+                InvocationState::Suspended(reason) => {
+                    self.scheduler.active.remove(&owner);
+                    let registration = self.register_suspension(task_id, &task, reason);
+                    if let Err(error) = registration {
+                        self.diagnose(error);
+                        let mut bridge = RuntimeHost {
+                            session: self,
+                            dispatcher: host,
+                        };
+                        task.vm.cancel(&mut bridge);
+                        report.faults += 1;
+                    } else {
+                        self.scheduler.tasks.insert(task_id, task);
+                    }
+                }
+                InvocationState::Completed(values) => {
+                    self.scheduler.active.remove(&owner);
+                    report.completed += 1;
+                    if self.scheduler.completed.len() == self.limits.diagnostics {
+                        self.scheduler.completed.pop_front();
+                    }
+                    let bytes = crate::events::values_bytes(&values).unwrap_or(usize::MAX);
+                    while self.live_bytes().saturating_add(bytes) > self.limits.live_bytes
+                        && !self.scheduler.completed.is_empty()
+                    {
+                        self.scheduler.completed.pop_front();
+                    }
+                    if self.live_bytes().saturating_add(bytes) <= self.limits.live_bytes {
+                        self.scheduler.completed.push_back(TaskCompletion {
+                            scope: task.scope,
+                            values,
+                        });
+                    } else {
+                        let mut error = RuntimeError::new(
+                            RuntimeErrorKind::Budget,
+                            "completed result cannot fit bounded observation storage",
+                        );
+                        error.scope = Some(task.scope);
+                        self.diagnose(error);
+                        report.faults += 1;
+                    }
+                }
+                InvocationState::Cancelled => {
+                    self.scheduler.active.remove(&owner);
+                }
+                InvocationState::Faulted(message) => {
+                    self.scheduler.active.remove(&owner);
+                    let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
+                    error.scope = Some(task.scope);
+                    error.source = task.vm.source_location();
+                    self.diagnose(error);
+                    self.record_instance_fault(task.scope.instance, false, host);
+                    report.faults += 1;
+                }
+            }
+            if self
+                .scheduler
+                .ready
+                .get(&owner)
+                .is_some_and(|q| !q.is_empty())
+            {
+                self.scheduler.mark_ready(owner);
+            }
+        }
+        self.update_completion();
+        Ok(report)
+    }
+    fn register_suspension(
+        &mut self,
+        id: TaskId,
+        task: &RuntimeTask,
+        reason: Suspension,
+    ) -> RuntimeResult<()> {
+        let order = self.scheduler.next_order()?;
+        match reason {
+            Suspension::Delay(duration) => {
+                let deadline = self
+                    .active_time
+                    .checked_add(duration)
+                    .ok_or_else(|| RuntimeError::new(RuntimeErrorKind::Clock, "timer overflow"))?;
+                self.scheduler.timers.insert((deadline, order), id);
+            }
+            Suspension::WaitEvent { event, target } => {
+                let target_record = self.instance(target)?;
+                if !target_record.program.event_schemas.contains_key(&event) {
+                    return Err(RuntimeError::new(
+                        RuntimeErrorKind::TypeMismatch,
+                        "wait event is undeclared",
+                    ));
+                }
+                if target != task.scope.instance
+                    && !target_record.program.public_events.contains(&event)
+                {
+                    return Err(RuntimeError::new(
+                        RuntimeErrorKind::InvalidHandle,
+                        "cross-instance wait is not a public interface",
+                    ));
+                }
+                if self.scheduler.waiters.len() >= self.limits.waiters {
+                    return Err(RuntimeError::new(
+                        RuntimeErrorKind::Budget,
+                        "waiter capacity exceeded",
+                    ));
+                }
+                self.scheduler.waiters.push(Waiter {
+                    task: id,
+                    target,
+                    event,
+                    barrier: self.events.last_sequence,
+                    order,
+                });
+            }
+            Suspension::HostTask { ticket } => {
+                if ticket.instance != task.scope.instance
+                    || self.scheduler.host_tickets.contains_key(&ticket)
+                {
+                    return Err(RuntimeError::new(
+                        RuntimeErrorKind::InvalidHandle,
+                        "host ticket scope or identity mismatch",
+                    ));
+                }
+                self.scheduler.host_tickets.insert(ticket, id);
+            }
+        }
+        Ok(())
+    }
+    fn record_instance_fault(
+        &mut self,
+        instance: InstanceHandle,
+        fatal: bool,
+        host: &mut dyn HostDispatcher,
+    ) {
+        let Some(record) = self
+            .instances
+            .get_mut(&instance.instance)
+            .filter(|record| record.handle == instance)
+        else {
+            return;
+        };
+        record.faults = record.faults.saturating_add(1);
+        if !fatal && record.faults < self.limits.instance_faults {
+            return;
+        }
+        let tasks = self
+            .scheduler
+            .tasks
+            .iter()
+            .filter(|(_, task)| task.scope.instance == instance)
+            .map(|(id, _)| *id)
+            .collect::<BTreeSet<_>>();
+        // Cancellation uses the still-live scope before invalidating the instance.
+        for id in &tasks {
+            if let Some(mut task) = self.scheduler.tasks.remove(id) {
+                let mut bridge = RuntimeHost {
+                    session: self,
+                    dispatcher: host,
+                };
+                task.vm.cancel(&mut bridge);
+            }
+        }
+        self.scheduler
+            .waiters
+            .retain(|waiter| !tasks.contains(&waiter.task));
+        self.scheduler
+            .timers
+            .retain(|_, task| !tasks.contains(task));
+        self.scheduler
+            .host_tickets
+            .retain(|_, task| !tasks.contains(task));
+        self.scheduler
+            .active
+            .retain(|_, task| !tasks.contains(task));
+        for queue in self.scheduler.ready.values_mut() {
+            queue.retain(|work| !tasks.contains(&work.task));
+        }
+        self.events.retain(|event| event.target != instance);
+        if let Some(record) = self.instances.get_mut(&instance.instance) {
+            record.faulted = true;
+        }
+    }
+    fn update_completion(&mut self) {
+        let live_sources = self
+            .owners
+            .records
+            .values()
+            .any(|r| r.state == OwnerState::Ready && r.kind != OwnerKind::Application);
+        if self.sources_sealed
+            && !live_sources
+            && self.scheduler.tasks.is_empty()
+            && self.events.events.is_empty()
+        {
+            self.state = RunState::Completed;
+        }
+    }
+    pub fn take_completed(&mut self) -> Vec<TaskCompletion> {
+        self.scheduler.completed.drain(..).collect()
+    }
+    pub fn observe(&self) -> RunObservation {
+        RunObservation {
+            run: self.run,
+            state: self.state,
+            active_time: self.active_time,
+            owners: self.owners.records.len(),
+            instances: self.instances.len(),
+            faulted_instances: self
+                .instances
+                .values()
+                .filter(|instance| instance.faulted)
+                .count(),
+            tasks: self.scheduler.tasks.len(),
+            waiting: self.scheduler.waiters.len()
+                + self.scheduler.timers.len()
+                + self.scheduler.host_tickets.len(),
+            queued_events: self.events.events.len(),
+            ready_items: self.scheduler.ready_count(),
+            source_stale: self.source_stale,
+            diagnostics: self.diagnostics.iter().cloned().collect(),
+        }
+    }
+    pub fn destroy_owner(
+        &mut self,
+        owner: OwnerHandle,
+        host: &mut dyn HostDispatcher,
+    ) -> RuntimeResult<()> {
+        self.owners.get(self.run, owner)?;
+        let descendants = self.owners.descendants(owner);
+        let ids = descendants.iter().map(|o| o.owner).collect::<BTreeSet<_>>();
+        let tasks = self
+            .scheduler
+            .tasks
+            .iter()
+            .filter(|(_, t)| ids.contains(&t.scope.owner.owner))
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        let mut tasks = tasks.into_iter().collect::<BTreeSet<_>>();
+        tasks.extend(
+            self.scheduler
+                .waiters
+                .iter()
+                .filter(|waiter| ids.contains(&waiter.target.owner.owner))
+                .map(|waiter| waiter.task),
+        );
+        for id in tasks {
+            if let Some(mut task) = self.scheduler.tasks.remove(&id) {
+                let mut bridge = RuntimeHost {
+                    session: self,
+                    dispatcher: host,
+                };
+                task.vm.cancel(&mut bridge);
+            }
+        }
+        self.scheduler.waiters.retain(|w| {
+            !ids.contains(&w.target.owner.owner) && self.scheduler.tasks.contains_key(&w.task)
+        });
+        self.scheduler
+            .timers
+            .retain(|_, task| self.scheduler.tasks.contains_key(task));
+        self.scheduler
+            .host_tickets
+            .retain(|_, task| self.scheduler.tasks.contains_key(task));
+        self.scheduler.ready.retain(|owner, _| !ids.contains(owner));
+        self.scheduler
+            .active
+            .retain(|owner, _| !ids.contains(owner));
+        self.scheduler.fair.retain(|owner| !ids.contains(owner));
+        self.scheduler
+            .scheduled
+            .retain(|owner| !ids.contains(owner));
+        self.instances
+            .retain(|_, i| !ids.contains(&i.handle.owner.owner));
+        self.objects
+            .retain(|_, o| !ids.contains(&o.handle.owner.owner));
+        self.events.retain(|e| !ids.contains(&e.target.owner.owner));
+        for handle in descendants.into_iter().rev() {
+            self.owners.records.remove(&handle.owner);
+            host.retire_owner(handle);
+        }
+        self.update_completion();
+        Ok(())
+    }
+    pub fn stop(&mut self, host: &mut dyn HostDispatcher) {
+        let roots = self
+            .owners
+            .records
+            .values()
+            .filter(|o| o.parent.is_none())
+            .map(|o| o.handle)
+            .collect::<Vec<_>>();
+        for owner in roots {
+            let _ = self.destroy_owner(owner, host);
+        }
+        self.events.events.clear();
+        self.events.bytes = 0;
+        self.state = RunState::Stopped;
+    }
+}

@@ -45,10 +45,17 @@ impl AuthorValue {
         };
         if !valid
             || ty == PinType::Flow
-            || (matches!(self, Self::None) && !matches!(ty, PinType::Object | PinType::Any))
-            || self
-                .data_type()
-                .is_some_and(|actual| actual != ty && ty != PinType::Any)
+            || (matches!(self, Self::None)
+                && !matches!(
+                    ty,
+                    PinType::Object | PinType::Any | PinType::Handle | PinType::Resource
+                ))
+            || self.data_type().is_some_and(|actual| {
+                actual != ty
+                    && ty != PinType::Any
+                    && !(matches!(self, Self::Binding(_))
+                        && matches!(ty, PinType::Handle | PinType::Resource))
+            })
         {
             return Err(DefinitionError::InvalidValue);
         }
@@ -95,6 +102,8 @@ pub enum InterfaceKind {
     Property,
     Command,
     Event,
+    Function,
+    Task,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -256,6 +265,15 @@ impl BlueprintDefinition {
                 if !bindings.contains(&binding) {
                     return Err(DefinitionError::InvalidBinding);
                 }
+                let actual = match self.bindings.iter().find(|b| b.id == binding).unwrap().kind {
+                    BindingKind::Resource => PinType::Resource,
+                    BindingKind::LocalTarget => PinType::Handle,
+                };
+                if matches!(variable.data_type, PinType::Handle | PinType::Resource)
+                    && variable.data_type != actual
+                {
+                    return Err(DefinitionError::InvalidBinding);
+                }
             }
         }
         for handler in &self.handlers {
@@ -299,8 +317,10 @@ impl BlueprintDefinition {
                     && (export.graph.is_some() || export.event.is_some()))
                 || (export.kind == InterfaceKind::Event
                     && (export.graph.is_some() || export.variable.is_some()))
-                || (export.kind == InterfaceKind::Command
-                    && (export.variable.is_some() || export.event.is_some()))
+                || (matches!(
+                    export.kind,
+                    InterfaceKind::Command | InterfaceKind::Function | InterfaceKind::Task
+                ) && (export.variable.is_some() || export.event.is_some()))
             {
                 return Err(DefinitionError::InvalidDeclaration(
                     "invalid exported interface".into(),
@@ -315,7 +335,7 @@ impl BlueprintDefinition {
     }
 }
 impl BlueprintDefinition {
-    fn total_text_bytes(&self) -> usize {
+    pub fn total_text_bytes(&self) -> usize {
         let mut bytes = 0usize;
         for graph in &self.graphs {
             bytes = bytes.saturating_add(graph.name.len());
@@ -392,11 +412,18 @@ impl<R, L> EmbeddedBehavior<R, L> {
                 .ok_or(DefinitionError::InvalidValue)?;
             value.validate_type(variable.data_type)?;
             if let AuthorValue::Binding(id) = value {
-                if !self
+                let binding = self
                     .definition
                     .bindings
                     .iter()
-                    .any(|binding| binding.id == *id)
+                    .find(|binding| binding.id == *id)
+                    .ok_or(DefinitionError::InvalidBinding)?;
+                let actual = match binding.kind {
+                    BindingKind::Resource => PinType::Resource,
+                    BindingKind::LocalTarget => PinType::Handle,
+                };
+                if matches!(variable.data_type, PinType::Handle | PinType::Resource)
+                    && variable.data_type != actual
                 {
                     return Err(DefinitionError::InvalidBinding);
                 }

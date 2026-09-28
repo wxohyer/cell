@@ -51,6 +51,7 @@ pub struct BlueprintAuthorSnapshot {
     pub project_revision: ProjectRevision,
     pub document_revision: u64,
     pub document: Arc<BlueprintEditor>,
+    pub author_definition: Option<Arc<blueprint_editor::BlueprintDefinition>>,
     pub dirty: bool,
     #[cfg(feature = "memory-authoring-test")]
     pub edit_cursor: Option<cell_project::ProjectEditCursor>,
@@ -695,11 +696,13 @@ async fn read_blueprint_snapshot(
     {
         return Err(fail("Blueprint 作者文档身份不一致".into()));
     }
-    let (graph, document) = super::author_graph::decode_owner_graph(
+    let projection = super::author_graph::decode_owner_graph(
         &author.document.domain,
         &author.document.bytes,
         if select_initial { None } else { Some(key.3) },
     )?;
+    let graph = projection.graph;
+    let document = projection.editor;
     if document.nodes.len() > 4096 || document.connections.len() > 16384 {
         return Err(fail("Blueprint 超出当前显示预算".into()));
     }
@@ -710,6 +713,7 @@ async fn read_blueprint_snapshot(
         project_revision: author.project_revision,
         document_revision: author.document.revision,
         document: Arc::new(document),
+        author_definition: projection.definition,
         dirty: author.document.dirty,
         #[cfg(feature = "memory-authoring-test")]
         edit_cursor: None,
@@ -743,11 +747,13 @@ async fn read_blueprint_session_snapshot(
                     "Blueprint 会话作者映像身份不一致",
                 ));
             }
-            let (graph, document) = super::author_graph::decode_owner_graph(
+            let projection = super::author_graph::decode_owner_graph(
                 &image.document.domain,
                 &image.document.bytes,
                 if select_initial { None } else { Some(key.3) },
             )?;
+            let graph = projection.graph;
+            let document = projection.editor;
             if document.nodes.len() > 4096 || document.connections.len() > 16384 {
                 return Err(blueprint_failure(
                     ProjectSessionErrorCode::BudgetExceeded,
@@ -761,6 +767,7 @@ async fn read_blueprint_session_snapshot(
                 project_revision: revision,
                 document_revision: image.document.revision,
                 document: Arc::new(document),
+                author_definition: projection.definition,
                 dirty: image.document.dirty,
                 edit_cursor: Some(cursor),
             }))
@@ -982,6 +989,7 @@ fn project_moved_blueprint(
         }
         let document = BlueprintEditor::from_graph_data(&after_data).ok()?;
         return Some(Arc::new(BlueprintAuthorSnapshot {
+            author_definition: project_definition_metadata(baseline, &document)?,
             document: Arc::new(document),
             project_revision: result.revision,
             document_revision: *after_author,
@@ -1014,11 +1022,39 @@ fn project_moved_blueprint(
         asset: baseline.asset,
         project_revision: result.revision,
         document_revision: *after_author,
+        author_definition: project_definition_metadata(baseline, &document)?,
         document: Arc::new(document),
         dirty: true,
         #[cfg(feature = "memory-authoring-test")]
         edit_cursor: baseline.edit_cursor,
     }))
+}
+
+fn project_definition_metadata(
+    baseline: &BlueprintAuthorSnapshot,
+    editor: &BlueprintEditor,
+) -> Option<Option<Arc<blueprint_editor::BlueprintDefinition>>> {
+    let Some(definition) = baseline.author_definition.as_ref() else {
+        return Some(None);
+    };
+    let GraphTarget::Definition {
+        definition: id,
+        graph,
+    } = baseline.graph
+    else {
+        return None;
+    };
+    if definition.id != id {
+        return None;
+    }
+    let mut projected = definition.clone();
+    let record = Arc::make_mut(&mut projected)
+        .graphs
+        .iter_mut()
+        .find(|record| record.id == graph)?;
+    record.data = editor.to_graph_data().ok()?;
+    projected.validate(Default::default()).ok()?;
+    Some(Some(projected))
 }
 
 fn project_property_blueprint(
@@ -1065,6 +1101,7 @@ fn project_property_blueprint(
         asset: baseline.asset,
         project_revision: result.revision,
         document_revision: *after_author,
+        author_definition: project_definition_metadata(baseline, &document)?,
         document: Arc::new(document),
         dirty: true,
         #[cfg(feature = "memory-authoring-test")]
@@ -1484,6 +1521,7 @@ mod tests {
                 project_revision: ProjectRevision::new(4),
                 document_revision: 0,
                 document: Arc::new(BlueprintEditor::new()),
+                author_definition: None,
                 dirty: false,
                 #[cfg(feature = "memory-authoring-test")]
                 edit_cursor: None,

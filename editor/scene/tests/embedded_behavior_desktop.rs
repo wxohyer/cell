@@ -50,7 +50,7 @@ fn desktop_scene_and_prefab_use_opaque_migration_commands_and_reopen_embedded_be
             )
             .await
             .unwrap();
-            assert_eq!(bootstrap.preview().target_epoch, 8);
+            assert_eq!(bootstrap.preview().target_epoch, 9);
             assert_eq!(
                 ProjectSessionCommandPort::apply_domain_migration(&session, bootstrap)
                     .await
@@ -95,7 +95,7 @@ fn desktop_scene_and_prefab_use_opaque_migration_commands_and_reopen_embedded_be
             )
             .await
             .unwrap();
-            assert_eq!(plan.preview().target_epoch, 8);
+            assert_eq!(plan.preview().target_epoch, 9);
             assert_eq!(
                 ProjectSessionCommandPort::apply_domain_migration(&session, plan)
                     .await

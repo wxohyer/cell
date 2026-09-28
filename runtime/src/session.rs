@@ -1,0 +1,643 @@
+use crate::{
+    events::{EventQueue, value_bytes},
+    instance::{BehaviorInstance, checked_value},
+    registry::OwnerRegistry,
+    *,
+};
+use blueprint::*;
+use blueprint_definition::{BindingId, EventId, VariableId};
+use cell_id::{CellId, IdGeneratorExt, SystemIdGenerator};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunState {
+    Preparing,
+    Running,
+    Paused,
+    Completed,
+    Stopped,
+    Faulted,
+}
+#[derive(Clone, Debug)]
+pub struct RunObservation {
+    pub run: RunId,
+    pub state: RunState,
+    pub active_time: Duration,
+    pub owners: usize,
+    pub instances: usize,
+    pub faulted_instances: usize,
+    pub tasks: usize,
+    pub waiting: usize,
+    pub queued_events: usize,
+    pub ready_items: usize,
+    pub source_stale: bool,
+    pub diagnostics: Vec<RuntimeError>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct TickReport {
+    pub steps: u64,
+    pub dispatched_events: usize,
+    pub completed: usize,
+    pub yielded: usize,
+    pub faults: usize,
+}
+
+pub(crate) struct ObjectRecord {
+    pub handle: RuntimeObjectHandle,
+    pub source: Option<LocalSource>,
+}
+
+pub struct RunSession {
+    pub(crate) run: RunId,
+    pub(crate) state: RunState,
+    pub(crate) limits: RunLimits,
+    pub(crate) execution_limits: ExecutionLimits,
+    pub(crate) owners: OwnerRegistry,
+    pub(crate) instances: BTreeMap<BehaviorInstanceId, BehaviorInstance>,
+    pub(crate) objects: BTreeMap<CellId, ObjectRecord>,
+    pub(crate) events: EventQueue,
+    pub(crate) active_time: Duration,
+    pub(crate) last_clock: Option<Duration>,
+    pub(crate) source_stale: bool,
+    pub(crate) sources_sealed: bool,
+    pub(crate) diagnostics: VecDeque<RuntimeError>,
+    pub(crate) scheduler: crate::scheduler::Scheduler,
+    pub(crate) resources: std::collections::BTreeSet<FrozenResourceRef>,
+    pub(crate) resources_frozen: bool,
+}
+impl RunSession {
+    pub fn new(limits: RunLimits, execution_limits: ExecutionLimits) -> RuntimeResult<Self> {
+        limits
+            .validate()
+            .map_err(|e| RuntimeError::new(RuntimeErrorKind::InvalidLimits, e))?;
+        if execution_limits.steps == 0
+            || execution_limits.steps > 100_000
+            || execution_limits.depth == 0
+            || execution_limits.depth > 64
+            || execution_limits.retained_bytes == 0
+            || execution_limits.retained_bytes > 16 * 1024 * 1024
+            || execution_limits.value_bytes == 0
+            || execution_limits.value_bytes > 1024 * 1024
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::InvalidLimits,
+                "invalid invocation limits",
+            ));
+        }
+        Ok(Self {
+            run: SystemIdGenerator.generate(),
+            state: RunState::Preparing,
+            limits,
+            execution_limits,
+            owners: Default::default(),
+            instances: Default::default(),
+            objects: Default::default(),
+            events: Default::default(),
+            active_time: Duration::ZERO,
+            last_clock: None,
+            source_stale: false,
+            sources_sealed: false,
+            diagnostics: Default::default(),
+            scheduler: Default::default(),
+            resources: Default::default(),
+            resources_frozen: false,
+        })
+    }
+    /// The authorized resolver supplies the complete exact resource closure before preparation.
+    pub fn freeze_resources(&mut self, resources: Vec<FrozenResourceRef>) -> RuntimeResult<()> {
+        if self.state != RunState::Preparing
+            || !self.owners.records.is_empty()
+            || self.resources_frozen
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Protocol,
+                "resource manifest must be frozen once before owner preparation",
+            ));
+        }
+        if resources.len() > self.limits.resources {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "frozen resource manifest exceeds capacity",
+            ));
+        }
+        self.resources = resources.into_iter().collect();
+        self.resources_frozen = true;
+        Ok(())
+    }
+    pub fn validate_resource(&self, resource: FrozenResourceRef) -> RuntimeResult<()> {
+        if !self.resources_frozen || !self.resources.contains(&resource) {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::InvalidHandle,
+                "resource is not in the frozen authorized input closure",
+            ));
+        }
+        Ok(())
+    }
+    pub fn run_id(&self) -> RunId {
+        self.run
+    }
+    pub fn limits(&self) -> RunLimits {
+        self.limits
+    }
+    pub fn create_owner(
+        &mut self,
+        kind: OwnerKind,
+        parent: Option<OwnerHandle>,
+    ) -> RuntimeResult<OwnerHandle> {
+        self.ensure_open()?;
+        self.owners
+            .insert(self.run, kind, parent, self.limits.owners)
+    }
+    /// Establish the Host context before static candidates, objects and bindings are built.
+    /// Repeated preparation of the same live Owner does not call the Host again.
+    pub fn prepare_owner(
+        &mut self,
+        owner: OwnerHandle,
+        host: &mut dyn HostDispatcher,
+    ) -> RuntimeResult<()> {
+        self.ensure_open()?;
+        let record = self.owners.get(self.run, owner)?.clone();
+        if record.prepared {
+            return Ok(());
+        }
+        if record.state != OwnerState::Preparing {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Protocol,
+                "owner is not preparing",
+            ));
+        }
+        if let Err(message) = host.prepare_owner(owner, record.kind, record.parent) {
+            let _ = self.destroy_owner(owner, host);
+            return Err(RuntimeError::new(RuntimeErrorKind::Host, message));
+        }
+        self.owners.records.get_mut(&owner.owner).unwrap().prepared = true;
+        Ok(())
+    }
+    pub fn mount_owner(
+        &mut self,
+        owner: OwnerHandle,
+        host: &mut dyn HostDispatcher,
+    ) -> RuntimeResult<()> {
+        let record = self.owners.get(self.run, owner)?.clone();
+        if record.state != OwnerState::Preparing {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Protocol,
+                "owner already mounted",
+            ));
+        }
+        self.prepare_owner(owner, host)?;
+        if let Err(message) = host.mount_owner(owner) {
+            let _ = self.destroy_owner(owner, host);
+            return Err(RuntimeError::new(RuntimeErrorKind::Host, message));
+        }
+        self.owners.records.get_mut(&owner.owner).unwrap().state = OwnerState::Ready;
+        self.state = RunState::Running;
+        Ok(())
+    }
+    pub fn register_object(
+        &mut self,
+        owner: OwnerHandle,
+        kind: ObjectKind,
+    ) -> RuntimeResult<RuntimeObjectHandle> {
+        self.owners.get(self.run, owner)?;
+        if self.objects.len() >= self.limits.objects {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "object registry capacity exceeded",
+            ));
+        }
+        let object = SystemIdGenerator.generate::<OwnerId>().into_raw();
+        let handle = RuntimeObjectHandle {
+            owner,
+            kind,
+            object,
+            generation: 1,
+        };
+        self.objects.insert(
+            object,
+            ObjectRecord {
+                handle,
+                source: None,
+            },
+        );
+        Ok(handle)
+    }
+    pub fn register_local_object(
+        &mut self,
+        owner: OwnerHandle,
+        source: LocalSource,
+    ) -> RuntimeResult<RuntimeObjectHandle> {
+        self.owners.get(self.run, owner)?;
+        if let Some(record) = self
+            .objects
+            .values()
+            .find(|record| record.handle.owner == owner && record.source == Some(source))
+        {
+            return Ok(record.handle);
+        }
+        let handle = self.register_object(owner, source.kind)?;
+        self.objects.get_mut(&handle.object).unwrap().source = Some(source);
+        Ok(handle)
+    }
+    pub fn validate_handle(&self, handle: RuntimeHandle) -> RuntimeResult<()> {
+        match handle {
+            RuntimeHandle::Owner(owner) => {
+                self.owners.get(self.run, owner)?;
+            }
+            RuntimeHandle::Instance(instance) => {
+                self.instance(instance)?;
+            }
+            RuntimeHandle::Object(object) => {
+                self.owners.get(self.run, object.owner)?;
+                if self
+                    .objects
+                    .get(&object.object)
+                    .is_none_or(|record| record.handle != object)
+                {
+                    return Err(RuntimeError::new(
+                        RuntimeErrorKind::InvalidHandle,
+                        "stale or foreign runtime object",
+                    ));
+                }
+            }
+            RuntimeHandle::HostTask(_) => {
+                return Err(RuntimeError::new(
+                    RuntimeErrorKind::InvalidHandle,
+                    "host ticket is not an object capability",
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub fn retire_object(&mut self, handle: RuntimeObjectHandle) -> RuntimeResult<()> {
+        self.validate_handle(RuntimeHandle::Object(handle))?;
+        self.objects.remove(&handle.object);
+        Ok(())
+    }
+    pub fn register_instance(
+        &mut self,
+        owner: OwnerHandle,
+        program: Arc<CompiledProgram>,
+        overrides: BTreeMap<VariableId, Value>,
+        host: &dyn HostDispatcher,
+    ) -> RuntimeResult<InstanceHandle> {
+        self.register_instance_with_bindings(owner, program, overrides, Default::default(), host)
+    }
+    pub fn register_instance_with_bindings(
+        &mut self,
+        owner: OwnerHandle,
+        program: Arc<CompiledProgram>,
+        overrides: BTreeMap<VariableId, Value>,
+        mut bindings: BTreeMap<BindingId, Value>,
+        host: &dyn HostDispatcher,
+    ) -> RuntimeResult<InstanceHandle> {
+        self.ensure_open()?;
+        program
+            .validate()
+            .map_err(|message| RuntimeError::new(RuntimeErrorKind::Protocol, message))?;
+        self.owners.get(self.run, owner)?;
+        if self.instances.len() >= self.limits.instances {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "instance limit exceeded",
+            ));
+        }
+        if program.bindings.len() > self.limits.bindings_per_instance
+            || bindings.len() > self.limits.bindings_per_instance
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "binding count exceeded",
+            ));
+        }
+        for spec in &program.required_specs {
+            spec.validate()
+                .map_err(|e| RuntimeError::new(RuntimeErrorKind::Protocol, e))?;
+            if host.operation_spec(spec.operation).as_ref() != Some(spec) {
+                return Err(RuntimeError::new(
+                    RuntimeErrorKind::Host,
+                    "required host operation specification mismatch",
+                ));
+            }
+        }
+        for (id, declaration) in &program.bindings {
+            match declaration {
+                CompiledBinding::Resource(resource) => {
+                    self.validate_resource(*resource)?;
+                    if let Some(value) = bindings.get(id) {
+                        if value != &Value::Resource(*resource) {
+                            return Err(RuntimeError::new(
+                                RuntimeErrorKind::TypeMismatch,
+                                "frozen resource binding cannot be substituted",
+                            ));
+                        }
+                    }
+                    bindings.insert(*id, Value::Resource(*resource));
+                }
+                CompiledBinding::Local(source) => {
+                    if source.owner != program.owner {
+                        return Err(RuntimeError::new(
+                            RuntimeErrorKind::InvalidHandle,
+                            "local binding belongs to another source",
+                        ));
+                    }
+                    let Some(Value::Handle(RuntimeHandle::Object(value))) = bindings.get(id) else {
+                        return Err(RuntimeError::new(
+                            RuntimeErrorKind::NotReady,
+                            "local binding has not been resolved during owner preparation",
+                        ));
+                    };
+                    self.validate_handle(RuntimeHandle::Object(*value))?;
+                    if self
+                        .objects
+                        .get(&value.object)
+                        .is_none_or(|record| record.source != Some(*source))
+                    {
+                        return Err(RuntimeError::new(
+                            RuntimeErrorKind::InvalidHandle,
+                            "local binding has a different author target identity",
+                        ));
+                    }
+                    if value.owner != owner || value.kind != source.kind {
+                        return Err(RuntimeError::new(
+                            RuntimeErrorKind::InvalidHandle,
+                            "local binding has wrong owner or kind",
+                        ));
+                    }
+                }
+            }
+        }
+        if bindings.keys().any(|id| !program.bindings.contains_key(id)) {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::TypeMismatch,
+                "unknown binding override",
+            ));
+        }
+        let handle = InstanceHandle {
+            owner,
+            instance: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        let instance = BehaviorInstance::new(
+            handle,
+            program,
+            overrides,
+            bindings,
+            self.limits.variables_per_instance,
+            self.limits.variable_bytes_per_instance,
+        )?;
+        for value in instance.variables.values() {
+            if let Value::Resource(resource) = value {
+                self.validate_resource(*resource)?;
+            }
+            if let Value::Handle(handle) = value {
+                self.validate_handle(*handle)?;
+            }
+        }
+        if self
+            .live_bytes()
+            .checked_add(instance.variable_bytes)
+            .is_none_or(|n| n > self.limits.live_bytes)
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "session variable storage exceeded",
+            ));
+        }
+        self.instances.insert(handle.instance, instance);
+        Ok(handle)
+    }
+    pub fn variable(&self, instance: InstanceHandle, id: VariableId) -> RuntimeResult<Value> {
+        self.instance(instance)?.get(id)
+    }
+    pub fn set_variable(
+        &mut self,
+        instance: InstanceHandle,
+        id: VariableId,
+        value: Value,
+    ) -> RuntimeResult<()> {
+        let record = self.instance(instance)?;
+        if let Value::Resource(resource) = &value {
+            self.validate_resource(*resource)?;
+        }
+        if let Value::Handle(handle) = &value {
+            self.validate_handle(*handle)?;
+        }
+        let old = record.variables.get(&id).ok_or_else(|| {
+            RuntimeError::new(
+                RuntimeErrorKind::TypeMismatch,
+                "variable does not belong to this instance",
+            )
+        })?;
+        let expected = record.program.variables.get(&id).unwrap().0;
+        let value = checked_value(expected, value)?;
+        let new_bytes = self
+            .live_bytes()
+            .saturating_sub(value_bytes(old)?)
+            .saturating_add(value_bytes(&value)?);
+        if new_bytes > self.limits.live_bytes {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "session variable storage exceeded",
+            ));
+        }
+        self.instances.get_mut(&instance.instance).unwrap().set(
+            id,
+            value,
+            self.limits.variable_bytes_per_instance,
+        )
+    }
+    pub fn emit(
+        &mut self,
+        instance: InstanceHandle,
+        event: EventId,
+        values: NamedValues,
+    ) -> RuntimeResult<u64> {
+        self.ensure_open()?;
+        if self.state == RunState::Paused {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Paused,
+                "business input is paused",
+            ));
+        }
+        let record = self.instance(instance)?;
+        if self.owners.get(self.run, instance.owner)?.state != OwnerState::Ready {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::NotReady,
+                "owner is not mounted",
+            ));
+        }
+        let schema = record.program.event_schemas.get(&event).ok_or_else(|| {
+            RuntimeError::new(
+                RuntimeErrorKind::TypeMismatch,
+                "event is not declared by target instance",
+            )
+        })?;
+        validate_arguments(schema, &values)?;
+        for value in values.values() {
+            if let Value::Resource(resource) = value {
+                self.validate_resource(*resource)?;
+            }
+            if let Value::Handle(handle) = value {
+                self.validate_handle(*handle)?;
+            }
+        }
+        self.events.enqueue(
+            instance,
+            event,
+            values,
+            self.limits.queued_events,
+            self.limits.event_bytes,
+            self.limits
+                .live_bytes
+                .saturating_sub(self.live_bytes() - self.events.bytes),
+        )
+    }
+    pub fn pause(&mut self) -> RuntimeResult<()> {
+        self.ensure_open()?;
+        self.state = RunState::Paused;
+        Ok(())
+    }
+    pub fn resume(&mut self) -> RuntimeResult<()> {
+        self.ensure_open()?;
+        if self.state != RunState::Paused {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Protocol,
+                "session is not paused",
+            ));
+        }
+        self.state = RunState::Running;
+        Ok(())
+    }
+    pub fn mark_source_stale(&mut self) {
+        self.source_stale = true;
+    }
+    pub fn seal_external_sources(&mut self) {
+        self.sources_sealed = true;
+    }
+    pub(crate) fn instance(&self, handle: InstanceHandle) -> RuntimeResult<&BehaviorInstance> {
+        self.owners.get(self.run, handle.owner)?;
+        self.instances
+            .get(&handle.instance)
+            .filter(|i| i.handle == handle && !i.faulted)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    RuntimeErrorKind::InvalidHandle,
+                    "stale, faulted or foreign behavior instance",
+                )
+            })
+    }
+    pub(crate) fn live_bytes(&self) -> usize {
+        let ready_bytes = self
+            .scheduler
+            .ready
+            .values()
+            .flat_map(|queue| queue.iter())
+            .map(|work| match &work.resume {
+                Some(ResumePayload::Event { values, .. }) => {
+                    crate::events::values_bytes(values).unwrap_or(usize::MAX)
+                }
+                Some(ResumePayload::HostTask {
+                    result: Ok(values), ..
+                }) => values
+                    .iter()
+                    .map(|(key, value)| {
+                        key.len()
+                            .saturating_add(value_bytes(value).unwrap_or(usize::MAX))
+                    })
+                    .fold(0usize, usize::saturating_add),
+                Some(ResumePayload::HostTask {
+                    result: Err(message),
+                    ..
+                }) => message.len(),
+                _ => 0,
+            })
+            .fold(0usize, usize::saturating_add);
+        let completed_bytes = self
+            .scheduler
+            .completed
+            .iter()
+            .map(|completion| crate::events::values_bytes(&completion.values).unwrap_or(usize::MAX))
+            .fold(0usize, usize::saturating_add);
+        self.events
+            .bytes
+            .saturating_add(
+                self.diagnostics
+                    .iter()
+                    .map(|error| error.message.len())
+                    .fold(0usize, usize::saturating_add),
+            )
+            .saturating_add(ready_bytes)
+            .saturating_add(completed_bytes)
+            .saturating_add(
+                self.instances
+                    .values()
+                    .map(|i| {
+                        i.variable_bytes.saturating_add(
+                            i.bindings
+                                .values()
+                                .map(|v| value_bytes(v).unwrap_or(usize::MAX))
+                                .fold(0usize, usize::saturating_add),
+                        )
+                    })
+                    .fold(0usize, usize::saturating_add),
+            )
+            .saturating_add(
+                self.scheduler
+                    .tasks
+                    .values()
+                    .map(|task| task.vm.retained_bytes())
+                    .fold(0usize, usize::saturating_add),
+            )
+            .saturating_add(
+                self.objects
+                    .len()
+                    .saturating_mul(std::mem::size_of::<RuntimeObjectHandle>()),
+            )
+    }
+    pub(crate) fn ensure_open(&self) -> RuntimeResult<()> {
+        if matches!(
+            self.state,
+            RunState::Stopped | RunState::Completed | RunState::Faulted
+        ) {
+            Err(RuntimeError::new(
+                RuntimeErrorKind::Stopped,
+                "run is not active",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+    pub(crate) fn diagnose(&mut self, mut error: RuntimeError) {
+        if error.message.len() > self.limits.diagnostic_message_bytes {
+            let mut end = self.limits.diagnostic_message_bytes;
+            while !error.message.is_char_boundary(end) {
+                end -= 1;
+            }
+            error.message.truncate(end);
+        }
+        if self.diagnostics.len() == self.limits.diagnostics {
+            self.diagnostics.pop_front();
+        }
+        self.diagnostics.push_back(error);
+    }
+}
+pub(crate) fn validate_arguments(schema: &[EntryPort], values: &NamedValues) -> RuntimeResult<()> {
+    if values.len() != schema.len() {
+        return Err(RuntimeError::new(
+            RuntimeErrorKind::TypeMismatch,
+            "event or entry parameter count mismatch",
+        ));
+    }
+    for port in schema {
+        let value = values.get(&port.id).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::TypeMismatch, "entry parameter missing")
+        })?;
+        checked_value(port.ty, value.clone())?;
+    }
+    Ok(())
+}

@@ -1074,7 +1074,7 @@ fn schema_four_handler_creation_undo_conflict_save_reopen_preserves_single_autho
             .prepare_domain_migration(f.principal.clone(), &[])
             .await
             .unwrap();
-        assert_eq!(plan.target_epoch(), 8);
+        assert_eq!(plan.target_epoch(), 9);
         let migrated = f.session.apply_domain_migration(plan).await;
         assert_eq!(
             migrated.status,
@@ -1180,6 +1180,77 @@ fn schema_four_handler_creation_undo_conflict_save_reopen_preserves_single_autho
 }
 
 #[test]
+fn ui_latest_writer_is_nine_but_basic_behavior_stays_eight_and_advanced_content_requires_nine() {
+    use blueprint_definition::{
+        EventDeclaration, InterfaceDeclaration, InterfaceKind, PinType, PortDeclaration,
+    };
+    use cell_project::ProjectDomainAdapter;
+    let mut ids = SequenceIdGenerator::new(9_310_000);
+    let asset = ids.generate();
+    let adapter = UiProjectAdapter::behavior_authoring();
+    assert_eq!(adapter.minimum_project_epoch(), 9);
+    let bytes = adapter.create_document(asset).unwrap();
+    assert_eq!(adapter.minimum_document_epoch(&bytes).unwrap(), 8);
+    let request = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+        operation: name("behavior.ensure"),
+        arguments: BTreeMap::new(),
+        expected_revision: Some(0),
+        dry_run: false,
+    };
+    let basic = adapter
+        .apply_action(asset, &bytes, 0, &request)
+        .unwrap()
+        .bytes;
+    assert_eq!(adapter.minimum_document_epoch(&basic).unwrap(), 8);
+    assert_eq!(adapter.decode_layout(&basic).unwrap().schema_version, 4);
+    for ty in [PinType::Handle, PinType::Resource] {
+        let mut document = adapter.decode_layout(&basic).unwrap();
+        document
+            .behavior
+            .as_mut()
+            .unwrap()
+            .definition
+            .events
+            .push(EventDeclaration {
+                id: ids.generate(),
+                name: "resource_or_owner".into(),
+                parameters: vec![PortDeclaration {
+                    id: ids.generate(),
+                    name: "value".into(),
+                    data_type: ty,
+                }],
+            });
+        let encoded = adapter.encode_layout(&document).unwrap();
+        assert_eq!(adapter.minimum_document_epoch(&encoded).unwrap(), 9);
+        assert_eq!(adapter.decode_layout(&encoded).unwrap(), document);
+    }
+    for kind in [InterfaceKind::Function, InterfaceKind::Task] {
+        let mut document = adapter.decode_layout(&basic).unwrap();
+        document
+            .behavior
+            .as_mut()
+            .unwrap()
+            .definition
+            .interfaces
+            .push(InterfaceDeclaration {
+                id: ids.generate(),
+                name: "callable_draft".into(),
+                kind,
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                graph: None,
+                variable: None,
+                event: None,
+            });
+        let encoded = adapter.encode_layout(&document).unwrap();
+        assert_eq!(adapter.minimum_document_epoch(&encoded).unwrap(), 9);
+        assert_eq!(adapter.decode_layout(&encoded).unwrap(), document);
+    }
+}
+
+#[test]
 fn schema_two_and_three_saved_and_dirty_images_explicitly_migrate_to_four() {
     for source_adapter in [
         UiProjectAdapter::new(),
@@ -1230,7 +1301,7 @@ fn schema_two_and_three_saved_and_dirty_images_explicitly_migrate_to_four() {
                 .await
                 .unwrap();
             assert_eq!(plan.entries().len(), 2);
-            assert_eq!(plan.target_epoch(), 8);
+            assert_eq!(plan.target_epoch(), 9);
             let result = reopened.apply_domain_migration(plan).await;
             assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
             let draft = &reopened.state().working_copies[&f.asset];

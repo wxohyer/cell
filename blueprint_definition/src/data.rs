@@ -15,11 +15,13 @@ pub struct NodeData {
     pub property: NodeProperty,
     pub format_text_arguments: usize,
     pub pins: Vec<BlueprintPinId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dynamic_pins: Vec<PinDefinition>,
 }
 impl NodeData {
     pub fn new(id: NodeId, template: NodeTemplate, position: [f32; 2]) -> Self {
         let ids = NamespacedIdGenerator::new(*id.as_raw());
-        Self {
+        let mut node = Self {
             id,
             template,
             title: template.title().into(),
@@ -28,12 +30,28 @@ impl NodeData {
             enabled: true,
             property: NodeProperty::for_template(template),
             format_text_arguments: 1,
+            dynamic_pins: Vec::new(),
             pins: (0..Self::pin_count_for(template, 1))
                 .map(|index| {
                     ids.derive(format!("pin/{}", node_pin(template, 1, index).unwrap().id))
                 })
                 .collect(),
+        };
+        if template == NodeTemplate::Convert {
+            node.dynamic_pins = node_signature(
+                &BlueprintDefinition::new(DefinitionId::from_raw(*id.as_raw())),
+                GraphId::from_raw(*id.as_raw()),
+                &node,
+                &[],
+            )
+            .expect("default conversion signature");
+            node.pins = node
+                .dynamic_pins
+                .iter()
+                .map(|p| ids.derive(format!("pin/{}", p.id)))
+                .collect();
         }
+        node
     }
     fn pin_count_for(template: NodeTemplate, arguments: usize) -> usize {
         if template == NodeTemplate::FormatText {
@@ -43,10 +61,18 @@ impl NodeData {
         }
     }
     pub fn pin_count(&self) -> usize {
-        Self::pin_count_for(self.template, self.format_text_arguments)
+        if self.dynamic_pins.is_empty() {
+            Self::pin_count_for(self.template, self.format_text_arguments)
+        } else {
+            self.dynamic_pins.len()
+        }
     }
-    pub fn pin(&self, index: usize) -> Option<&'static PinDefinition> {
-        node_pin(self.template, self.format_text_arguments, index)
+    pub fn pin(&self, index: usize) -> Option<&PinDefinition> {
+        if self.dynamic_pins.is_empty() {
+            node_pin(self.template, self.format_text_arguments, index)
+        } else {
+            self.dynamic_pins.get(index)
+        }
     }
     pub fn pin_index(&self, id: BlueprintPinId) -> Option<usize> {
         self.pins.iter().position(|candidate| *candidate == id)
@@ -68,6 +94,32 @@ impl NodeData {
         {
             return Err(DefinitionError::InvalidNode(self.id));
         }
+        if self.dynamic_pins.len() > 514
+            || (!self.dynamic_pins.is_empty() && !self.template.has_dynamic_signature())
+        {
+            return Err(DefinitionError::InvalidNode(self.id));
+        }
+        let mut keys = BTreeSet::new();
+        for pin in &self.dynamic_pins {
+            if pin.id.is_empty()
+                || pin.id.len() > 256
+                || pin.label.len() > 1024
+                || !keys.insert(pin.id.as_ref())
+            {
+                return Err(DefinitionError::InvalidNode(self.id));
+            }
+        }
+        if !self.dynamic_pins.is_empty() {
+            let inputs = self
+                .dynamic_pins
+                .iter()
+                .filter(|p| p.direction == PinDirection::Input)
+                .count();
+            let outputs = self.dynamic_pins.len() - inputs;
+            if self.size[1] < 70. + inputs.max(outputs) as f32 * 26. {
+                return Err(DefinitionError::InvalidNode(self.id));
+            }
+        }
         let finite = match &self.property {
             NodeProperty::Float(value) => value.is_finite(),
             NodeProperty::Duration(value) => std::time::Duration::try_from_secs_f64(*value).is_ok(),
@@ -76,6 +128,18 @@ impl NodeData {
             }
             NodeProperty::Color(values) => values.iter().all(|value| value.is_finite()),
             NodeProperty::Vector(values) => values.iter().all(|value| value.is_finite()),
+            NodeProperty::HostCall(call) => {
+                call.version > 0
+                    && call.operation.is_none_or(|operation| {
+                        operation.kind()
+                            == match self.template {
+                                NodeTemplate::HostQuery => HostOperationKind::Query,
+                                NodeTemplate::HostCommand => HostOperationKind::Command,
+                                _ => HostOperationKind::Task,
+                            }
+                    })
+                    && self.dynamic_pins.iter().all(|pin| pin.port.is_none())
+            }
             _ => true,
         };
         if !finite {
@@ -84,11 +148,21 @@ impl NodeData {
         Ok(())
     }
     pub(crate) fn text_bytes(&self) -> usize {
-        self.title.len().saturating_add(match &self.property {
-            NodeProperty::Text(value) | NodeProperty::Object(value) => value.len(),
-            NodeProperty::PrintString(value) => value.text.len().saturating_add(value.key.len()),
-            _ => 0,
-        })
+        self.title
+            .len()
+            .saturating_add(
+                self.dynamic_pins
+                    .iter()
+                    .map(|pin| pin.id.len() + pin.label.len())
+                    .sum::<usize>(),
+            )
+            .saturating_add(match &self.property {
+                NodeProperty::Text(value) | NodeProperty::Object(value) => value.len(),
+                NodeProperty::PrintString(value) => {
+                    value.text.len().saturating_add(value.key.len())
+                }
+                _ => 0,
+            })
     }
 }
 
@@ -156,7 +230,9 @@ impl GraphData {
         for node in &self.nodes {
             node.validate()?;
             bytes = bytes.saturating_add(node.text_bytes());
-            if bytes > limits.text_bytes {
+            if bytes > limits.text_bytes
+                || pins.len().saturating_add(node.pins.len()) > limits.ports
+            {
                 return Err(DefinitionError::Budget);
             }
             if nodes.insert(node.id, node).is_some() || node.pins.iter().any(|id| !pins.insert(*id))
@@ -265,13 +341,28 @@ impl BlueprintDefinition {
                 }
             }
             if node_count > limits.nodes
+                || pins.len() > limits.ports
                 || edge_count > limits.connections
                 || bytes > limits.text_bytes
             {
                 return Err(DefinitionError::Budget);
             }
         }
-        self.validate_declarations(limits, bytes)
+        self.validate_declarations(limits, bytes)?;
+        for graph in &self.graphs {
+            for node in &graph.data.nodes {
+                if node.template.has_dynamic_signature()
+                    && !matches!(node.property, NodeProperty::HostCall(_))
+                {
+                    if node.dynamic_pins != node_signature(self, graph.id, node, &[])? {
+                        return Err(DefinitionError::InvalidDeclaration(
+                            "node signature NeedsRebind".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 

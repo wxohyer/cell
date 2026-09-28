@@ -39,6 +39,8 @@ struct FragmentNode {
     property: NodeProperty,
     format_text_arguments: usize,
     pins: Vec<BlueprintPinId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dynamic_pins: Vec<crate::PinDefinition>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -94,6 +96,7 @@ pub fn copy_blueprint_fragment(
             property: node.property.clone(),
             format_text_arguments: node.format_text_arguments,
             pins: node.pin_ids.clone(),
+            dynamic_pins: node.dynamic_pins.clone(),
         });
     }
     let mut connections = Vec::new();
@@ -158,6 +161,22 @@ pub(crate) fn validate_coordinate(value: f64) -> Result<(), ProjectCommandError>
 }
 
 fn validate_node(node: &BlueprintNode) -> Result<(), ProjectCommandError> {
+    if matches!(
+        node.property,
+        NodeProperty::Variable(Some(_))
+            | NodeProperty::Event(Some(_))
+            | NodeProperty::Parameter(Some(_))
+            | NodeProperty::Binding(Some(_))
+            | NodeProperty::Export(Some(_))
+            | NodeProperty::HostCall(crate::HostCallProperty {
+                operation: Some(_),
+                ..
+            })
+    ) {
+        return Err(invalid(
+            "symbol-bound fragments require definition closure copy; use whole asset duplication",
+        ));
+    }
     crate::NodeData::from(node)
         .validate()
         .map_err(|error| invalid(error.to_string()))
@@ -192,6 +211,7 @@ fn decode_fragment(payload: &str) -> Result<BlueprintEditor, ProjectCommandError
             property: stored.property,
             format_text_arguments: stored.format_text_arguments,
             pin_ids: stored.pins,
+            dynamic_pins: stored.dynamic_pins,
         };
         validate_node(&node)?;
         nodes.push(node);

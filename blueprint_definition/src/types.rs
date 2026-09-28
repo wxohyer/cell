@@ -1,77 +1,79 @@
+use crate::{BindingId, EventId, ExportId, HostOperation, PortId, VariableId};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
-const BEGIN_PLAY_PINS: [PinDefinition; 1] = [PinDefinition::new(
+static BEGIN_PLAY_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "then",
     "",
     PinType::Flow,
     PinDirection::Output,
 )];
-const BRANCH_PINS: [PinDefinition; 4] = [
+static BRANCH_PINS: [PinDefinition; 4] = [
     PinDefinition::new("exec", "", PinType::Flow, PinDirection::Input),
     PinDefinition::new("condition", "条件", PinType::Boolean, PinDirection::Input),
     PinDefinition::new("true", "True", PinType::Flow, PinDirection::Output),
     PinDefinition::new("false", "False", PinType::Flow, PinDirection::Output),
 ];
-const FLOAT_PINS: [PinDefinition; 1] = [PinDefinition::new(
+static FLOAT_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "value",
     "值",
     PinType::Number,
     PinDirection::Output,
 )];
-const BOOLEAN_PINS: [PinDefinition; 1] = [PinDefinition::new(
+static BOOLEAN_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "value",
     "值",
     PinType::Boolean,
     PinDirection::Output,
 )];
-const INTEGER_PINS: [PinDefinition; 1] = [PinDefinition::new(
+static INTEGER_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "value",
     "值",
     PinType::Integer,
     PinDirection::Output,
 )];
-const STRING_PINS: [PinDefinition; 1] = [PinDefinition::new(
+static STRING_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "value",
     "值",
     PinType::String,
     PinDirection::Output,
 )];
-const TEXT_PINS: [PinDefinition; 1] = [PinDefinition::new(
+static TEXT_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "value",
     "值",
     PinType::Text,
     PinDirection::Output,
 )];
-const NAME_PINS: [PinDefinition; 1] = [PinDefinition::new(
+static NAME_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "value",
     "值",
     PinType::Name,
     PinDirection::Output,
 )];
-const COLOR_PINS: [PinDefinition; 1] = [PinDefinition::new(
+static COLOR_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "value",
     "值",
     PinType::Color,
     PinDirection::Output,
 )];
-const VECTOR_PINS: [PinDefinition; 1] = [PinDefinition::new(
+static VECTOR_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "value",
     "值",
     PinType::Vector,
     PinDirection::Output,
 )];
-const OBJECT_PINS: [PinDefinition; 1] = [PinDefinition::new(
+static OBJECT_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "value",
     "值",
     PinType::Object,
     PinDirection::Output,
 )];
-const MATH_PINS: [PinDefinition; 3] = [
+static MATH_PINS: [PinDefinition; 3] = [
     PinDefinition::new("a", "A", PinType::Number, PinDirection::Input),
     PinDefinition::new("b", "B", PinType::Number, PinDirection::Input),
     PinDefinition::new("result", "结果", PinType::Number, PinDirection::Output),
 ];
-const PRINT_PINS: [PinDefinition; 8] = [
+static PRINT_PINS: [PinDefinition; 8] = [
     PinDefinition::new("exec", "", PinType::Flow, PinDirection::Input),
     PinDefinition::new("value", "In String", PinType::String, PinDirection::Input),
     PinDefinition::new(
@@ -96,12 +98,12 @@ const PRINT_PINS: [PinDefinition; 8] = [
     PinDefinition::new("key", "Key", PinType::Name, PinDirection::Input),
     PinDefinition::new("then", "", PinType::Flow, PinDirection::Output),
 ];
-const DELAY_PINS: [PinDefinition; 3] = [
+static DELAY_PINS: [PinDefinition; 3] = [
     PinDefinition::new("exec", "执行", PinType::Flow, PinDirection::Input),
     PinDefinition::new("duration", "时长", PinType::Number, PinDirection::Input),
     PinDefinition::new("completed", "完成", PinType::Flow, PinDirection::Output),
 ];
-const FORMAT_TEXT_PINS: [PinDefinition; 10] = [
+static FORMAT_TEXT_PINS: [PinDefinition; 10] = [
     PinDefinition::new("format", "Format", PinType::String, PinDirection::Input),
     PinDefinition::new("arg0", "{0}", PinType::String, PinDirection::Input),
     PinDefinition::new("arg1", "{1}", PinType::String, PinDirection::Input),
@@ -113,12 +115,31 @@ const FORMAT_TEXT_PINS: [PinDefinition; 10] = [
     PinDefinition::new("arg7", "{7}", PinType::String, PinDirection::Input),
     PinDefinition::new("out", "Result", PinType::String, PinDirection::Output),
 ];
-const APPEND_PINS: [PinDefinition; 3] = [
+static APPEND_PINS: [PinDefinition; 3] = [
     PinDefinition::new("a", "A", PinType::String, PinDirection::Input),
     PinDefinition::new("b", "B", PinType::String, PinDirection::Input),
     PinDefinition::new("out", "Return Value", PinType::String, PinDirection::Output),
 ];
 
+static COMPARE_PINS: [PinDefinition; 3] = [
+    PinDefinition::new("a", "A", PinType::Any, PinDirection::Input),
+    PinDefinition::new("b", "B", PinType::Any, PinDirection::Input),
+    PinDefinition::new("result", "结果", PinType::Boolean, PinDirection::Output),
+];
+static NOT_PINS: [PinDefinition; 2] = [
+    PinDefinition::new("value", "值", PinType::Boolean, PinDirection::Input),
+    PinDefinition::new("out", "结果", PinType::Boolean, PinDirection::Output),
+];
+static HANDLE_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "out",
+    "实例",
+    PinType::Handle,
+    PinDirection::Output,
+)];
+static YIELD_PINS: [PinDefinition; 2] = [
+    PinDefinition::new("exec", "执行", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("then", "继续", PinType::Flow, PinDirection::Output),
+];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NodeCategory {
     Events,
@@ -168,10 +189,30 @@ pub enum NodeTemplate {
     Delay,
     FormatText,
     Append,
+    GetVariable,
+    SetVariable,
+    SelfValue,
+    OwnerValue,
+    EventParameter,
+    Convert,
+    Compare,
+    Subtract,
+    Divide,
+    Not,
+    EmitEvent,
+    WaitEvent,
+    Yield,
+    GetBinding,
+    HostQuery,
+    HostCommand,
+    HostTask,
+    CallFunction,
+    CallTask,
+    Return,
 }
 
 impl NodeTemplate {
-    pub const ALL: [Self; 17] = [
+    pub const LEGACY_ALL: [Self; 17] = [
         Self::BeginPlay,
         Self::Branch,
         Self::Boolean,
@@ -191,6 +232,66 @@ impl NodeTemplate {
         Self::Append,
     ];
 
+    pub const ALL: [Self; 37] = [
+        Self::BeginPlay,
+        Self::Branch,
+        Self::Boolean,
+        Self::Integer,
+        Self::Float,
+        Self::String,
+        Self::Text,
+        Self::Name,
+        Self::Color,
+        Self::Vector,
+        Self::Object,
+        Self::Add,
+        Self::Multiply,
+        Self::PrintString,
+        Self::Delay,
+        Self::FormatText,
+        Self::Append,
+        Self::GetVariable,
+        Self::SetVariable,
+        Self::SelfValue,
+        Self::OwnerValue,
+        Self::EventParameter,
+        Self::Convert,
+        Self::Compare,
+        Self::Subtract,
+        Self::Divide,
+        Self::Not,
+        Self::EmitEvent,
+        Self::WaitEvent,
+        Self::Yield,
+        Self::GetBinding,
+        Self::HostQuery,
+        Self::HostCommand,
+        Self::HostTask,
+        Self::CallFunction,
+        Self::CallTask,
+        Self::Return,
+    ];
+    pub fn requires_definition_context(self) -> bool {
+        !Self::LEGACY_ALL.contains(&self)
+    }
+    pub fn has_dynamic_signature(self) -> bool {
+        matches!(
+            self,
+            Self::GetVariable
+                | Self::SetVariable
+                | Self::EventParameter
+                | Self::GetBinding
+                | Self::EmitEvent
+                | Self::WaitEvent
+                | Self::HostQuery
+                | Self::HostCommand
+                | Self::HostTask
+                | Self::CallFunction
+                | Self::CallTask
+                | Self::Return
+                | Self::Convert
+        )
+    }
     pub const fn title(self) -> &'static str {
         match self {
             Self::BeginPlay => "Event BeginPlay",
@@ -210,6 +311,26 @@ impl NodeTemplate {
             Self::Delay => "延迟",
             Self::FormatText => "Format Text",
             Self::Append => "Append",
+            Self::GetVariable => "读取变量",
+            Self::SetVariable => "写入变量",
+            Self::SelfValue => "当前实例",
+            Self::OwnerValue => "所属宿主",
+            Self::EventParameter => "事件参数",
+            Self::Convert => "类型转换",
+            Self::Compare => "比较",
+            Self::Subtract => "减法",
+            Self::Divide => "除法",
+            Self::Not => "逻辑非",
+            Self::EmitEvent => "发出事件",
+            Self::WaitEvent => "等待事件",
+            Self::Yield => "让出执行",
+            Self::GetBinding => "读取绑定",
+            Self::HostQuery => "宿主查询",
+            Self::HostCommand => "宿主命令",
+            Self::HostTask => "宿主任务",
+            Self::CallFunction => "调用函数",
+            Self::CallTask => "调用任务",
+            Self::Return => "返回",
         }
     }
 
@@ -232,13 +353,40 @@ impl NodeTemplate {
             Self::Delay => "等待指定秒数后继续执行",
             Self::FormatText => "使用 {0}、{1}… 格式化文本",
             Self::Append => "串接两个字符串",
+            Self::GetVariable => "读取变量；引用声明与注册的类型签名",
+            Self::SetVariable => "写入变量；引用声明与注册的类型签名",
+            Self::SelfValue => "当前实例；引用声明与注册的类型签名",
+            Self::OwnerValue => "所属宿主；引用声明与注册的类型签名",
+            Self::EventParameter => "事件参数；引用声明与注册的类型签名",
+            Self::Convert => "类型转换；引用声明与注册的类型签名",
+            Self::Compare => "比较；引用声明与注册的类型签名",
+            Self::Subtract => "减法；引用声明与注册的类型签名",
+            Self::Divide => "除法；引用声明与注册的类型签名",
+            Self::Not => "逻辑非；引用声明与注册的类型签名",
+            Self::EmitEvent => "发出事件；引用声明与注册的类型签名",
+            Self::WaitEvent => "等待事件；引用声明与注册的类型签名",
+            Self::Yield => "让出执行；引用声明与注册的类型签名",
+            Self::GetBinding => "读取绑定；引用声明与注册的类型签名",
+            Self::HostQuery => "宿主查询；引用声明与注册的类型签名",
+            Self::HostCommand => "宿主命令；引用声明与注册的类型签名",
+            Self::HostTask => "宿主任务；引用声明与注册的类型签名",
+            Self::CallFunction => "调用函数；引用声明与注册的类型签名",
+            Self::CallTask => "调用任务；引用声明与注册的类型签名",
+            Self::Return => "返回；引用声明与注册的类型签名",
         }
     }
 
     pub const fn category(self) -> NodeCategory {
         match self {
-            Self::BeginPlay => NodeCategory::Events,
-            Self::Branch => NodeCategory::Flow,
+            Self::BeginPlay | Self::EventParameter | Self::EmitEvent | Self::WaitEvent => {
+                NodeCategory::Events
+            }
+            Self::Branch
+            | Self::SetVariable
+            | Self::Yield
+            | Self::CallFunction
+            | Self::CallTask
+            | Self::Return => NodeCategory::Flow,
             Self::Boolean
             | Self::Integer
             | Self::Float
@@ -247,11 +395,25 @@ impl NodeTemplate {
             | Self::Name
             | Self::Color
             | Self::Vector
-            | Self::Object => NodeCategory::Data,
-            Self::Add | Self::Multiply => NodeCategory::Math,
-            Self::PrintString | Self::Delay | Self::FormatText | Self::Append => {
-                NodeCategory::Utilities
-            }
+            | Self::Object
+            | Self::GetVariable
+            | Self::SelfValue
+            | Self::OwnerValue
+            | Self::GetBinding => NodeCategory::Data,
+            Self::Add
+            | Self::Multiply
+            | Self::Subtract
+            | Self::Divide
+            | Self::Not
+            | Self::Compare
+            | Self::Convert => NodeCategory::Math,
+            Self::PrintString
+            | Self::Delay
+            | Self::FormatText
+            | Self::Append
+            | Self::HostQuery
+            | Self::HostCommand
+            | Self::HostTask => NodeCategory::Utilities,
         }
     }
 
@@ -273,6 +435,7 @@ impl NodeTemplate {
             Self::Delay => [210.0, 142.0],
             Self::FormatText => [230.0, 170.0],
             Self::Append => [210.0, 142.0],
+            _ => [240.0, 152.0],
         }
     }
 
@@ -294,11 +457,18 @@ impl NodeTemplate {
             Self::Delay => &DELAY_PINS,
             Self::FormatText => &FORMAT_TEXT_PINS,
             Self::Append => &APPEND_PINS,
+            Self::Subtract | Self::Divide => &MATH_PINS,
+            Self::Compare => &COMPARE_PINS,
+            Self::Not => &NOT_PINS,
+            Self::SelfValue | Self::OwnerValue => &HANDLE_PINS,
+            Self::Yield => &YIELD_PINS,
+            _ => &[],
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PinDirection {
     Input,
     Output,
@@ -317,6 +487,8 @@ pub enum PinType {
     Name,
     Vector,
     Object,
+    Handle,
+    Resource,
     Any,
 }
 
@@ -333,6 +505,8 @@ impl PinType {
             Self::Name => "名称",
             Self::Vector => "向量",
             Self::Object => "对象",
+            Self::Handle => "运行句柄",
+            Self::Resource => "冻结资源",
             Self::Any => "任意",
         }
     }
@@ -359,12 +533,15 @@ impl PinType {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PinDefinition {
-    pub id: &'static str,
-    pub label: &'static str,
+    pub id: Cow<'static, str>,
+    pub label: Cow<'static, str>,
     pub data_type: PinType,
     pub direction: PinDirection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<PortId>,
 }
 
 impl PinDefinition {
@@ -375,10 +552,11 @@ impl PinDefinition {
         direction: PinDirection,
     ) -> Self {
         Self {
-            id,
-            label,
+            id: Cow::Borrowed(id),
+            label: Cow::Borrowed(label),
             data_type,
             direction,
+            port: None,
         }
     }
 }
@@ -400,6 +578,14 @@ pub enum NodeProperty {
     Object(String),
     Duration(f64),
     PrintString(PrintStringProperty),
+    Variable(Option<VariableId>),
+    Event(Option<EventId>),
+    Parameter(Option<PortId>),
+    Binding(Option<BindingId>),
+    Export(Option<ExportId>),
+    Type(PinType),
+    Comparison(CompareMode),
+    HostCall(HostCallProperty),
     None,
 }
 
@@ -499,6 +685,27 @@ impl NodeProperty {
             Self::Object(value) => value.clone(),
             Self::Duration(value) => format!("{value} s"),
             Self::PrintString(settings) => settings.text.clone(),
+            Self::Variable(id) => id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "未选择变量".into()),
+            Self::Event(id) => id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "未选择事件".into()),
+            Self::Parameter(id) => id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "未选择参数".into()),
+            Self::Binding(id) => id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "未选择绑定".into()),
+            Self::Export(id) => id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "未选择接口".into()),
+            Self::Type(ty) => ty.label().into(),
+            Self::Comparison(mode) => format!("{mode:?}"),
+            Self::HostCall(call) => call
+                .operation
+                .map(|op| format!("{} v{}", op.identifier(), call.version))
+                .unwrap_or_else(|| "未选择宿主操作".into()),
             Self::None => "—".into(),
         }
     }
@@ -518,6 +725,18 @@ impl NodeProperty {
             NodeTemplate::FormatText => Self::Text("Value: {0}".into()),
             NodeTemplate::Branch => Self::Boolean(true),
             NodeTemplate::Delay => Self::Duration(0.2),
+            NodeTemplate::GetVariable | NodeTemplate::SetVariable => Self::Variable(None),
+            NodeTemplate::EventParameter => Self::Parameter(None),
+            NodeTemplate::GetBinding => Self::Binding(None),
+            NodeTemplate::EmitEvent | NodeTemplate::WaitEvent => Self::Event(None),
+            NodeTemplate::CallFunction | NodeTemplate::CallTask | NodeTemplate::Return => {
+                Self::Export(None)
+            }
+            NodeTemplate::Convert => Self::Type(PinType::String),
+            NodeTemplate::Compare => Self::Comparison(CompareMode::Equal),
+            NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {
+                Self::HostCall(HostCallProperty::default())
+            }
             _ => Self::None,
         }
     }
@@ -541,5 +760,30 @@ pub fn node_pin(
         }
     } else {
         template.pins().get(index)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompareMode {
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostCallProperty {
+    pub operation: Option<HostOperation>,
+    pub version: u32,
+}
+impl Default for HostCallProperty {
+    fn default() -> Self {
+        Self {
+            operation: None,
+            version: 1,
+        }
     }
 }

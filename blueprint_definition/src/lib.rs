@@ -2,12 +2,16 @@
 mod address;
 mod behavior;
 mod data;
+mod host_operation;
 mod remap;
+mod signature;
 mod types;
 pub use address::*;
 pub use behavior::*;
 pub use data::*;
+pub use host_operation::*;
 pub use remap::*;
+pub use signature::*;
 pub use types::*;
 cell_id::define_id!(pub struct BlueprintNodeId("bpnode"));
 cell_id::define_id!(pub struct BlueprintPinId("bppin"));

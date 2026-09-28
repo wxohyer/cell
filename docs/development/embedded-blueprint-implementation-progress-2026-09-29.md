@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | M0 公开接口与合同 | 已完成 | `ea69c1c0` |
 | M1 纯定义与地址 | 已完成 | `8dd812f6` |
-| M2 资源内嵌与持久操作 | 代码与自动门禁完成；原生操控待解锁 | 本阶段提交 |
-| M3 运行内核与会话 | 未开始 | — |
+| M2 资源内嵌与持久操作 | 代码与自动门禁完成；原生操控待解锁 | `fc5e5e92` |
+| M3 运行内核与会话 | 无窗口协议与自动门禁完成；实际宿主按 M4/M5 接入 | 本阶段提交 |
 | M4 UI 交互 | 未开始 | — |
 | M5 Scene/Prefab 行为 | 未开始 | — |
 | M6 三入口与组合 | 未开始 | — |
@@ -67,3 +67,63 @@ M0 没有宣称浏览器运行通过。扩大 wasm all-targets 时，已有 Nati
 - 编译：纯/编辑器、UI/Scene、Project 与 App wasm 库检查通过；原生 QA Bundle 和独立 Bridge 已构建。完整日志 `/tmp/embedded-m2-*.log`、`/tmp/ui-embedded-*.log`。Scene 全包 doc 初次遇 E0463 artifact 错误，单独重跑 doc 通过；初次命令没有标为整体成功。
 
 原生操控当前受环境限制：更新 QA Bundle 后，CUA 启动报告 Mac 已锁屏且不能自动解锁；已请求用户手动解锁。实际菜单点击、运行中的独立 MCP 创作与 App 关闭重开尚未完成，不能将 Native Session 测试或原生构建替代这些证据。解锁后继续该验收；浏览器实际运行仍未验收。M2 没有宣称行为已运行，执行内核及宿主仍按 M3–M5 推进。
+
+## M3 当前兼容决策与范围
+
+动态 Pin、Handle/Resource 和函数/任务属于已批准 M3 运行节点的新增字段。为防旧 writer 忽略
+未知字段后丢失正文，Project Head 提升为 epoch 9、Intent 为 7；正文 schema 3/4/6 保持。
+普通旧 basic 定义仍可按 epoch 8 读取，旧 schema 2 原 17 节点仍可无迁移编译。启用新版
+适配器的新项目先初始化 9，已有项目由原正式迁移端口备份并升级；回退旧二进制先恢复备份。
+
+M3 新依赖：blueprint → cell_id/blueprint_definition 用于运行 Scope 和稳定作者来源，不引入
+Editor；cell_runtime → blueprint/blueprint_definition/cell_id 用于消费编译协议与实例注册；
+App → cell_runtime 为唯一组合入口。运行内核不接 Project writer、UI、渲染或 Storage。
+
+实际 Host 仍由 M4/M5 建立；M3 的公开操作目录说明 ABI，不将未接通的业务操作标为可运行。
+UI/Scene 静态准备必须返回已创建的精确局部目标，缺失或不匹配整批回收；Ready 后才调度
+启动处理器。运行变量、对象与事件不会变成作者 WorkingCopy 或 Undo。
+
+## M3 整合验证记录（提交前）
+
+运行器共用旧 Executor 计算语义，新增 ProgramInvocation 使用迭代求值和调用帧；多输出
+副作用按帧/节点/序号冻结。RunSession 独立持有实例变量、FIFO、任务、waiter 和 Owner。
+prepare_owner 可幂等建立候选上下文，静态树/对象绑定完成后 mount，Ready 之后才启动处理器。
+冻结资源清单一次提供，运行 Host 不接受未声明 Resource 或外国/退休句柄。
+
+Root 的 resolve_main 不从作者页签推断入口。ConfirmedAuthor 按确切项目版本读取完整授权
+闭包，memory provider 另复核 Session Cursor；SavedPublished 明确映射浮动引用到授权保存
+版本，与历史 pin 分开。Lazy payload 固定 revision/role/hash 并重新授权，单份 32 MiB 上限；
+描述总量最多 16,384 项/4 MiB，正文闭包最多 128 MiB。候选失败整批丢弃。Compiler fingerprint
+包含项目版本、全部精确资源版本、Host ABI 和闭包指纹；当前没有引入热更新缓存。
+
+运行默认容量较 M0 提案收紧：Owner/Instance 256、Task/Waiter 1,024、每帧 10,000 步、
+Owner 时间片 256 步；队列 4,096，变量单实例 2 MiB、会话动态状态 64 MiB。定向小时间片、
+2000 节点纯链、50 次变量循环和容量故障覆盖公平/跨恢复保护；本轮没有真实应用负载基准，
+因此这些仍是保守初始配置，不宣称性能调优完成。
+
+Controller 全组首轮 132 passed/1 timeout/6 既有 ignored；同一个保存用例单独两次在首次
+创建 Label 的 10 秒有界等待超时，已捕获栈定位。单独后续通过（7.87 秒），原组以 4 线程
+完整重跑 133 passed/6 既有 ignored（65.67 秒）。没有增加等待门限或跳过失败用例，测试
+诊断增加最后回执与等待状态。CPU/IO 负载是推断，未将其当作已定位生产缺陷修复。
+
+## M3 最终证据
+
+- 纯定义/Blueprint Editor 全包 90 passed；Blueprint VM 全包 42 passed；cell_runtime 18 passed。
+  包括变量隔离、稳定广播、等待/暂停/取消/迟到结果、迭代链、重复副作用、空引用和累计预算。
+- Blueprint 前端全包 163 passed/1 既有 GPU ignored；最后真实声明签名投影专项 1 passed、
+  Metadata memo 专项 5 passed，增量变更已单独验证。Root 按 context 缓存授权声明，离开表面
+  清租约；变更仍完整校验，避免每帧两次扫描 Definition。
+- App 无窗口服务 9 passed，累计编译预算 1 passed；全闭包累计不超过 65,536 runtime nodes /
+  262,144 typed pins。输入 Resolver 默认 8 passed、memory 10 passed，真实 Desktop 保存关闭
+  重开、ReadOnly、历史 pin、权限撤销、dirty 闭包、Cursor 冲突均验证。文档时钟 3 passed。
+- Controller 133 passed/6 既有 ignored，memory 作者回归 14 passed；epoch 9 新屏障及保留
+  epoch 8 的故障恢复、UI/Scene/Prefab/DB 门禁 focused 14 passed。
+- 自动化 schema 8 passed、MCP 4 passed；新增只读 editor.capabilities，共 22 项工具。目录
+  发布 37 模板/24 Host ABI 与正式 typed symbol 配置路径，不代表业务 Host 已实现。
+- Native QA Bundle 已构建，Bridge 构建通过；相关库与 App 默认/memory 的 wasm 检查通过。
+  文档、所有受影响 Rust 的格式、diff --check 与生成依赖政策检查通过。未升级第三方依赖。
+
+日志 `/tmp/m3-{core,blueprint,automation}-*.log`、`/tmp/embedded-m3-*.log`。运行 Host 无 Project
+writer，作者字节/dirty/revision/history/Head 比较来自真实会话测试；服务快照比较与持久化证据
+分开记录。Mac 解锁回复仍待到达，Native GUI/MCP 独立创作及 Web 视觉未验收，继续保留该门禁。
+M3 不宣称 UI/Scene/Animator 已可在真实应用中执行；后续 M4–M7 仍未完成。

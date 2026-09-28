@@ -10,6 +10,8 @@ pub enum ValueType {
     Name,
     Vector,
     Object,
+    Handle,
+    Resource,
     None,
     Any,
 }
@@ -32,6 +34,11 @@ impl ValueType {
                 | (ValueType::Str, ValueType::Text)
                 | (ValueType::Str, ValueType::Name)
                 | (ValueType::Str, ValueType::Vector | ValueType::Object)
+                | (
+                    ValueType::Object,
+                    ValueType::Handle | ValueType::Resource | ValueType::None
+                )
+                | (ValueType::Handle | ValueType::Resource, ValueType::None)
                 | (ValueType::Color, ValueType::Color)
                 | (ValueType::Name, ValueType::Name)
                 | (ValueType::Name, ValueType::Str)
@@ -59,6 +66,8 @@ pub enum Value {
     Name(String),
     Vector([f64; 3]),
     Object(String),
+    Handle(crate::program::RuntimeHandle),
+    Resource(crate::program::FrozenResourceRef),
     None,
 }
 
@@ -94,6 +103,8 @@ impl Value {
                 format!("({:.3}, {:.3}, {:.3})", vector[0], vector[1], vector[2])
             }
             Value::Object(path) => path.clone(),
+            Value::Handle(handle) => format!("{handle:?}"),
+            Value::Resource(resource) => format!("{resource:?}"),
             Value::None => "<none>".into(),
         }
     }
@@ -109,6 +120,8 @@ impl Value {
             Value::Name(_) => ValueType::Name,
             Value::Vector(_) => ValueType::Vector,
             Value::Object(_) => ValueType::Object,
+            Value::Handle(_) => ValueType::Handle,
+            Value::Resource(_) => ValueType::Resource,
             Value::None => ValueType::None,
         }
     }
@@ -153,6 +166,19 @@ impl Value {
             },
             ValueType::Object => match self {
                 Value::Object(path) => Some(Value::Object(path.clone())),
+                Value::Handle(handle) => Some(Value::Handle(*handle)),
+                Value::Resource(resource) => Some(Value::Resource(*resource)),
+                Value::None => Some(Value::None),
+                _ => None,
+            },
+            ValueType::Handle => match self {
+                Value::Handle(handle) => Some(Value::Handle(*handle)),
+                Value::None => Some(Value::None),
+                _ => None,
+            },
+            ValueType::Resource => match self {
+                Value::Resource(resource) => Some(Value::Resource(*resource)),
+                Value::None => Some(Value::None),
                 _ => None,
             },
             ValueType::None => Some(Value::None),

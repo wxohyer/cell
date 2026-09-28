@@ -22,7 +22,7 @@ Project 历史兼容回归由 editor 包维护。Native 与 wasm32 使用相同�
 
 `EmbeddedBehavior<ResourceRef, LocalTarget>` 同时保存 Definition 与 Slot。Definition 包含
 变量、事件、接口、参数端口、绑定与处理器的稳定 ID；Slot 保存初值覆盖和宿主提供的资源/局部对象。
-`AuthorValue` 只包含纯字面和 BindingId；None 仅可用于 Object/Any，不代表任意 nullable 类型。
+`AuthorValue` 只包含纯字面和 BindingId；None 仅可用于 Object/Any 与 epoch 9 的 Handle/Resource；引用的空初值不会创建活句柄，不代表任意 nullable 类型。
 事件处理器引用同一定义内的图与入口，接口和初值不得引用缺失声明。未完成图与未绑定参数仍可保存，
 运行可执行性由后续编译/宿主解析报告。
 
@@ -34,3 +34,20 @@ Project 历史兼容回归由 editor 包维护。Native 与 wasm32 使用相同�
 Variable、Event、Export、Port、Binding 和 Handler 身份，重写默认值/覆盖/处理器/接口中的内部引用。
 资源版本与宿主局部对象由拥有者 Adapter 显式映射；纯包不猜测资产身份或降级精确版本。
 普通 ensure/新增对象使用新 ID；确定性映射只用于新资产初始化、迁移和一次复制的双镜像。
+
+## 运行程序作者签名（M3）
+
+原 17 模板由 `NodeTemplate::LEGACY_ALL` 保留，旧字段值与空 `dynamic_pins` 的编码不变。
+`ALL` 增加变量、Self/Owner、参数、绑定、转换/比较/算术、事件等待/发送、Yield、
+宿主 Query/Command/Task、Function/Task 调用与 Return，共 37 模板。
+`Handle` 和 `Resource` 是独立 Pin 类型；旧 Object 字符串不会取得运行引用权限。
+
+`node_signature` 从同一定义的声明和传入的 `HostSignature` 推导实际引脚。持久签名是经校验的
+投影，不是第二套声明事实。非宿主签名由纯定义直接校验；宿主签名由 editor 使用实际 Host
+目录完成校验。新增、替换的 Pin 使用新身份，声明变更若影响现有签名或连线则明确报告
+`NeedsRebind`，不会静默删除连线。整资源重映射同时覆盖 NodeProperty 的符号与动态 Pin 的 PortId。
+绑定了外部声明的片段必须走整定义闭包复制；M3 的普通节点片段明确拒绝这种不完整复制。
+
+`uses_program_features` / `required_behavior_epoch` 按正文判定新程序能力：新节点、动态签名、
+Function/Task、Handle/Resource 要求 Project epoch 9；原 schema 3 正文仍为 epoch 8。
+宿主操作是 `HostOperation` 类型化库存；声明目录与实际运行实现的支持检查是不同边界。

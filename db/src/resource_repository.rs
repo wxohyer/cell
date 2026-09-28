@@ -77,7 +77,7 @@ where
                     catalog_hash: BlobId,
                 }
                 let head: Head = serde_json::from_slice(&head_bytes)?;
-                if !(2..=8).contains(&head.schema_version) {
+                if !(2..=9).contains(&head.schema_version) {
                     return Err(ResourceError::InconsistentCatalog(
                         "unsupported managed project Head".into(),
                     ));
@@ -963,6 +963,87 @@ mod tests {
                 .await
                 .is_err()
             );
+        });
+    }
+
+    #[test]
+    fn managed_epoch_eight_and_nine_read_back_without_enabling_cached_raw_writers() {
+        pollster::block_on(async {
+            for epoch in [8, 9] {
+                let mut repository = ResourceRepository::create(
+                    MemoryStorage::default(),
+                    SequenceIdGenerator::new(9_990_000),
+                    "Epoch compatibility",
+                )
+                .await
+                .unwrap();
+                let asset = repository
+                    .create_asset(
+                        AssetKind::Binary,
+                        AssetPath::new("kept.bin").unwrap(),
+                        "kept",
+                    )
+                    .await
+                    .unwrap();
+                let before = repository.catalog().clone();
+                let bytes = serde_json::to_vec(&before).unwrap();
+                let hash = BlobId::for_bytes(&bytes);
+                let context = OperationContext::default();
+                repository
+                    .storage()
+                    .write_atomic(
+                        &VirtualPath::new(
+                            StorageScheme::Project,
+                            format!("publication/objects/{}", hash.hex()),
+                        )
+                        .unwrap(),
+                        &bytes,
+                        &context,
+                    )
+                    .unwrap();
+                let head = serde_json::json!({"schema_version":epoch,"catalog_hash":hash});
+                let head_bytes = serde_json::to_vec(&head).unwrap();
+                let head_path = VirtualPath::new(StorageScheme::Project, "HEAD.json").unwrap();
+                repository
+                    .storage()
+                    .write_atomic(&head_path, &head_bytes, &context)
+                    .unwrap();
+                // Exactly the acceptance range of the previous epoch-8 reader;
+                // not a claim that a historical client binary was executed.
+                assert_eq!((2..=8).contains(&epoch), epoch == 8);
+                let mut author_ids = SequenceIdGenerator::new(9_999_000);
+                assert!(
+                    repository
+                        .commit_revision(
+                            asset,
+                            b"blocked newer content",
+                            author_ids.generate(),
+                            "raw writer must not publish",
+                            &context
+                        )
+                        .await
+                        .is_err()
+                );
+                assert_eq!(repository.catalog(), &before);
+                assert_eq!(
+                    repository.storage().read(&head_path, &context).unwrap(),
+                    head_bytes
+                );
+                assert!(
+                    repository
+                        .storage()
+                        .metadata(&blob_path(BlobId::for_bytes(b"blocked newer content")).unwrap())
+                        .is_err()
+                );
+                let reopened = ResourceRepository::open(
+                    repository.into_storage(),
+                    SequenceIdGenerator::new(10_000_000),
+                )
+                .await
+                .unwrap();
+                assert_eq!(reopened.catalog(), &before);
+                assert!(reopened.catalog().assets.contains_key(&asset));
+            }
         });
     }
 

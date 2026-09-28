@@ -1,6 +1,10 @@
 pub mod execution;
 pub mod graph;
+pub mod invocation;
+pub mod program;
+pub use invocation::ProgramInvocation;
 pub mod value;
+pub use program::*;
 
 pub use execution::{
     DebugDecision, Debugger, ExecutionContext, ExecutionRecord, Executor, FlowExecution,

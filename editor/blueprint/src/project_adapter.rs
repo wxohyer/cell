@@ -105,6 +105,15 @@ impl BlueprintProjectAdapter {
                 document.schema_version
             )));
         }
+        if document
+            .nodes
+            .iter()
+            .any(|n| n.template.requires_definition_context() || !n.dynamic_pins.is_empty())
+        {
+            return Err(invalid_request(
+                "program features require explicit schema 3 migration and epoch 9",
+            ));
+        }
         let nodes = document
             .nodes
             .into_iter()
@@ -153,6 +162,15 @@ impl BlueprintProjectAdapter {
     }
 
     pub fn encode(&self, editor: &BlueprintEditor) -> Result<Vec<u8>, ProjectCommandError> {
+        if editor
+            .nodes
+            .iter()
+            .any(|n| n.template.requires_definition_context() || !n.dynamic_pins.is_empty())
+        {
+            return Err(invalid_request(
+                "legacy schema 2 writer cannot store program features; migrate explicitly",
+            ));
+        }
         validate_identities(editor)?;
         let mut nodes = editor
             .nodes
@@ -167,6 +185,7 @@ impl BlueprintProjectAdapter {
                 property: node.property.clone(),
                 format_text_arguments: node.format_text_arguments,
                 pins: node.pin_ids.clone(),
+                dynamic_pins: node.dynamic_pins.clone(),
             })
             .collect::<Vec<_>>();
         nodes.sort_by_key(|node| node.id);
@@ -505,14 +524,14 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
-        if self.definition_authoring { 8 } else { 3 }
+        if self.definition_authoring { 9 } else { 3 }
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         match document_schema(bytes)? {
             1 | 2 => Ok(3),
             3 => {
-                crate::decode_definition(bytes)?;
-                Ok(8)
+                let doc = crate::decode_definition(bytes)?;
+                Ok(crate::required_behavior_epoch(&doc.behavior.definition))
             }
             _ => Err(invalid_request("unsupported Blueprint schema")),
         }
@@ -1137,6 +1156,21 @@ pub fn apply_semantic_request_for_graph(
     let mut count = 0;
     for value in request.arguments.values() {
         arguments(value, document, graph, 0, &mut count)?;
+    }
+    if graph == crate::GraphTarget::LegacyMain
+        && request.operation.as_str() == "blueprint.node_create"
+    {
+        let kind = argument_text(request, "blueprint.node_kind")?;
+        if registry
+            .definitions()
+            .iter()
+            .find(|d| d.kind.as_str() == kind)
+            .is_some_and(|d| d.template.requires_definition_context())
+        {
+            return Err(invalid_request(
+                "program nodes require explicit definition migration (epoch 9)",
+            ));
+        }
     }
     let mut candidate = editor.clone();
     apply_scoped_reducer(&mut candidate, registry, request)?;

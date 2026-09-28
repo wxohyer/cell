@@ -5,11 +5,17 @@
 //! front-ends can share exactly the same editor behaviour.
 
 pub mod author_commands;
+pub mod author_signature;
 pub mod behavior;
 mod definition_document;
 mod fragment;
 pub mod graph_address;
 pub mod inspector_schema;
+pub mod program_compiler;
+pub use program_compiler::{
+    CompileModuleKind, CompileProgramInput, ProgramCompileError, compile_legacy_program,
+    compile_program,
+};
 mod model;
 mod project_adapter;
 mod semantics;
@@ -48,4 +54,9 @@ pub use blueprint_definition::{
 pub use definition_document::{
     LegacyViewSeed, NoLocalTarget, StandaloneBehaviorHost, StandaloneBlueprintDocument,
     decode_definition, encode_definition,
+};
+
+pub use blueprint_definition::{
+    CompareMode, HostCallProperty, HostOperation, HostOperationKind, HostSignature, node_signature,
+    required_behavior_epoch, uses_program_features, variable_type,
 };

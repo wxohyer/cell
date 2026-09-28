@@ -66,12 +66,12 @@ fn node_arguments(asset: AssetId, nodes: &[NodeId]) -> BTreeMap<SemanticName, Se
 }
 
 #[test]
-fn fragment_round_trips_every_template_and_dynamic_pin_inventory() {
+fn fragment_round_trips_every_legacy_template_and_format_pin_inventory() {
     let adapter = BlueprintProjectAdapter::new();
     let asset = SequenceIdGenerator::new(100).generate();
     for count in [1, 2, 8] {
         let mut source = BlueprintEditor::new();
-        for (index, template) in NodeTemplate::ALL.into_iter().enumerate() {
+        for (index, template) in NodeTemplate::LEGACY_ALL.into_iter().enumerate() {
             let id = source.add_node(template, Vec2::new(index as f32 * 100., 12.));
             if template == NodeTemplate::FormatText {
                 assert!(source.set_format_text_arguments(id, count));

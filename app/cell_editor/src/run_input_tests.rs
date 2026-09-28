@@ -1,0 +1,1098 @@
+//! Resolver regressions through the real Project authority and production domain adapters.
+use super::*;
+use blueprint_editor::{
+    BehaviorSlot, BindingDeclaration, BindingKind, BlueprintDefinition, EmbeddedBehavior,
+};
+use cell_3d::document::{SceneBehaviorResource, SceneDocument};
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
+use cell_project::*;
+use cell_storage::{MemoryStorage, Storage, StorageScheme, VirtualPath};
+use db::{AssetRecord, AssetRevision, ProjectManifest, ResourceCatalog};
+use std::{cell::RefCell, rc::Rc};
+
+type Authority = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
+
+/// Only transports calls and injects a real concurrent command at a read boundary.
+/// Author bytes, authorization, revisions and history are owned by ProjectResourceSession.
+struct Port {
+    authority: Rc<RefCell<Authority>>,
+    principal: PrincipalContext,
+    manifest: ProjectManifest,
+    after_author: RefCell<Option<ProjectCommand>>,
+    #[cfg(feature = "memory-authoring-test")]
+    memory_after_author: RefCell<Option<ProjectCommand>>,
+}
+impl Port {
+    #[cfg(feature = "memory-authoring-test")]
+    async fn accept(&self, command: ProjectCommand) {
+        let request = ProjectSessionEditRequest {
+            command: self.request(command),
+            expected: self.authority.borrow().edit_cursor(),
+        };
+        let result = self
+            .authority
+            .borrow_mut()
+            .accept_in_session(&request)
+            .await;
+        assert_eq!(
+            result.status,
+            ProjectSessionEditStatus::AcceptedInSession,
+            "{result:?}"
+        );
+    }
+    fn revision(&self) -> ProjectRevision {
+        self.authority.borrow().revision()
+    }
+    fn request(&self, command: ProjectCommand) -> ProjectCommandRequest {
+        ProjectCommandRequest {
+            command_id: cell_id::SystemIdGenerator.generate(),
+            expected_revision: self.revision(),
+            principal: self.principal.clone(),
+            label: "运行解析回归中的并发作品命令".into(),
+            merge_key: None,
+            dry_run: false,
+            command,
+        }
+    }
+    async fn command(&self, command: ProjectCommand) {
+        let request = self.request(command);
+        let result = self.authority.borrow_mut().execute(&request).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+    }
+    fn baseline(
+        &self,
+    ) -> (
+        ProjectRevision,
+        ProjectResourceState,
+        ProjectHistoryState,
+        Vec<u8>,
+    ) {
+        let authority = self.authority.borrow();
+        let head = authority
+            .storage()
+            .read(&path(".cell/HEAD.json"), &OperationContext::default())
+            .unwrap();
+        (
+            authority.revision(),
+            authority.state().clone(),
+            authority.history_state(),
+            head,
+        )
+    }
+}
+fn command_error(e: ProjectCommandError) -> ProjectSessionPortError {
+    ProjectSessionPortError::from_command("real fixture query", e.code, e.message)
+}
+impl ProjectSessionQueryPort for Port {
+    fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            Ok(Some(self.authority.borrow().edit_cursor()))
+        }
+        #[cfg(not(feature = "memory-authoring-test"))]
+        {
+            Ok(None)
+        }
+    }
+    fn manifest(&self) -> &ProjectManifest {
+        &self.manifest
+    }
+    fn current_explorer_snapshot(
+        &self,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        let a = self.authority.borrow();
+        Ok(project_explorer_snapshot_from_resource_state(
+            &self.manifest,
+            a.state(),
+            a.revision(),
+            false,
+        ))
+    }
+    fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
+        Ok(self.authority.borrow().state().catalog.clone())
+    }
+    fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+        Ok(self.authority.borrow().history_state())
+    }
+    fn query_entrypoint(
+        &self,
+        query: ProjectEntrypointQuery,
+    ) -> ProjectSessionFuture<'_, ProjectEntrypointView> {
+        Box::pin(async move {
+            self.authority
+                .borrow()
+                .query_entrypoint(&self.principal, &query)
+                .await
+                .map_err(command_error)
+        })
+    }
+    fn read_asset_metadata(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, AuthorizedAssetEntry> {
+        Box::pin(async move {
+            self.authority
+                .borrow()
+                .read_asset_metadata(&self.principal, project, asset, revision)
+                .await
+                .map_err(command_error)
+        })
+    }
+    fn read_author_document(
+        &self,
+        request: ProjectAuthorDocumentRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+        Box::pin(async move {
+            let document = self
+                .authority
+                .borrow()
+                .read_author_document(&self.principal, &request, &context)
+                .await?;
+            let injected = self.after_author.borrow_mut().take();
+            if let Some(command) = injected {
+                self.command(command).await;
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            if let Some(command) = self.memory_after_author.borrow_mut().take() {
+                self.accept(command).await;
+            }
+            Ok(document)
+        })
+    }
+    fn read_resource_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        Box::pin(async move {
+            self.authority
+                .borrow()
+                .read_resource_blob(&self.principal, &request, &context)
+                .await
+        })
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError> {
+        Ok(self.authority.borrow().edit_cursor())
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn session_author_image(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: ProjectRevision,
+        cursor: ProjectEditCursor,
+        max_bytes: u64,
+    ) -> Result<ProjectSessionAuthorImage, ProjectSessionPortError> {
+        self.authority.borrow().session_author_image(
+            &self.principal,
+            project,
+            asset,
+            revision,
+            cursor,
+            max_bytes,
+        )
+    }
+}
+impl ProjectSessionAdapterPort for Port {
+    fn register_domain_adapter(
+        &self,
+        adapter: Arc<dyn ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.authority
+            .borrow_mut()
+            .register_domain_adapter(adapter)
+            .map_err(command_error)
+    }
+    fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+        Ok(self.authority.borrow().domain_adapter_count())
+    }
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        Ok(self.authority.borrow().domain_adapter_names())
+    }
+}
+impl ProjectSessionCommandPort for Port {
+    fn execute_command<'a>(
+        &'a self,
+        command: ProjectCommand,
+        _: String,
+    ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
+        Box::pin(async move {
+            let request = self.request(command);
+            Ok(self.authority.borrow_mut().execute(&request).await)
+        })
+    }
+}
+impl ProjectSessionExternalPort for Port {
+    fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn path(value: &str) -> VirtualPath {
+    VirtualPath::new(StorageScheme::Project, value).unwrap()
+}
+fn object(storage: &MemoryStorage, bytes: &[u8]) -> BlobId {
+    let hash = BlobId::for_bytes(bytes);
+    let hex = hash.hex();
+    storage
+        .write_atomic(
+            &path(&format!(".cell/objects/{}/{hex}", &hex[..2])),
+            bytes,
+            &OperationContext::default(),
+        )
+        .unwrap();
+    hash
+}
+fn record(
+    asset: AssetId,
+    kind: AssetKind,
+    name: &str,
+    revision: Option<AssetRevisionId>,
+) -> AssetRecord {
+    serde_json::from_value(serde_json::json!({"id":asset,"kind":kind,"path":name,"display_name":name,"tags":[],"current_revision":revision,"created_at":"2026-09-29T00:00:00Z","updated_at":"2026-09-29T00:00:00Z"})).unwrap()
+}
+fn revision(
+    storage: &MemoryStorage,
+    id: AssetRevisionId,
+    asset: AssetId,
+    parent: Option<AssetRevisionId>,
+    principal: &PrincipalContext,
+    bytes: &[u8],
+) -> AssetRevision {
+    let hash = object(storage, bytes);
+    serde_json::from_value(serde_json::json!({"id":id,"asset_id":asset,"parent":parent,"author":principal.principal(),"created_at":"2026-09-29T00:00:00Z","message":"运行输入保存基线","blobs":[{"role":"content","blob":hash,"len":bytes.len()}]})).unwrap()
+}
+struct Fixture {
+    port: Port,
+    root: AssetId,
+    dependency: AssetId,
+    unsupported: AssetId,
+    old: AssetRevisionId,
+    current: AssetRevisionId,
+    saved: Vec<u8>,
+    draft: Vec<u8>,
+}
+impl Fixture {
+    #[cfg(feature = "memory-authoring-test")]
+    fn memory_command(&self) -> ProjectCommand {
+        ProjectCommand::ApplySemanticAction {
+            asset: self.root,
+            request: cell_semantics::SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target: scene_editor::scene_root_ref(self.root),
+                operation: "scene.entity_create".parse().unwrap(),
+                arguments: BTreeMap::from([(
+                    "scene.name".parse().unwrap(),
+                    cell_semantics::SemanticValue::Text("Accepted memory entity".into()),
+                )]),
+                expected_revision: Some(
+                    self.port.authority.borrow().state().working_copies[&self.root].revision,
+                ),
+                dry_run: false,
+            },
+        }
+    }
+    async fn new() -> Self {
+        let mut ids = SequenceIdGenerator::new(98_000_000);
+        let project = ids.generate();
+        let principal = PrincipalContext::new(ids.generate());
+        let root = ids.generate();
+        let dependency = ids.generate();
+        let saved_root = ids.generate();
+        let old = ids.generate();
+        let current = ids.generate();
+        let unsupported = ids.generate();
+        let mut scene = SceneDocument::new("Saved root");
+        scene.schema_version = 6;
+        let mut definition = BlueprintDefinition::new(ids.generate());
+        let mut slot = BehaviorSlot::default();
+        for (name, pin) in [("Historical", Some(old)), ("Floating", None)] {
+            let id = ids.generate();
+            definition.bindings.push(BindingDeclaration {
+                id,
+                name: name.into(),
+                kind: BindingKind::Resource,
+            });
+            slot.resources.insert(
+                id,
+                SceneBehaviorResource {
+                    asset: dependency,
+                    revision: pin,
+                    kind: AssetKind::Scene,
+                },
+            );
+        }
+        scene.behavior = Some(EmbeddedBehavior { definition, slot });
+        let adapter = scene_editor::SceneProjectAdapter::new_behavior();
+        let saved = adapter.encode(&scene).unwrap();
+        scene.name = "Confirmed dirty root".into();
+        let draft = adapter.encode(&scene).unwrap();
+        let dep = |name: &str| {
+            let mut s = SceneDocument::new(name);
+            s.schema_version = 6;
+            adapter.encode(&s).unwrap()
+        };
+        let dep_old = dep("Historical dependency");
+        let dep_current = dep("Current dependency");
+        let dep_dirty = dep("Dirty dependency");
+        let storage = MemoryStorage::default();
+        let mut catalog = ResourceCatalog::new(project, "Run Input");
+        for capability in [
+            "project.view",
+            "asset.view",
+            "project.migrate",
+            "project.checkpoint",
+            "project.domain.edit",
+            "project.domain.commit",
+            "project.resource.set_entrypoint",
+        ] {
+            catalog
+                .policies
+                .insert(PolicyRule::new(
+                    ids.generate(),
+                    SubjectSelector::Principal(principal.principal()),
+                    capability.parse().unwrap(),
+                    db::project_scope(&catalog).unwrap(),
+                    Effect::Allow,
+                ))
+                .unwrap();
+        }
+        catalog.assets.insert(
+            root,
+            record(
+                root,
+                AssetKind::Scene,
+                "Scenes/Main.scene",
+                Some(saved_root),
+            ),
+        );
+        catalog.assets.insert(
+            unsupported,
+            record(
+                unsupported,
+                AssetKind::Prefab,
+                "Prefabs/NotMain.prefab",
+                None,
+            ),
+        );
+        catalog.assets.insert(
+            dependency,
+            record(
+                dependency,
+                AssetKind::Scene,
+                "Scenes/Dependency.scene",
+                Some(current),
+            ),
+        );
+        for (id, asset, parent, bytes) in [
+            (saved_root, root, None, &saved),
+            (old, dependency, None, &dep_old),
+            (current, dependency, Some(old), &dep_current),
+        ] {
+            catalog
+                .revisions
+                .insert(id, revision(&storage, id, asset, parent, &principal, bytes));
+        }
+        for (name, bytes) in [
+            ("Content/Scenes/Main.scene", &saved),
+            ("Content/Scenes/Dependency.scene", &dep_current),
+        ] {
+            storage
+                .write_atomic(&path(name), bytes, &OperationContext::default())
+                .unwrap();
+        }
+        let mut state =
+            ProjectResourceState::new(catalog, BTreeMap::from([("main".into(), root)])).unwrap();
+        for (asset, bytes) in [(root, draft.clone()), (dependency, dep_dirty)] {
+            state.working_copies.insert(
+                asset,
+                ProjectWorkingCopy {
+                    domain: "cell.scene".into(),
+                    revision: 4,
+                    bytes: Arc::new(bytes),
+                    dirty: true,
+                },
+            );
+        }
+        let mut authority = Authority::create(
+            storage,
+            state,
+            ProjectAccessMode::Writable,
+            ids,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        authority
+            .register_domain_adapter(Arc::new(adapter))
+            .unwrap();
+        authority
+            .register_entrypoint_policy(ProjectEntrypointPolicy {
+                role: "main".into(),
+                allowed_kinds: vec![
+                    AssetKind::Scene,
+                    AssetKind::Blueprint,
+                    AssetKind::Custom("ui".into()),
+                ],
+            })
+            .unwrap();
+        let migration = authority
+            .prepare_domain_migration(principal.clone(), &[root, dependency])
+            .await
+            .unwrap();
+        assert_eq!(
+            authority.apply_domain_migration(migration).await.status,
+            ProjectCommandStatus::Applied
+        );
+        Self {
+            port: Port {
+                authority: Rc::new(RefCell::new(authority)),
+                principal,
+                manifest: ProjectManifest::new(project, "Run Input"),
+                after_author: RefCell::new(None),
+                #[cfg(feature = "memory-authoring-test")]
+                memory_after_author: RefCell::new(None),
+            },
+            root,
+            dependency,
+            unsupported,
+            old,
+            current,
+            saved,
+            draft,
+        }
+    }
+    async fn resolve(
+        &self,
+        policy: RunReadPolicy,
+        limits: RunInputLimits,
+    ) -> Result<FrozenRunInput, ProjectSessionPortError> {
+        resolve_main(
+            &self.port,
+            self.port.revision(),
+            policy,
+            limits,
+            OperationContext::default(),
+        )
+        .await
+    }
+    async fn deny(&self, asset: Option<AssetId>) {
+        let mut authority = self.port.authority.borrow_mut();
+        let mut policies = authority.state().catalog.policies.clone();
+        let scope = asset
+            .map(|a| db::asset_scope(&authority.state().catalog, a).unwrap())
+            .unwrap_or_else(|| db::project_scope(&authority.state().catalog).unwrap());
+        policies
+            .insert(PolicyRule::new(
+                cell_id::SystemIdGenerator.generate(),
+                SubjectSelector::Principal(self.port.principal.principal()),
+                "asset.view".parse().unwrap(),
+                scope,
+                Effect::Deny,
+            ))
+            .unwrap();
+        authority
+            .replace_policies_from_trusted_host(policies)
+            .await
+            .unwrap();
+    }
+}
+
+#[cfg(feature = "memory-authoring-test")]
+#[test]
+fn accepted_memory_body_is_frozen_without_publishing_or_mutating_the_author_baseline() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let published = f.port.revision();
+        f.port.accept(f.memory_command()).await;
+        assert_eq!(f.port.revision(), published);
+        let baseline = f.port.baseline();
+        let cursor = f.port.author_cursor().unwrap();
+        let frozen = f
+            .resolve(RunReadPolicy::ConfirmedAuthor, RunInputLimits::default())
+            .await
+            .unwrap();
+        assert_eq!(frozen.author_cursor, cursor);
+        let scene = scene_editor::SceneProjectAdapter::new_behavior()
+            .decode(&frozen.assets[&frozen.root].bytes)
+            .unwrap();
+        assert!(
+            scene
+                .entities
+                .values()
+                .any(|e| e.name == "Accepted memory entity")
+        );
+        assert_eq!(f.port.baseline(), baseline);
+        assert_eq!(f.port.author_cursor().unwrap(), cursor);
+    });
+}
+
+#[cfg(feature = "memory-authoring-test")]
+#[test]
+fn accepted_memory_edit_during_read_conflicts_even_when_published_revision_is_unchanged() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let published = f.port.revision();
+        let cursor = f.port.author_cursor().unwrap();
+        *f.port.memory_after_author.borrow_mut() = Some(f.memory_command());
+        assert_eq!(
+            f.resolve(RunReadPolicy::ConfirmedAuthor, RunInputLimits::default())
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::RevisionConflict
+        );
+        assert_eq!(f.port.revision(), published);
+        assert_ne!(f.port.author_cursor().unwrap(), cursor);
+        let baseline = f.port.baseline();
+        f.resolve(RunReadPolicy::ConfirmedAuthor, RunInputLimits::default())
+            .await
+            .unwrap();
+        assert_eq!(f.port.baseline(), baseline);
+    });
+}
+
+#[test]
+fn saved_floating_dependency_uses_current_published_revision_not_first_historical_pin() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let baseline = f.port.baseline();
+        let frozen = f
+            .resolve(RunReadPolicy::SavedPublished, RunInputLimits::default())
+            .await
+            .unwrap();
+        let old = FrozenAssetKey {
+            asset: f.dependency,
+            pinned: Some(f.old),
+        };
+        let current = FrozenAssetKey {
+            asset: f.dependency,
+            pinned: Some(f.current),
+        };
+        assert!(frozen.assets.contains_key(&old));
+        assert!(frozen.assets.contains_key(&current));
+        assert_eq!(frozen.floating[&f.dependency], current);
+        assert_eq!(&**frozen.assets[&frozen.root].bytes, &f.saved);
+        assert!(!frozen.assets[&frozen.root].dirty);
+        assert!(
+            scene_editor::SceneProjectAdapter::new_behavior()
+                .decode(&frozen.assets[&old].bytes)
+                .unwrap()
+                .name
+                .contains("Historical")
+        );
+        assert!(
+            scene_editor::SceneProjectAdapter::new_behavior()
+                .decode(&frozen.assets[&current].bytes)
+                .unwrap()
+                .name
+                .contains("Current")
+        );
+        assert_eq!(
+            f.port.baseline(),
+            baseline,
+            "freezing saved input must not change author state, dirty flags, Head or history"
+        );
+    });
+}
+
+#[test]
+fn confirmed_author_reads_complete_dirty_dependency_closure_without_publishing() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let baseline = f.port.baseline();
+        let frozen = f
+            .resolve(RunReadPolicy::ConfirmedAuthor, RunInputLimits::default())
+            .await
+            .unwrap();
+        assert_eq!(&**frozen.assets[&frozen.root].bytes, &f.draft);
+        assert!(frozen.assets[&frozen.root].dirty);
+        let key = FrozenAssetKey {
+            asset: f.dependency,
+            pinned: None,
+        };
+        assert_eq!(frozen.floating[&f.dependency], key);
+        assert!(frozen.assets[&key].dirty);
+        assert!(
+            scene_editor::SceneProjectAdapter::new_behavior()
+                .decode(&frozen.assets[&key].bytes)
+                .unwrap()
+                .name
+                .contains("Dirty")
+        );
+        assert!(frozen.assets.contains_key(&FrozenAssetKey {
+            asset: f.dependency,
+            pinned: Some(f.old)
+        }));
+        assert_eq!(
+            f.port.baseline(),
+            baseline,
+            "author preparation is a read, including the complete dirty closure"
+        );
+    });
+}
+
+#[test]
+fn main_query_uses_current_authority_and_rejects_missing_or_unsupported_entry() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        assert!(f.port.manifest.entrypoints.is_empty());
+        assert_eq!(
+            f.resolve(RunReadPolicy::ConfirmedAuthor, RunInputLimits::default())
+                .await
+                .unwrap()
+                .root
+                .asset,
+            f.root
+        );
+        f.port
+            .command(ProjectCommand::SetEntrypoint {
+                role: "main".into(),
+                asset: None,
+            })
+            .await;
+        let baseline = f.port.baseline();
+        assert_eq!(
+            f.resolve(RunReadPolicy::ConfirmedAuthor, RunInputLimits::default())
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::NotFound
+        );
+        assert_eq!(f.port.baseline(), baseline);
+        // The Project policy can declare Prefab for another composition; this resolver still has its explicit application-kind contract.
+        f.port
+            .authority
+            .borrow_mut()
+            .register_entrypoint_policy(ProjectEntrypointPolicy {
+                role: "main".into(),
+                allowed_kinds: vec![AssetKind::Prefab],
+            })
+            .unwrap();
+        f.port
+            .command(ProjectCommand::SetEntrypoint {
+                role: "main".into(),
+                asset: Some(f.unsupported),
+            })
+            .await;
+        let baseline = f.port.baseline();
+        assert_eq!(
+            f.resolve(RunReadPolicy::ConfirmedAuthor, RunInputLimits::default())
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::Unsupported
+        );
+        assert_eq!(f.port.baseline(), baseline);
+    });
+}
+
+#[test]
+fn denied_root_or_dependency_never_uses_trusted_catalog_as_authorization() {
+    pollster::block_on(async {
+        for denied_dependency in [false, true] {
+            let f = Fixture::new().await;
+            f.deny(Some(if denied_dependency {
+                f.dependency
+            } else {
+                f.root
+            }))
+            .await;
+            let baseline = f.port.baseline();
+            for policy in [
+                RunReadPolicy::ConfirmedAuthor,
+                RunReadPolicy::SavedPublished,
+            ] {
+                assert_eq!(
+                    f.resolve(policy, RunInputLimits::default())
+                        .await
+                        .unwrap_err()
+                        .code(),
+                    ProjectSessionErrorCode::PermissionDenied
+                );
+            }
+            assert_eq!(
+                f.port.baseline(),
+                baseline,
+                "denied frozen reads must leave author authority intact"
+            );
+        }
+    });
+}
+
+#[test]
+fn late_payload_reauthorizes_exact_frozen_revision_after_unrelated_publication() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let frozen = f
+            .resolve(RunReadPolicy::SavedPublished, RunInputLimits::default())
+            .await
+            .unwrap();
+        f.port
+            .command(ProjectCommand::CreateCheckpoint {
+                message: "Unrelated publication".into(),
+            })
+            .await;
+        f.port
+            .command(ProjectCommand::CommitWorkingCopy {
+                asset: f.root,
+                message: "Later author publication".into(),
+            })
+            .await;
+        assert_ne!(
+            f.port.authority.borrow().state().catalog.assets[&f.root].current_revision,
+            frozen.root.pinned,
+            "the frozen payload must survive a newer saved version of the same asset"
+        );
+        let baseline = f.port.baseline();
+        assert_eq!(
+            frozen
+                .read_payload(&f.port, frozen.root, "content", OperationContext::default())
+                .await
+                .unwrap(),
+            f.saved
+        );
+        assert_eq!(f.port.baseline(), baseline);
+        f.deny(Some(f.root)).await;
+        let baseline = f.port.baseline();
+        assert_eq!(
+            frozen
+                .read_payload(&f.port, frozen.root, "content", OperationContext::default())
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::PermissionDenied
+        );
+        assert_eq!(f.port.baseline(), baseline);
+    });
+}
+
+#[test]
+fn concurrent_real_command_causes_revision_conflict_without_resolver_writes() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let before = f.port.baseline();
+        *f.port.after_author.borrow_mut() = Some(ProjectCommand::CreateCheckpoint {
+            message: "Read boundary race".into(),
+        });
+        assert_eq!(
+            f.resolve(RunReadPolicy::ConfirmedAuthor, RunInputLimits::default())
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::RevisionConflict
+        );
+        let after = f.port.baseline();
+        assert_ne!(before.0, after.0);
+        assert_eq!(
+            before.1.working_copies, after.1.working_copies,
+            "only injected checkpoint changes revision/history, never author bytes"
+        );
+        assert_eq!(before.1.catalog.assets, after.1.catalog.assets);
+        assert_eq!(before.1.catalog.revisions, after.1.catalog.revisions);
+        let frozen = f
+            .resolve(RunReadPolicy::ConfirmedAuthor, RunInputLimits::default())
+            .await
+            .unwrap();
+        assert_eq!(frozen.project_revision, after.0);
+        assert_eq!(f.port.baseline(), after);
+    });
+}
+
+#[test]
+fn bounded_or_cancelled_resolution_preserves_author_baseline() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let baseline = f.port.baseline();
+        for limits in [
+            RunInputLimits {
+                assets: 1,
+                ..Default::default()
+            },
+            RunInputLimits {
+                references: 1,
+                ..Default::default()
+            },
+            RunInputLimits {
+                document_bytes: 1,
+                ..Default::default()
+            },
+            RunInputLimits {
+                total_bytes: 1,
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(
+                f.resolve(RunReadPolicy::ConfirmedAuthor, limits)
+                    .await
+                    .unwrap_err()
+                    .code(),
+                ProjectSessionErrorCode::BudgetExceeded
+            );
+            assert_eq!(f.port.baseline(), baseline);
+        }
+        assert_eq!(
+            f.resolve(
+                RunReadPolicy::ConfirmedAuthor,
+                RunInputLimits {
+                    depth: 0,
+                    ..Default::default()
+                }
+            )
+            .await
+            .unwrap_err()
+            .code(),
+            ProjectSessionErrorCode::InvalidRequest
+        );
+        let context = OperationContext::default();
+        context.cancellation.cancel();
+        assert_eq!(
+            resolve_main(
+                &f.port,
+                f.port.revision(),
+                RunReadPolicy::ConfirmedAuthor,
+                RunInputLimits::default(),
+                context
+            )
+            .await
+            .unwrap_err()
+            .code(),
+            ProjectSessionErrorCode::Cancelled
+        );
+        assert_eq!(f.port.baseline(), baseline);
+    });
+}
+
+#[test]
+fn desktop_public_ports_freeze_save_reopen_and_readonly_without_changing_authority() {
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("RunResolver.cell");
+        let seed = 98_300_000;
+        let project = SequenceIdGenerator::new(seed).generate();
+        let workspace =
+            db::ProjectWorkspace::create(&root, ProjectManifest::new(project, "RunResolver"))
+                .unwrap();
+        let storage = cell_storage::DesktopFsStorage::builder()
+            .mount(
+                StorageScheme::Project,
+                workspace.layout().resource_storage_root(),
+            )
+            .build()
+            .unwrap();
+        drop(
+            db::ResourceRepository::create(storage, SequenceIdGenerator::new(seed), "RunResolver")
+                .await
+                .unwrap(),
+        );
+        let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let policy = ProjectEntrypointPolicy {
+            role: "main".into(),
+            allowed_kinds: vec![AssetKind::Scene],
+        };
+        ProjectSessionAdapterPort::register_domain_adapter(
+            &session,
+            Arc::new(scene_editor::SceneProjectAdapter::new_behavior()),
+        )
+        .unwrap();
+        ProjectSessionAdapterPort::register_entrypoint_policy(&session, policy.clone()).unwrap();
+        let migration = ProjectSessionCommandPort::prepare_domain_migration(
+            &session,
+            vec![],
+            "新项目格式屏障".into(),
+            session.revision(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ProjectSessionCommandPort::apply_domain_migration(&session, migration)
+                .await
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        let create = ProjectSessionCommandPort::prepare_command(
+            &session,
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Main.scene".into(),
+                kind: AssetKind::Scene,
+            },
+            "创建运行输入".into(),
+            session.revision(),
+        )
+        .await
+        .unwrap();
+        let asset = create.affected_assets()[0];
+        assert_eq!(
+            ProjectSessionCommandPort::apply_prepared(&session, create)
+                .await
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        let unsaved_before = (
+            session.current_catalog(),
+            session.history_state(),
+            session.working_copy(asset),
+            session.revision(),
+        );
+        assert_eq!(
+            resolve_asset(
+                &session,
+                asset,
+                session.revision(),
+                RunReadPolicy::SavedPublished,
+                RunInputLimits::default(),
+                OperationContext::default()
+            )
+            .await
+            .unwrap_err()
+            .code(),
+            ProjectSessionErrorCode::InvalidRequest
+        );
+        assert_eq!(
+            (
+                session.current_catalog(),
+                session.history_state(),
+                session.working_copy(asset),
+                session.revision()
+            ),
+            unsaved_before
+        );
+        let initial = ProjectSessionQueryPort::read_author_document(
+            &session,
+            ProjectAuthorDocumentRequest {
+                project,
+                asset,
+                expected_project_revision: session.revision(),
+                max_bytes: 32 * 1024 * 1024,
+            },
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ProjectSessionCommandPort::execute_command_at_revision(
+                &session,
+                ProjectCommand::ApplySemanticAction {
+                    asset,
+                    request: cell_semantics::SemanticActionRequest {
+                        request_id: cell_id::SystemIdGenerator.generate(),
+                        target: scene_editor::scene_root_ref(asset),
+                        operation: "scene.entity_create".parse().unwrap(),
+                        arguments: BTreeMap::from([(
+                            "scene.name".parse().unwrap(),
+                            cell_semantics::SemanticValue::Text("Saved native entity".into())
+                        )]),
+                        expected_revision: Some(initial.document.revision),
+                        dry_run: false,
+                    }
+                },
+                "确认一个真实作者命令".into(),
+                session.revision()
+            )
+            .await
+            .unwrap()
+            .status,
+            ProjectCommandStatus::Applied
+        );
+        for command in [
+            ProjectCommand::SetEntrypoint {
+                role: "main".into(),
+                asset: Some(asset),
+            },
+            ProjectCommand::SaveAll,
+        ] {
+            assert_eq!(
+                ProjectSessionCommandPort::execute_command_at_revision(
+                    &session,
+                    command,
+                    "运行基线".into(),
+                    session.revision()
+                )
+                .await
+                .unwrap()
+                .status,
+                ProjectCommandStatus::Applied
+            );
+        }
+        let head_path = root.join(cell_project::publication::PROJECT_HEAD_PATH);
+        let before = (
+            session.current_catalog(),
+            session.history_state(),
+            session.working_copy(asset),
+            session.revision(),
+            std::fs::read(&head_path).unwrap(),
+        );
+        let frozen = resolve_main(
+            &session,
+            session.revision(),
+            RunReadPolicy::SavedPublished,
+            RunInputLimits::default(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        let bytes = frozen
+            .read_payload(
+                &session,
+                frozen.root,
+                "content",
+                OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(&**frozen.assets[&frozen.root].bytes, &bytes);
+        assert_eq!(
+            (
+                session.current_catalog(),
+                session.history_state(),
+                session.working_copy(asset),
+                session.revision(),
+                std::fs::read(&head_path).unwrap()
+            ),
+            before
+        );
+        drop(session);
+        let reopened = DesktopProjectSession::open(&root, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        ProjectSessionAdapterPort::register_domain_adapter(
+            &reopened,
+            Arc::new(scene_editor::SceneProjectAdapter::new_behavior()),
+        )
+        .unwrap();
+        ProjectSessionAdapterPort::register_entrypoint_policy(&reopened, policy).unwrap();
+        let frozen_again = resolve_main(
+            &reopened,
+            reopened.revision(),
+            RunReadPolicy::SavedPublished,
+            RunInputLimits::default(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(frozen.fingerprint, frozen_again.fingerprint);
+        assert_eq!(
+            frozen_again
+                .read_payload(
+                    &reopened,
+                    frozen_again.root,
+                    "content",
+                    OperationContext::default()
+                )
+                .await
+                .unwrap(),
+            bytes
+        );
+        assert_eq!(std::fs::read(&head_path).unwrap(), before.4);
+    });
+}

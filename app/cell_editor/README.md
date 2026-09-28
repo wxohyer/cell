@@ -19,14 +19,22 @@
 保存、撤销与复制；公开行为及图命令由所属 Adapter 处理，不建立隐藏 Blueprint 资产。
 Controller 从完整所属文档提取指定 Definition/Graph 的只读投影，编辑仍提交同一资产。
 
-新建的空项目在发布作者资源之前通过正式迁移端口初始化到 Project epoch 8。
+新建的空项目在发布作者资源之前通过正式迁移端口初始化到 Project epoch 9。
 已有项目普通打开保持原格式；文件菜单的“升级内嵌蓝图格式（备份并归档旧历史）”
 显式准备并应用迁移。CLI/MCP 使用相同的 `domain.migration.prepare/apply`，迁移拥有备份与
 历史屏障，不能当作普通 Undo。旧格式的行为操作返回 NeedsMigration。
 
 完整设计、阶段边界和实际证据见[实施计划](../../docs/development/embedded-blueprint-implementation-plan-2026-09-29.md)
 及[实施记录](../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)。
-作者格式完成不代表事件已经执行；独立 RunSession、UI/Scene 运行宿主与逻辑表面按后续阶段接入。
+M3 的 `run_input` 以确切 ProjectRevision、可选作者 Cursor 和完整授权闭包冻结当前已确认正文；
+`run_compile` 生成携带完整 Host ABI、来源身份、变量和多事件入口的程序；`application_run`
+独立管理一个 RunSession。它没有 Project writer，不依赖作者 Tab 生命周期；来源变化仅标记
+stale。纯 Blueprint 可无窗口结束，UI/Scene 提供候选准备/挂载/失败回收协议，实际运行宿主与
+Logic 作者表面仍在 M4–M6 接入。编译指纹包含闭包、项目版本、Host 签名及完整运行资源版本。
+
+新动态 Pin、Handle/Resource、函数和任务需要 Project epoch 9 / Intent 7。正文 schema 3/4/6
+保持，旧 basic 内嵌定义最低 epoch 8；旧 writer 在 Head/Intent 屏障处拒绝新程序特征。已有
+项目仍须显式备份迁移，不在打开或编译时改作者格式。
 
 编辑器输入映射由 [`input/cell_editor.input.ron`](input/cell_editor.input.ron) 定义。桌面与 Web
 Host 在首帧前统一校验并加载该 RON；编辑器逻辑只读取 `InputFrame` 中的 Action，不在业务代码中

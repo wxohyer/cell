@@ -16,6 +16,11 @@ pub enum Field {
     PrintColor,
     PrintDuration,
     PrintKey,
+    Symbol,
+    HostOperation,
+    HostVersion,
+    ConversionType,
+    Comparison,
 }
 
 impl Field {
@@ -34,6 +39,11 @@ impl Field {
             Self::PrintColor => "print.color",
             Self::PrintDuration => "print.duration",
             Self::PrintKey => "print.key",
+            Self::Symbol => "symbol",
+            Self::HostOperation => "host.operation",
+            Self::HostVersion => "host.version",
+            Self::ConversionType => "conversion.type",
+            Self::Comparison => "comparison",
         }
     }
 }
@@ -46,6 +56,8 @@ pub enum FieldEditorKind {
     NumericList,
     Choice,
     Boolean,
+    Reference,
+    ReadOnly,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +72,11 @@ pub struct FieldSpec {
 pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind {
     use crate::NodeProperty as P;
     match field {
+        Field::Symbol
+        | Field::HostOperation
+        | Field::HostVersion
+        | Field::ConversionType
+        | Field::Comparison => FieldEditorKind::Reference,
         Field::Enabled | Field::PrintScreen | Field::PrintLog => FieldEditorKind::Boolean,
         Field::PrintColor => FieldEditorKind::Choice,
         Field::Arguments => FieldEditorKind::Integer,
@@ -82,7 +99,11 @@ pub fn fields(node: &BlueprintNode) -> Vec<FieldSpec> {
             field,
             key: field.key(),
             label,
-            editor: field_editor_kind(node, field),
+            editor: if field_editor_kind(node, field) == FieldEditorKind::Reference {
+                FieldEditorKind::ReadOnly
+            } else {
+                field_editor_kind(node, field)
+            },
             value,
         })
         .collect()
@@ -103,6 +124,29 @@ fn field_values(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
         ));
     }
     match &node.property {
+        crate::NodeProperty::Variable(_)
+        | crate::NodeProperty::Event(_)
+        | crate::NodeProperty::Parameter(_)
+        | crate::NodeProperty::Binding(_)
+        | crate::NodeProperty::Export(_) => {
+            result.push((Field::Symbol, "声明", node.property.display_value()))
+        }
+        crate::NodeProperty::HostCall(call) => {
+            result.push((
+                Field::HostOperation,
+                "宿主操作",
+                node.property.display_value(),
+            ));
+            result.push((Field::HostVersion, "签名版本", call.version.to_string()));
+        }
+        crate::NodeProperty::Type(_) => result.push((
+            Field::ConversionType,
+            "转换类型",
+            node.property.display_value(),
+        )),
+        crate::NodeProperty::Comparison(_) => {
+            result.push((Field::Comparison, "比较", node.property.display_value()))
+        }
         crate::NodeProperty::None => {}
         crate::NodeProperty::PrintString(p) => result.extend([
             (Field::PrintText, "文本", p.text.clone()),
@@ -161,6 +205,11 @@ pub fn parse_field(
         _ => Err(error()),
     };
     let (name, value) = match field {
+        Field::Symbol
+        | Field::HostOperation
+        | Field::HostVersion
+        | Field::ConversionType
+        | Field::Comparison => return Err("请选择当前声明或签名；不接受文本 UUID".into()),
         Field::Title => {
             if value.trim().is_empty() {
                 return Err("名称不能为空".into());
@@ -311,4 +360,304 @@ mod tests {
             );
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct InspectorContext {
+    pub document: cell_id::CellId,
+    pub graph: crate::GraphTarget,
+    pub definition: std::sync::Arc<crate::BlueprintDefinition>,
+    pub host_specs: Vec<blueprint::HostOperationSpec>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferenceChoice {
+    pub label: String,
+    pub value: cell_semantics::SemanticValue,
+}
+fn context_valid(ctx: &InspectorContext) -> bool {
+    matches!(ctx.graph,crate::GraphTarget::Definition{definition,graph} if definition==ctx.definition.id&&ctx.definition.graph(graph).is_some())
+}
+fn port_ref(
+    ctx: &InspectorContext,
+    group: &str,
+    owner: impl std::fmt::Display,
+    port: crate::PortId,
+) -> cell_semantics::SemanticValue {
+    cell_semantics::SemanticValue::Reference(Box::new(cell_semantics::SemanticRef::document_path(
+        "blueprint.interface_port".parse().unwrap(),
+        ctx.document,
+        cell_semantics::SemanticPath::new(format!(
+            "behavior/{}/{group}/{owner}/ports/{port}",
+            ctx.definition.id
+        ))
+        .unwrap(),
+    )))
+}
+pub fn fields_with_context(node: &BlueprintNode, ctx: &InspectorContext) -> Vec<FieldSpec> {
+    let mut result = fields(node);
+    for field in &mut result {
+        if matches!(
+            field.field,
+            Field::Symbol | Field::HostOperation | Field::ConversionType | Field::Comparison
+        ) {
+            field.editor = FieldEditorKind::Reference;
+        }
+        if field.field == Field::HostVersion {
+            field.editor = FieldEditorKind::ReadOnly;
+            continue;
+        }
+        if field.editor == FieldEditorKind::Reference {
+            if !context_valid(ctx) {
+                field.editor = FieldEditorKind::ReadOnly;
+            } else if let Some(value) = field_value(node, field.field, ctx) {
+                if let Some(choice) = choices(node, field.field, ctx)
+                    .iter()
+                    .find(|c| c.value == value)
+                {
+                    field.value = choice.label.clone();
+                }
+            }
+        }
+    }
+    result
+}
+pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Vec<ReferenceChoice> {
+    use crate::{NodeProperty as P, NodeTemplate as T};
+    use cell_semantics::SemanticValue as V;
+    if !context_valid(ctx) {
+        return Vec::new();
+    }
+    let d = &ctx.definition;
+    let member = |group: &str, id: &dyn std::fmt::Display| {
+        V::Reference(Box::new(crate::behavior::member_ref(
+            ctx.document,
+            d.id,
+            group,
+            id,
+        )))
+    };
+    let mut result = Vec::new();
+    if matches!(field, Field::Symbol | Field::HostOperation) {
+        result.push(ReferenceChoice {
+            label: "未绑定".into(),
+            value: V::Null,
+        });
+    }
+    match field {
+        Field::Symbol => match node.property {
+            P::Variable(_) => result.extend(d.variables.iter().map(|v| ReferenceChoice {
+                label: v.name.clone(),
+                value: member("variables", &v.id),
+            })),
+            P::Binding(_) => result.extend(d.bindings.iter().map(|v| ReferenceChoice {
+                label: v.name.clone(),
+                value: member("bindings", &v.id),
+            })),
+            P::Event(_) => result.extend(d.events.iter().map(|v| ReferenceChoice {
+                label: v.name.clone(),
+                value: member("events", &v.id),
+            })),
+            P::Export(_) => result.extend(
+                d.interfaces
+                    .iter()
+                    .filter(|v| match node.template {
+                        T::CallFunction => {
+                            v.kind == crate::InterfaceKind::Function
+                                || v.kind == crate::InterfaceKind::Command
+                        }
+                        T::CallTask => v.kind == crate::InterfaceKind::Task,
+                        T::Return => {
+                            v.graph
+                                == match ctx.graph {
+                                    crate::GraphTarget::Definition { graph, .. } => Some(graph),
+                                    _ => None,
+                                }
+                        }
+                        _ => false,
+                    })
+                    .map(|v| ReferenceChoice {
+                        label: v.name.clone(),
+                        value: member("interfaces", &v.id),
+                    }),
+            ),
+            P::Parameter(_) => {
+                let crate::GraphTarget::Definition { graph, .. } = ctx.graph else {
+                    return result;
+                };
+                for h in d.handlers.iter().filter(|h| h.graph == graph) {
+                    if let Some(event) = d.events.iter().find(|e| e.id == h.event) {
+                        for p in &event.parameters {
+                            result.push(ReferenceChoice {
+                                label: format!("{} / {}", event.name, p.name),
+                                value: port_ref(ctx, "events", event.id, p.id),
+                            });
+                        }
+                    }
+                }
+                for export in d.interfaces.iter().filter(|e| e.graph == Some(graph)) {
+                    for p in &export.inputs {
+                        result.push(ReferenceChoice {
+                            label: format!("{} / {}", export.name, p.name),
+                            value: port_ref(ctx, "interfaces", export.id, p.id),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        },
+        Field::HostOperation => result.extend(
+            ctx.host_specs
+                .iter()
+                .filter(|s| match node.template {
+                    T::HostQuery => s.kind == crate::HostOperationKind::Query,
+                    T::HostCommand => s.kind == crate::HostOperationKind::Command,
+                    T::HostTask => s.kind == crate::HostOperationKind::Task,
+                    _ => false,
+                })
+                .map(|s| ReferenceChoice {
+                    label: format!("{} v{}", s.operation.identifier(), s.version),
+                    value: V::Object(std::collections::BTreeMap::from([
+                        (
+                            "blueprint.host_operation".parse().unwrap(),
+                            V::Text(s.operation.identifier().into()),
+                        ),
+                        (
+                            "blueprint.host_version".parse().unwrap(),
+                            V::Integer(s.version as i64),
+                        ),
+                    ])),
+                }),
+        ),
+        Field::HostVersion => {}
+        Field::ConversionType => result.extend(
+            [
+                crate::PinType::Boolean,
+                crate::PinType::Integer,
+                crate::PinType::Number,
+                crate::PinType::String,
+                crate::PinType::Text,
+                crate::PinType::Name,
+                crate::PinType::Color,
+                crate::PinType::Vector,
+                crate::PinType::Object,
+                crate::PinType::Any,
+            ]
+            .into_iter()
+            .map(|ty| ReferenceChoice {
+                label: ty.label().into(),
+                value: V::Text(crate::behavior::data_type_name(ty).into()),
+            }),
+        ),
+        Field::Comparison => result.extend(
+            [
+                ("equal", "相等"),
+                ("not_equal", "不等"),
+                ("less", "小于"),
+                ("less_equal", "小于等于"),
+                ("greater", "大于"),
+                ("greater_equal", "大于等于"),
+            ]
+            .into_iter()
+            .map(|(v, label)| ReferenceChoice {
+                label: label.into(),
+                value: V::Text(v.into()),
+            }),
+        ),
+        _ => {}
+    }
+    result
+}
+pub fn field_value(
+    node: &BlueprintNode,
+    field: Field,
+    ctx: &InspectorContext,
+) -> Option<cell_semantics::SemanticValue> {
+    use crate::NodeProperty as P;
+    use cell_semantics::SemanticValue as V;
+    if !context_valid(ctx) {
+        return None;
+    }
+    match field {
+        Field::Symbol => {
+            let group_id:Option<(&str,String)>=match &node.property{P::Variable(Some(id))=>Some(("variables",id.to_string())),P::Event(Some(id))=>Some(("events",id.to_string())),P::Binding(Some(id))=>Some(("bindings",id.to_string())),P::Export(Some(id))=>Some(("interfaces",id.to_string())),P::Parameter(Some(id))=>return choices(node,field,ctx).into_iter().find(|c|match &c.value{V::Reference(r)=>matches!(&r.identity,cell_semantics::SemanticIdentity::DocumentPath{path,..} if path.as_str().ends_with(&format!("/ports/{id}"))),_=>false}).map(|c|c.value),_=>None};
+            Some(
+                group_id
+                    .map(|(group, id)| {
+                        V::Reference(Box::new(crate::behavior::member_ref(
+                            ctx.document,
+                            ctx.definition.id,
+                            group,
+                            id,
+                        )))
+                    })
+                    .unwrap_or(V::Null),
+            )
+        }
+        Field::HostOperation => {
+            if let P::HostCall(call) = &node.property {
+                Some(
+                    call.operation
+                        .map(|op| {
+                            V::Object(std::collections::BTreeMap::from([
+                                (
+                                    "blueprint.host_operation".parse().unwrap(),
+                                    V::Text(op.identifier().into()),
+                                ),
+                                (
+                                    "blueprint.host_version".parse().unwrap(),
+                                    V::Integer(call.version as i64),
+                                ),
+                            ]))
+                        })
+                        .unwrap_or(V::Null),
+                )
+            } else {
+                None
+            }
+        }
+        Field::HostVersion => {
+            if let P::HostCall(call) = &node.property {
+                Some(V::Integer(call.version as i64))
+            } else {
+                None
+            }
+        }
+        Field::ConversionType => {
+            if let P::Type(ty) = node.property {
+                Some(V::Text(crate::behavior::data_type_name(ty).into()))
+            } else {
+                None
+            }
+        }
+        Field::Comparison => {
+            if let P::Comparison(mode) = node.property {
+                Some(V::Text(serde_json::to_value(mode).ok()?.as_str()?.into()))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+pub fn parse_typed_field(
+    node: &BlueprintNode,
+    field: Field,
+    value: &cell_semantics::SemanticValue,
+    ctx: &InspectorContext,
+) -> Result<BlueprintEditKind, String> {
+    if !choices(node, field, ctx).iter().any(|c| &c.value == value) {
+        return Err("选项已失效或属于另一份定义".into());
+    }
+    let name = match field {
+        Field::Symbol => "blueprint.symbol",
+        Field::HostOperation => "blueprint.host_signature",
+        Field::ConversionType => "blueprint.conversion_type",
+        Field::Comparison => "blueprint.comparison",
+        _ => return Err("字段不支持类型化选择".into()),
+    };
+    Ok(BlueprintEditKind::SetProperty {
+        node: node.id,
+        name: name.into(),
+        value: value.clone(),
+    })
 }

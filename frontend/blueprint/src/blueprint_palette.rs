@@ -136,7 +136,7 @@ impl BlueprintPalette {
 }
 fn groups() -> Vec<(&'static str, Vec<NodeTemplate>)> {
     use NodeTemplate::*;
-    vec![
+    let mut groups = vec![
         (
             "常用",
             vec![BeginPlay, Branch, Delay, PrintString, Boolean, FormatText],
@@ -149,7 +149,24 @@ fn groups() -> Vec<(&'static str, Vec<NodeTemplate>)> {
         ),
         ("数学", vec![Add, Multiply]),
         ("工具", vec![PrintString, Delay, FormatText, Append]),
-    ]
+    ];
+    // Keep existing groups and ordering; new templates follow the shared
+    // registry category rather than a second manually maintained allowlist.
+    for template in NodeTemplate::ALL {
+        if groups
+            .iter()
+            .any(|(_, templates)| templates.contains(&template))
+        {
+            continue;
+        }
+        let category = template.category().label();
+        if let Some((_, templates)) = groups.iter_mut().find(|(label, _)| *label == category) {
+            templates.push(template);
+        } else {
+            groups.push((category, vec![template]));
+        }
+    }
+    groups
 }
 fn matches(template: NodeTemplate, query: &str) -> bool {
     let registry = BlueprintNodeRegistry::new();
@@ -173,7 +190,20 @@ fn icon(template: NodeTemplate) -> (IconRef, Color32) {
         NodeTemplate::Boolean => (i::BOOLEAN, Color32::from_rgb(206, 102, 118)),
         NodeTemplate::FormatText => (i::FUNCTION, Color32::from_rgb(216, 154, 205)),
         NodeTemplate::Branch => (i::BRANCH, muted()),
-        NodeTemplate::Delay => (i::DELAY, muted()),
+        NodeTemplate::Delay
+        | NodeTemplate::WaitEvent
+        | NodeTemplate::HostTask
+        | NodeTemplate::CallTask => (i::DELAY, muted()),
+        NodeTemplate::EventParameter | NodeTemplate::EmitEvent => {
+            (i::EVENT, Color32::from_rgb(213, 122, 135))
+        }
+        NodeTemplate::Compare | NodeTemplate::Not => (i::BRANCH, muted()),
+        NodeTemplate::GetVariable | NodeTemplate::SetVariable => {
+            (i::FUNCTION, Color32::from_rgb(74, 174, 42))
+        }
+        NodeTemplate::SelfValue | NodeTemplate::OwnerValue | NodeTemplate::GetBinding => {
+            (i::FUNCTION, Color32::from_rgb(166, 120, 226))
+        }
         _ => (i::FUNCTION, muted()),
     }
 }
@@ -534,9 +564,15 @@ impl Row {
             painted: 0,
         }
     }
+    fn needs_migration(&self) -> bool {
+        self.template.requires_definition_context()
+            && self.state.borrow().context.is_some_and(|context| {
+                matches!(context.graph, blueprint_editor::GraphTarget::LegacyMain)
+            })
+    }
     fn intent(&self) -> Option<PaletteDrop> {
         let s = self.state.borrow();
-        if !s.writable {
+        if !s.writable || self.needs_migration() {
             return None;
         }
         let context = s.context?;
@@ -631,15 +667,27 @@ impl Widget for Row {
     fn semantics(&self) -> eui::WidgetSemantics {
         eui::WidgetSemantics {
             role: eui::SemanticsRole::Button,
-            label: Some(format!("添加 {}", self.template.title())),
-            read_only: !self.state.borrow().writable,
+            label: Some(if self.needs_migration() {
+                format!("添加 {}（需要升级项目格式）", self.template.title())
+            } else {
+                format!("添加 {}", self.template.title())
+            }),
+            read_only: !self.state.borrow().writable || self.needs_migration(),
             ..Default::default()
         }
     }
     fn render(&self, r: &mut Renderer) {
         r.push_clip(self.bounds);
         let (icon, tint) = icon(self.template);
-        r.draw_icon(&icon, self.icon_rect(), tint);
+        r.draw_icon(
+            &icon,
+            self.icon_rect(),
+            if self.needs_migration() {
+                muted()
+            } else {
+                tint
+            },
+        );
         r.push_clip(Rect::from_min_max(
             self.bounds.min,
             Vec2::new(
@@ -649,8 +697,16 @@ impl Widget for Row {
         ));
         r.draw_text(
             self.bounds.min + Vec2::new(42., 9.),
-            self.template.title(),
-            Color32::from_rgb(205, 213, 225),
+            &if self.needs_migration() {
+                format!("{}（需升级）", self.template.title())
+            } else {
+                self.template.title().to_owned()
+            },
+            if self.needs_migration() {
+                muted()
+            } else {
+                Color32::from_rgb(205, 213, 225)
+            },
             12.,
             None,
         );
@@ -759,10 +815,53 @@ mod tests {
         )
     }
     #[test]
+    fn runtime_palette_requires_declared_graph_context_without_disabling_legacy_nodes() {
+        let palette = BlueprintPalette::new();
+        let (context, geometry) = context();
+        {
+            let mut state = palette.state.borrow_mut();
+            state.context = Some(context);
+            state.geometry = Some(geometry);
+            state.writable = true;
+        }
+        let runtime = Row::new(NodeTemplate::GetVariable, palette.state.clone());
+        assert!(runtime.intent().is_none());
+        assert!(runtime.semantics().read_only);
+        assert!(runtime.semantics().label.unwrap().contains("升级"));
+        assert!(
+            Row::new(NodeTemplate::Float, palette.state.clone())
+                .intent()
+                .is_some()
+        );
+        let mut declared = context;
+        declared.graph = blueprint_editor::GraphTarget::Definition {
+            definition: cell_id::SystemIdGenerator.generate(),
+            graph: cell_id::SystemIdGenerator.generate(),
+        };
+        let mut geometry = geometry;
+        geometry.context = declared;
+        {
+            let mut state = palette.state.borrow_mut();
+            state.context = Some(declared);
+            state.geometry = Some(geometry);
+        }
+        assert!(!runtime.semantics().read_only);
+        assert_eq!(runtime.intent().unwrap().context, declared);
+    }
+
+    #[test]
     fn real_collapse_contains_registered_templates_and_restores_user_expansion() {
         let palette = BlueprintPalette::new();
         let mut widget = Palette::new(palette.state.clone());
-        assert_eq!(widget.collapse().items().len(), 4);
+        assert_eq!(widget.collapse().items().len(), groups().len());
+        assert_eq!(
+            groups()
+                .iter()
+                .take(4)
+                .map(|(label, _)| *label)
+                .collect::<Vec<_>>(),
+            vec!["常用", "数据", "数学", "工具"]
+        );
         assert_eq!(widget.collapse().active_keys(), vec!["常用"]);
         let all: Vec<_> = groups().into_iter().flat_map(|(_, g)| g).collect();
         for t in NodeTemplate::ALL {

@@ -60,6 +60,8 @@ struct State {
     context: Option<BlueprintEditContext>,
     graph_owner: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
     author_context: Option<BlueprintEditContext>,
+    inspector_metadata: Option<crate::inspector_metadata::BlueprintInspectorMetadata>,
+    inspector_metadata_epoch: u64,
     applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
     rejected_generation: u64,
     pointer_submission_ack: Option<(BlueprintEditAction, bool)>,
@@ -91,7 +93,16 @@ pub struct BlueprintInspectorSnapshot {
     pub fields: Vec<blueprint_editor::inspector_schema::FieldSpec>,
     pub pending: Option<(Field, String)>,
     pub editable: bool,
+    /// Opaque, revision/graph/node-bound selector keys. Values stay typed until Command planning.
+    pub choices: Vec<(Field, Vec<BlueprintInspectorChoice>)>,
 }
+#[derive(Clone, Debug)]
+pub struct BlueprintInspectorChoice {
+    pub key: String,
+    pub label: String,
+    pub value: cell_semantics::SemanticValue,
+}
+
 /// Frozen presentation only. The gesture/capture and author graph are independent.
 #[derive(Clone)]
 struct PendingMove {
@@ -252,6 +263,73 @@ impl State {
             self.selection_actions.push((nodes, primary));
         }
     }
+    fn inspector_fields(
+        &self,
+        node: &BlueprintNode,
+    ) -> Vec<blueprint_editor::inspector_schema::FieldSpec> {
+        if let Some(metadata) = self.inspector_metadata.as_ref().filter(|metadata| {
+            Some(metadata.context) == self.context && Some(metadata.context) == self.author_context
+        }) {
+            let context = metadata.declaration_context();
+            return blueprint_editor::inspector_schema::fields_with_context(node, &context)
+                .into_iter()
+                .map(|mut field| {
+                    if let Some(current) =
+                        blueprint_editor::inspector_schema::field_value(node, field.field, &context)
+                        && let Some(choice) = self
+                            .inspector_choices(node, field.field)
+                            .into_iter()
+                            .find(|choice| choice.value == current)
+                    {
+                        field.value = choice.key;
+                    }
+                    field
+                })
+                .collect();
+        }
+        fields(node)
+            .into_iter()
+            .map(|mut field| {
+                if field.editor == FieldEditorKind::Reference
+                    || node.template.requires_definition_context()
+                        && !matches!(
+                            field.field,
+                            Field::Title | Field::Enabled | Field::X | Field::Y
+                        )
+                {
+                    field.editor = FieldEditorKind::ReadOnly;
+                }
+                field
+            })
+            .collect()
+    }
+    fn inspector_choices(
+        &self,
+        node: &BlueprintNode,
+        field: Field,
+    ) -> Vec<BlueprintInspectorChoice> {
+        let Some(metadata) = self.inspector_metadata.as_ref().filter(|metadata| {
+            Some(metadata.context) == self.context && Some(metadata.context) == self.author_context
+        }) else {
+            return Vec::new();
+        };
+        blueprint_editor::inspector_schema::choices(node, field, &metadata.declaration_context())
+            .into_iter()
+            .enumerate()
+            .map(|(index, choice)| BlueprintInspectorChoice {
+                key: format!(
+                    "declaration/{}/{}/{}/{}",
+                    self.inspector_metadata_epoch,
+                    node.id,
+                    field.key(),
+                    index
+                ),
+                label: choice.label,
+                value: choice.value,
+            })
+            .collect()
+    }
+
     fn clear_queued_edits(&mut self) {
         self.edits.clear();
         if self.pending_wire.as_ref().is_some_and(|p| !p.accepted) {
@@ -471,7 +549,12 @@ impl BlueprintViews {
         Some(BlueprintInspectorSnapshot {
             context,
             node,
-            fields: fields(author),
+            fields: s.inspector_fields(author),
+            choices: s
+                .inspector_fields(author)
+                .iter()
+                .map(|field| (field.field, s.inspector_choices(author, field.field)))
+                .collect(),
             pending: s
                 .pending_field
                 .as_ref()
@@ -484,6 +567,121 @@ impl BlueprintViews {
                 && s.pending_wire.is_none()
                 && s.pending_move.is_none(),
         })
+    }
+
+    /// Immutable declarations supplied by an authorized owner read. Delayed
+    /// metadata for a different revision/graph cannot become current choices.
+    pub fn set_author_metadata(
+        &self,
+        metadata: Option<crate::inspector_metadata::BlueprintInspectorMetadata>,
+    ) -> Result<bool, String> {
+        let mut state = self.state.borrow_mut();
+        if metadata
+            .as_ref()
+            .is_some_and(|metadata| Some(metadata.context) != state.context)
+        {
+            return Ok(false);
+        }
+        // A retained Arc is immutable while both Host and this view own it. This
+        // memoization avoids full-definition validation on ordinary GUI frames;
+        // a different allocation still takes the complete validation path below.
+        if match (&state.inspector_metadata, &metadata) {
+            (Some(old), Some(new)) => {
+                old.context == new.context
+                    && Arc::ptr_eq(&old.definition, &new.definition)
+                    && old.host_specs == new.host_specs
+            }
+            (None, None) => true,
+            _ => false,
+        } {
+            return Ok(true);
+        }
+        let metadata = metadata
+            .map(|metadata| {
+                crate::inspector_metadata::BlueprintInspectorMetadata::new(
+                    metadata.context,
+                    metadata.definition,
+                    metadata.host_specs,
+                )
+            })
+            .transpose()?;
+        if match (&state.inspector_metadata, &metadata) {
+            (Some(old), Some(new)) => {
+                old.context == new.context
+                    && old.definition == new.definition
+                    && old.host_specs == new.host_specs
+            }
+            _ => false,
+        } {
+            return Ok(true);
+        }
+        let next_epoch = state
+            .inspector_metadata_epoch
+            .checked_add(1)
+            .ok_or_else(|| "属性选项租约已耗尽".to_owned())?;
+        state.inspector_metadata = metadata;
+        state.inspector_metadata_epoch = next_epoch;
+        state.epoch = state.epoch.wrapping_add(1);
+        Ok(true)
+    }
+
+    /// Selectors map an opaque key to a typed value from the current authorized declarations.
+    pub fn submit_inspector_choice(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+        key: String,
+    ) -> Result<bool, String> {
+        let mut state = self.state.borrow_mut();
+        if state.context != Some(context)
+            || state.author_context != Some(context)
+            || state.selected != Some(node)
+            || state.read_only
+            || state.busy
+            || state.pending_field.is_some()
+            || state.pending_wire.is_some()
+            || state.pending_move.is_some()
+        {
+            return Ok(false);
+        }
+        let author = state
+            .document
+            .as_ref()
+            .and_then(|document| document.node(node))
+            .ok_or_else(|| "节点已失效".to_owned())?;
+        let choices = state.inspector_choices(author, field);
+        let Some(choice) = choices.into_iter().find(|choice| choice.key == key) else {
+            return Ok(false);
+        };
+        let context_metadata = state
+            .inspector_metadata
+            .as_ref()
+            .filter(|metadata| metadata.context == context)
+            .ok_or_else(|| "需要当前授权的作者声明上下文".to_owned())?
+            .declaration_context();
+        if blueprint_editor::inspector_schema::field_value(author, field, &context_metadata)
+            .as_ref()
+            == Some(&choice.value)
+        {
+            return Ok(true);
+        }
+        let kind = blueprint_editor::inspector_schema::parse_typed_field(
+            author,
+            field,
+            &choice.value,
+            &context_metadata,
+        )?;
+        state.queue_field(
+            FieldLease {
+                context,
+                node,
+                field,
+            },
+            key,
+            kind,
+        );
+        Ok(true)
     }
 
     pub fn set_inspector_title_widget(&self, id: Option<WidgetId>) {
@@ -839,6 +1037,13 @@ impl BlueprintViews {
                 s.geometry = None;
             }
             s.context = context;
+            if s.inspector_metadata
+                .as_ref()
+                .is_some_and(|metadata| Some(metadata.context) != context)
+            {
+                s.inspector_metadata = None;
+                s.inspector_metadata_epoch = s.inspector_metadata_epoch.saturating_add(1);
+            }
             if context.is_none() || read_only || busy {
                 s.disconnect_cursor = None;
             }
@@ -1461,11 +1666,14 @@ fn field_editor_label(kind: FieldEditorKind) -> &'static str {
         FieldEditorKind::NumericList => "数值列表",
         FieldEditorKind::Choice => "选择",
         FieldEditorKind::Boolean => "布尔值",
+        FieldEditorKind::Reference => "声明引用",
+        FieldEditorKind::ReadOnly => "只读",
     }
 }
 
 fn sanitize_field_text(kind: FieldEditorKind, source: &str) -> String {
     match kind {
+        FieldEditorKind::ReadOnly | FieldEditorKind::Reference => String::new(),
         FieldEditorKind::Text | FieldEditorKind::Choice | FieldEditorKind::Boolean => {
             source.to_owned()
         }
@@ -1874,7 +2082,9 @@ impl View {
                 FieldEditorKind::Integer
                 | FieldEditorKind::Decimal
                 | FieldEditorKind::Choice
-                | FieldEditorKind::Boolean => 184_f32,
+                | FieldEditorKind::Boolean
+                | FieldEditorKind::Reference
+                | FieldEditorKind::ReadOnly => 184_f32,
             }
             .min((self.bounds.width() - 32.).max(80.));
             let height = 32.;
@@ -3020,9 +3230,16 @@ fn rects_overlap(a: Rect, b: Rect) -> bool {
 fn node_icon(template: blueprint_editor::NodeTemplate) -> eui::IconRef {
     use cell_icons::builtin::editor as icons;
     match template {
-        blueprint_editor::NodeTemplate::BeginPlay => icons::EVENT,
-        blueprint_editor::NodeTemplate::Branch => icons::BRANCH,
-        blueprint_editor::NodeTemplate::Delay => icons::DELAY,
+        blueprint_editor::NodeTemplate::BeginPlay
+        | blueprint_editor::NodeTemplate::EventParameter
+        | blueprint_editor::NodeTemplate::EmitEvent => icons::EVENT,
+        blueprint_editor::NodeTemplate::Branch
+        | blueprint_editor::NodeTemplate::Compare
+        | blueprint_editor::NodeTemplate::Not => icons::BRANCH,
+        blueprint_editor::NodeTemplate::Delay
+        | blueprint_editor::NodeTemplate::WaitEvent
+        | blueprint_editor::NodeTemplate::HostTask
+        | blueprint_editor::NodeTemplate::CallTask => icons::DELAY,
         blueprint_editor::NodeTemplate::Boolean => icons::BOOLEAN,
         _ => icons::FUNCTION,
     }

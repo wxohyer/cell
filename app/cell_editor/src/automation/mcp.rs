@@ -64,6 +64,13 @@ pub fn tools() -> Value {
             true
         ),
         tool(
+            "editor.capabilities",
+            "Read bridge limits, complete wire schemas and schemas.blueprint_program: formal author templates, typed Host ABI catalog and configuration discovery instructions. Host ABI declarations do not imply implemented runtime support; use capabilities.discover for authorized current target affordances.",
+            json!({}),
+            &[],
+            true
+        ),
+        tool(
             "capabilities.discover",
             "Discover the authorized domain schema and snapshot using a bounded ProjectDomainQuery.",
             json!({"query":domain_query}),
@@ -253,6 +260,7 @@ fn call(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
     }
     let method = match name {
         "editor.state" => "state",
+        "editor.capabilities" => "capabilities",
         "capabilities.discover" => "discover",
         "project.catalog" => "catalog",
         "document.query" => "query",
@@ -445,7 +453,7 @@ mod tests {
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[0]["error"]["code"], -32000);
         assert_eq!(messages[1]["result"]["protocolVersion"], MCP_VERSION);
-        assert_eq!(messages[2]["result"]["tools"].as_array().unwrap().len(), 21);
+        assert_eq!(messages[2]["result"]["tools"].as_array().unwrap().len(), 22);
         assert_eq!(messages[3]["error"]["code"], -32700);
     }
     #[test]
@@ -455,6 +463,23 @@ mod tests {
             assert_eq!(tool["inputSchema"]["additionalProperties"], false);
         }
         assert!(!tools().to_string().contains("ui.binding_set"));
+        let catalog = tools()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "editor.capabilities")
+            .unwrap()
+            .clone();
+        assert_eq!(catalog["annotations"]["readOnlyHint"], true);
+        assert_eq!(catalog["inputSchema"]["required"], json!([]));
+        assert!(
+            catalog["description"]
+                .as_str()
+                .unwrap()
+                .contains("schemas.blueprint_program")
+        );
+        let request: Request = serde_json::from_value(json!({"method":"capabilities"})).unwrap();
+        assert!(matches!(request, Request::Capabilities));
     }
     #[test]
     fn over_budget_stdio_rejected() {

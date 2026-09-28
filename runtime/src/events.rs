@@ -1,0 +1,76 @@
+use crate::{RuntimeError, RuntimeErrorKind, RuntimeResult};
+use blueprint::{InstanceHandle, NamedValues, Value};
+use blueprint_definition::EventId;
+use std::{collections::VecDeque, sync::Arc};
+
+#[derive(Clone, Debug)]
+pub(crate) struct QueuedEvent {
+    pub sequence: u64,
+    pub target: InstanceHandle,
+    pub event: EventId,
+    pub values: Arc<NamedValues>,
+    pub bytes: usize,
+}
+#[derive(Default)]
+pub(crate) struct EventQueue {
+    pub events: VecDeque<QueuedEvent>,
+    pub last_sequence: u64,
+    pub bytes: usize,
+}
+impl EventQueue {
+    pub fn enqueue(
+        &mut self,
+        target: InstanceHandle,
+        event: EventId,
+        values: NamedValues,
+        count_limit: usize,
+        event_limit: usize,
+        live_limit: usize,
+    ) -> RuntimeResult<u64> {
+        let bytes = values_bytes(&values)?;
+        if self.events.len() >= count_limit
+            || bytes > event_limit
+            || self.bytes.checked_add(bytes).is_none_or(|v| v > live_limit)
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "event queue capacity exceeded",
+            ));
+        }
+        let sequence = self.last_sequence.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::Budget, "event sequence exhausted")
+        })?;
+        self.events.push_back(QueuedEvent {
+            sequence,
+            target,
+            event,
+            values: Arc::new(values),
+            bytes,
+        });
+        self.last_sequence = sequence;
+        self.bytes += bytes;
+        Ok(sequence)
+    }
+    pub fn pop(&mut self) -> Option<QueuedEvent> {
+        let event = self.events.pop_front()?;
+        self.bytes -= event.bytes;
+        Some(event)
+    }
+    pub fn retain(&mut self, mut predicate: impl FnMut(&QueuedEvent) -> bool) {
+        self.events.retain(|e| predicate(e));
+        self.bytes = self.events.iter().map(|e| e.bytes).sum();
+    }
+}
+pub(crate) fn value_bytes(value: &Value) -> RuntimeResult<usize> {
+    Ok(match value {
+        Value::Str(s) | Value::Text(s) | Value::Name(s) | Value::Object(s) => s.len(),
+        _ => std::mem::size_of::<Value>(),
+    })
+}
+pub(crate) fn values_bytes(values: &NamedValues) -> RuntimeResult<usize> {
+    values.iter().try_fold(0usize, |n, (key, value)| {
+        n.checked_add(std::mem::size_of_val(key))
+            .and_then(|n| n.checked_add(value_bytes(value).ok()?))
+            .ok_or_else(|| RuntimeError::new(RuntimeErrorKind::Budget, "payload size overflow"))
+    })
+}

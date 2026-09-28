@@ -1,4 +1,6 @@
-use std::collections::HashMap;
+use crate::program::HostOperation;
+use blueprint_definition::{BindingId, EventId, ExportId, VariableId};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::value::{Value, ValueType};
@@ -20,6 +22,68 @@ pub enum NodeKind {
     },
     Add,
     Mul,
+    Subtract,
+    Divide,
+    Equal,
+    Compare {
+        mode: blueprint_definition::CompareMode,
+    },
+    Less,
+    Not,
+    Cast {
+        ty: ValueType,
+    },
+    GetVariable {
+        variable: VariableId,
+        ty: ValueType,
+    },
+    SetVariable {
+        variable: VariableId,
+        ty: ValueType,
+    },
+    SelfValue,
+    OwnerValue,
+    GetBinding {
+        binding: BindingId,
+        ty: ValueType,
+    },
+    HostQuery {
+        operation: HostOperation,
+        inputs: BTreeMap<String, ValueType>,
+        outputs: BTreeMap<String, ValueType>,
+    },
+    HostCommand {
+        operation: HostOperation,
+        inputs: BTreeMap<String, ValueType>,
+        outputs: BTreeMap<String, ValueType>,
+    },
+    HostTask {
+        operation: HostOperation,
+        inputs: BTreeMap<String, ValueType>,
+        outputs: BTreeMap<String, ValueType>,
+    },
+    EmitEvent {
+        event: EventId,
+        inputs: BTreeMap<String, ValueType>,
+    },
+    WaitEvent {
+        event: EventId,
+        outputs: BTreeMap<String, ValueType>,
+    },
+    Yield,
+    CallFunction {
+        export: ExportId,
+        inputs: BTreeMap<String, ValueType>,
+        outputs: BTreeMap<String, ValueType>,
+    },
+    CallTask {
+        export: ExportId,
+        inputs: BTreeMap<String, ValueType>,
+        outputs: BTreeMap<String, ValueType>,
+    },
+    Return {
+        outputs: BTreeMap<String, ValueType>,
+    },
     Conditional,
     Loop,
     Event {
@@ -100,6 +164,77 @@ impl Node {
                 output_types.insert("prod".into(), ValueType::Any);
                 vec!["prod".into()]
             }
+            NodeKind::Subtract
+            | NodeKind::Divide
+            | NodeKind::Equal
+            | NodeKind::Less
+            | NodeKind::Compare { .. } => {
+                input_types.insert("lhs".into(), ValueType::Any);
+                input_types.insert("rhs".into(), ValueType::Any);
+                output_types.insert(
+                    "out".into(),
+                    if matches!(
+                        kind,
+                        NodeKind::Equal | NodeKind::Less | NodeKind::Compare { .. }
+                    ) {
+                        ValueType::Bool
+                    } else {
+                        ValueType::Any
+                    },
+                );
+                vec!["out".into()]
+            }
+            NodeKind::Not => {
+                input_types.insert("in".into(), ValueType::Bool);
+                output_types.insert("out".into(), ValueType::Bool);
+                vec!["out".into()]
+            }
+            NodeKind::Cast { ty } => {
+                input_types.insert("in".into(), ValueType::Any);
+                output_types.insert("out".into(), *ty);
+                vec!["out".into()]
+            }
+            NodeKind::GetVariable { ty, .. } | NodeKind::GetBinding { ty, .. } => {
+                output_types.insert("out".into(), *ty);
+                vec!["out".into()]
+            }
+            NodeKind::SetVariable { ty, .. } => {
+                input_types.insert("value".into(), *ty);
+                output_types.insert("out".into(), *ty);
+                vec!["out".into()]
+            }
+            NodeKind::SelfValue | NodeKind::OwnerValue => {
+                output_types.insert("out".into(), ValueType::Handle);
+                vec!["out".into()]
+            }
+            NodeKind::HostQuery {
+                inputs, outputs, ..
+            }
+            | NodeKind::HostCommand {
+                inputs, outputs, ..
+            }
+            | NodeKind::HostTask {
+                inputs, outputs, ..
+            }
+            | NodeKind::CallFunction {
+                inputs, outputs, ..
+            }
+            | NodeKind::CallTask {
+                inputs, outputs, ..
+            } => {
+                input_types.extend(inputs.iter().map(|(name, ty)| (name.clone(), *ty)));
+                output_types.extend(outputs.iter().map(|(name, ty)| (name.clone(), *ty)));
+                outputs.keys().cloned().collect()
+            }
+            NodeKind::EmitEvent { inputs, .. } | NodeKind::Return { outputs: inputs } => {
+                input_types.extend(inputs.iter().map(|(name, ty)| (name.clone(), *ty)));
+                vec![]
+            }
+            NodeKind::WaitEvent { outputs, .. } => {
+                output_types.extend(outputs.iter().map(|(name, ty)| (name.clone(), *ty)));
+                outputs.keys().cloned().collect()
+            }
+            NodeKind::Yield => vec![],
             NodeKind::Conditional => {
                 input_types.insert("condition".into(), ValueType::Bool);
                 input_types.insert("true".into(), ValueType::Any);
@@ -226,7 +361,7 @@ impl Graph {
             .input_types
             .get(to_pin)
             .ok_or_else(|| format!("input pin {to_node}.{to_pin} not found"))?;
-        if from.outputs.first().map(String::as_str) != Some(from_pin) {
+        if !from.outputs.iter().any(|output| output == from_pin) {
             return Err(format!("unsupported value output {from_node}.{from_pin}"));
         }
         if !to_ty.can_cast_from(from_ty) {
@@ -252,7 +387,17 @@ impl Graph {
             if id != &node.id {
                 return Err(format!("node map key differs from id {id}"));
             }
-            pending.insert(id.as_str(), node.inputs.len());
+            pending.insert(
+                id.as_str(),
+                node.inputs
+                    .values()
+                    .filter(|(source, _)| {
+                        self.nodes
+                            .get(source)
+                            .is_some_and(|node| !node.kind.is_effect())
+                    })
+                    .count(),
+            );
             for (pin, (source, output)) in &node.inputs {
                 let from = self
                     .nodes
@@ -266,12 +411,14 @@ impl Graph {
                     .input_types
                     .get(pin)
                     .ok_or_else(|| format!("input pin {id}.{pin} not found"))?;
-                if !to_ty.can_cast_from(*from_ty) || from.outputs.first() != Some(output) {
+                if !to_ty.can_cast_from(*from_ty) || !from.outputs.contains(output) {
                     return Err(format!(
                         "invalid data connection {source}.{output} -> {id}.{pin}"
                     ));
                 }
-                downstream.entry(source).or_default().push(id);
+                if !from.kind.is_effect() {
+                    downstream.entry(source).or_default().push(id);
+                }
             }
             for (pin, target) in &node.execution_outputs {
                 if !node.kind.has_execution_output(pin)
@@ -343,10 +490,26 @@ impl Graph {
 }
 
 impl NodeKind {
+    pub fn is_effect(&self) -> bool {
+        self.has_execution_input() || matches!(self, Self::Output { .. })
+    }
+
     pub fn has_execution_input(&self) -> bool {
         matches!(
             self,
-            Self::Branch | Self::Delay | Self::ConsoleLog { .. } | Self::PrintString
+            Self::Branch
+                | Self::Delay
+                | Self::ConsoleLog { .. }
+                | Self::PrintString
+                | Self::SetVariable { .. }
+                | Self::HostCommand { .. }
+                | Self::HostTask { .. }
+                | Self::EmitEvent { .. }
+                | Self::WaitEvent { .. }
+                | Self::Yield
+                | Self::CallFunction { .. }
+                | Self::CallTask { .. }
+                | Self::Return { .. }
         )
     }
 
@@ -354,7 +517,15 @@ impl NodeKind {
         match self {
             Self::BeginPlay | Self::ConsoleLog { .. } | Self::PrintString => pin == "then",
             Self::Branch => matches!(pin, "true" | "false"),
-            Self::Delay => pin == "completed",
+            Self::Delay
+            | Self::HostTask { .. }
+            | Self::WaitEvent { .. }
+            | Self::CallTask { .. } => pin == "completed",
+            Self::SetVariable { .. }
+            | Self::HostCommand { .. }
+            | Self::EmitEvent { .. }
+            | Self::Yield
+            | Self::CallFunction { .. } => pin == "then",
             _ => false,
         }
     }

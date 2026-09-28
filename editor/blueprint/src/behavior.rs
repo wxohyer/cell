@@ -7,6 +7,9 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 pub trait BehaviorHost<R, L> {
+    fn host_operation_specs(&self) -> Vec<blueprint::HostOperationSpec> {
+        blueprint::builtin_operation_specs()
+    }
     fn local_from_reference(&self, reference: &SemanticRef) -> Result<L, ProjectCommandError>;
     fn event_schema(
         &self,
@@ -66,6 +69,24 @@ pub fn validate_behavior_content<R, L>(
     behavior
         .validate(Default::default())
         .map_err(definition_error)?;
+    let specs = crate::program_compiler::host_signatures(&host.host_operation_specs())
+        .map_err(|e| failure(e.to_string()))?;
+    for graph in &behavior.definition.graphs {
+        for node in &graph.data.nodes {
+            if matches!(node.property, NodeProperty::HostCall(_)) {
+                let signature = blueprint_definition::node_signature(
+                    &behavior.definition,
+                    graph.id,
+                    node,
+                    &specs,
+                )
+                .map_err(definition_error)?;
+                if node.dynamic_pins != signature {
+                    return Err(failure("host node signature NeedsRebind"));
+                }
+            }
+        }
+    }
     for resource in behavior.slot.resources.values() {
         host.validate_resource(resource)?;
     }
@@ -408,6 +429,12 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
         name("behavior.present"),
         property(SemanticValue::Bool(current.is_some())),
     );
+    root.properties.insert(
+        name("behavior.host_operations"),
+        property(SemanticValue::List(host_operation_inventory(
+            &host.host_operation_specs(),
+        )?)),
+    );
     snapshot.nodes.push(root);
     if let Some(current) = current {
         validate_behavior(document, current, host)?;
@@ -569,6 +596,18 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             );
             node.properties
                 .insert(name("behavior.declaration"), property(metadata(export)?));
+            if let Some(graph) = export.graph {
+                node.properties.insert(
+                    name("blueprint.entry_graph"),
+                    property(SemanticValue::Reference(Box::new(graph_semantic_ref(
+                        document,
+                        GraphTarget::Definition {
+                            definition: definition.id,
+                            graph,
+                        },
+                    )))),
+                );
+            }
             node.properties.insert(
                 name("behavior.id"),
                 property(SemanticValue::Text(export.id.to_string())),
@@ -584,6 +623,8 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                         InterfaceKind::Property => "property",
                         InterfaceKind::Command => "command",
                         InterfaceKind::Event => "event",
+                        InterfaceKind::Function => "function",
+                        InterfaceKind::Task => "task",
                     }
                     .into(),
                 )),
@@ -650,6 +691,25 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             );
             node.properties
                 .insert(name("behavior.declaration"), property(metadata(handler)?));
+            node.properties.insert(
+                name("blueprint.entry_graph"),
+                property(SemanticValue::Reference(Box::new(graph_semantic_ref(
+                    document,
+                    GraphTarget::Definition {
+                        definition: definition.id,
+                        graph: handler.graph,
+                    },
+                )))),
+            );
+            node.properties.insert(
+                name("blueprint.entry_event"),
+                property(SemanticValue::Reference(Box::new(member_ref(
+                    document,
+                    definition.id,
+                    "events",
+                    handler.event,
+                )))),
+            );
             contained(&mut node, definition_ref(document, definition.id));
             snapshot.nodes.push(node);
         }
@@ -724,7 +784,7 @@ fn reference_parameter(key: &str) -> SemanticParameter {
 }
 fn interface_parameters(required: bool) -> Vec<SemanticParameter> {
     let mut kind = text_parameter("behavior.kind", required);
-    kind.schema.allowed = ["property", "command", "event"]
+    kind.schema.allowed = ["property", "command", "event", "function", "task"]
         .into_iter()
         .map(|kind| SemanticValue::Text(kind.into()))
         .collect();
@@ -912,6 +972,8 @@ pub fn parse_data_type(value: &str) -> Result<PinType, ProjectCommandError> {
         "color" => PinType::Color,
         "vector" => PinType::Vector,
         "object" => PinType::Object,
+        "handle" => PinType::Handle,
+        "resource" => PinType::Resource,
         "any" => PinType::Any,
         _ => return Err(failure("invalid behavior data type")),
     })
@@ -928,6 +990,8 @@ pub fn data_type_name(ty: PinType) -> &'static str {
         PinType::Color => "color",
         PinType::Vector => "vector",
         PinType::Object => "object",
+        PinType::Handle => "handle",
+        PinType::Resource => "resource",
         PinType::Any => "any",
         PinType::Flow => "flow",
     }
@@ -1497,6 +1561,8 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     "property" => InterfaceKind::Property,
                     "command" => InterfaceKind::Command,
                     "event" => InterfaceKind::Event,
+                    "function" => InterfaceKind::Function,
+                    "task" => InterfaceKind::Task,
                     _ => return Err(failure("invalid interface kind")),
                 };
             }
@@ -1595,6 +1661,28 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             if definition != definition_id {
                 return Err(failure("foreign definition"));
             }
+            if operation == "blueprint.property_set" {
+                let property = required_text(request, "blueprint.property_name")?;
+                if matches!(
+                    property,
+                    "blueprint.symbol"
+                        | "blueprint.host_signature"
+                        | "blueprint.conversion_type"
+                        | "blueprint.comparison"
+                ) {
+                    let (_, _, node) = crate::parse_node_target(&request.target)
+                        .ok_or_else(|| failure("typed node target required"))?;
+                    return crate::author_signature::apply_typed_node_property(
+                        document,
+                        &mut behavior.definition,
+                        graph_id,
+                        node,
+                        property,
+                        argument(request, "blueprint.property_value")?,
+                        &host.host_operation_specs(),
+                    );
+                }
+            }
             let data = &mut behavior
                 .definition
                 .graphs
@@ -1637,4 +1725,78 @@ pub fn remap_embedded_behavior<R: Clone, L: Clone>(
         .validate(Default::default())
         .map_err(definition_error)?;
     Ok(target)
+}
+
+/// Discoverable typed ABI inventory. Runtime registration separately checks implemented support.
+pub fn host_operation_inventory(
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<Vec<SemanticValue>, ProjectCommandError> {
+    crate::program_compiler::host_signatures(specs).map_err(|e| failure(e.to_string()))?;
+    specs
+        .iter()
+        .map(|spec| {
+            let ports =
+                |ports: &[blueprint::HostParameter]| -> Result<SemanticValue, ProjectCommandError> {
+                    Ok(SemanticValue::List(
+                        ports
+                            .iter()
+                            .map(|p| {
+                                let mut fields = BTreeMap::from([
+                                    (name("behavior.name"), SemanticValue::Text(p.name.clone())),
+                                    (
+                                        name("behavior.type"),
+                                        SemanticValue::Text(
+                                            data_type_name(
+                                                crate::program_compiler::author_type(p.ty)
+                                                    .map_err(|e| failure(e.to_string()))?,
+                                            )
+                                            .into(),
+                                        ),
+                                    ),
+                                ]);
+                                if let Some(kind) = p.object_kind {
+                                    let kind = match kind {
+                                        blueprint::ObjectKind::UiInstance => "ui_instance",
+                                        blueprint::ObjectKind::UiWidget => "ui_widget",
+                                        blueprint::ObjectKind::SceneInstance => "scene_instance",
+                                        blueprint::ObjectKind::PrefabInstance => "prefab_instance",
+                                        blueprint::ObjectKind::Entity => "entity",
+                                        blueprint::ObjectKind::Component => "component",
+                                        blueprint::ObjectKind::Animator => "animator",
+                                    };
+                                    fields.insert(
+                                        name("blueprint.object_kind"),
+                                        SemanticValue::Text(kind.into()),
+                                    );
+                                }
+                                Ok(SemanticValue::Object(fields))
+                            })
+                            .collect::<Result<Vec<_>, ProjectCommandError>>()?,
+                    ))
+                };
+            Ok(SemanticValue::Object(BTreeMap::from([
+                (
+                    name("blueprint.host_operation"),
+                    SemanticValue::Text(spec.operation.identifier().into()),
+                ),
+                (
+                    name("blueprint.host_version"),
+                    SemanticValue::Integer(spec.version as i64),
+                ),
+                (
+                    name("blueprint.host_kind"),
+                    SemanticValue::Text(
+                        match spec.kind {
+                            HostOperationKind::Query => "query",
+                            HostOperationKind::Command => "command",
+                            HostOperationKind::Task => "task",
+                        }
+                        .into(),
+                    ),
+                ),
+                (name("blueprint.inputs"), ports(&spec.inputs)?),
+                (name("blueprint.outputs"), ports(&spec.outputs)?),
+            ])))
+        })
+        .collect()
 }

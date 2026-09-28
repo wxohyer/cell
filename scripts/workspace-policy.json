@@ -16,7 +16,8 @@
       "cell_permission"
     ],
     "math": [],
-    "blueprint": [],
+    "blueprint": ["cell_id", "blueprint_definition"],
+    "cell_runtime": ["blueprint", "blueprint_definition", "cell_id"],
     "blueprint_definition": ["cell_id"],
     "animation": [
       "math"

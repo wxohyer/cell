@@ -40,6 +40,11 @@ pub struct WebProjectRecord {
 
 impl ProjectSessionQueryPort for WebProjectSession {
     #[cfg(feature = "memory-first-authoring")]
+    fn author_cursor(&self) -> Result<Option<crate::ProjectEditCursor>, ProjectSessionPortError> {
+        self.edit_cursor().map(Some)
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn edit_cursor(&self) -> Result<crate::ProjectEditCursor, ProjectSessionPortError> {
         Ok(self
             .resource

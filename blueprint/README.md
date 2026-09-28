@@ -41,3 +41,39 @@ cargo test -p blueprint
 执行记录的墙钟时间使用共享 `web-time` 适配：桌面重导出标准库时间，浏览器使用其受支持的实现。
 它只服务日志时间戳；Delay仍由宿主推进的 `Duration` 决定，不根据墙钟调度。
 `execution_timestamp` 回归同时支持原生测试和 wasm-bindgen 浏览器测试。
+
+## 多入口程序与可恢复执行
+
+`program.rs` 是编译器、Runtime 与应用 Resolver 共用的窄协议：
+`CompiledProgram` 保存 SourceOwner、Graph/Node/Pin/Port 来源、Handler/Function/Task 入口、
+稳定 PortId 参数、变量初值、绑定声明、Host 规格、事件签名及公开事件集合。
+`ProgramInvocation` 由 Runtime 创建，拥有调用帧、heap EvalStack 和跨恢复共享的预算。
+
+- `step(host, slice_steps)` 返回 Ready/Yielded/Suspended/Completed/Cancelled/Faulted；
+  Yielded 保留同步段，Delay、WaitEvent、HostTask 才显式等待。
+- 数据链使用迭代栈，长纯链可跨时间片推进；调用帧深度仍限制为 64。
+- 多数据输出按节点实际输出 pin 读取。执行流副作用结果保留 FrameId、节点、访问 ordinal
+  和各 pin；读取第二个输出不会再执行副作用，循环下一次 flow 到达会产生新 ordinal。
+- Variable/Host 写和恢复使纯数据缓存失效；Host state epoch 变化同样失效。
+- Function 可 Yield，不能 Delay/WaitEvent/HostTask，也不能调用可挂起 Task；
+  非法等待在发出 Host 副作用前拒绝。
+- 默认每个 Invocation 总计 100,000 步、64 层调用、16 MiB 累计数据、单值 1 MiB。
+  子调用、Yield 和等待不重置预算；取消和错误保留可定位的源身份。
+- 新路径不进入旧 Debugger 的同步暂停循环；旧 Executor/FlowExecution 保留兼容接口。
+
+`HostOperation` 是纯定义层的类型化目录；`builtin_operation_specs()` 发布版本 1 的参数、
+输出类型、调用分类与对象类别。目录发布不代表具体平台已实现；Compiler 和 Runtime 必须
+匹配实际注册的 frozen spec，不能通过自由字符串执行 RPC。
+Scene Transform 的 `rotation_euler_degrees` 为本地 XYZ 欧拉角（度）；它不是作者存储的 Quaternion。
+Animator seek 为秒，运行宿主进一步检查有限 speed >= 0 与冻结 clip 库存。
+
+运行对象采用带 Run/Owner/对象类别/object CellId/generation 的 RuntimeObjectHandle。
+冻结资源引用区分 Published 精确 revision 与已确认作者镜像 fingerprint；BindingId 在实例
+上下文解析。Handle/Resource 变量和入口值允许 None 作为待实例注入的空引用；
+空引用不生成对象身份。Host 的 Handle/Resource 参数与结果必须有真实类型化引用，
+包括没有 object_kind 限定的参数，以及 HostTask 冻结结果；空值在调用前拒绝。
+旧 Object(String) 不会转换为 live handle。跨实例事件只能通过公开事件声明，
+变量始终在所属 BehaviorInstance；Runtime 继续负责存活、generation 与 Owner 权限核验。
+
+验证包括双输出、禁止数据读取触发副作用、超过旧 nodes×2 次数的合法循环、变量读写、
+两千节点纯链、等待恢复、任务 generation、函数与稳定 PortId 调用，以及 Native/wasm。

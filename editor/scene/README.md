@@ -92,7 +92,7 @@ ImportRecord 通过领域伴随资源声明参与打包闭包，因此单独导�
 ## 内嵌行为与正式命令
 
 `SceneProjectAdapter::new_behavior` / `PrefabProjectAdapter::new_behavior` 显式创建 schema 6
-文档并注册到 Project epoch 8；旧构造器保留原新建与迁移目标。已存在文档须通过正式
+文档并注册到 Project epoch 9（basic schema 6 正文最低 8）；旧构造器保留原新建与迁移目标。已存在文档须通过正式
 `MigrateDomains` 的保存基线/WorkingCopy 双镜像、备份与历史屏障升级，不在编辑中顺带迁移。
 
 宿主委托 blueprint_editor 的共享行为 reducer、发现与图编辑，仍以所属 Scene/Prefab 的
@@ -112,3 +112,6 @@ Pin、变量、接口、绑定、Handler 和宿主实体/组件。绑定资源�
 
 子树复制/片段不能携带 Owner 行为：选择包含任一行为绑定目标时明确拒绝；未绑定子树保持
 既有复制规则，Owner 行为继续只属于原资源。需要复制完整行为时使用整资源复制命令。
+
+M3 新程序特征使 Scene/Prefab 正文的 required_behavior_epoch 为 9；基本内嵌行为
+仍为 8。旧构造器与已有文档普通保存不改格式，显式迁移同步备份与历史屏障。

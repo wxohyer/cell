@@ -74,8 +74,8 @@ pending 与恢复共用版本规则；已完成的意图不会阻止再次迁移
 领域按每份正文声明要求。启用关系校验的候选保存 baseline、不同作者正文以及已加载的
 精确版本均累计要求；写入、Undo/Redo 和领域读取需满足当前 Head 屏障。
 原始 content 读取也检查已注册 Adapter 的正文要求，此检查不依赖关系校验的 opt-in。
-显式迁移用该要求计算 target_epoch，准备时不写入；当前支持 Head 2–8，新建仍为 4。
-内嵌行为格式要求 epoch 8，迁移 Intent 使用 schema 6 和 `target_epoch=8`；旧 writer 的
+显式迁移用该要求计算 target_epoch，准备时不写入；当前支持 Head 2–9，新建仍为 4。
+基本内嵌行为格式最低 epoch 8，其迁移 Intent 使用 schema 6 和 `target_epoch=8`；旧 writer 的
 Head、Journal 和 Intent 版本接受范围均拒绝这一屏障。既有文档不因打开或注册 Adapter 自动升级。
 第一条屏障 Journal 即声明目标 epoch，Journal/Head 祖先链不得倒退。epoch 5 继续使用
 既有引用式 Session 格式，不升级 db 资源描述或引入具体领域数据。
@@ -112,3 +112,9 @@ Web 回归使用真实 Chrome/IndexedDB，关闭该测试数据库的连接后�
 baseline/draft 不变量；不把此存储测试算作编辑器页面或画布的视觉验收。
 构建和测试的实际结果由[本批实施进度](../../docs/development/three-d-implementation-progress.md)
 记录，GUI 与三维材质效果另行验收。
+
+M3 动态 Pin、Handle/Resource、函数和任务要求 epoch 9，迁移 Intent schema 7。
+新版行为适配器以 9 为新建/迁移目标，保持原正文 schema 3/4/6；正文已有 basic 字段
+仍可声明最低 8。Head 和恢复 Intent 在任何作者修改前拒绝不兼容 writer，不依赖旧 decoder
+是否忽略未知 JSON 字段。只读 `author_cursor` 端口在 memory-first provider 中返回完整
+Session/seq，在 published-only provider 中为 None，用于运行闭包的一致性复核。

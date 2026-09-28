@@ -116,7 +116,7 @@ cargo check --locked -p ui_editor --target wasm32-unknown-unknown
 ## 内嵌行为文档（schema 4）
 
 `UiProjectAdapter::behavior_authoring()` 是显式开启内嵌蓝图的作者入口：新建 schema 4，
-迁移 schema 2/3 到 4，要求 Project 格式 epoch 8。`layout_authoring()` 继续新建 3、
+迁移 schema 2/3 到 4，新建/显式迁移目标要求 Project 格式 epoch 9（basic 行为正文最低 8）。`layout_authoring()` 继续新建 3、
 迁移 2→3；`new/default` 继续新建 2。普通加载、布局/属性/字体编辑、保存不会自动升级，
 旧 schema 2/3 文档仍要求原来的 epoch 3。格式升级通过
 [Project 迁移屏障](../../docs/architecture/project-domain-migration.md)发布保存与草稿双镜像，
@@ -163,3 +163,6 @@ header，并发布 `behavior.owner` 及共享 `blueprint.*` 节点、属性、�
 引用的子树会明确拒绝；删除或替换该子树也不能产生悬空绑定。未关联行为的子树仍可
 使用现有片段操作。需要保留行为时采用完整资源复制。跨文档子树的行为闭包移植是后续
 能力，不通过丢弃逻辑实现表面成功。
+
+M3 动态 Pin、Handle/Resource 与函数/任务定义正文要求 epoch 9。局部属性修改保留
+完整定义；未使用这些特征的 schema 4 仍声明最低 8，旧普通 layout 构造器不隐式升级。

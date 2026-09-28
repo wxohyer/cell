@@ -1,0 +1,13 @@
+[package]
+name = "cell_runtime"
+version = "0.1.0"
+edition = "2024"
+description = "Device-independent application sessions, instance state and deterministic scheduling"
+
+[dependencies]
+blueprint = { workspace = true }
+blueprint_definition = { workspace = true }
+cell_id = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }

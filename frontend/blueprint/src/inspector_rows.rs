@@ -101,7 +101,9 @@ impl BlueprintInspectorRows {
                 let factories = eui::WidgetFactoryRegistry::new();
                 match key.variant.as_str() {
                     "boolean-v1" => BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme)),
-                    "choice-v1" => CHOICE_ROW.with(|row| row.instantiate(&factories, &theme)),
+                    "choice-v1" | "reference-v1" => {
+                        CHOICE_ROW.with(|row| row.instantiate(&factories, &theme))
+                    }
                     _ => TEXT_ROW.with(|row| row.instantiate(&factories, &theme)),
                 }
             })?;
@@ -146,17 +148,43 @@ impl BlueprintInspectorRows {
                             checkbox.set_enabled(snapshot.editable);
                         });
                     }
-                    FieldEditorKind::Choice => {
+                    FieldEditorKind::Choice | FieldEditorKind::Reference => {
                         let id = row.id("blueprint-row-choice").expect("choice field");
                         ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
                             let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
-                            if select.options().is_empty() {
-                                select.set_option_items(
-                                    crate::blueprint_surface::field_choice_options(spec.field),
-                                );
+                            let choices = snapshot
+                                .choices
+                                .iter()
+                                .find(|(field, _)| *field == spec.field)
+                                .map(|(_, choices)| choices.as_slice())
+                                .unwrap_or(&[]);
+                            let options = if choices.is_empty() {
+                                crate::blueprint_surface::field_choice_options(spec.field)
+                            } else {
+                                choices
+                                    .iter()
+                                    .map(|choice| {
+                                        eui::SelectOption::new(
+                                            choice.key.clone(),
+                                            choice.label.clone(),
+                                        )
+                                    })
+                                    .collect()
+                            };
+                            if select.options() != options.as_slice() {
+                                select.set_option_items(options);
                             }
-                            select.set_value(Some(&value.to_ascii_lowercase()));
-                            select.set_enabled(snapshot.editable);
+                            let value = if spec.field == Field::PrintColor && choices.is_empty() {
+                                value.to_ascii_lowercase()
+                            } else {
+                                value.to_owned()
+                            };
+                            select.set_value(Some(&value));
+                            select.set_enabled(
+                                snapshot.editable
+                                    && (spec.editor != FieldEditorKind::Reference
+                                        || !choices.is_empty()),
+                            );
                         });
                     }
                     _ => {
@@ -177,7 +205,9 @@ impl BlueprintInspectorRows {
                                 {
                                     input.set_text(value);
                                 }
-                                input.set_read_only(!snapshot.editable);
+                                input.set_read_only(
+                                    !snapshot.editable || spec.editor == FieldEditorKind::ReadOnly,
+                                );
                             });
                         if spec.field == Field::Title {
                             views.set_inspector_title_widget(Some(id));
@@ -220,6 +250,40 @@ impl BlueprintInspectorRows {
         let Some(spec) = snapshot.fields.iter().find(|spec| spec.key == key.field) else {
             return true;
         };
+        if matches!(
+            spec.editor,
+            FieldEditorKind::Choice | FieldEditorKind::Reference
+        ) && snapshot
+            .choices
+            .iter()
+            .any(|(field, choices)| *field == spec.field && !choices.is_empty())
+            && let (
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(choice)),
+                    ..
+                },
+            ) = (&action.kind, &action.value)
+        {
+            if views
+                .submit_inspector_choice(
+                    snapshot.context,
+                    snapshot.node,
+                    spec.field,
+                    choice.clone(),
+                )
+                .unwrap_or(false)
+            {
+                self.submitted = Some(key);
+            }
+            return true;
+        }
+        if matches!(
+            spec.editor,
+            FieldEditorKind::ReadOnly | FieldEditorKind::Reference
+        ) {
+            return true;
+        }
         let value = match (&action.kind, &action.value) {
             (UiActionKind::Submitted, UiActionValue::Text(value))
                 if !matches!(
@@ -318,6 +382,8 @@ fn variant(kind: FieldEditorKind) -> &'static str {
     match kind {
         FieldEditorKind::Boolean => "boolean-v1",
         FieldEditorKind::Choice => "choice-v1",
+        FieldEditorKind::Reference => "reference-v1",
+        FieldEditorKind::ReadOnly => "readonly-v1",
         _ => "text-v1",
     }
 }
@@ -398,6 +464,116 @@ mod tests {
             .unwrap()
             .clone();
         rows.rows.row(&key).unwrap().id(name).unwrap()
+    }
+
+    #[test]
+    fn retained_reference_selector_uses_typed_declarations_and_rejects_text_or_stale_keys() {
+        use blueprint_editor::{
+            AuthorValue, BlueprintDefinition, GraphDefinition, GraphTarget, PinType,
+            VariableDeclaration,
+        };
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let (views, mut ui, mut rows, graph, node, legacy) = fixture_for(NodeTemplate::GetVariable);
+        let mut ids = SequenceIdGenerator::new(870_000);
+        let mut definition = BlueprintDefinition::new(ids.generate());
+        let graph_id = ids.generate();
+        definition.graphs = vec![GraphDefinition {
+            id: graph_id,
+            name: "main".into(),
+            data: graph.to_graph_data().unwrap(),
+        }];
+        let variable = ids.generate();
+        definition.variables = vec![VariableDeclaration {
+            id: variable,
+            name: "count".into(),
+            data_type: PinType::Integer,
+            default: AuthorValue::Integer(0),
+        }];
+        let context = BlueprintEditContext {
+            graph: GraphTarget::Definition {
+                definition: definition.id,
+                graph: graph_id,
+            },
+            ..legacy
+        };
+        views.set_edit_context(Some(context), false, false);
+        views.sync_author_snapshot(graph.clone(), context, Some(node), String::new());
+        let metadata = crate::inspector_metadata::BlueprintInspectorMetadata::new(
+            context,
+            Arc::new(definition),
+            vec![],
+        )
+        .unwrap();
+        views.set_author_metadata(Some(metadata.clone())).unwrap();
+        rows.sync(&mut ui, &views).unwrap();
+        let control = control(&mut rows, "symbol", "blueprint-row-choice");
+        let keys = ui
+            .runtime()
+            .scene()
+            .with_widget(control, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::Select>()
+                    .unwrap()
+                    .options()
+                    .iter()
+                    .map(|option| (option.value().to_owned(), option.label().to_owned()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(keys.len(), 2);
+        let count_key = &keys.iter().find(|(_, label)| label == "count").unwrap().0;
+        assert_ne!(*count_key, variable.to_string());
+        assert!(
+            rows.handle_action(
+                &UiAction::new(control, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Text(variable.to_string())),
+                &views,
+                &mut ui
+            )
+        );
+        assert!(views.take_edit_actions().is_empty());
+        views.set_author_metadata(None).unwrap();
+        views.set_author_metadata(Some(metadata)).unwrap();
+        rows.sync(&mut ui, &views).unwrap();
+        let stale = UiAction::new(control, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text(count_key.clone())),
+            },
+        );
+        assert!(rows.handle_action(&stale, &views, &mut ui));
+        assert!(views.take_edit_actions().is_empty());
+        let snapshot = views.inspector_snapshot().unwrap();
+        let choice = &snapshot
+            .choices
+            .iter()
+            .find(|(field, _)| *field == Field::Symbol)
+            .unwrap()
+            .1
+            .iter()
+            .find(|choice| choice.label == "count")
+            .unwrap();
+        assert!(rows.handle_action(
+            &UiAction::new(control, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text(choice.key.clone()))
+                }
+            ),
+            &views,
+            &mut ui
+        ));
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].context, context);
+        assert!(
+            matches!(&actions[0].kind,blueprint_editor::BlueprintEditKind::SetProperty{value,..} if value==&choice.value)
+        );
+        assert!(matches!(
+            graph.node(node).unwrap().property,
+            blueprint_editor::NodeProperty::Variable(None)
+        ));
     }
 
     #[test]

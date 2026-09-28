@@ -60,3 +60,38 @@ owned and consumed by the Host.
 Canvas pan/zoom preferences are locally retained per key (bounded to 128 entries),
 without author Revision or history changes. Host user-state persistence can use
 the same key. No graph switch creates or rewrites an author definition.
+
+## Runtime node author presentation
+
+The node palette preserves the original 17 templates and groups. New templates follow
+`NodeTemplate::ALL` and the shared category registry; all 37 templates have canvas and
+hierarchy presentation. `Handle` and `Resource` Pin colors distinguish typed runtime
+values from the legacy `Object` string. Dynamic Pins come from the authored
+`dynamic_pins` signature, including owned labels, data types and `PortId`; the frontend
+never fills a node with a fixed set of `Any` ports. Declaration rebinding, stable Pin
+identity, connected-port rejection and node height belong to the shared author helper.
+
+`inspector_metadata::BlueprintInspectorMetadata::new` validates a read-only
+`Arc<BlueprintDefinition>` and actual `HostOperationSpec` catalog for the full
+`BlueprintEditContext`. The composition root obtains them from the authorized owner
+image, then calls `BlueprintViews::set_author_metadata` after synchronizing the author
+snapshot and edit context. Metadata does not hold a second author document or history.
+Delayed metadata for another asset, definition, graph or revision cannot provide choices.
+Legacy graphs display a migration requirement for the new templates and cannot start a
+palette drop for them; their existing 17 nodes remain available.
+
+Reference, host operation/version, conversion and comparison fields use the shared
+`inspector_schema` projection. Missing declaration metadata makes these fields read-only.
+Declaration selectors display names and map opaque keys to exact typed values. Keys
+include the metadata lease, node and field; stale keys and UUID text cannot create an
+edit. Derived Host versions stay read-only. A valid choice goes through
+`parse_typed_field` and the existing `BlueprintEditKind` queue / `BlueprintAuthorPlan`
+into the Host's Project Command. Selecting the existing value does not submit a write. The shared `未绑定` option clears a
+reference through a typed Null command; removing connected ports still requires an
+explicit rebind.
+The canvas inline editor remains for its scalar fields; runtime references use the
+retained Inspector instead of a UUID text popover.
+
+The legacy graph-trial runner remains compatible. Project `RunSession`, frozen input
+resolution and runtime instances are owned by the composition root and runtime crates;
+the frontend does not read a Widget to resolve execution state.

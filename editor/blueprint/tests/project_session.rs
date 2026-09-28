@@ -1494,3 +1494,189 @@ fn standalone_only_empty_project_can_explicitly_upgrade_then_create_its_first_de
         assert_eq!(adapter.minimum_document_epoch(&bytes).unwrap(), 8);
     });
 }
+
+#[test]
+fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_history_reopen() {
+    use blueprint_editor::author_commands::BlueprintAuthorPlan;
+    use blueprint_editor::{BlueprintEditKind, GraphTarget, inspector_schema};
+    pollster::block_on(async {
+        let mut f = Fixture::configured(true, true).await;
+        f.execute(ProjectCommand::MigrateDomains { assets: vec![] })
+            .await;
+        f.execute(ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Project {
+                id: f.session.state().catalog.project_id,
+            },
+            name: "Program.blueprint".into(),
+            kind: AssetKind::Blueprint,
+        })
+        .await;
+        f.asset = *f.session.state().catalog.assets.keys().next().unwrap();
+        let adapter = BlueprintProjectAdapter::definition_authoring();
+        let query = |asset| cell_project::ProjectDomainQuery::new(asset);
+        let initial = f
+            .session
+            .query_domain(&f.principal, &query(f.asset))
+            .await
+            .unwrap();
+        let root = initial
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.reference.kind.as_str() == "blueprint.definition")
+            .unwrap()
+            .reference
+            .clone();
+        let create = f.semantic_request(
+            root,
+            "behavior.variable_create",
+            [
+                (name("behavior.name"), SemanticValue::Text("counter".into())),
+                (name("behavior.type"), SemanticValue::Text("number".into())),
+            ]
+            .into(),
+            initial.snapshot.revision,
+        );
+        f.execute(create).await;
+        let before_create = adapter
+            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let graph = GraphTarget::Definition {
+            definition: before_create.behavior.definition.id,
+            graph: before_create.main_graph,
+        };
+        let (_, editor) = adapter
+            .decode_graph(
+                &f.session.state().working_copies[&f.asset].bytes,
+                Some(graph),
+            )
+            .unwrap();
+        let plan = BlueprintAuthorPlan::from_kind_for_graph(
+            f.asset,
+            graph,
+            &editor,
+            BlueprintEditKind::Create {
+                template: NodeTemplate::GetVariable,
+                position: math::Vec2::ZERO,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let q = f
+            .session
+            .query_domain(&f.principal, &query(f.asset))
+            .await
+            .unwrap();
+        let command = f.semantic_request(
+            plan.target,
+            plan.operation,
+            plan.arguments,
+            q.snapshot.revision,
+        );
+        f.execute(command).await;
+        let before = f.session.state().working_copies[&f.asset].bytes.clone();
+        let q = f
+            .session
+            .query_domain(&f.principal, &query(f.asset))
+            .await
+            .unwrap();
+        let def = adapter.decode_definition(&before).unwrap();
+        let (_, editor) = adapter.decode_graph(&before, Some(graph)).unwrap();
+        let node = &editor.nodes[0];
+        let ctx = inspector_schema::InspectorContext {
+            document: f.asset.into_raw(),
+            graph,
+            definition: Arc::new(def.behavior.definition),
+            host_specs: blueprint::builtin_operation_specs(),
+        };
+        let choice = inspector_schema::choices(node, inspector_schema::Field::Symbol, &ctx)
+            .pop()
+            .unwrap();
+        let intent = inspector_schema::parse_typed_field(
+            node,
+            inspector_schema::Field::Symbol,
+            &choice.value,
+            &ctx,
+        )
+        .unwrap();
+        let plan = BlueprintAuthorPlan::from_kind_for_graph(f.asset, graph, &editor, intent)
+            .unwrap()
+            .unwrap();
+        let command = f.semantic_request(
+            plan.target.clone(),
+            plan.operation,
+            plan.arguments.clone(),
+            q.snapshot.revision,
+        );
+        let revision = f.session.revision();
+        f.execute(command.clone()).await;
+        assert_eq!(f.session.revision(), revision.next().unwrap());
+        let after = f.session.state().working_copies[&f.asset].bytes.clone();
+        let authored = adapter.decode_definition(&after).unwrap();
+        assert_eq!(
+            authored
+                .behavior
+                .definition
+                .graph(authored.main_graph)
+                .unwrap()
+                .nodes[0]
+                .dynamic_pins
+                .len(),
+            1
+        );
+        let stale = f.project_request(command);
+        let revision = f.session.revision();
+        assert_ne!(
+            f.session.execute(&stale).await.status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(f.session.revision(), revision);
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, after);
+        let q = f
+            .session
+            .query_domain(&f.principal, &query(f.asset))
+            .await
+            .unwrap();
+        let variable = q
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.reference.kind.as_str() == "blueprint.variable")
+            .unwrap()
+            .reference
+            .clone();
+        let remove = f.semantic_request(
+            variable,
+            "behavior.variable_delete",
+            BTreeMap::new(),
+            q.snapshot.revision,
+        );
+        let request = f.project_request(remove);
+        assert_ne!(
+            f.session.execute(&request).await.status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, after);
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, before);
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, after);
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "typed program".into(),
+        })
+        .await;
+        let asset = f.asset;
+        let storage = f.session.into_storage();
+        let mut reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(950_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened.register_domain_adapter(Arc::new(adapter)).unwrap();
+        assert_eq!(reopened.state().working_copies[&asset].bytes, after);
+    });
+}

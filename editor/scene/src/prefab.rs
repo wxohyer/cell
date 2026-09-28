@@ -138,7 +138,7 @@ impl PrefabProjectAdapter {
 impl ProjectDomainAdapter for PrefabProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
         if self.behavior {
-            8
+            9
         } else if self.gaussian {
             7
         } else if self.effects {
@@ -175,13 +175,19 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         })
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
-        Ok(match self.decode(bytes)?.schema_version {
+        let prefab = self.decode(bytes)?;
+        let scene = &prefab.scene;
+        Ok(match prefab.schema_version {
             1 => 2,
             2 => 5,
             3 => 6,
             4 => 7,
             5 => 7,
-            6 => 8,
+            6 => scene
+                .behavior
+                .as_ref()
+                .map(|behavior| blueprint_editor::required_behavior_epoch(&behavior.definition))
+                .unwrap_or(8),
             _ => unreachable!("validated schema"),
         })
     }

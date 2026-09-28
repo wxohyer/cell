@@ -40,7 +40,8 @@ cargo test --locked --workspace --all-targets
 | `math/` | 数学、几何和通用算法 |
 | `graphics/` | CPU 二维绘制协议、UI Mesh 与 SVG |
 | `icons/` | 图标源包、分类、稳定引用、注册与 SVG/PNG CPU 光栅化 |
-| `blueprint/` | 运行时图、节点语义、执行与调试 |
+| `blueprint/` | 运行时图、类型化 Host 协议、多入口执行与调试 |
+| `runtime/` | 应用运行会话、Owner/行为实例、事件 FIFO、任务和资源句柄预算；不拥有作者状态 |
 | `blueprint_definition/` | 纯作者定义、稳定图/节点/Pin 身份与结构预算；不包含编辑器或运行状态 |
 | `db/` | 统一资源目录、内容寻址版本、工程文档模型、事务、历史与持久化 |
 | `input/` | 平台事件到语义 Action 的转换 |

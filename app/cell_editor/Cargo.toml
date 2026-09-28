@@ -38,6 +38,7 @@ eui_project = { workspace = true }
 anyhow = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
+cell_runtime = { workspace = true }
 cell_permission = { workspace = true }
 cell_3d = { workspace = true }
 cell_3d_tools = { workspace = true }

@@ -99,6 +99,12 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// Capability-neutral read cursor. Published-only providers return None;
+    /// memory-first providers bind complete author reads to their session cursor.
+    fn author_cursor(&self) -> Result<Option<crate::ProjectEditCursor>, ProjectSessionPortError> {
+        Ok(None)
+    }
+
     #[cfg(feature = "memory-first-authoring")]
     fn edit_cursor(&self) -> Result<crate::ProjectEditCursor, ProjectSessionPortError> {
         Err(ProjectSessionPortError::new(

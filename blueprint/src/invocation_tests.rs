@@ -1,0 +1,1040 @@
+use super::*;
+use crate::{Graph, Node, NodeKind};
+use blueprint_definition::{DefinitionId, EventId, GraphId, HandlerId, PortId, VariableId};
+use cell_id::IdGenerator;
+use std::collections::{BTreeMap, HashMap};
+#[derive(Default)]
+struct FakeHost {
+    variables: HashMap<VariableId, Value>,
+    epoch: u64,
+    commands: usize,
+    queries: usize,
+    tasks: usize,
+    cancelled: usize,
+    specs: Vec<HostOperationSpec>,
+    calls: Vec<EffectCallId>,
+}
+impl Host for FakeHost {
+    fn variable_get(&mut self, _: &InvocationScope, id: VariableId) -> Result<Value, String> {
+        self.variables
+            .get(&id)
+            .cloned()
+            .ok_or("missing variable".into())
+    }
+    fn variable_set(
+        &mut self,
+        _: &InvocationScope,
+        id: VariableId,
+        value: Value,
+    ) -> Result<(), String> {
+        self.variables.insert(id, value);
+        self.epoch += 1;
+        Ok(())
+    }
+    fn self_value(&mut self, scope: &InvocationScope) -> Result<Value, String> {
+        Ok(Value::Handle(RuntimeHandle::Instance(scope.instance)))
+    }
+    fn state_epoch(&self, _: &InvocationScope) -> u64 {
+        self.epoch
+    }
+    fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+        self.specs
+            .iter()
+            .find(|spec| spec.operation == operation)
+            .cloned()
+    }
+    fn query(
+        &mut self,
+        _: &InvocationScope,
+        call: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostValues, String> {
+        self.queries += 1;
+        self.calls.push(call.clone());
+        Ok(BTreeMap::from([
+            ("left".into(), Value::Int(1)),
+            ("right".into(), Value::Int(2)),
+        ]))
+    }
+    fn command(
+        &mut self,
+        _: &InvocationScope,
+        call: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostValues, String> {
+        self.commands += 1;
+        self.epoch += 1;
+        self.calls.push(call.clone());
+        Ok(BTreeMap::from([
+            ("left".into(), Value::Int(1)),
+            ("right".into(), Value::Int(2)),
+        ]))
+    }
+    fn begin_task(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostTaskHandle, String> {
+        self.tasks += 1;
+        self.calls.push(call.clone());
+        Ok(HostTaskHandle {
+            instance: scope.instance,
+            task: cell_id::SystemIdGenerator.generate(),
+            generation: 1,
+        })
+    }
+    fn cancel_task(&mut self, _: &InvocationScope, _: HostTaskHandle) {
+        self.cancelled += 1;
+    }
+    fn emit_event(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: EventId,
+        _: InstanceHandle,
+        _: NamedValues,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
+fn scope() -> InvocationScope {
+    let mut ids = cell_id::SystemIdGenerator;
+    let run = ids.generate();
+    let owner = OwnerHandle {
+        run,
+        owner: ids.generate(),
+        generation: 1,
+    };
+    let instance = InstanceHandle {
+        owner,
+        instance: ids.generate(),
+        generation: 1,
+    };
+    InvocationScope {
+        run,
+        owner,
+        instance,
+        invocation: ids.generate(),
+        task: ids.generate(),
+    }
+}
+fn program(graph: Graph, entry: &str, outputs: Vec<EntryPort>) -> (CompiledProgram, EntryKey) {
+    let mut ids = cell_id::SystemIdGenerator;
+    let owner = SourceOwner {
+        project: ids.next_raw(),
+        resource: ids.next_raw(),
+        definition: ids.generate::<DefinitionId>(),
+    };
+    let graph_id = ids.generate::<GraphId>();
+    let key = EntryKey::Handler(ids.generate::<HandlerId>());
+    let mut p = CompiledProgram::new(owner);
+    p.graphs.insert(graph_id, Arc::new(graph));
+    p.entries.insert(
+        key,
+        CompiledEntry {
+            graph: graph_id,
+            node: entry.into(),
+            inputs: Vec::new(),
+            outputs,
+        },
+    );
+    (p, key)
+}
+fn complete(vm: &mut ProgramInvocation, host: &mut dyn Host, slice: u32) -> InvocationState {
+    for _ in 0..20000 {
+        let step = vm.step(host, slice);
+        if !matches!(
+            step.state,
+            InvocationState::Yielded | InvocationState::Ready
+        ) {
+            return step.state;
+        }
+    }
+    panic!("VM failed to reach a terminal/suspended state")
+}
+fn constant(g: &mut Graph, id: &str, value: Value) {
+    g.add_node(Node::new(id, NodeKind::Const { value }));
+}
+fn double_spec(operation: HostOperation) -> HostOperationSpec {
+    HostOperationSpec {
+        operation,
+        version: 1,
+        kind: operation.kind(),
+        inputs: Vec::new(),
+        outputs: vec![
+            HostParameter {
+                name: "left".into(),
+                ty: ValueType::Int,
+                object_kind: None,
+            },
+            HostParameter {
+                name: "right".into(),
+                ty: ValueType::Int,
+                object_kind: None,
+            },
+        ],
+    }
+}
+#[test]
+fn flow_only_effect_is_executed_once_and_both_outputs_reused() {
+    let variable = cell_id::SystemIdGenerator.generate();
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "effect",
+        NodeKind::HostCommand {
+            operation: HostOperation::RuntimeLog,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::from([
+                ("left".into(), ValueType::Int),
+                ("right".into(), ValueType::Int),
+            ]),
+        },
+    ));
+    g.add_node(Node::new("add", NodeKind::Add));
+    g.add_node(Node::new(
+        "set",
+        NodeKind::SetVariable {
+            variable,
+            ty: ValueType::Int,
+        },
+    ));
+    g.connect("effect", "left", "add", "lhs").unwrap();
+    g.connect("effect", "right", "add", "rhs").unwrap();
+    g.connect("add", "sum", "set", "value").unwrap();
+    g.connect_execution("entry", "then", "effect").unwrap();
+    g.connect_execution("effect", "then", "set").unwrap();
+    let (p, key) = program(g, "entry", vec![]);
+    let mut p = p;
+    let spec = double_spec(HostOperation::RuntimeLog);
+    p.required_specs.push(spec.clone());
+    let mut host = FakeHost {
+        specs: vec![spec],
+        ..Default::default()
+    };
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 1),
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.commands, 1);
+    assert_eq!(host.variables[&variable], Value::Int(3));
+}
+#[test]
+fn unevaluated_effect_data_is_rejected_without_firing_it() {
+    let mut g = Graph::new();
+    g.add_node(Node::new(
+        "effect",
+        NodeKind::HostCommand {
+            operation: HostOperation::RuntimeLog,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::from([("left".into(), ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new(
+        "out",
+        NodeKind::Output {
+            name: "result".into(),
+            expected: ValueType::Int,
+        },
+    ));
+    g.connect("effect", "left", "out", "in").unwrap();
+    let (p, key) = program(g, "out", vec![]);
+    let mut host = FakeHost::default();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 8),
+        InvocationState::Faulted(_)
+    ));
+    assert_eq!(host.commands, 0);
+}
+#[test]
+fn legal_flow_loop_reads_variables_after_writes_and_runs_beyond_nodes_times_two() {
+    let variable = cell_id::SystemIdGenerator.generate();
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "get",
+        NodeKind::GetVariable {
+            variable,
+            ty: ValueType::Int,
+        },
+    ));
+    constant(&mut g, "one", Value::Int(1));
+    constant(&mut g, "limit", Value::Int(50));
+    g.add_node(Node::new("add", NodeKind::Add));
+    g.add_node(Node::new(
+        "set",
+        NodeKind::SetVariable {
+            variable,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new("less", NodeKind::Less));
+    g.add_node(Node::new("branch", NodeKind::Branch));
+    for (a, b, c, d) in [
+        ("get", "out", "add", "lhs"),
+        ("one", "out", "add", "rhs"),
+        ("add", "sum", "set", "value"),
+        ("get", "out", "less", "lhs"),
+        ("limit", "out", "less", "rhs"),
+        ("less", "out", "branch", "condition"),
+    ] {
+        g.connect(a, b, c, d).unwrap();
+    }
+    g.connect_execution("entry", "then", "set").unwrap();
+    g.connect_execution("set", "then", "branch").unwrap();
+    g.connect_execution("branch", "true", "set").unwrap();
+    let (p, key) = program(g, "entry", vec![]);
+    let mut host = FakeHost::default();
+    host.variables.insert(variable, Value::Int(0));
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 7),
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.variables[&variable], Value::Int(50));
+    assert!(vm.steps_used() > 100);
+}
+#[test]
+fn large_pure_chain_yields_without_recursive_data_stack_or_restarting() {
+    let mut g = Graph::new();
+    constant(&mut g, "base", Value::Int(0));
+    constant(&mut g, "one", Value::Int(1));
+    let mut previous = "base".to_string();
+    for index in 0..2000 {
+        let id = format!("add{index}");
+        g.add_node(Node::new(&id, NodeKind::Add));
+        g.connect(&previous, "out", &id, "lhs")
+            .or_else(|_| g.connect(&previous, "sum", &id, "lhs"))
+            .unwrap();
+        g.connect("one", "out", &id, "rhs").unwrap();
+        previous = id;
+    }
+    g.add_node(Node::new(
+        "out",
+        NodeKind::Output {
+            name: "result".into(),
+            expected: ValueType::Int,
+        },
+    ));
+    g.connect(&previous, "sum", "out", "in").unwrap();
+    let port = cell_id::SystemIdGenerator.generate();
+    let (p, key) = program(
+        g,
+        "out",
+        vec![EntryPort {
+            id: port,
+            name: "result".into(),
+            ty: ValueType::Int,
+        }],
+    );
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = FakeHost::default();
+    assert_eq!(vm.step(&mut host, 2).state, InvocationState::Yielded);
+    let result = complete(&mut vm, &mut host, 17);
+    assert_eq!(
+        result,
+        InvocationState::Completed(BTreeMap::from([(port, Value::Int(2000))]))
+    );
+    assert!(vm.steps_used() > 2000);
+}
+#[test]
+fn delay_resume_preserves_budget_and_cancel_discards_late_results() {
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    constant(&mut g, "duration", Value::Float(1.));
+    g.add_node(Node::new("delay", NodeKind::Delay));
+    g.connect("duration", "out", "delay", "duration").unwrap();
+    g.connect_execution("entry", "then", "delay").unwrap();
+    let (p, key) = program(g, "entry", vec![]);
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = FakeHost::default();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 16),
+        InvocationState::Suspended(Suspension::Delay(_))
+    ));
+    let before = vm.steps_used();
+    vm.resume(ResumePayload::DelayElapsed).unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 4),
+        InvocationState::Completed(_)
+    ));
+    assert!(vm.steps_used() > before);
+    assert!(vm.resume(ResumePayload::DelayElapsed).is_err());
+    vm.cancel(&mut host);
+    assert_eq!(vm.state(), &InvocationState::Cancelled);
+}
+#[test]
+fn typed_wait_resume_matches_event_scope_and_port_and_does_not_reconsume() {
+    let event = cell_id::SystemIdGenerator.generate();
+    let port: PortId = cell_id::SystemIdGenerator.generate();
+    let variable = cell_id::SystemIdGenerator.generate();
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "wait",
+        NodeKind::WaitEvent {
+            event,
+            outputs: BTreeMap::from([(port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new(
+        "set",
+        NodeKind::SetVariable {
+            variable,
+            ty: ValueType::Int,
+        },
+    ));
+    g.connect(&"wait", &port.to_string(), "set", "value")
+        .unwrap();
+    g.connect_execution("entry", "then", "wait").unwrap();
+    g.connect_execution("wait", "completed", "set").unwrap();
+    let (mut p, key) = program(g, "entry", vec![]);
+    p.event_schemas.insert(
+        event,
+        vec![EntryPort {
+            id: port,
+            name: "value".into(),
+            ty: ValueType::Int,
+        }],
+    );
+    let scope = scope();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope,
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = FakeHost::default();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 16),
+        InvocationState::Suspended(_)
+    ));
+    let mut wrong = scope.instance;
+    wrong.generation += 1;
+    assert!(
+        vm.resume(ResumePayload::Event {
+            event,
+            target: wrong,
+            values: BTreeMap::from([(port, Value::Int(5))])
+        })
+        .is_err()
+    );
+    vm.resume(ResumePayload::Event {
+        event,
+        target: scope.instance,
+        values: BTreeMap::from([(port, Value::Int(5))]),
+    })
+    .unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 16),
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.variables[&variable], Value::Int(5));
+}
+
+#[test]
+fn host_task_resume_is_frozen_single_call_and_generation_checked() {
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "task",
+        NodeKind::HostTask {
+            operation: HostOperation::UiCreate,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::from([
+                ("left".into(), ValueType::Int),
+                ("right".into(), ValueType::Int),
+            ]),
+        },
+    ));
+    g.connect_execution("entry", "then", "task").unwrap();
+    let ports = vec![
+        EntryPort {
+            id: cell_id::SystemIdGenerator.generate(),
+            name: "left".into(),
+            ty: ValueType::Int,
+        },
+        EntryPort {
+            id: cell_id::SystemIdGenerator.generate(),
+            name: "right".into(),
+            ty: ValueType::Int,
+        },
+    ];
+    let (mut p, key) = program(g, "entry", ports.clone());
+    let spec = double_spec(HostOperation::UiCreate);
+    p.required_specs.push(spec.clone());
+    let mut host = FakeHost {
+        specs: vec![spec],
+        ..Default::default()
+    };
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let InvocationState::Suspended(Suspension::HostTask { ticket }) =
+        complete(&mut vm, &mut host, 8)
+    else {
+        panic!("task was not suspended")
+    };
+    let mut wrong = ticket;
+    wrong.generation += 1;
+    assert!(
+        vm.resume(ResumePayload::HostTask {
+            ticket: wrong,
+            result: Ok(BTreeMap::from([
+                ("left".into(), Value::Int(4)),
+                ("right".into(), Value::Int(5))
+            ]))
+        })
+        .is_err()
+    );
+    vm.resume(ResumePayload::HostTask {
+        ticket,
+        result: Ok(BTreeMap::from([
+            ("left".into(), Value::Int(4)),
+            ("right".into(), Value::Int(5)),
+        ])),
+    })
+    .unwrap();
+    assert_eq!(
+        complete(&mut vm, &mut host, 8),
+        InvocationState::Completed(BTreeMap::from([
+            (ports[0].id, Value::Int(4)),
+            (ports[1].id, Value::Int(5))
+        ]))
+    );
+    assert_eq!(host.tasks, 1);
+}
+#[test]
+fn function_can_yield_but_cannot_suspend_or_start_host_task() {
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    g.add_node(Node::new("yield", NodeKind::Yield));
+    constant(&mut g, "duration", Value::Float(0.));
+    g.add_node(Node::new("delay", NodeKind::Delay));
+    g.connect("duration", "out", "delay", "duration").unwrap();
+    g.connect_execution("entry", "then", "yield").unwrap();
+    g.connect_execution("yield", "then", "delay").unwrap();
+    let (mut p, handler) = program(g, "entry", vec![]);
+    let entry = p.entries.remove(&handler).unwrap();
+    let key = EntryKey::Function(cell_id::SystemIdGenerator.generate());
+    p.entries.insert(key, entry);
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = FakeHost::default();
+    assert_eq!(vm.step(&mut host, 32).state, InvocationState::Yielded);
+    assert!(
+        matches!(complete(&mut vm,&mut host,32),InvocationState::Faulted(message) if message.contains("function cannot suspend"))
+    );
+    assert_eq!(host.tasks, 0);
+}
+#[test]
+fn call_frames_preserve_stable_ports_outputs_and_budget() {
+    let port: PortId = cell_id::SystemIdGenerator.generate();
+    let export = cell_id::SystemIdGenerator.generate();
+    let mut child = Graph::new();
+    child.add_node(Node::new(
+        "arg",
+        NodeKind::Input {
+            name: port.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    child.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(port.to_string(), ValueType::Int)]),
+        },
+    ));
+    child
+        .connect("arg", "out", "return", &port.to_string())
+        .unwrap();
+    let mut parent = Graph::new();
+    parent.add_node(Node::new("entry", NodeKind::BeginPlay));
+    constant(&mut parent, "value", Value::Int(23));
+    parent.add_node(Node::new(
+        "call",
+        NodeKind::CallFunction {
+            export,
+            inputs: BTreeMap::from([(port.to_string(), ValueType::Int)]),
+            outputs: BTreeMap::from([(port.to_string(), ValueType::Int)]),
+        },
+    ));
+    parent
+        .connect("value", "out", "call", &port.to_string())
+        .unwrap();
+    parent.connect_execution("entry", "then", "call").unwrap();
+    let (mut program, key) = program(
+        parent,
+        "entry",
+        vec![EntryPort {
+            id: port,
+            name: port.to_string(),
+            ty: ValueType::Int,
+        }],
+    );
+    let child_id = cell_id::SystemIdGenerator.generate();
+    program.graphs.insert(child_id, Arc::new(child));
+    program.entries.insert(
+        EntryKey::Function(export),
+        CompiledEntry {
+            graph: child_id,
+            node: "return".into(),
+            inputs: vec![EntryPort {
+                id: port,
+                name: "arg".into(),
+                ty: ValueType::Int,
+            }],
+            outputs: vec![EntryPort {
+                id: port,
+                name: "arg".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = FakeHost::default();
+    assert_eq!(
+        complete(&mut vm, &mut host, 1),
+        InvocationState::Completed(BTreeMap::from([(port, Value::Int(23))]))
+    );
+    assert!(vm.steps_used() > 5);
+}
+#[test]
+fn retained_and_single_value_limits_fail_before_publishing() {
+    let mut g = Graph::new();
+    constant(&mut g, "big", Value::Str("x".repeat(200)));
+    let (p, key) = program(g, "big", vec![]);
+    let mut limits = ExecutionLimits::default();
+    limits.value_bytes = 100;
+    let mut vm =
+        ProgramInvocation::new(Arc::new(p), key, scope(), NamedValues::new(), limits).unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut FakeHost::default(), 4),
+        InvocationState::Faulted(_)
+    ));
+}
+
+#[test]
+fn infinite_flow_consumes_shared_total_budget_instead_of_node_count_heuristic() {
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    g.add_node(Node::new("repeat", NodeKind::Yield));
+    g.connect_execution("entry", "then", "repeat").unwrap();
+    g.connect_execution("repeat", "then", "repeat").unwrap();
+    let (p, key) = program(g, "entry", vec![]);
+    let mut limits = ExecutionLimits::default();
+    limits.steps = 40;
+    let mut vm =
+        ProgramInvocation::new(Arc::new(p), key, scope(), NamedValues::new(), limits).unwrap();
+    assert!(
+        matches!(complete(&mut vm,&mut FakeHost::default(),10),InvocationState::Faulted(message) if message.contains("step budget"))
+    );
+    assert_eq!(vm.steps_used(), 40);
+}
+#[test]
+fn old_object_strings_never_become_runtime_handles_or_resources() {
+    let legacy = Value::Object("bpowner:not-a-live-object".into());
+    assert!(legacy.cast_to(ValueType::Handle).is_none());
+    assert!(legacy.cast_to(ValueType::Resource).is_none());
+    let handle = Value::Handle(RuntimeHandle::Instance(scope().instance));
+    assert_eq!(handle.cast_to(ValueType::Object), Some(handle));
+}
+#[test]
+fn typed_catalog_is_complete_versioned_and_transform_units_are_explicit() {
+    let catalog = builtin_operation_specs();
+    assert_eq!(catalog.len(), HostOperation::ALL.len());
+    for spec in &catalog {
+        spec.validate().unwrap();
+        assert_eq!(spec.version, 1);
+    }
+    let transform = catalog
+        .iter()
+        .find(|spec| spec.operation == HostOperation::SceneSetTransform)
+        .unwrap();
+    assert!(
+        transform
+            .inputs
+            .iter()
+            .any(|port| port.name == "rotation_euler_degrees")
+    );
+    assert!(!transform.inputs.iter().any(|port| port.name == "rotation"));
+}
+#[test]
+fn malformed_scope_and_source_map_are_rejected_before_any_effect() {
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    let (mut p, key) = program(g, "entry", vec![]);
+    let graph = *p.graphs.keys().next().unwrap();
+    let mut foreign = p.owner;
+    foreign.resource = cell_id::SystemIdGenerator.next_raw();
+    p.sources.nodes.insert(
+        (graph, "entry".into()),
+        SourceLocation {
+            owner: foreign,
+            graph,
+            node: None,
+            pin: None,
+            port: None,
+        },
+    );
+    assert!(
+        ProgramInvocation::new(
+            Arc::new(p),
+            key,
+            scope(),
+            NamedValues::new(),
+            ExecutionLimits::default()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn yielded_input_evaluation_refreshes_after_external_model_epoch_change() {
+    let variable = cell_id::SystemIdGenerator.generate();
+    let mut g = Graph::new();
+    g.add_node(Node::new(
+        "get",
+        NodeKind::GetVariable {
+            variable,
+            ty: ValueType::Int,
+        },
+    ));
+    constant(&mut g, "one", Value::Int(1));
+    g.add_node(Node::new("add", NodeKind::Add));
+    g.add_node(Node::new(
+        "out",
+        NodeKind::Output {
+            name: "result".into(),
+            expected: ValueType::Int,
+        },
+    ));
+    g.connect("get", "out", "add", "lhs").unwrap();
+    g.connect("one", "out", "add", "rhs").unwrap();
+    g.connect("add", "sum", "out", "in").unwrap();
+    let port = cell_id::SystemIdGenerator.generate();
+    let (p, key) = program(
+        g,
+        "out",
+        vec![EntryPort {
+            id: port,
+            name: "result".into(),
+            ty: ValueType::Int,
+        }],
+    );
+    let mut host = FakeHost::default();
+    host.variables.insert(variable, Value::Int(1));
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(vm.step(&mut host, 6).state, InvocationState::Yielded);
+    host.variables.insert(variable, Value::Int(10));
+    host.epoch += 1;
+    assert_eq!(
+        complete(&mut vm, &mut host, 2),
+        InvocationState::Completed(BTreeMap::from([(port, Value::Int(11))]))
+    );
+}
+
+#[test]
+fn nullable_reference_variable_defaults_preserve_none_and_accept_typed_overrides() {
+    let mut ids = cell_id::SystemIdGenerator;
+    let resource = Value::Resource(FrozenResourceRef {
+        project: ids.next_raw(),
+        resource: ids.next_raw(),
+        kind: ResourceKind::Ui,
+        version: ResourceVersion::Published {
+            revision: ids.next_raw(),
+        },
+    });
+    for (ty, override_value) in [
+        (
+            ValueType::Handle,
+            Value::Handle(RuntimeHandle::Instance(scope().instance)),
+        ),
+        (ValueType::Resource, resource),
+    ] {
+        assert!(ty.can_cast_from(ValueType::None));
+        assert_eq!(Value::None.cast_to(ty), Some(Value::None));
+        for value in [Value::Str("uuid".into()), Value::Object("uuid".into())] {
+            assert!(value.cast_to(ty).is_none());
+            assert!(!ty.can_cast_from(value.value_type()));
+        }
+        let variable = ids.generate();
+        let port = ids.generate();
+        let mut g = Graph::new();
+        g.add_node(Node::new("read", NodeKind::GetVariable { variable, ty }));
+        let (mut p, key) = program(
+            g,
+            "read",
+            vec![EntryPort {
+                id: port,
+                name: "out".into(),
+                ty,
+            }],
+        );
+        p.variables.insert(variable, (ty, Value::None));
+        p.validate().unwrap();
+        let program = Arc::new(p);
+        let mut host = FakeHost::default();
+        host.variables.insert(variable, Value::None);
+        let mut vm = ProgramInvocation::new(
+            program.clone(),
+            key,
+            scope(),
+            NamedValues::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            complete(&mut vm, &mut host, 1),
+            InvocationState::Completed(BTreeMap::from([(port, Value::None)]))
+        );
+        host.variables.insert(variable, override_value.clone());
+        host.epoch += 1;
+        let mut vm = ProgramInvocation::new(
+            program.clone(),
+            key,
+            scope(),
+            NamedValues::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            complete(&mut vm, &mut host, 1),
+            InvocationState::Completed(BTreeMap::from([(port, override_value)]))
+        );
+        assert_eq!(program.variables[&variable].1, Value::None);
+    }
+}
+
+#[test]
+fn null_host_references_are_rejected_before_dispatch_even_without_object_category() {
+    let specs = builtin_operation_specs();
+    for operation in [
+        HostOperation::UiCreate,
+        HostOperation::UiClose,
+        HostOperation::UiMount,
+    ] {
+        let spec = specs
+            .iter()
+            .find(|s| s.operation == operation)
+            .unwrap()
+            .clone();
+        let inputs = spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect();
+        let outputs = spec
+            .outputs
+            .iter()
+            .map(|p| (p.name.clone(), p.ty))
+            .collect();
+        let kind = if spec.kind == HostOperationKind::Task {
+            NodeKind::HostTask {
+                operation,
+                inputs,
+                outputs,
+            }
+        } else {
+            NodeKind::HostCommand {
+                operation,
+                inputs,
+                outputs,
+            }
+        };
+        let mut g = Graph::new();
+        g.add_node(Node::new("entry", NodeKind::BeginPlay));
+        g.add_node(Node::new("call", kind));
+        for parameter in &spec.inputs {
+            let id = format!("argument_{}", parameter.name);
+            constant(
+                &mut g,
+                &id,
+                if parameter.ty == ValueType::Name {
+                    Value::Name("main".into())
+                } else {
+                    Value::None
+                },
+            );
+            g.connect(&id, "out", "call", &parameter.name).unwrap();
+        }
+        g.connect_execution("entry", "then", "call").unwrap();
+        let (mut p, key) = program(g, "entry", vec![]);
+        p.required_specs = vec![spec.clone()];
+        let mut host = FakeHost {
+            specs: vec![spec],
+            ..Default::default()
+        };
+        let mut vm = ProgramInvocation::new(
+            Arc::new(p),
+            key,
+            scope(),
+            NamedValues::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let state = complete(&mut vm, &mut host, 1);
+        assert!(
+            matches!(state,InvocationState::Faulted(ref message) if message.contains("non-null typed handle/resource")),
+            "{operation:?}: {state:?}"
+        );
+        assert_eq!((host.queries, host.commands, host.tasks), (0, 0, 0));
+    }
+}
+
+#[test]
+fn host_task_frozen_reference_result_rejects_null_and_can_resume_with_valid_result() {
+    let spec = builtin_operation_specs()
+        .into_iter()
+        .find(|s| s.operation == HostOperation::UiCreate)
+        .unwrap();
+    let mut ids = cell_id::SystemIdGenerator;
+    let resource = Value::Resource(FrozenResourceRef {
+        project: ids.next_raw(),
+        resource: ids.next_raw(),
+        kind: ResourceKind::Ui,
+        version: ResourceVersion::Published {
+            revision: ids.next_raw(),
+        },
+    });
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    constant(&mut g, "resource", resource);
+    g.add_node(Node::new(
+        "create",
+        NodeKind::HostTask {
+            operation: spec.operation,
+            inputs: spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            outputs: spec
+                .outputs
+                .iter()
+                .map(|p| (p.name.clone(), p.ty))
+                .collect(),
+        },
+    ));
+    g.connect("resource", "out", "create", "resource").unwrap();
+    g.connect_execution("entry", "then", "create").unwrap();
+    let (mut p, key) = program(g, "entry", vec![]);
+    p.required_specs = vec![spec.clone()];
+    let scope = scope();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope,
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = FakeHost {
+        specs: vec![spec],
+        ..Default::default()
+    };
+    let InvocationState::Suspended(Suspension::HostTask { ticket }) =
+        complete(&mut vm, &mut host, 1)
+    else {
+        panic!("HostTask did not suspend")
+    };
+    assert!(
+        vm.resume(ResumePayload::HostTask {
+            ticket,
+            result: Ok(BTreeMap::from([("instance".into(), Value::None)]))
+        })
+        .is_err()
+    );
+    assert_eq!(
+        vm.state(),
+        &InvocationState::Suspended(Suspension::HostTask { ticket })
+    );
+    vm.resume(ResumePayload::HostTask {
+        ticket,
+        result: Ok(BTreeMap::from([(
+            "instance".into(),
+            Value::Handle(RuntimeHandle::Instance(scope.instance)),
+        )])),
+    })
+    .unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 1),
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.tasks, 1);
+    for ty in [ValueType::Handle, ValueType::Resource] {
+        let schema = [HostParameter {
+            name: "result".into(),
+            ty,
+            object_kind: None,
+        }];
+        assert!(
+            validate_parameters(
+                &BTreeMap::from([("result".into(), Value::None)]),
+                &schema,
+                1024
+            )
+            .is_err()
+        );
+    }
+}

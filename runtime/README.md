@@ -1,0 +1,61 @@
+# cell_runtime
+
+设备无关的应用运行会话：Owner/行为实例、私有变量、代际对象句柄、有界事件 FIFO、
+可恢复 Task、Delay/WaitEvent/HostTask、公平时间片与主动停止。不包含 Project writer、
+Widget、编辑器或 GPU。派生程序和执行协议来自 blueprint，作者符号来自 blueprint_definition。
+
+## 启动与所有权
+
+`RunSession::new(RunLimits, ExecutionLimits)` 创建新 RunId。解析器先以 `freeze_resources`
+一次冻结完整确切资源清单，Owner 准备后不允许增补 latest；资源绑定、变量覆盖、事件和 Host
+输入/输出中的 Resource 均查清单。纯蓝图没有资源时可省略这一步。创建 Owner 后可以登记静态对象、
+解析绑定、登记实例；`mount_owner` 先经 HostDispatcher prepare/mount，再进入 Ready。
+失败会 retire 候选。实例登记检查冻结资源、局部作者身份、对象类型和代际，以及完整 Host spec。
+静态宿主可显式调用幂等 `prepare_owner` 先建立上下文，再准备候选、对象和绑定；
+`mount_owner` 复用已准备上下文，旧调用方仍可由它自动准备。准备失败会清理整个候选子树。
+随后调用 `start_startup` 或 `start`；业务输入在 Owner Ready 后用 `emit` 进入队列。
+
+Handle／Resource 变量允许 `None` 默认与空覆盖，保留空值直到明确注入真实引用；空值不会生成句柄。
+Host 的 Handle／Resource 参数仍要求真实引用，并继续校验代际、生命周期及冻结资源清单。
+
+纯蓝图应用用 Application Owner，并在外部输入关闭后 `seal_external_sources`；无任务和事件
+即进入 Completed。Ui/Scene/Prefab Ready Owner 保持外部来源，静态界面不会因没有行为任务立即
+退出。作者变化只 `mark_source_stale`，切作者标签不影响会话；项目关闭或权限撤销由组合根 stop。
+UI/Scene 实际宿主属于后续阶段，M3 仅冻结 prepare/mount/retire 与类型化操作协议。
+
+## 调度
+
+事件在接受时分配递增序号，参数按稳定 PortId 固定。每个 Owner 保留 active_sync 与 ready FIFO。
+Yielded 仅让出时间片，同 Owner 下一事件不能插入尚未结束的同步段；显式等待才释放同步段。
+其他 Owner 采用轮转，单帧步数和每 Owner 时间片均由 RunLimits 声明。
+
+WaitEvent 为一次性广播订阅，注册 barrier 是 last_enqueued_seq；排队的旧事件不会重放。
+派发前预留全部处理器与 waiter 扇出，按处理器声明顺序和订阅顺序发布；容量失败没有部分投递。
+跨实例 Emit/Wait 仅能访问目标声明的 public_events。私有变量始终通过当前 InvocationScope 实例读写。
+
+Delay 使用活动时间；Pause 不推进计时器。HostTask completion 绑定完整票据，一次消费；暂停中
+可以保留结果但不执行。销毁 Owner 清理子 Owner、任务、订阅、计时器、票据和对象；迟到结果
+不能使对象复活。FakeClock 可精确推进，拒绝回退与溢出。
+
+## 预算与观察
+
+RunLimits 完整声明 Owner、Instance、Object、Binding、Task、Waiter、Queue、Variable、内存、
+单帧步数、分配增量和诊断容量。默认值是 M3 初始配置，不替代 VM 每调用的 100,000 步、64 层、
+16 MiB 累计数据和单值 1 MiB 上限；等待和子调用不重置调用预算。
+会话内存对 VM 的累计已计费数据保守计量；任务结束回收计量。结果与诊断使用有界保留，过长诊断仅截断显示正文，不截断作者 Diff。实例连续故障达到
+`instance_faults`（初始值 3）或完整事件扇出预算失败时进入 Faulted，取消其任务/等待，
+其他实例继续；`observe.faulted_instances` 明示该状态。
+
+`observe` 返回运行状态、计数、活动时钟、来源过期标记与定位诊断；`take_completed` 取完成结果。
+观察不读作者正文、不产生项目历史。公开 API 错误保留 RuntimeErrorKind；时钟、预算和无效句柄
+不会被静默当作成功。
+
+## 验证
+
+```bash
+cargo test --locked --offline -p cell_runtime
+cargo check --locked --offline -p cell_runtime --target wasm32-unknown-unknown
+```
+
+FakeHost/FakeClock 无窗口验证 FIFO、实例隔离、Yielded、公平、广播、暂停、取消、票据及代际。
+编译通过不代表真实 UI/Scene 宿主已对接。

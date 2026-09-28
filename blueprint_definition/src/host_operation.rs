@@ -1,0 +1,117 @@
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HostOperation {
+    UiCreate,
+    UiMount,
+    UiClose,
+    UiGetText,
+    UiSetText,
+    UiGetValue,
+    UiSetValue,
+    UiSetVisible,
+    UiSetEnabled,
+    UiFocus,
+    SceneLoad,
+    SceneReplace,
+    SceneGetTransform,
+    SceneSetTransform,
+    SceneSetActive,
+    SceneInstantiatePrefab,
+    AnimatorPlay,
+    AnimatorPause,
+    AnimatorResume,
+    AnimatorStop,
+    AnimatorSeek,
+    AnimatorSetSpeed,
+    AnimatorSetLoop,
+    RuntimeLog,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostOperationKind {
+    Query,
+    Command,
+    Task,
+}
+impl HostOperation {
+    pub fn kind(self) -> HostOperationKind {
+        match self {
+            Self::UiGetText | Self::UiGetValue | Self::SceneGetTransform => {
+                HostOperationKind::Query
+            }
+            Self::UiCreate
+            | Self::SceneLoad
+            | Self::SceneReplace
+            | Self::SceneInstantiatePrefab => HostOperationKind::Task,
+            _ => HostOperationKind::Command,
+        }
+    }
+}
+
+impl HostOperation {
+    pub const ALL: [Self; 24] = [
+        Self::UiCreate,
+        Self::UiMount,
+        Self::UiClose,
+        Self::UiGetText,
+        Self::UiSetText,
+        Self::UiGetValue,
+        Self::UiSetValue,
+        Self::UiSetVisible,
+        Self::UiSetEnabled,
+        Self::UiFocus,
+        Self::SceneLoad,
+        Self::SceneReplace,
+        Self::SceneGetTransform,
+        Self::SceneSetTransform,
+        Self::SceneSetActive,
+        Self::SceneInstantiatePrefab,
+        Self::AnimatorPlay,
+        Self::AnimatorPause,
+        Self::AnimatorResume,
+        Self::AnimatorStop,
+        Self::AnimatorSeek,
+        Self::AnimatorSetSpeed,
+        Self::AnimatorSetLoop,
+        Self::RuntimeLog,
+    ];
+    pub const fn identifier(self) -> &'static str {
+        match self {
+            Self::UiCreate => "ui.create",
+            Self::UiMount => "ui.mount",
+            Self::UiClose => "ui.close",
+            Self::UiGetText => "ui.get_text",
+            Self::UiSetText => "ui.set_text",
+            Self::UiGetValue => "ui.get_value",
+            Self::UiSetValue => "ui.set_value",
+            Self::UiSetVisible => "ui.set_visible",
+            Self::UiSetEnabled => "ui.set_enabled",
+            Self::UiFocus => "ui.focus",
+            Self::SceneLoad => "scene.load",
+            Self::SceneReplace => "scene.replace",
+            Self::SceneGetTransform => "scene.get_transform",
+            Self::SceneSetTransform => "scene.set_transform",
+            Self::SceneSetActive => "scene.set_active",
+            Self::SceneInstantiatePrefab => "scene.instantiate_prefab",
+            Self::AnimatorPlay => "animator.play",
+            Self::AnimatorPause => "animator.pause",
+            Self::AnimatorResume => "animator.resume",
+            Self::AnimatorStop => "animator.stop",
+            Self::AnimatorSeek => "animator.seek",
+            Self::AnimatorSetSpeed => "animator.set_speed",
+            Self::AnimatorSetLoop => "animator.set_loop",
+            Self::RuntimeLog => "runtime.log",
+        }
+    }
+}
+impl std::str::FromStr for HostOperation {
+    type Err = &'static str;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|op| op.identifier() == value)
+            .ok_or("unknown typed host operation")
+    }
+}

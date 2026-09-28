@@ -123,6 +123,24 @@ impl BehaviorIdentityMap {
             graph.id = mapped(&self.graphs, graph.id)?;
             for node in &mut graph.data.nodes {
                 node.id = mapped(&self.nodes, node.id)?;
+                match &mut node.property {
+                    NodeProperty::Variable(Some(id)) => *id = mapped(&self.variables, *id)?,
+                    NodeProperty::Event(Some(id)) => *id = mapped(&self.events, *id)?,
+                    NodeProperty::Parameter(Some(id)) => *id = mapped(&self.ports, *id)?,
+                    NodeProperty::Binding(Some(id)) => *id = mapped(&self.bindings, *id)?,
+                    NodeProperty::Export(Some(id)) => *id = mapped(&self.exports, *id)?,
+                    _ => {}
+                }
+                for pin in &mut node.dynamic_pins {
+                    if let Some(id) = pin.port {
+                        let next = mapped(&self.ports, id)?;
+                        if pin.id.as_ref() == id.to_string() {
+                            pin.id = next.to_string().into();
+                        }
+                        pin.port = Some(next);
+                    }
+                }
+
                 for pin in &mut node.pins {
                     *pin = mapped(&self.pins, *pin)?;
                 }

@@ -1365,7 +1365,14 @@ pub(super) fn drain_scene_tasks(
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "Scene task did not settle"
+            "Scene task did not settle: last={:?}; count={}; task_pending={}; ui_status={}; scene_pending={:?}; scene_plan={}; author_read={}",
+            outcomes.last(),
+            outcomes.len(),
+            controller.tasks.is_pending(),
+            controller.ui_status(),
+            controller.scene.pending,
+            controller.scene.load_plan.is_some(),
+            controller.author_read_requested()
         );
         std::thread::yield_now();
     }

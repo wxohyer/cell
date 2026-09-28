@@ -873,13 +873,13 @@ fn public_query_pruning_keeps_short_variable_metadata_and_preserves_other_domain
 }
 
 #[test]
-fn fresh_standalone_mode_advertises_epoch_eight_but_old_images_keep_their_floor() {
+fn fresh_standalone_mode_advertises_epoch_nine_but_old_images_keep_their_floor() {
     let mut ids = SequenceIdGenerator::new(830_000);
     let asset = ids.generate();
     let old = BlueprintProjectAdapter::new();
     let modern = BlueprintProjectAdapter::definition_authoring();
     assert_eq!(old.minimum_project_epoch(), 3);
-    assert_eq!(modern.minimum_project_epoch(), 8);
+    assert_eq!(modern.minimum_project_epoch(), 9);
     let old_bytes = old.create_document(asset).unwrap();
     let modern_bytes = modern.create_document(asset).unwrap();
     assert_eq!(modern.minimum_document_epoch(&old_bytes).unwrap(), 3);

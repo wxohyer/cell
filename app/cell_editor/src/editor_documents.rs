@@ -31,6 +31,7 @@ struct Record {
     root: WidgetId,
     title: String,
     surface: Surface,
+    blueprint_metadata_context: Option<crate::blueprint_actions::BlueprintEditContext>,
 }
 pub use scene_editor_frontend::scene_document_view::SceneCanvasIds;
 
@@ -293,6 +294,7 @@ impl EditorDocuments {
                             root,
                             title,
                             surface,
+                            blueprint_metadata_context: None,
                         },
                     );
                 }
@@ -458,6 +460,9 @@ impl EditorDocuments {
                     views.set_applied_receipt(controller.blueprint_applied_receipt());
                     let writable = controller.scene_write_access();
                     let active = Some(key) == active_key.as_ref();
+                    if !active || controller.blueprint_edit_context().is_none() {
+                        record.blueprint_metadata_context = None;
+                    }
                     views.set_edit_context(
                         if active {
                             controller.blueprint_edit_context()
@@ -483,6 +488,22 @@ impl EditorDocuments {
                             controller.blueprint_selected_node(),
                             controller.blueprint_status(),
                         );
+                        let context = crate::blueprint_actions::BlueprintEditContext {
+                            graph: snapshot.graph,
+                            project: snapshot.project,
+                            asset: snapshot.asset,
+                            project_revision: snapshot.project_revision,
+                            document_revision: snapshot.document_revision,
+                        };
+                        if record.blueprint_metadata_context != Some(context) {
+                            let metadata=snapshot.author_definition.clone().map(|definition|
+                                blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata{context,definition,host_specs:blueprint::builtin_operation_specs()});
+                            match views.set_author_metadata(metadata) {
+                                Ok(true) => record.blueprint_metadata_context = Some(context),
+                                Ok(false) => {}
+                                Err(error) => log::warn!("蓝图属性上下文拒绝: {error}"),
+                            }
+                        }
                         views.set_selections(
                             &controller.blueprint_selected_nodes(),
                             controller.blueprint_selected_node(),

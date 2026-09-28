@@ -114,3 +114,50 @@ Format Text 参数数改变保留存续输入与输出 Pin 身份；减少参数
 EditSession 均接受显式图目标，校验完整身份；不按路径末尾的节点 ID 猜测目标。
 项目 Controller 与前端视图租约包含项目、所属资产和图目标，迟到回执仍由项目消费，
 不能安装到已切换的图。资源内嵌持久格式在 M2 接入，M1 不将旧 schema 2 当新格式使用。
+
+## 多入口程序编译（M3）
+
+`program_compiler::compile_program(CompileProgramInput)` 接受纯 Definition、SourceOwner、
+Slot 初值、已解析的 CompiledBinding、实际 HostOperationSpec 目录及模块种类，产出
+`blueprint::CompiledProgram`。编译不读 Project、存储或 Widget；解释器与实例状态由
+`blueprint` / `cell_runtime` 拥有。Handler、Function、Task 入口使用稳定身份，事件/接口
+参数和返回值按 PortId 命名。变量绑定的运行类型按声明和绑定种类确定，不把 Object 字符串
+转换成句柄。Handle/Resource 可以保留 None 空初值，实例创建时再以经过范围校验的运行覆盖或 Slot Binding 注入；宿主目标操作仍拒绝空引用。图/节点/Pin/Port 来源映射包括属性合成常量，供错误和调试定位。
+
+所有已保存图都参与定义编译；未使用的未完成图也会阻止该定义运行。作者仍可保存未完成图，
+编译会明确报告未选择符号、缺少数据输入、签名不一致、无入口、错误 Return 或预算超限。
+同步 Function/Command 不允许 Delay、WaitEvent、HostTask、CallTask，递归函数闭环拒绝编译；
+Yield 可让出计算片段，但不会获得等待语义。Task 可使用明确的等待节点。带输出接口的执行路径
+必须到达同一接口的类型化 Return。
+
+Blueprint 定义中任意图已有显式 `blueprint.ready` Handler 时，以这些入口启动。仅在没有显式
+启动处理器且 main 未被 Handler/接口声明占用时，兼容 main 中唯一的 BeginPlay。UI/Scene/Prefab
+按各自 mount/ready 生命周期启动。`compile_legacy_program` 为 schema 2 派生运行专用来源标签，
+不写作者正文，不把它们当成迁移后的正式 Definition/Graph 身份。
+
+新程序模板要求显式 schema 3 与 Project epoch 9；schema 2 writer 拒绝存入新节点。
+`definition_authoring()` 的项目能力门槛为 9，旧 17 模板和原 schema 3 正文的每文档门槛不变。
+普通保存不迁移。旧图运行接口继续保留。
+
+### 类型化属性与发现
+
+GUI 和无窗口调用共用 `blueprint.property_set`，以下属性不是自由文本 UUID：
+
+| property_name | value |
+| --- | --- |
+| `blueprint.symbol` | 当前 Definition 内声明或参数的完整 SemanticRef；Null 可清除 |
+| `blueprint.host_signature` | Object：`blueprint.host_operation` 为目录 identifier，`blueprint.host_version` 为 Integer；Null 清除 |
+| `blueprint.conversion_type` | `blueprint.conversion_choices` 给出的类型名 |
+| `blueprint.comparison` | `blueprint.comparison_choices` 给出的比较名 |
+
+`inspector_schema::{InspectorContext, choices, field_value, parse_typed_field}` 生成同一请求，
+纯字符串 parser 拒绝符号输入；无声明上下文时只读。HostVersion 是所选规格的派生只读字段。
+选择会同事务更新签名与节点尺寸，保持存续 Pin 身份；仍引用被移除 Pin 的连线会导致
+`NeedsRebind`，必须先通过正式断开命令处理。
+
+公开查询提供每个节点的 `blueprint.symbol_schema`（完整声明 scope、允许 kind、接口/入口图
+约束）、声明/Port 的独立 SemanticNode 和 containment，模型可用现有 `domain.query` 分页取得
+完整引用。事件处理器和导出接口公开 `blueprint.entry_graph`，处理器另公开 `blueprint.entry_event`。
+`behavior.owner` 的 `behavior.host_operations` 一次公布类型化操作、版本、kind、输入/输出与
+ObjectKind；Host 节点的 `blueprint.host_signature_schema` 指向该目录。运行实例注册再次检查
+实际 Host 实现支持的完整规格。不会为每个节点展开整份变量目录，避免快照随节点×声明膨胀。

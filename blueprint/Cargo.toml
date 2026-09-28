@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+cell_id = { workspace = true }
+blueprint_definition = { workspace = true }
 web-time = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

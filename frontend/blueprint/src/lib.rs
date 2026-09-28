@@ -16,6 +16,7 @@ pub mod blueprint_surface;
 pub mod document;
 pub mod hierarchy;
 pub mod input_intent;
+pub mod inspector_metadata;
 pub mod inspector_rows;
 
 /// Declarative Blueprint Inspector slot; node-family fields stay domain owned.
@@ -41,3 +42,6 @@ pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
         library: Some(LIBRARY_TEMPLATE),
     }),
 };
+
+#[cfg(test)]
+mod runtime_projection_tests;

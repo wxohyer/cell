@@ -1,0 +1,878 @@
+//! Definition-to-program compiler. No Project, storage, Widget or live host reads.
+use crate::*;
+use blueprint::{
+    CompiledBinding, CompiledEntry, CompiledHandler, CompiledProgram, EntryKey, EntryPort, Graph,
+    HostOperationSpec, Node, NodeKind, SourceLocation, SourceOwner, Value, ValueType,
+};
+use cell_id::{CellId, NamespacedIdGenerator};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+#[derive(Clone, Copy, Debug)]
+pub enum CompileModuleKind {
+    Blueprint { main_graph: GraphId },
+    Ui,
+    Scene,
+    Prefab,
+}
+pub struct CompileProgramInput<'a> {
+    pub owner: SourceOwner,
+    pub definition: &'a BlueprintDefinition,
+    pub initial_values: &'a BTreeMap<VariableId, AuthorValue>,
+    pub bindings: &'a BTreeMap<BindingId, CompiledBinding>,
+    pub host_specs: &'a [HostOperationSpec],
+    pub module: CompileModuleKind,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramCompileError {
+    pub graph: Option<GraphId>,
+    pub node: Option<NodeId>,
+    pub message: String,
+}
+impl std::fmt::Display for ProgramCompileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} (graph {:?}, node {:?})",
+            self.message, self.graph, self.node
+        )
+    }
+}
+impl std::error::Error for ProgramCompileError {}
+fn error(message: impl Into<String>) -> ProgramCompileError {
+    ProgramCompileError {
+        graph: None,
+        node: None,
+        message: message.into(),
+    }
+}
+pub fn runtime_type(ty: PinType) -> Result<ValueType, ProgramCompileError> {
+    Ok(match ty {
+        PinType::Boolean => ValueType::Bool,
+        PinType::Integer => ValueType::Int,
+        PinType::Number => ValueType::Float,
+        PinType::String => ValueType::Str,
+        PinType::Text => ValueType::Text,
+        PinType::Name => ValueType::Name,
+        PinType::Color => ValueType::Color,
+        PinType::Vector => ValueType::Vector,
+        PinType::Object => ValueType::Object,
+        PinType::Handle => ValueType::Handle,
+        PinType::Resource => ValueType::Resource,
+        PinType::Any => ValueType::Any,
+        PinType::Flow => return Err(error("execution pin cannot be a runtime value")),
+    })
+}
+pub fn author_type(ty: ValueType) -> Result<PinType, ProgramCompileError> {
+    Ok(match ty {
+        ValueType::Bool => PinType::Boolean,
+        ValueType::Int => PinType::Integer,
+        ValueType::Float => PinType::Number,
+        ValueType::Str => PinType::String,
+        ValueType::Text => PinType::Text,
+        ValueType::Name => PinType::Name,
+        ValueType::Color => PinType::Color,
+        ValueType::Vector => PinType::Vector,
+        ValueType::Object => PinType::Object,
+        ValueType::Handle => PinType::Handle,
+        ValueType::Resource => PinType::Resource,
+        ValueType::Any => PinType::Any,
+        ValueType::None => return Err(error("nil cannot define a host port")),
+    })
+}
+pub fn host_signatures(
+    specs: &[HostOperationSpec],
+) -> Result<Vec<HostSignature>, ProgramCompileError> {
+    let mut seen = BTreeSet::new();
+    if specs.len() > HostOperation::ALL.len() {
+        return Err(error("host catalog exceeds operation budget"));
+    }
+    specs
+        .iter()
+        .map(|s| {
+            s.validate().map_err(error)?;
+            let mut names = BTreeSet::new();
+            if s.inputs.len() > 256
+                || s.outputs.len() > 256
+                || s.inputs.iter().chain(&s.outputs).any(|p| {
+                    p.name.len() > 256
+                        || matches!(p.name.as_str(), "exec" | "then" | "completed")
+                        || !names.insert(&p.name)
+                })
+            {
+                return Err(error("host port identity or budget is invalid"));
+            }
+            if !seen.insert(s.operation) {
+                return Err(error("ambiguous host operation catalog"));
+            }
+            let convert = |p: &blueprint::HostParameter, d| {
+                Ok(PinDefinition {
+                    id: p.name.clone().into(),
+                    label: p.name.clone().into(),
+                    data_type: author_type(p.ty)?,
+                    direction: d,
+                    port: None,
+                })
+            };
+            Ok(HostSignature {
+                operation: s.operation,
+                version: s.version,
+                inputs: s
+                    .inputs
+                    .iter()
+                    .map(|p| convert(p, PinDirection::Input))
+                    .collect::<Result<_, ProgramCompileError>>()?,
+                outputs: s
+                    .outputs
+                    .iter()
+                    .map(|p| convert(p, PinDirection::Output))
+                    .collect::<Result<_, ProgramCompileError>>()?,
+            })
+        })
+        .collect()
+}
+fn entry_ports(ports: &[PortDeclaration]) -> Result<Vec<EntryPort>, ProgramCompileError> {
+    ports
+        .iter()
+        .map(|p| {
+            Ok(EntryPort {
+                id: p.id,
+                name: p.name.clone(),
+                ty: runtime_type(p.data_type)?,
+            })
+        })
+        .collect()
+}
+fn author_value(value: &AuthorValue) -> Value {
+    match value {
+        AuthorValue::Integer(v) => Value::Int(*v),
+        AuthorValue::Number(v) => Value::Float(*v),
+        AuthorValue::Boolean(v) => Value::Bool(*v),
+        AuthorValue::String(v) => Value::Str(v.clone()),
+        AuthorValue::Text(v) => Value::Text(v.clone()),
+        AuthorValue::Name(v) => Value::Name(v.clone()),
+        AuthorValue::Color(v) => Value::Color(*v),
+        AuthorValue::Vector(v) => Value::Vector(*v),
+        AuthorValue::None | AuthorValue::Binding(_) => Value::None,
+    }
+}
+fn runtime_id(id: NodeId) -> String {
+    format!("editor_{id}")
+}
+fn location(
+    owner: SourceOwner,
+    graph: GraphId,
+    node: &NodeData,
+    index: Option<usize>,
+) -> SourceLocation {
+    SourceLocation {
+        owner,
+        graph,
+        node: Some(node.id),
+        pin: index.and_then(|i| node.pins.get(i).copied()),
+        port: index.and_then(|i| node.pin(i)).and_then(|p| p.port),
+    }
+}
+fn port_maps(
+    node: &NodeData,
+) -> Result<(BTreeMap<String, ValueType>, BTreeMap<String, ValueType>), ProgramCompileError> {
+    let mut input = BTreeMap::new();
+    let mut output = BTreeMap::new();
+    for i in 0..node.pin_count() {
+        let pin = node.pin(i).unwrap();
+        if pin.data_type != PinType::Flow {
+            let map = if pin.direction == PinDirection::Input {
+                &mut input
+            } else {
+                &mut output
+            };
+            map.insert(pin.id.to_string(), runtime_type(pin.data_type)?);
+        }
+    }
+    Ok((input, output))
+}
+fn lower(
+    node: &NodeData,
+    definition: &BlueprintDefinition,
+) -> Result<NodeKind, ProgramCompileError> {
+    let (inputs, outputs) = port_maps(node)?;
+    Ok(match (&node.template, &node.property) {
+        (NodeTemplate::GetVariable, NodeProperty::Variable(Some(variable))) => {
+            NodeKind::GetVariable {
+                variable: *variable,
+                ty: *outputs
+                    .get("out")
+                    .ok_or_else(|| error("missing variable signature"))?,
+            }
+        }
+        (NodeTemplate::SetVariable, NodeProperty::Variable(Some(variable))) => {
+            if !definition.variables.iter().any(|v| v.id == *variable) {
+                return Err(error("missing variable"));
+            }
+            NodeKind::SetVariable {
+                variable: *variable,
+                ty: *inputs
+                    .get("value")
+                    .ok_or_else(|| error("missing variable signature"))?,
+            }
+        }
+        (NodeTemplate::GetBinding, NodeProperty::Binding(Some(binding))) => NodeKind::GetBinding {
+            binding: *binding,
+            ty: *outputs
+                .get("out")
+                .ok_or_else(|| error("missing binding signature"))?,
+        },
+        (NodeTemplate::EventParameter, NodeProperty::Parameter(Some(port))) => NodeKind::Input {
+            name: port.to_string(),
+            ty: *outputs
+                .get("out")
+                .ok_or_else(|| error("missing parameter signature"))?,
+        },
+        (NodeTemplate::SelfValue, _) => NodeKind::SelfValue,
+        (NodeTemplate::OwnerValue, _) => NodeKind::OwnerValue,
+        (NodeTemplate::Convert, NodeProperty::Type(ty)) => NodeKind::Cast {
+            ty: runtime_type(*ty)?,
+        },
+        (NodeTemplate::Subtract, _) => NodeKind::Subtract,
+        (NodeTemplate::Divide, _) => NodeKind::Divide,
+        (NodeTemplate::Not, _) => NodeKind::Not,
+        (NodeTemplate::Compare, NodeProperty::Comparison(mode)) => {
+            NodeKind::Compare { mode: *mode }
+        }
+        (NodeTemplate::EmitEvent, NodeProperty::Event(Some(event))) => NodeKind::EmitEvent {
+            event: *event,
+            inputs,
+        },
+        (NodeTemplate::WaitEvent, NodeProperty::Event(Some(event))) => NodeKind::WaitEvent {
+            event: *event,
+            outputs,
+        },
+        (NodeTemplate::Yield, _) => NodeKind::Yield,
+        (NodeTemplate::HostQuery, NodeProperty::HostCall(call)) => NodeKind::HostQuery {
+            operation: call
+                .operation
+                .ok_or_else(|| error("host operation is unselected"))?,
+            inputs,
+            outputs,
+        },
+        (NodeTemplate::HostCommand, NodeProperty::HostCall(call)) => NodeKind::HostCommand {
+            operation: call
+                .operation
+                .ok_or_else(|| error("host operation is unselected"))?,
+            inputs,
+            outputs,
+        },
+        (NodeTemplate::HostTask, NodeProperty::HostCall(call)) => NodeKind::HostTask {
+            operation: call
+                .operation
+                .ok_or_else(|| error("host operation is unselected"))?,
+            inputs,
+            outputs,
+        },
+        (NodeTemplate::CallFunction, NodeProperty::Export(Some(export))) => {
+            NodeKind::CallFunction {
+                export: *export,
+                inputs,
+                outputs,
+            }
+        }
+        (NodeTemplate::CallTask, NodeProperty::Export(Some(export))) => NodeKind::CallTask {
+            export: *export,
+            inputs,
+            outputs,
+        },
+        (NodeTemplate::Return, NodeProperty::Export(Some(_))) => {
+            NodeKind::Return { outputs: inputs }
+        }
+        _ if !node.template.requires_definition_context() => {
+            let editor = BlueprintEditor::from_graph_data(&GraphData {
+                nodes: vec![node.clone()],
+                connections: Vec::new(),
+            })
+            .map_err(|e| error(e.to_string()))?;
+            crate::model::legacy_runtime_kind(&editor.nodes[0])
+                .map_err(|e| error(format!("{e:?}")))?
+        }
+        _ => return Err(error("node has no selected typed declaration")),
+    })
+}
+fn runtime_port(node: &NodeData, index: usize) -> String {
+    let pin = node.pin(index).unwrap();
+    let name = pin.id.as_ref();
+    match (node.template, name, pin.direction) {
+        (
+            NodeTemplate::Add
+            | NodeTemplate::Multiply
+            | NodeTemplate::Subtract
+            | NodeTemplate::Divide
+            | NodeTemplate::Compare,
+            "a",
+            _,
+        ) => "lhs".into(),
+        (
+            NodeTemplate::Add
+            | NodeTemplate::Multiply
+            | NodeTemplate::Subtract
+            | NodeTemplate::Divide
+            | NodeTemplate::Compare,
+            "b",
+            _,
+        ) => "rhs".into(),
+        (NodeTemplate::Add, "result", _) => "sum".into(),
+        (NodeTemplate::Multiply, "result", _) => "prod".into(),
+        (NodeTemplate::Subtract | NodeTemplate::Divide | NodeTemplate::Compare, "result", _) => {
+            "out".into()
+        }
+        (
+            NodeTemplate::Not | NodeTemplate::Convert | NodeTemplate::PrintString,
+            "value",
+            PinDirection::Input,
+        ) => "in".into(),
+        (_, "value", PinDirection::Output) if !node.template.requires_definition_context() => {
+            "out".into()
+        }
+        _ => name.into(),
+    }
+}
+pub fn compile_program(
+    input: CompileProgramInput<'_>,
+) -> Result<CompiledProgram, ProgramCompileError> {
+    let CompileProgramInput {
+        owner,
+        definition,
+        initial_values,
+        bindings,
+        host_specs,
+        module,
+    } = input;
+    if owner.definition != definition.id {
+        return Err(error("source owner definition mismatch"));
+    }
+    let initial_bytes = initial_values.values().fold(0usize, |total, value| {
+        total.saturating_add(value.text_bytes())
+    });
+    if initial_values.len() > DefinitionLimits::default().declarations
+        || definition.total_text_bytes().saturating_add(initial_bytes)
+            > DefinitionLimits::default().text_bytes
+    {
+        return Err(error(
+            "initial-value aggregate exceeds definition text budget",
+        ));
+    }
+    definition
+        .validate(Default::default())
+        .map_err(|e| error(e.to_string()))?;
+    let signatures = host_signatures(host_specs)?;
+    let mut program = CompiledProgram::new(owner);
+    for (id, binding) in bindings {
+        let declaration = definition
+            .bindings
+            .iter()
+            .find(|b| b.id == *id)
+            .ok_or_else(|| error("resolved binding is undeclared"))?;
+        match (binding, declaration.kind) {
+            (CompiledBinding::Local(local), BindingKind::LocalTarget) if local.owner == owner => {}
+            (CompiledBinding::Resource(resource), BindingKind::Resource)
+                if resource.project == owner.project => {}
+            _ => return Err(error("binding kind or source owner mismatch")),
+        };
+        program.bindings.insert(*id, binding.clone());
+    }
+    for variable in &definition.variables {
+        let value = initial_values
+            .get(&variable.id)
+            .unwrap_or(&variable.default);
+        value
+            .validate_type(variable.data_type)
+            .map_err(|e| error(e.to_string()))?;
+        let ty = runtime_type(
+            blueprint_definition::variable_type(definition, variable)
+                .map_err(|e| error(e.to_string()))?,
+        )?;
+        if let AuthorValue::Binding(id) = value {
+            let binding = bindings
+                .get(id)
+                .ok_or_else(|| error("variable binding is unresolved"))?;
+            let actual = match binding {
+                CompiledBinding::Local(_) => ValueType::Handle,
+                CompiledBinding::Resource(_) => ValueType::Resource,
+            };
+            if !ty.can_cast_from(actual) {
+                return Err(error(
+                    "initial binding changes the declared variable signature",
+                ));
+            }
+            program.variable_bindings.insert(variable.id, *id);
+        }
+        program
+            .variables
+            .insert(variable.id, (ty, author_value(value)));
+    }
+    if initial_values
+        .keys()
+        .any(|id| !program.variables.contains_key(id))
+    {
+        return Err(error("initial override refers to a missing variable"));
+    }
+    for event in &definition.events {
+        program
+            .event_schemas
+            .insert(event.id, entry_ports(&event.parameters)?);
+    }
+    for interface in &definition.interfaces {
+        if interface.kind == InterfaceKind::Event {
+            if let Some(event) = interface.event {
+                program.public_events.insert(event);
+            }
+        }
+    }
+    for graph in &definition.graphs {
+        let mut runtime = Graph::new();
+        for node in graph.data.nodes.iter().filter(|n| n.enabled) {
+            if matches!(node.property,NodeProperty::Binding(Some(id)) if !bindings.contains_key(&id))
+            {
+                return Err(error("node binding is unresolved"));
+            }
+            if node.template.has_dynamic_signature() {
+                let expected = node_signature(definition, graph.id, node, &signatures)
+                    .map_err(|e| error(e.to_string()))?;
+                if node.dynamic_pins != expected {
+                    return Err(error("node signature NeedsRebind"));
+                }
+            }
+            let kind = lower(node, definition).map_err(|mut e| {
+                e.graph = Some(graph.id);
+                e.node = Some(node.id);
+                e
+            })?;
+            let id = runtime_id(node.id);
+            let mut compiled = Node::new(&id, kind);
+            compiled.label = Some(node.title.clone());
+            runtime.add_node(compiled);
+            program.sources.nodes.insert(
+                (graph.id, id.clone()),
+                location(owner, graph.id, node, None),
+            );
+            for i in 0..node.pin_count() {
+                program.sources.pins.insert(
+                    (graph.id, id.clone(), runtime_port(node, i)),
+                    location(owner, graph.id, node, Some(i)),
+                );
+            }
+            if let NodeProperty::HostCall(call) = &node.property {
+                if let Some(operation) = call.operation {
+                    let spec = host_specs
+                        .iter()
+                        .find(|s| s.operation == operation && s.version == call.version)
+                        .ok_or_else(|| error("host spec unavailable"))?;
+                    if !program.required_specs.contains(spec) {
+                        program.required_specs.push(spec.clone());
+                    }
+                }
+            }
+            let mut defaults: Vec<(String, Value)> = match (&node.template, &node.property) {
+                (NodeTemplate::Branch, NodeProperty::Boolean(v)) => {
+                    vec![("condition".into(), Value::Bool(*v))]
+                }
+                (NodeTemplate::Delay, NodeProperty::Duration(v)) => {
+                    vec![("duration".into(), Value::Float(*v))]
+                }
+                (NodeTemplate::PrintString, NodeProperty::PrintString(v)) => vec![
+                    ("in".into(), Value::Str(v.text.clone())),
+                    ("print_to_screen".into(), Value::Bool(v.print_to_screen)),
+                    ("print_to_log".into(), Value::Bool(v.print_to_log)),
+                    ("text_color".into(), Value::Color(v.color.rgba())),
+                    ("duration".into(), Value::Float(v.duration)),
+                    ("key".into(), Value::Name(v.key.clone())),
+                ],
+                (NodeTemplate::FormatText, NodeProperty::Text(v)) => {
+                    std::iter::once(("format".into(), Value::Str(v.clone())))
+                        .chain(
+                            (0..node.format_text_arguments)
+                                .map(|i| (format!("arg{i}"), Value::Str(String::new()))),
+                        )
+                        .collect()
+                }
+                (NodeTemplate::Append, _) => vec![
+                    ("a".into(), Value::Str(String::new())),
+                    ("b".into(), Value::Str(String::new())),
+                ],
+                _ => Vec::new(),
+            };
+            for (key, value) in defaults.drain(..) {
+                let pin_index = (0..node.pin_count()).find(|i| runtime_port(node, *i) == key);
+                if pin_index.is_some_and(|i| {
+                    graph
+                        .data
+                        .connections
+                        .iter()
+                        .any(|e| e.to_node == node.id && e.to_pin == node.pins[i])
+                }) {
+                    continue;
+                }
+                let default_id = format!("{id}_{key}_default");
+                runtime.add_node(Node::new(&default_id, NodeKind::Const { value }));
+                runtime
+                    .connect(&default_id, "out", &id, &key)
+                    .map_err(error)?;
+                let loc = location(owner, graph.id, node, pin_index);
+                program
+                    .sources
+                    .nodes
+                    .insert((graph.id, default_id.clone()), loc.clone());
+                program
+                    .sources
+                    .pins
+                    .insert((graph.id, default_id, "out".into()), loc);
+            }
+        }
+        let mut flow_sources = BTreeSet::new();
+        for edge in &graph.data.connections {
+            let from = graph
+                .data
+                .nodes
+                .iter()
+                .find(|n| n.id == edge.from_node)
+                .unwrap();
+            let to = graph
+                .data
+                .nodes
+                .iter()
+                .find(|n| n.id == edge.to_node)
+                .unwrap();
+            if !from.enabled || !to.enabled {
+                continue;
+            }
+            let fi = from.pin_index(edge.from_pin).unwrap();
+            let ti = to.pin_index(edge.to_pin).unwrap();
+            if from.pin(fi).unwrap().data_type == PinType::Flow {
+                if !flow_sources.insert((from.id, edge.from_pin)) {
+                    return Err(error("execution output has multiple targets"));
+                }
+                runtime
+                    .connect_execution(
+                        &runtime_id(from.id),
+                        &runtime_port(from, fi),
+                        &runtime_id(to.id),
+                    )
+                    .map_err(error)?;
+            } else {
+                runtime
+                    .connect(
+                        &runtime_id(from.id),
+                        &runtime_port(from, fi),
+                        &runtime_id(to.id),
+                        &runtime_port(to, ti),
+                    )
+                    .map_err(error)?;
+            }
+        }
+        for node in graph
+            .data
+            .nodes
+            .iter()
+            .filter(|n| n.enabled && n.template.requires_definition_context())
+        {
+            let compiled = &runtime.nodes[&runtime_id(node.id)];
+            if compiled
+                .input_types
+                .keys()
+                .any(|key| !compiled.inputs.contains_key(key))
+            {
+                return Err(ProgramCompileError {
+                    graph: Some(graph.id),
+                    node: Some(node.id),
+                    message: "required typed data input is unconnected".into(),
+                });
+            }
+        }
+        program.graphs.insert(graph.id, Arc::new(runtime));
+    }
+    for (order, handler) in definition.handlers.iter().enumerate() {
+        if handler.target.is_some_and(|id| !bindings.contains_key(&id)) {
+            return Err(error("handler target binding is unresolved"));
+        }
+        let graph = definition.graph(handler.graph).unwrap();
+        if !graph
+            .nodes
+            .iter()
+            .any(|n| n.id == handler.entry && n.enabled)
+        {
+            return Err(error("event entry is disabled"));
+        }
+        let event = definition
+            .events
+            .iter()
+            .find(|e| e.id == handler.event)
+            .unwrap();
+        let key = EntryKey::Handler(handler.id);
+        program.entries.insert(
+            key,
+            CompiledEntry {
+                graph: handler.graph,
+                node: runtime_id(handler.entry),
+                inputs: entry_ports(&event.parameters)?,
+                outputs: Vec::new(),
+            },
+        );
+        program.handlers.push(CompiledHandler {
+            event: handler.event,
+            entry: key,
+            order: order as u32,
+            host_event: handler.host_event.clone(),
+            target: handler.target,
+        });
+        let startup = match module {
+            CompileModuleKind::Blueprint { .. } => "blueprint.ready",
+            CompileModuleKind::Ui => "ui.mount",
+            CompileModuleKind::Scene => "scene.ready",
+            CompileModuleKind::Prefab => "prefab.ready",
+        };
+        if handler.host_event == startup && handler.target.is_none() {
+            program.startup.push(key);
+        }
+    }
+    for export in &definition.interfaces {
+        if matches!(
+            export.kind,
+            InterfaceKind::Function | InterfaceKind::Command | InterfaceKind::Task
+        ) {
+            let gid = export
+                .graph
+                .ok_or_else(|| error("interface graph is unselected"))?;
+            let graph = definition.graph(gid).unwrap();
+            let entries: Vec<_> = graph
+                .nodes
+                .iter()
+                .filter(|n| n.template == NodeTemplate::BeginPlay && n.enabled)
+                .collect();
+            if entries.len() != 1 {
+                return Err(error("interface requires exactly one execution entry"));
+            }
+            let key = if export.kind == InterfaceKind::Task {
+                EntryKey::Task(export.id)
+            } else {
+                EntryKey::Function(export.id)
+            };
+            program.entries.insert(
+                key,
+                CompiledEntry {
+                    graph: gid,
+                    node: runtime_id(entries[0].id),
+                    inputs: entry_ports(&export.inputs)?,
+                    outputs: entry_ports(&export.outputs)?,
+                },
+            );
+        }
+    }
+    if let CompileModuleKind::Blueprint { main_graph } = module {
+        if program.startup.is_empty()
+            && !definition.handlers.iter().any(|h| h.graph == main_graph)
+            && !definition
+                .interfaces
+                .iter()
+                .any(|e| e.graph == Some(main_graph))
+        {
+            let graph = definition
+                .graph(main_graph)
+                .ok_or_else(|| error("main graph is missing"))?;
+            let begins: Vec<_> = graph
+                .nodes
+                .iter()
+                .filter(|n| n.enabled && n.template == NodeTemplate::BeginPlay)
+                .collect();
+            if begins.len() != 1 {
+                return Err(error("legacy startup requires exactly one BeginPlay"));
+            }
+            let ids = NamespacedIdGenerator::new(*definition.id.as_raw());
+            let event = ids.derive("runtime/legacy-startup-event");
+            let handler = ids.derive("runtime/legacy-startup-handler");
+            let key = EntryKey::Handler(handler);
+            program.event_schemas.insert(event, Vec::new());
+            program.entries.insert(
+                key,
+                CompiledEntry {
+                    graph: main_graph,
+                    node: runtime_id(begins[0].id),
+                    inputs: Vec::new(),
+                    outputs: Vec::new(),
+                },
+            );
+            program.handlers.push(CompiledHandler {
+                event,
+                entry: key,
+                order: program.handlers.len() as u32,
+                host_event: "blueprint.ready".into(),
+                target: None,
+            });
+            program.startup.push(key);
+        }
+    }
+    validate_sync_entries(definition)?;
+    for entry in program.entries.values() {
+        let data = definition.graph(entry.graph).unwrap();
+        for node in data.nodes.iter().filter(|n| n.enabled) {
+            if let NodeProperty::Parameter(Some(port)) = node.property {
+                if !entry.inputs.iter().any(|p| p.id == port) {
+                    return Err(error(
+                        "parameter is not declared by every entry sharing this graph",
+                    ));
+                }
+            }
+        }
+    }
+    validate_entry_returns(&program, definition)?;
+    program.validate().map_err(error)?;
+    for graph in program.graphs.values() {
+        graph.validate().map_err(error)?;
+    }
+    Ok(program)
+}
+fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), ProgramCompileError> {
+    fn visit(
+        def: &BlueprintDefinition,
+        id: ExportId,
+        active: &mut BTreeSet<ExportId>,
+        done: &mut BTreeSet<ExportId>,
+    ) -> Result<(), ProgramCompileError> {
+        if done.contains(&id) {
+            return Ok(());
+        }
+        if !active.insert(id) {
+            return Err(error("recursive synchronous function cycle"));
+        }
+        let export = def
+            .interfaces
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| error("function is missing"))?;
+        let graph = def
+            .graph(
+                export
+                    .graph
+                    .ok_or_else(|| error("function graph is missing"))?,
+            )
+            .ok_or_else(|| error("function graph missing"))?;
+        for node in graph.nodes.iter().filter(|n| n.enabled) {
+            if matches!(
+                node.template,
+                NodeTemplate::Delay
+                    | NodeTemplate::WaitEvent
+                    | NodeTemplate::HostTask
+                    | NodeTemplate::CallTask
+            ) {
+                return Err(error("synchronous function cannot suspend or start a task"));
+            }
+            if let NodeProperty::Export(Some(child)) = node.property {
+                if node.template == NodeTemplate::CallFunction {
+                    visit(def, child, active, done)?;
+                }
+            }
+        }
+        active.remove(&id);
+        done.insert(id);
+        Ok(())
+    }
+    let mut done = BTreeSet::new();
+    for export in &definition.interfaces {
+        if matches!(
+            export.kind,
+            InterfaceKind::Function | InterfaceKind::Command
+        ) {
+            visit(definition, export.id, &mut BTreeSet::new(), &mut done)?;
+        }
+    }
+    Ok(())
+}
+/// Legacy labels exist only in this derived program; no migration or author bytes are written.
+pub fn compile_legacy_program(
+    project: CellId,
+    resource: CellId,
+    editor: &BlueprintEditor,
+) -> Result<CompiledProgram, ProgramCompileError> {
+    if editor
+        .nodes
+        .iter()
+        .any(|n| n.template.requires_definition_context())
+    {
+        return Err(error(
+            "legacy graph must migrate before using program features",
+        ));
+    }
+    let ids = NamespacedIdGenerator::new(resource);
+    let definition_id = ids.derive("runtime/legacy-definition");
+    let graph_id = ids.derive("runtime/legacy-main");
+    let mut definition = BlueprintDefinition::new(definition_id);
+    definition.graphs.push(GraphDefinition {
+        id: graph_id,
+        name: "Legacy main".into(),
+        data: editor.to_graph_data().map_err(|e| error(e.to_string()))?,
+    });
+    compile_program(CompileProgramInput {
+        owner: SourceOwner {
+            project,
+            resource,
+            definition: definition_id,
+        },
+        definition: &definition,
+        initial_values: &BTreeMap::new(),
+        bindings: &BTreeMap::new(),
+        host_specs: &[],
+        module: CompileModuleKind::Blueprint {
+            main_graph: graph_id,
+        },
+    })
+}
+
+fn validate_entry_returns(
+    program: &CompiledProgram,
+    definition: &BlueprintDefinition,
+) -> Result<(), ProgramCompileError> {
+    for (key, entry) in &program.entries {
+        let data = definition.graph(entry.graph).unwrap();
+        for node in data.nodes.iter().filter(|n| n.enabled) {
+            if let NodeProperty::Export(Some(export)) = node.property {
+                if node.template == NodeTemplate::Return
+                    && !matches!(key,EntryKey::Function(id)|EntryKey::Task(id) if *id==export)
+                {
+                    return Err(error("return belongs to a different exported entry"));
+                }
+            }
+        }
+        if entry.outputs.is_empty() {
+            continue;
+        }
+        let graph = &program.graphs[&entry.graph];
+        let mut stack = vec![entry.node.clone()];
+        let mut seen = BTreeSet::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let node = &graph.nodes[&id];
+            if matches!(node.kind, NodeKind::Return { .. }) {
+                continue;
+            }
+            let outputs: [&str; 2] = ["true", "false"];
+            let expected: Vec<&str> = if matches!(node.kind, NodeKind::Branch) {
+                outputs.to_vec()
+            } else if node.kind.has_execution_output("completed") {
+                vec!["completed"]
+            } else if node.kind.has_execution_output("then") {
+                vec!["then"]
+            } else {
+                Vec::new()
+            };
+            if expected.is_empty()
+                || expected
+                    .iter()
+                    .any(|pin| !node.execution_outputs.contains_key(*pin))
+            {
+                return Err(error("exported output path ends without a typed Return"));
+            }
+            stack.extend(node.execution_outputs.values().cloned());
+        }
+    }
+    Ok(())
+}

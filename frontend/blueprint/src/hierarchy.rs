@@ -11,9 +11,16 @@ pub fn roots(document: &BlueprintEditor) -> Vec<TreeNode> {
                 .with_key(node.id.to_string())
                 .with_secondary(node.template.category().label())
                 .with_icon(TreeNodeIcon::reference(match node.template {
-                    NodeTemplate::BeginPlay => cell_icons::builtin::editor::EVENT,
-                    NodeTemplate::Branch => cell_icons::builtin::editor::BRANCH,
-                    NodeTemplate::Delay => cell_icons::builtin::editor::DELAY,
+                    NodeTemplate::BeginPlay
+                    | NodeTemplate::EventParameter
+                    | NodeTemplate::EmitEvent => cell_icons::builtin::editor::EVENT,
+                    NodeTemplate::Branch | NodeTemplate::Compare | NodeTemplate::Not => {
+                        cell_icons::builtin::editor::BRANCH
+                    }
+                    NodeTemplate::Delay
+                    | NodeTemplate::WaitEvent
+                    | NodeTemplate::HostTask
+                    | NodeTemplate::CallTask => cell_icons::builtin::editor::DELAY,
                     NodeTemplate::Boolean => cell_icons::builtin::editor::BOOLEAN,
                     _ => cell_icons::builtin::editor::FUNCTION,
                 }))

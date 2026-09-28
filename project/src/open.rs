@@ -37,6 +37,11 @@ pub struct DesktopProjectSession {
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
     #[cfg(feature = "memory-first-authoring")]
+    fn author_cursor(&self) -> Result<Option<crate::ProjectEditCursor>, ProjectSessionPortError> {
+        self.edit_cursor().map(Some)
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn edit_cursor(&self) -> Result<crate::ProjectEditCursor, ProjectSessionPortError> {
         let resource = self
             .resource

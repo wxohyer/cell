@@ -1,0 +1,561 @@
+use super::*;
+use crate::run_compile::prepare_run;
+use crate::run_input::{FrozenRunInput, RunReadPolicy};
+use blueprint::{HostOperation, HostOperationSpec, ObjectKind, SourceOwner};
+use blueprint_editor::{
+    AuthorValue, BehaviorSlot, BindingDeclaration, BindingKind, BlueprintDefinition,
+    ConnectionData, EmbeddedBehavior, EventDeclaration, EventHandlerDeclaration, GraphData,
+    GraphDefinition, NodeData, NodeProperty, NodeTemplate, PinType, VariableDeclaration,
+    VariableId,
+};
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_project::{ProjectDomainAdapter, ProjectRevision};
+use cell_runtime::RunState;
+use db::{AssetKind, BlobId};
+
+#[derive(Default)]
+struct TestHost {
+    log: Vec<String>,
+    sources: Vec<LocalSource>,
+    objects: Vec<(LocalSource, RuntimeObjectHandle)>,
+    seen: Vec<OwnerHandle>,
+    retired: Vec<OwnerHandle>,
+    fail: Option<&'static str>,
+}
+impl HostDispatcher for TestHost {
+    fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+        blueprint::builtin_operation_specs()
+            .into_iter()
+            .find(|s| s.operation == operation)
+    }
+    fn prepare_owner(
+        &mut self,
+        owner: OwnerHandle,
+        kind: OwnerKind,
+        _: Option<OwnerHandle>,
+    ) -> Result<(), String> {
+        self.seen.push(owner);
+        self.log.push(format!("prepare:{kind:?}"));
+        if self.fail == Some("application-prepare") && kind == OwnerKind::Application {
+            return Err("application prepare failed".into());
+        }
+        if self.fail == Some("owner-prepare") && kind != OwnerKind::Application {
+            return Err("owner prepare failed".into());
+        }
+        Ok(())
+    }
+    fn mount_owner(&mut self, owner: OwnerHandle) -> Result<(), String> {
+        self.log.push("mount".into());
+        if self.fail == Some("application-mount") && self.seen.len() == 1 {
+            return Err("application mount failed".into());
+        }
+        if self.fail == Some("mount") && self.seen.len() > 1 {
+            return Err("mount failed".into());
+        }
+        assert!(self.seen.contains(&owner));
+        Ok(())
+    }
+    fn retire_owner(&mut self, owner: OwnerHandle) {
+        self.log.push("retire".into());
+        self.retired.push(owner);
+    }
+}
+impl ApplicationHost for TestHost {
+    fn prepare_asset(
+        &mut self,
+        _: OwnerHandle,
+        _: &FrozenRunAsset,
+    ) -> Result<Vec<LocalSource>, String> {
+        self.log.push("asset".into());
+        if self.fail == Some("asset") {
+            return Err("asset failed".into());
+        }
+        Ok(self.sources.clone())
+    }
+    fn bind_objects(
+        &mut self,
+        _: OwnerHandle,
+        objects: &[(LocalSource, RuntimeObjectHandle)],
+    ) -> Result<(), String> {
+        self.log.push("bind".into());
+        self.objects = objects.to_vec();
+        if self.fail == Some("bind") {
+            return Err("bind failed".into());
+        }
+        Ok(())
+    }
+}
+struct Fixture {
+    input: Arc<PreparedRunInput>,
+    variable: VariableId,
+    local: Option<LocalSource>,
+    bytes: Vec<u8>,
+}
+fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
+    let mut ids = SequenceIdGenerator::new(14_000_000);
+    let project: db::ProjectId = ids.generate();
+    let asset: db::AssetId = ids.generate();
+    let mut definition = BlueprintDefinition::new(ids.generate());
+    let graph = ids.generate();
+    let event = ids.generate();
+    let variable = ids.generate();
+    let begin = NodeData::new(ids.generate(), NodeTemplate::BeginPlay, [0., 0.]);
+    let set = NodeData::new(ids.generate(), NodeTemplate::SetVariable, [100., 0.]);
+    let mut number = NodeData::new(ids.generate(), NodeTemplate::Float, [0., 100.]);
+    number.property = NodeProperty::Float(42.);
+    let (begin_id, set_id, number_id) = (begin.id, set.id, number.id);
+    definition.variables.push(VariableDeclaration {
+        id: variable,
+        name: "ready_count".into(),
+        data_type: PinType::Number,
+        default: AuthorValue::Number(0.),
+    });
+    definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: "Ready".into(),
+        data: GraphData {
+            nodes: vec![begin, set, number],
+            ..Default::default()
+        },
+    });
+    blueprint_editor::author_signature::configure_node(
+        &mut definition,
+        graph,
+        set_id,
+        NodeProperty::Variable(Some(variable)),
+        &[],
+    )
+    .unwrap();
+    let pin = |id, key: &str| {
+        let node = definition
+            .graph(graph)
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap();
+        (0..node.pin_count())
+            .find(|i| node.pin(*i).unwrap().id.as_ref() == key)
+            .map(|i| node.pins[i])
+            .unwrap()
+    };
+    let wires = vec![
+        ConnectionData {
+            from_node: begin_id,
+            from_pin: pin(begin_id, "then"),
+            to_node: set_id,
+            to_pin: pin(set_id, "exec"),
+        },
+        ConnectionData {
+            from_node: number_id,
+            from_pin: pin(number_id, "value"),
+            to_node: set_id,
+            to_pin: pin(set_id, "value"),
+        },
+    ];
+    definition.graphs[0].data.connections = wires;
+    definition.events.push(EventDeclaration {
+        id: event,
+        name: "Ready".into(),
+        parameters: vec![],
+    });
+    definition.handlers.push(EventHandlerDeclaration {
+        id: ids.generate(),
+        event,
+        graph,
+        entry: begin_id,
+        target: None,
+        host_event: match kind {
+            RunEntryKind::Blueprint => "blueprint.ready",
+            RunEntryKind::Ui => "ui.mount",
+            RunEntryKind::Scene => "scene.ready",
+        }
+        .into(),
+    });
+    let owner = SourceOwner {
+        project: project.into_raw(),
+        resource: asset.into_raw(),
+        definition: definition.id,
+    };
+    let mut local = None;
+    let (asset_kind, bytes) = match kind {
+        RunEntryKind::Blueprint => {
+            let doc = blueprint_editor::StandaloneBlueprintDocument {
+                schema_version: 3,
+                behavior: EmbeddedBehavior {
+                    definition,
+                    slot: BehaviorSlot::default(),
+                },
+                main_graph: graph,
+                legacy_view: None,
+            };
+            (
+                AssetKind::Blueprint,
+                blueprint_editor::encode_definition(&doc).unwrap(),
+            )
+        }
+        RunEntryKind::Ui => {
+            let adapter = ui_editor::UiProjectAdapter::behavior_authoring();
+            let mut json: serde_json::Value =
+                serde_json::from_slice(&adapter.create_document(asset).unwrap()).unwrap();
+            let mut behavior = EmbeddedBehavior::<
+                cell_project::ProjectDomainAssetReference,
+                ui_editor::behavior::UiBehaviorTarget,
+            > {
+                definition,
+                slot: BehaviorSlot::default(),
+            };
+            if local_binding {
+                let node: ui_editor::UiNodeId =
+                    serde_json::from_value(json["root"].clone()).unwrap();
+                let binding = ids.generate();
+                behavior.definition.bindings.push(BindingDeclaration {
+                    id: binding,
+                    name: "root".into(),
+                    kind: BindingKind::LocalTarget,
+                });
+                behavior.slot.targets.insert(
+                    binding,
+                    ui_editor::behavior::UiBehaviorTarget::Widget { node },
+                );
+                local = Some(LocalSource {
+                    owner,
+                    kind: ObjectKind::UiWidget,
+                    object: node.into_raw(),
+                });
+            }
+            json["behavior"] = serde_json::to_value(behavior).unwrap();
+            let bytes = serde_json::to_vec(&json).unwrap();
+            adapter.validate_document(&bytes).unwrap();
+            (AssetKind::Custom("ui".into()), bytes)
+        }
+        RunEntryKind::Scene => {
+            let adapter = scene_editor::SceneProjectAdapter::new_behavior();
+            let mut doc = adapter
+                .decode(&adapter.create_document(asset).unwrap())
+                .unwrap();
+            doc.behavior = Some(EmbeddedBehavior {
+                definition,
+                slot: BehaviorSlot::default(),
+            });
+            (AssetKind::Scene, adapter.encode(&doc).unwrap())
+        }
+    };
+    let key = FrozenAssetKey {
+        asset,
+        pinned: None,
+    };
+    let fingerprint = BlobId::for_bytes(&bytes);
+    let frozen = Arc::new(FrozenRunInput {
+        project,
+        project_revision: ProjectRevision::new(17),
+        root: key,
+        policy: RunReadPolicy::ConfirmedAuthor,
+        assets: BTreeMap::from([(
+            key,
+            FrozenRunAsset {
+                key,
+                kind: asset_kind,
+                domain: "test".into(),
+                saved_revision: None,
+                author_revision: Some(4),
+                dirty: true,
+                bytes: Arc::new(bytes.clone()),
+                fingerprint,
+                references: vec![],
+                blobs: BTreeMap::new(),
+            },
+        )]),
+        fingerprint,
+        floating: BTreeMap::from([(asset, key)]),
+        payload_bytes_limit: 1024 * 1024,
+        author_cursor: None,
+    });
+    let input = Arc::new(prepare_run(frozen, &blueprint::builtin_operation_specs()).unwrap());
+    Fixture {
+        input,
+        variable,
+        local,
+        bytes,
+    }
+}
+#[test]
+fn pure_blueprint_completes_without_mutating_author_input() {
+    let f = fixture(RunEntryKind::Blueprint, false);
+    let mut host = TestHost::default();
+    let mut run = ApplicationRun::start(f.input.clone(), &mut host).unwrap();
+    assert_eq!(run.root_owner(), run.application_owner());
+    let instance = run.root_instance().unwrap();
+    assert_eq!(instance.owner, run.root_owner());
+    assert_eq!(
+        run.session().variable(instance, f.variable).unwrap(),
+        Value::Float(0.)
+    );
+    assert_eq!(run.tick(Duration::ZERO, &mut host).unwrap().faults, 0);
+    assert_eq!(run.observe().state, RunState::Completed);
+    assert_eq!(
+        run.session().variable(instance, f.variable).unwrap(),
+        Value::Float(42.)
+    );
+    assert_eq!(
+        run.frozen_input().assets[&run.root_key()].bytes.as_slice(),
+        f.bytes
+    );
+    assert_eq!(
+        run.frozen_input().project_revision,
+        ProjectRevision::new(17)
+    );
+    assert_eq!(
+        run.frozen_input().assets[&run.root_key()].author_revision,
+        Some(4)
+    );
+    assert!(run.frozen_input().assets[&run.root_key()].dirty);
+    run.stop(&mut host);
+    assert_eq!(run.observe().owners, 0);
+    assert_eq!(run.observe().instances, 0);
+}
+#[test]
+fn static_ui_scene_mount_before_ready_and_stay_alive_when_idle() {
+    for kind in [RunEntryKind::Ui, RunEntryKind::Scene] {
+        let f = fixture(kind, false);
+        let mut host = TestHost::default();
+        let mut run = ApplicationRun::start(f.input, &mut host).unwrap();
+        let instance = run.root_instance().unwrap();
+        assert_ne!(run.root_owner(), run.application_owner());
+        assert_eq!(
+            run.session().variable(instance, f.variable).unwrap(),
+            Value::Float(0.)
+        );
+        let asset_step = host.log.iter().position(|event| event == "asset").unwrap();
+        let bind_step = host.log.iter().position(|event| event == "bind").unwrap();
+        let mount_step = host.log.iter().rposition(|event| event == "mount").unwrap();
+        let owner_prepare = host
+            .log
+            .iter()
+            .position(|event| {
+                event
+                    == if kind == RunEntryKind::Ui {
+                        "prepare:Ui"
+                    } else {
+                        "prepare:Scene"
+                    }
+            })
+            .unwrap();
+        assert!(asset_step < bind_step && bind_step < mount_step);
+        assert!(owner_prepare < mount_step);
+        run.tick(Duration::ZERO, &mut host).unwrap();
+        assert_eq!(
+            run.session().variable(instance, f.variable).unwrap(),
+            Value::Float(42.)
+        );
+        assert_eq!(run.observe().state, RunState::Running);
+        run.stop(&mut host);
+        assert_eq!(host.retired.len(), 2);
+    }
+}
+#[test]
+fn local_mapping_and_runtime_resource_handles_retain_exact_sources() {
+    let f = fixture(RunEntryKind::Ui, true);
+    let source = f.local.unwrap();
+    let mut host = TestHost {
+        sources: vec![source],
+        ..Default::default()
+    };
+    let mut run = ApplicationRun::start(f.input.clone(), &mut host).unwrap();
+    assert_eq!(host.objects.len(), 1);
+    assert_eq!(host.objects[0].0, source);
+    assert_eq!(host.objects[0].1.owner, run.root_owner());
+    assert_eq!(host.objects[0].1.kind, ObjectKind::UiWidget);
+    run.session()
+        .validate_handle(RuntimeHandle::Object(host.objects[0].1))
+        .unwrap();
+    for resource in &f.input.resources {
+        run.session().validate_resource(*resource).unwrap();
+    }
+    let object = host.objects[0].1;
+    run.stop(&mut host);
+    assert!(
+        run.session()
+            .validate_handle(RuntimeHandle::Object(object))
+            .is_err()
+    );
+}
+#[test]
+fn missing_local_or_failed_static_host_steps_retire_all_candidates() {
+    for fail in [
+        "missing",
+        "asset",
+        "bind",
+        "owner-prepare",
+        "mount",
+        "foreign",
+    ] {
+        let f = fixture(RunEntryKind::Ui, true);
+        let mut source = f.local.unwrap();
+        if fail == "foreign" {
+            source.owner.resource = cell_id::SystemIdGenerator
+                .generate::<db::AssetId>()
+                .into_raw();
+        }
+        let mut host = TestHost {
+            sources: if fail == "missing" {
+                vec![]
+            } else {
+                vec![source]
+            },
+            fail: Some(fail),
+            ..Default::default()
+        };
+        assert!(ApplicationRun::start(f.input, &mut host).is_err(), "{fail}");
+        assert_eq!(host.retired.len(), 2, "{fail}: {:?}", host.log);
+        assert_ne!(host.retired[0], host.retired[1]);
+        assert!(host.seen.iter().all(|owner| host.retired.contains(owner)));
+    }
+}
+#[test]
+fn pause_resume_and_source_changes_preserve_one_run_and_author_baseline() {
+    let f = fixture(RunEntryKind::Ui, false);
+    let mut host = TestHost::default();
+    let mut run = ApplicationRun::start(f.input, &mut host).unwrap();
+    let before = run.observe();
+    let instance = run.root_instance().unwrap();
+    run.source_changed();
+    assert!(run.observe().source_stale);
+    assert_eq!(run.observe().run, before.run);
+    assert_eq!(run.observe().state, RunState::Running);
+    run.pause().unwrap();
+    run.tick(Duration::from_secs(5), &mut host).unwrap();
+    assert_eq!(run.observe().active_time, before.active_time);
+    assert_eq!(
+        run.session().variable(instance, f.variable).unwrap(),
+        Value::Float(0.)
+    );
+    run.resume().unwrap();
+    run.tick(Duration::from_millis(10), &mut host).unwrap();
+    assert_eq!(
+        run.session().variable(instance, f.variable).unwrap(),
+        Value::Float(42.)
+    );
+    assert_eq!(run.observe().run, before.run);
+    assert_eq!(
+        run.frozen_input().assets[&run.root_key()].bytes.as_slice(),
+        f.bytes
+    );
+    run.stop(&mut host);
+}
+
+#[test]
+fn application_prepare_and_mount_failure_retire_the_only_candidate() {
+    for fail in ["application-prepare", "application-mount"] {
+        let f = fixture(RunEntryKind::Blueprint, false);
+        let mut host = TestHost {
+            fail: Some(fail),
+            ..Default::default()
+        };
+        assert!(ApplicationRun::start(f.input, &mut host).is_err());
+        assert_eq!(host.seen.len(), 1);
+        assert_eq!(host.retired, host.seen);
+        assert!(
+            !host
+                .log
+                .iter()
+                .any(|event| event == "asset" || event == "bind")
+        );
+    }
+}
+
+#[test]
+fn two_runs_have_independent_variables_and_reject_each_others_handles() {
+    let f = fixture(RunEntryKind::Ui, true);
+    let mut first_host = TestHost {
+        sources: vec![f.local.unwrap()],
+        ..Default::default()
+    };
+    let mut second_host = TestHost {
+        sources: vec![f.local.unwrap()],
+        ..Default::default()
+    };
+    let mut first = ApplicationRun::start(f.input.clone(), &mut first_host).unwrap();
+    let mut second = ApplicationRun::start(f.input, &mut second_host).unwrap();
+    let first_instance = first.root_instance().unwrap();
+    let second_instance = second.root_instance().unwrap();
+    assert_ne!(first.observe().run, second.observe().run);
+    first.tick(Duration::ZERO, &mut first_host).unwrap();
+    assert_eq!(
+        first
+            .session()
+            .variable(first_instance, f.variable)
+            .unwrap(),
+        Value::Float(42.)
+    );
+    assert_eq!(
+        second
+            .session()
+            .variable(second_instance, f.variable)
+            .unwrap(),
+        Value::Float(0.)
+    );
+    assert!(
+        first
+            .session()
+            .validate_handle(RuntimeHandle::Object(second_host.objects[0].1))
+            .is_err()
+    );
+    assert!(
+        second
+            .session()
+            .variable(first_instance, f.variable)
+            .is_err()
+    );
+    assert_eq!(
+        first.frozen_input().assets[&first.root_key()]
+            .bytes
+            .as_slice(),
+        f.bytes
+    );
+    first.stop(&mut first_host);
+    second.stop(&mut second_host);
+}
+
+#[test]
+fn static_documents_without_behavior_mount_without_an_instance_and_keep_running() {
+    for kind in [RunEntryKind::Ui, RunEntryKind::Scene] {
+        let f = fixture(kind, false);
+        let mut frozen = (*f.input.frozen).clone();
+        let asset = frozen.assets.get_mut(&frozen.root).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&asset.bytes).unwrap();
+        json["behavior"] = serde_json::Value::Null;
+        let bytes = serde_json::to_vec(&json).unwrap();
+        asset.fingerprint = BlobId::for_bytes(&bytes);
+        asset.bytes = Arc::new(bytes);
+        frozen.fingerprint = asset.fingerprint;
+        let input = Arc::new(prepare_run(Arc::new(frozen), &[]).unwrap());
+        assert!(input.programs.is_empty());
+        let mut host = TestHost::default();
+        let mut run = ApplicationRun::start(input, &mut host).unwrap();
+        assert!(run.root_instance().is_none());
+        assert_eq!(run.observe().owners, 2);
+        run.tick(Duration::from_millis(16), &mut host).unwrap();
+        assert_eq!(run.observe().state, RunState::Running);
+        assert_eq!(run.observe().instances, 0);
+        run.stop(&mut host);
+        assert_eq!(host.retired.len(), 2);
+    }
+}
+
+#[test]
+fn compiler_fingerprint_tracks_project_version_and_host_abi() {
+    let f = fixture(RunEntryKind::Ui, false);
+    let mut changed = (*f.input.frozen).clone();
+    changed.project_revision = ProjectRevision::new(changed.project_revision.value() + 1);
+    let prepared = prepare_run(Arc::new(changed), &blueprint::builtin_operation_specs()).unwrap();
+    assert_ne!(f.input.compiler_fingerprint, prepared.compiler_fingerprint);
+    let mut specs = blueprint::builtin_operation_specs();
+    specs
+        .iter_mut()
+        .find(|spec| spec.operation == HostOperation::RuntimeLog)
+        .unwrap()
+        .version += 1;
+    let prepared = prepare_run(f.input.frozen.clone(), &specs).unwrap();
+    assert_ne!(f.input.compiler_fingerprint, prepared.compiler_fingerprint);
+}

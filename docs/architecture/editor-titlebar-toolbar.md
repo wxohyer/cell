@@ -1,236 +1,171 @@
-# 编辑器主工具栏迁入 TitleBar：设计与实施规划
+# 编辑器主工具栏迁入 TitleBar：设计与实施说明
 
-日期：2026-09-28。状态：**提案，待选择视觉方向；未开始产品实现**。
-核对基线：`08fae7fa`，工作区 `/Volumes/App/worktrees/2030/Cell`。
+日期：2026-09-28。状态：**首期实现完成，自动验证完成；待用户视觉与交互验收**。
+实现基线：`44b34de9`，工作区 `/Volumes/App/worktrees/2030/Cell`。
+最初规划核对基线为 `08fae7fa`；本次按当前 frontend / editor 所有权重新映射代码。
 
-本方案把“当前编辑器的主操作”组织到 Workbench TitleBar 的中间槽位，减少画布上的主工具条，
-让 Blueprint、UI、Scene 使用稳定的操作位置。本文定义命令范围、目标归属、状态与阶段；
-[三张视觉方向稿](../../design/products/cell-editor-family/screens/titlebar-editor-toolbar-v1.md)
-用于选择排列方式，不是现有应用截图或功能完成证明。
+采用[视觉方向 1：文档身份与主操作并列](../../design/products/cell-editor-family/screens/titlebar-editor-toolbar-v1.md)。
+Blueprint、UI、Scene 的主操作进入 Workbench TitleBar 中槽，文档身份与动作在同一行。
+概念稿只供视觉参考，实际实现及验证状态以源码、测试和应用运行证据为准。
 
-## 1. 建议决策与本期范围
+## 1. 首期范围和操作归属
 
-**建议采用“活动文档身份 + 紧凑主操作”的中槽结构，单行显示。** 标题栏以整个窗口为居中基准，
-在左右内容挤占空间时做避让。主工具栏始终说明作用对象，画布附近保留视图与精细操作。
-
-第一期只迁移三类能力：
-
-1. Blueprint 的执行、终止与简短运行状态。
-2. UI 的设计／预览切换。
-3. Scene **正式运行会话**的运行／继续、暂停、终止，从已有右槽移入中槽。
-
-保存、撤销／重做作为第二期单独评估；第一期保留现有入口。它们涉及属性编辑确认、Project
-历史与发布语义，不能跟一次布局调整混在一起改变。导入、格式迁移、特效绑定等专业操作继续在
-领域工具区；后续可进入明确的领域命令菜单。
-
-本方案不创建第二份编辑器状态、作品历史或运行器，不改变项目格式，不实现新的搜索功能。
-文件、菜单、领域控制器与 Project Command 仍使用现有入口。
-
-## 2. 当前实现与迁移理由
-
-| 当前事实 | 源码入口 | 设计影响 |
+| 编辑器／范围 | TitleBar 中槽 | 保留在文档／视口附近 |
 | --- | --- | --- |
-| `<TitleBar>` 当前只声明 LeadingSlot 菜单 | [cell_editor.eui.xml](../../app/cell_editor/ui/cell_editor.eui.xml) | 中槽可以接入真实工具栏；当前默认搜索文案仅是绘制占位 |
-| `set_command_center` 可装入任意 Widget | [Workbench](../../eui_components/src/workbench.rs) → [WorkbenchTitleBar::set_center](../../eui_components/src/workbench_bar.rs) | 复用正式槽位，不创建另一套标题栏 |
-| `command_bounds` 宽为窗口的 34%，钳制 220–480；上下各扣 6 | [workbench_bar.rs](../../eui_components/src/workbench_bar.rs) | 是旧命令区域假定，不能直接用来容纳可变工具栏 |
-| 当前 TitleBar 为 35 高，工具按钮最小 28 高 | [应用 CSS](../../app/cell_editor/ui/cell_editor.eui.css)、[editor_toolbar.rs](../../app/cell_editor/src/editor_toolbar.rs) | 中槽实际只有 23 高，必须先修正测量与布局契约 |
-| center 与 trailing 分别布局，center 不根据最终 trailing bounds 避让 | `WorkbenchTitleBar::layout_slots` | 需要统一计算可用区，窄窗口不能碰撞 |
-| 原 `EditorToolbar` 是跟随视口宽度换行的浮动工具条包装 | [editor_toolbar.rs](../../app/cell_editor/src/editor_toolbar.rs)、[EditorDocuments](../../app/cell_editor/src/editor_documents.rs) | 标题栏需要单行呈现，不能直接移动整个 WrapBox |
-| Scene 正式运行按钮已经在 trailing 槽 | [sync_scene_run_toolbar](../../app/cell_editor/src/ui/scene_run.rs) | 迁移现有按钮的呈现与路由，避免出现两套运行控制 |
+| Blueprint | 类型图标、文档短名、执行、终止、短运行状态 | 保存、撤销、重做、适应视图 |
+| UI | 类型图标、文档短名、设计／预览互斥切换 | 保存、缩小、放大、画布尺寸 |
+| Scene | 类型图标、文档短名、正式运行／继续、暂停、终止、会话状态 | 创建／删除实体、导入、保存、Gizmo、相机、网格、显示设置、动画预演 |
+| 图片／Model／Material／Effect 文档 | 不提供新的领域主操作 | 现有领域与视图工具 |
+| 无活动编辑器 | 隐藏领域动作，保留 Workbench 的既有空中槽呈现 | — |
 
-源码中的 UI Toolbar 当前只有设计、预览、保存、缩小、放大、画布尺寸切换。
-之前讨论中的“对齐、吸附”属于其他局部编辑能力/设计方向，本次不把它们列成已存在的 Toolbar 按钮。
+保存、撤销／重做留待第二期评估。其属性确认、Project 历史与发布语义不随首期布局改变。
+导入、格式迁移和特效绑定仍由已有领域入口处理。
 
-## 3. 操作分层和最终位置
+Scene 有两套独立生命周期：正式运行由 `SceneExecutionSession` 管理，进入运行覆盖视图；
+动画预演是作者视口的片段、时间、倍速、循环与逐帧状态。局部动画按钮使用“预演／暂停预演／停止预演”
+措辞，与中槽的“运行／暂停／终止”区别。Blueprint 执行、UI 预览各自沿用原生命周期。
 
-| 编辑器／范围 | 第一期 TitleBar 中槽 | 继续保留在文档／视口附近 | 第二期候选 |
-| --- | --- | --- | --- |
-| Blueprint | 文档类型与名称、执行、终止、短状态 | 适应视图；原保存、撤销、重做入口暂留 | 保存当前蓝图；共享项目历史入口 |
-| UI | 文档类型与名称、设计／预览互斥切换 | 缩放、画布尺寸；原保存入口暂留 | 保存当前 UI |
-| Scene | 文档类型与名称、正式运行／继续、暂停、终止 | 移动／旋转／缩放、相机导航、网格、显示设置；动画片段、时间轴、速度、循环、逐帧 | 保存当前 Scene；领域命令菜单 |
-| 图片／Model／Material／Effect 文档 | 暂不提供新的领域主操作 | 保留原视图工具 | 后续逐领域加入，避免借本轮扩张范围 |
-| 无活动编辑器 | 保留已有项目／应用信息，隐藏领域动作 | — | — |
+## 2. 尺寸与响应式规则
 
-### Scene 中两种“播放”必须区分
+标题栏沿用 Cell Workbench 的主题 token、现有 Cell 图标和单行布局。应用 CSS 设置 TitleBar
+为 48 logical px；主操作控件以 32px 高为基线，宽屏工具组内容驱动、首选宽度上限约 560px。
+共享 Workbench 示例不因应用尺寸选择统一改成 48px。
 
-- **运行场景**：属于 `SceneExecutionSession`，现有入口在 TitleBar 右槽，会进入运行覆盖视图。
-  迁移后中槽为这套会话提供控制，运行目标在会话期间固定。
-- **预演动画**：属于编辑视口的片段、播放时间、速度、循环等状态。仍靠近时间轴，文案采用
-  “预演动画／暂停预演／停止预演”，不复用“运行场景”的状态或按钮身份。
+`WorkbenchTitleBar` 先测量 LeadingSlot、平台窗口按钮保留区、TrailingSlot 和布局按钮，再计算
+实际可用区。Center 尽量按窗口中心摆放，并钳制到可用区；左右槽和平台按钮优先。
+Center 使用控件测量结果，不沿用旧搜索占位的固定 34% 宽度与 220–480px 限制。
 
-Blueprint 执行和 UI 预览也沿用各自生命周期，不能为视觉统一伪造一个全局 Running 布尔值。
+文档名按实际字体度量省略，并限制在名称槽内绘制。空间不足时移除辅助运行状态、缩略文档名，并将动作压缩为带完整 Tooltip 与语义名称的图标按钮。
+首期每种编辑器最多 3 个主动作，动作全部保持可见，终止保持直接可达；不创建没有实际次要动作的
+“更多”菜单，也不把主要操作移入菜单。保存进入第二期时，再根据明确动作集设计溢出菜单。
 
-## 4. 视觉与响应式规格（建议值）
+TitleBar 不换行。常规宽度在工具组两侧争取连续拖窗空白；真正的按钮和中槽控件不可作为
+拖窗区域。macOS traffic lights、Windows/Web LeadingSlot 菜单使用共享槽位避让规则。
+Web 按钮不模拟操作系统拖窗。Tooltip 与语义名称保留完整文档身份和动作含义。
 
-视觉语言延续现有 Cell Workbench：暗色底、紧凑密度、青色强调、细分隔，使用现有 Cell 图标。
-实际实现使用 EUI Theme 语义 token；概念稿中的固定色值仅用于对齐已有视觉方向。
+UI 局部工具条从 6 项缩为 4 项，首选尺寸从 450×36 调整为 338×36；不足 308px 时
+四项使用紧凑等分单元。原 action 索引 `2..5` 保留，模式索引 `0/1` 只供现有状态入口调用。
 
-| 项目 | 建议规格 |
-| --- | --- |
-| 应用 TitleBar 高度 | 默认 48 logical px；评审后可再验证 44 px 紧凑档，不全局修改所有 Workbench 示例的默认值 |
-| 控件目标尺寸 | 32 高，纯图标按钮至少 32×32；图标 16–18；上下各 8 |
-| 排列 | 单行、不换行；主动作位置稳定；暂停／终止在不可用时保留位置并禁用 |
-| 类型与文档标识 | 类型图标 + 文档短名；是身份显示，不是第二套文档切换器；长名省略，Tooltip 给完整路径 |
-| 工具组宽度 | 内容驱动，宽屏建议最大约 560；不能用固定 34% 无条件占位 |
-| 分组 | 组内约 4 px，语义组间约 8–12 px；优先留白，少用整条胶囊外框 |
-| 运行状态 | 用少量文字和图标表达准备中／运行中／暂停／失败；不能只靠颜色 |
-| 空白拖窗区 | 常规宽度下在工具组两侧各争取至少 56 logical px 的连续区域 |
-| 右侧 | Workbench 布局按钮与平台保留区优先；正式运行按钮迁走后不留重复按钮 |
+## 3. 活动文档与失效动作
 
-### 布局计算与收缩顺序
-
-1. 测量左侧原生窗口按钮保留区、应用名／菜单，以及右侧系统布局按钮和 trailing 内容。
-2. 得到实际可用区。工具组优先按窗口中心放置，再钳制到可用区；不得覆盖左右内容。
-3. 空间不足先省略文档名，再压缩辅助状态文案，再将次要操作放入“更多”。
-4. 必须保留主操作及活动运行的终止入口；极窄布局先取消期望拖窗留白的最小值，不覆盖平台按钮。
-5. 标题栏不出现第二行。菜单弹层离开 TitleBar 布局区域，通过已有全局 OverlayManager 显示。
-
-“更多”菜单在打开时固定目标上下文，不能在菜单仍展开时静默换成另一文档的动作。
-菜单外区域的点击、键盘 Escape、窗口失焦等行为复用现有菜单组件。
-
-### 平台与可访问性
-
-- macOS：保留 traffic lights 和 titlebar inset；按钮点击不得触发拖窗，背景双击遵循原生策略。
-- Windows／Web：LeadingSlot 菜单占宽，采用相同测量与避让规则；Web 不模拟拖动操作系统窗口。
-- 只在真正的非交互背景上拖窗；不要把整块超宽透明 center Widget 都变成不可拖区域。
-- Tooltip、可访问名称和键盘激活完整；Tooltip 展示已有有效快捷键，不新增或冒称快捷键。
-- Tooltip／更多菜单不抢占作者控件状态；标题栏可获键盘焦点，但不据此重选活动文档。
-
-## 5. 活动文档、分屏与运行目标
-
-标题栏是窗口级呈现，领域状态仍由原文档／控制器持有。建议新增一个应用层展示上下文，名称仅作设计说明：
+标题栏是窗口级呈现，领域状态继续由原文档、前端视图和控制器持有。
+应用的 `ToolbarOwner` 分别描述作者文档与正式 Scene 运行会话：
 
 ```text
-EditorToolbarContext（提案）
-  WindowInstance + ProjectId + AssetId + EditorKind
-  View/Group key + presentation_generation
+Document owner
+  ProjectId + AssetId + EditorKind + document root WidgetId + View Group WidgetId
 
-ToolbarAction（提案）
-  captured_context + stable_action_id
-
-RunToolbarContext（提案）
-  runtime_session_id + source_project/asset + run_generation
+SceneRun owner
+  ProjectId + Scene AssetId + SceneRunId
 ```
 
-这些身份服务 UI 路由；不能替代 ProjectRevision、作者 revision、权限检查或 prepared command 的基线。
+这些身份用于路由和拒绝旧动作；不替代作者 revision、ProjectRevision、权限或 prepared command 基线。
 
-### 普通编辑态
+- 标题栏目标取自真正激活的文档／分屏，与 ProjectController 当前作者目标共同核对。
+  Inspector 焦点、Browser 目录选择和标题栏按钮焦点本身不改变作者目标。
+- Browser 资源选择若按已有策略打开并激活文档，中槽跟随实际激活结果；保持原单击打开策略。
+- 每个挂载的工具条绑定一个不可变 owner。owner 更换时使用新的按钮身份；原按下或已排队动作
+  不能重定向到后来激活的文档。
+- 同一个 owner 的名称、进度、enabled、selected 更新保留工具条和按钮身份，不每帧重建子树，
+  不拆除作者 Surface 或其预览/GPU 缓存。
+- 动作派发时再次读取当前 owner 和最新能力门禁。切页、关页、换项目、分屏替换、Modal 遮挡
+  或 Browser 最大化失效的动作被拒绝。
+- 鼠标释放、键盘激活与可访问性激活复用 EUI Button；点击后沿用原领域 handler。
+  不以裸 command 字符串猜测新的 `active_document`。
 
-- 真正激活页签／分屏后，由应用更新 ToolbarContext；边框／页签激活提示与中槽文档名一起更新。
-- 在 Inspector 编辑当前文档属性、进入 Project Browser 或点击标题栏时，不能仅因控件焦点变化
-  将中槽切到别的文档。仅焦点进入 Browser，或选择未触发文档打开的目录／资源，不改变工具栏目标。
-  资源选择若按现有策略打开并激活文档，中槽跟随 `controller.active_document` 更新；不能直接
-  把 Browser selection 当作命令目标，也不能借本轮修改既有单击打开策略。
-- 指针按下、键盘激活开始或菜单打开时捕获目标；释放／执行时复核。
-- 按下后切页、关页、换项目、换活动视图，使原 action 失效。不得把裸 command 字符串派给新的 active_document。
-- 标题栏只更新 label、enabled、visible、state；不每帧 `set_center` 重建子树，不销毁原 Surface、预览和 GPU 缓存。
-- 上下文 generation 只用于 owner／view 生命周期更替；普通进度和 label 刷新不递增它，不让正常
-  点击因每帧刷新被取消。执行时仍重新检查该动作的最新可用性。
+`SceneExecutionSession` 在 Preparing、Running、Paused 期间保持原 source identity。
+中槽优先呈现这套会话，暂停／终止始终对应原场景；停止后沿用原 `scene_run` 恢复逻辑回到作者上下文。
+正式运行按钮从原 trailing 槽移入 center，移除重复控制。
 
-### Scene 运行态
+## 4. 能力门禁与属性编辑
 
-Scene 的 Preparing／Running／Paused 期间，中槽绑定运行会话的原始 Scene，显示明确运行状态。
-即使底层编辑器被覆盖或焦点移动，暂停／终止仍作用于该会话；不出现下层文档的作者修改按钮。
-停止后恢复运行前的文档上下文，沿用现有 `scene_run` 的恢复与取消逻辑。
-
-### 状态与可用性
-
-| 状态 | 呈现与路由规则 |
-| --- | --- |
-| 无文档／未知编辑器 | 隐藏不适用的主操作；不留下可点击的旧文档按钮 |
-| 只读 | 写动作由权限禁用；运行／预览按现有实际能力判断，不能因只读一概禁用观察行为 |
-| 作品命令正在执行 | 沿用原作者 busy 门禁；不取消已发写操作，不重复发送或自动重试 |
-| 资源 payload 续载 | 可用性依据既有作者就绪状态，不能随着每批资源刷新反复闪烁 |
-| 未确认的属性编辑／Gizmo Draft | 遵循各领域现有确认／取消规则；迁移布局不增加通用失焦提交 |
-| Modal／Project Browser 最大化／视图不可操作 | 中槽遵守当前编辑器覆盖与输入门禁，不能绕过被覆盖的页面操作 |
-| 菜单持有旧上下文 | 目标失效时关闭或拒绝，重新打开才绑定新目标 |
-| 当前运行可取消 | 保留终止可达性，不被普通资源 busy 持续锁死 |
-
-## 6. 属性编辑、保存和历史的边界
-
-这部分是本轮最重要的回归约束。遵守
-[输入、Command 与作品权威契约](editor-interaction-command-contract.md) 和
+遵守[输入、Command 与作品权威契约](editor-interaction-command-contract.md)及
 [Scene Inspector 稳定性](../../app/cell_editor/docs/scene-inspector-stability.md)。
 
-1. UI／Blueprint／Scene 的作者 Draft 继续归原编辑器；TitleBar 不保存字段正文，不读取 Widget 值拼作品命令。
-2. 本期不引入“点击任意顶部按钮即自动确认所有属性”。Scene 正式运行沿用现有
-   `cancel_for_execution` / `cancel_scene_gestures`；UI 模式切换沿用原 `UiAuthorViews` 入口。
-3. 明确确认过、尚待回执的属性修改不能因 Toolbar 变更或切页消失。迟到的成功回执仍由原 ProjectSession
-   消费，显示层不能把它当成可取消的 Draft。
-4. 第二期上移保存时，保留“保存当前文档”和 `file.save-project` 的不同含义与路由；不得只把图标统一。
-5. 如果第二期决定“保存按钮同时确认输入”，需先单独定义字段的显式确认协议：校验失败保留输入，
-   成功确认并消费回执后再保存同一文档。不能通过替换旧 prepared command 的 revision 来避开冲突。
-6. 撤销／重做复用项目历史；TextInput 局部未确认文字的撤销与项目 Undo 的焦点策略单独验证。
-   不新增每个 Toolbar／文档的 Undo 栈，也不把项目历史改称“只撤销当前文件”。
-
-## 7. 代码职责和复用方式
-
-| 所有者 | 负责 | 明确不负责 |
-| --- | --- | --- |
-| `eui_components::WorkbenchTitleBar` | 三槽测量、碰撞避让、尺寸、背景、拖窗命中排除 | 识别 Scene/Blueprint、读项目、启动运行 |
-| `app/cell_editor` 标题栏呈现适配（提案） | 从活动文档／运行会话产生按钮模型；捕获目标；映射稳定动作 ID | 复制文档或建立第二套保存／运行状态 |
-| 各领域现有视图与 handler | 执行／预览模式、局部视图状态、现有作品编辑入口 | 根据按钮当前焦点猜测目标 |
-| ProjectSession | 作品权限、revision、事务、历史、发布与回执 | Toolbar 的布局状态 |
-
-当前 Blueprint/Scene 浮条通过 `EditorDocuments::command_for` 找回 AssetId + command；
-应用再核对活动文档后派发。UI Toolbar 与画布共享 `UiAuthorViews` 的 state，并通过
-`UiAuthorAction::Save { root, revision }` 保存。迁移需要分别适配这两种现有入口，不创建平行业务实现。
-
-TitleBar 的 center 由一个应用 presenter 统一装配；`sync_scene_run_toolbar` 不再独立向 trailing 写入
-运行按钮。Widget 仍由唯一父节点拥有，新增的是对领域状态的呈现，不把同一 Widget 同时挂到两个位置。
-只在需要复用且已有接口不足时提炼通用紧凑工具条，避免借本轮全面重构 EditorToolbar。
-
-### 主要代码入口
-
-| 修改点 | 当前文件／符号 |
+| 状态 | 规则 |
 | --- | --- |
-| 标题栏槽位、默认中槽、测量与拖窗 | [workbench_bar.rs](../../eui_components/src/workbench_bar.rs)：`command_bounds`、`layout_slots`、`is_drag_region` |
-| center / trailing 正式装配入口 | [workbench.rs](../../eui_components/src/workbench.rs)：`set_command_center`、`set_title_action` |
-| 壳层 XML/CSS 与应用初始化 | [cell_editor.eui.xml](../../app/cell_editor/ui/cell_editor.eui.xml)、[CSS](../../app/cell_editor/ui/cell_editor.eui.css)、[ui.rs](../../app/cell_editor/src/ui.rs) |
-| 文档／分屏及现有浮条动作映射 | [editor_documents.rs](../../app/cell_editor/src/editor_documents.rs)：`Record`、`Surface`、`command_for`、`action` |
-| UI 的设计／预览／保存共享状态 | [ui_author_view.rs](../../app/cell_editor/src/ui_author_view.rs)：`UiAuthorViews`、`activate_toolbar` |
-| Scene 正式运行右槽与会话状态 | [ui/scene_run.rs](../../app/cell_editor/src/ui/scene_run.rs)：`sync_scene_run_toolbar`、`start_scene_run` |
-| 基础命令的焦点／作者目标规则 | [ui/basic_edit.rs](../../app/cell_editor/src/ui/basic_edit.rs)：`author_target` |
-| 原按钮样式和浮条宽度包装 | [editor_toolbar.rs](../../app/cell_editor/src/editor_toolbar.rs) |
-| Scene 仍留视口的固定工具 | [scene_tools.rs](../../app/cell_editor/src/scene_tools.rs)、[scene_display.rs](../../app/cell_editor/src/scene_display.rs) |
+| UI只读／busy | 模式切换按原视图操作能力继续可用；局部保存沿用原只读、busy 门禁 |
+| Blueprint执行 | 沿用现有快照就绪、pending operation、running 门禁；终止按现有执行状态判断 |
+| Scene运行 | 运行启动由现有授权 source 和预览可用性判断；运行中暂停／终止按会话状态判断 |
+| Modal、Browser最大化、视口不可操作 | 依照当前覆盖与输入门禁禁用作者动作，不绕过遮挡 |
+| 资源续载／普通进度更新 | 更新呈现，不建立新 owner，不取消正常点击或重建文档 |
+| 已发出的作品修改 | 迟到 Applied 仍由原 ProjectSession 消费；不能当可取消 Draft 丢弃 |
 
-以上路径是本工作树事实。其它分支上若已完成 `EditToolbar` 或 frontend 目录提取，应先将本方案
-映射到新所有者，再实施；不能仅凭历史进度记录假定本分支已有那些 API。
+TitleBar 不持有属性正文、不读取 Widget 值拼作品命令，不新增“点击顶部即确认所有输入”规则。
+UI 模式调用 `UiAuthorViews::activate_titlebar_mode`，内部复用原 `toolbar_activate(0/1)`：
+取消 pan inertia、清理 preview interaction，返回设计态时重置 clipboard session，并更新视图 epoch。
+其作者文档、revision 与命令队列继续属于原状态。
 
-## 8. 建议实施里程碑
+Scene 正式运行保留现有 `cancel_for_execution` / `cancel_scene_gestures` 规则。
+已确认待回执的属性修改与未确认交互 Draft 必须按现有生命周期区别处理。
+第二期上移保存前单独定义当前文档保存与 `file.save-project` 的路由，以及字段显式确认、失败恢复与历史规则。
 
-各阶段当前均为待实施。视觉选择后按下列顺序推进；一次提交对应一个可回退边界。
+## 5. 代码所有权与入口
 
-| 阶段 | 工作内容 | 退出条件 |
-| --- | --- | --- |
-| M0 选择视觉与动作范围 | 确定三稿中的排列；确认主操作表、48px基线及保存暂缓范围 | 规格明确，概念稿与代码事实差异已记录 |
-| M1 通用标题栏布局 | 实测左右占宽、center 自适应、单行与 overflow、拖窗排除 | Windows/Web 菜单和 macOS 原生保留区均不碰撞；原示例无回归 |
-| M2 上下文呈现与 Blueprint | 应用 presenter、目标冻结/失效；执行/终止迁入中槽；去除重复入口 | 两个 Blueprint 分屏和旧 action 失效回归通过；图、历史和视图状态保留 |
-| M3 UI 模式与 Scene 正式运行 | UI 设计/预览接原状态；Scene trailing 运行迁中槽；运行态固定 source | UI mode不串页，Scene运行与动画预演不串用，停止恢复原文档 |
-| M4 精简局部工具与平台验收 | 根据实际余留按钮调整浮条；窄窗口、键盘、读写权限、Modal与输入验证 | Native/Web 实际应用验收通过；无需重建文档 Surface 来更新工具栏 |
-| M5 第二期候选 | 单独设计保存、撤销/重做、领域更多菜单及其他资源编辑器 | 确认规则与目标合同先评审，再纳入实现；不默认进入本期 |
-
-## 9. 验收矩阵
-
-| 场景 | 必须观察或断言 |
+| 所有者／能力 | 当前入口 |
 | --- | --- |
-| 1586、1440、1280、1024、900 窗口宽度及允许的最小宽度 | 单行，无左右碰撞，长中文名省略，主动作可达；测试最小宽度以应用实际允许值为准 |
-| 1× / 2× 缩放与 Light/Dark | 图标、文字和命中区域一致，使用语义 token，不用强制深色副本 |
-| A/B 两个同类文档分屏 | 点击 B 后中槽明确指向 B；点击标题栏不会改变选中组和作品选择 |
-| 按下／打开菜单后切页、关页、换项目 | 旧动作不落入新目标，无多余事务 |
-| Inspector 数值、文字、IME、Gizmo Draft | 各按钮使用原确认/取消规则；不丢已确认值；焦点与临时显示不因 presenter 刷新重置 |
-| 接受修改后等待回执／资源续载 | Draft→submitted→snapshot 的显示顺序保留；Toolbar 不闪烁、不重建文档 |
-| Scene运行与动画预演 | 控制状态独立；正式运行中终止一直对应运行会话；停止后恢复原编辑器 |
-| UI预览进入／退出 | 使用原预览生命周期与剪贴板取消规则，不把运行时动作发成作品修改 |
-| Native窗口拖动、背景双击与按钮拖出释放 | 背景可拖，控件不拖窗；释放取消不执行；平台标题栏行为不受破坏 |
-| 只读、busy、全局弹窗、Browser最大化 | 显示与能力一致；旧action仍经过原授权及目标校验，不绕过遮挡门禁 |
-| 第二期保存／历史 | 正式 Command 路径、失败可恢复、一次逻辑编辑一次历史、保存重开；GUI与无窗口入口语义一致 |
+| 共享三槽测量、避让和拖窗命中 | [workbench_bar.rs](../../eui_components/src/workbench_bar.rs)：`WorkbenchTitleBar` |
+| 正式装配 center / trailing | [workbench.rs](../../eui_components/src/workbench.rs)：`set_command_center`、`set_title_action` |
+| 48px应用TitleBar、原菜单和壳布局 | [cell_editor.eui.xml](../../app/cell_editor/ui/cell_editor.eui.xml)、[CSS](../../app/cell_editor/ui/cell_editor.eui.css) |
+| 应用工具条呈现、单行压缩、稳定动作身份 | [titlebar_toolbar.rs](../../app/cell_editor/src/titlebar_toolbar.rs)：`TitlebarToolbar`、`ToolbarOwner`、`PrimaryAction` |
+| 当前模型投影与派发时复核 | [ui/titlebar.rs](../../app/cell_editor/src/ui/titlebar.rs)：`editor_titlebar_model`、`sync_editor_titlebar`、`handle_editor_titlebar_action` |
+| 页签／分屏目标与UI状态句柄 | [editor_documents.rs](../../app/cell_editor/src/editor_documents.rs)：`active_titlebar_document`、`active_ui_views` |
+| Blueprint局部布局和既有命令 | [frontend/blueprint](../../frontend/blueprint/README.md)、[ui/blueprint.rs](../../app/cell_editor/src/ui/blueprint.rs) |
+| UI设计／预览状态与局部工具 | [author_view.rs](../../frontend/ui/src/author_view.rs)、[author_toolbar.rs](../../frontend/ui/src/author_toolbar.rs)、[document.eui.xml](../../frontend/ui/ui/document.eui.xml) |
+| Scene正式运行生命周期、覆盖与恢复 | [ui/scene_run.rs](../../app/cell_editor/src/ui/scene_run.rs)、[scene_execution](../../frontend/scene/src/scene_execution.rs) |
+| Scene局部作者工具与动画预演 | [frontend/scene](../../frontend/scene/README.md) |
+| 输入焦点与作品目标规则 | [ui/basic_edit.rs](../../app/cell_editor/src/ui/basic_edit.rs)：`author_target` |
+| 领域模型、规则、Adapter | [editor/blueprint](../../editor/blueprint/README.md)、[editor/ui](../../editor/ui/README.md)、[editor/scene](../../editor/scene/README.md) |
 
-实现时按实际改动选择 `eui_components` 的标题栏/声明式测试和 `cell_editor` 的目标路由、
-Scene 稳定性、UI 预览及 Blueprint 回归，执行 `--locked`，增加 WASM 编译。
-原生窗口与浏览器运行/视觉结果单独报告，编译与静态图不能代替。
+`frontend/` 提供领域展示，`editor/` 提供平台无关领域编辑能力，`app/cell_editor` 是项目与平台组合根。
+`eui_components` 不识别 Blueprint/UI/Scene，不读取项目，也不启动运行。
+新增的是呈现与路由；ProjectSession 继续拥有作品权限、事务、revision、历史和发布。
 
-## 10. 本次规划交付的验证范围
+## 6. 阶段与交付状态
 
-本次仅核对源码、制作三张 ImageGen 方向稿并编写规划。已有 Scene 层级说明文档及导航改动保留。
-未改 Rust/XML/CSS 产品实现，未运行应用交互或声称新的标题栏已生效。交付前检查文档本地链接与差异空白。
+| 阶段 | 当前状态与退出条件 |
+| --- | --- |
+| M0视觉与范围 | 已采用方向1；48px、首期三类动作、保存暂缓范围确定 |
+| M1共享标题栏布局 | 已实现实际测量、左右避让、Slot约束和拖窗排除；共享布局及Grid指针、焦点、辅助技术回归通过 |
+| M2目标呈现与Blueprint | 已实现文档／分屏身份绑定与旧ID拒绝，状态更新保留控件；沿用原执行服务和图作者历史 |
+| M3UI模式与Scene正式运行 | 已实现UI模式隔离及原交互生命周期；Scene固定显示来源，失败仍可终止，退出恢复有效焦点 |
+| M4平台验收 | Native独立演示项目已检查Scene运行／暂停／继续／终止与工作台恢复；Web锁定编译通过，实际浏览器验收未完成；窄窗口、Light／Dark及属性输入仍按下表人工验收 |
+| M5第二期 | 保存、撤销／重做、真实次要动作菜单及其他资源编辑器另行设计 |
+
+本轮已确认的验证：
+
+- UI frontend：`cargo test --locked --offline -p ui_editor_frontend --lib`，71通过、1原有性能验收忽略。
+- Blueprint局部文档：`cargo test --locked --offline -p blueprint_editor_frontend document::tests`，2通过。
+- 共享组件整套：`cargo test --locked --offline -p eui_components --lib`，最终263项通过；Grid定向30项通过。
+- 标题栏专项：12项通过，覆盖旧动作、运行与终止、双文档UI模式、同帧Modal、辅助激活、紧凑布局、所有主题状态、退出焦点，以及按实际字体度量省略宽字形文件名。
+- 环境、锁定依赖、文档、格式与差异门禁由实施收尾复核。
+
+完整应用回归在并行重构建时触发测试专用5秒等待超时，随后整套进程出现SIGKILL。
+`complete_pending_for_test`的等待上限调整为30秒，保留同一请求的轮询与有限截止时间；
+该函数仅在`cfg(test)`存在，生产事务、超时、回执和恢复规则未改变。
+最终按每用例独立进程、最多两个并行执行，保留各例结果。当前319项中，298项通过、21项原有
+GPU／真实项目／性能验收用例忽略，零失败、零超时、零未覆盖。渲染省略修复前后的二进制代际已记录；
+最终固定二进制补测标题栏12项与切换期间的3项Blueprint输入，均通过。关键源码哈希无漂移。
+逐例日志、构建与环境报告、二进制及源码哈希保存于`/tmp/cell-titlebar-isolated/`，
+汇总为`combined-summary.json`。这些是自动回归证据，不代替运行视觉验收。
+
+Native验收使用新建的临时Scene Demo工程，不修改用户原有工程。浏览器调试构建约749MB，
+WASM绑定处理与其他验证发生资源竞争；已停止本任务的临时服务。最终Native构建与wasm32锁定检查通过；桌面自动化的最终重连超时，未取得最终窗口截图。Web编译不能作为浏览器交互通过的证明。
+
+## 7. 验收矩阵
+
+| 场景 | 观察或断言 |
+| --- | --- |
+| 1586、1440、1280、1024、900与实际最小窗口宽度 | 单行、左右不碰撞、长中文名省略、主动作与终止可达 |
+| 1×／2×、Light／Dark | 图标、文字、命中区域一致，采用主题token |
+| A／B同类文档分屏 | 中槽跟随真正激活组；标题栏焦点不改变作品选择 |
+| 按下后切页、关页、换项目 | 原动作拒绝，不落入新目标，无额外事务 |
+| Inspector文字／数值／IME、Gizmo Draft | 沿用原确认／取消协议，不丢已确认值，不因呈现刷新重置焦点 |
+| 接受修改等待回执、资源续载 | 原Submitted／snapshot交接保留；工具条不重建文档 |
+| Scene运行与动画预演 | 状态独立；运行暂停／终止固定原source；停止恢复原作者上下文 |
+| UI进入／退出预览 | 原交互与剪贴板生命周期、双文档隔离；不发作品修改 |
+| 拖窗、背景双击、按钮拖出释放 | 背景可拖，控件不拖窗；原平台行为保留，释放取消不执行 |
+| 只读、busy、Modal、Browser最大化 | 呈现与真实能力一致，派发复核覆盖与目标 |
+
+构建使用 `--locked`，按实际改动运行 `eui_components`、领域frontend及`cell_editor`相关回归，
+增加WASM编译。Native/Web运行、视觉和自动测试分别记录；编译不能代替实际交互验收。

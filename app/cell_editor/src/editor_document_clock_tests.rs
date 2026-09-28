@@ -72,6 +72,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
             Record {
                 asset: snapshot.scene_asset,
                 root: id,
+                title: "Clock fixture".into(),
                 surface: Surface::Scene(SceneDocumentView {
                     image: ExternalImageId::new(),
                     ids: SceneCanvasIds {

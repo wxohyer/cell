@@ -76,11 +76,11 @@ SceneDocument
 
 当前 `ReparentEntity` **保持局部 Transform**。把对象挂到具有不同变换的父实体下，其世界位置可能改变；
 这不是“自动保持世界姿态”的重新挂接。只调整兄弟顺序使用 `ReorderEntity`。
-类型化请求及该约定见 [editing.rs](../../scene_editor/src/editing.rs)。
+类型化请求及该约定见 [editing.rs](../../editor/scene/src/editing.rs)。
 
 ### 当前 Hierarchy 显示什么
 
-[hierarchy_views::scene_roots](../../app/cell_editor/src/hierarchy_views.rs) 只遍历作者文档的
+[hierarchy_views::scene_roots](../../frontend/shared/src/hierarchy_tree.rs) 只遍历作者文档的
 `roots → entities[id].children`。组件不作为独立树节点；Prefab 展开的定义实体和 Model 内部节点
 也不会自动进入这棵作者树。
 
@@ -119,8 +119,8 @@ TRS 编辑操作的是 Scene 内的实例放置根，不能理解成已经支持
 - [light.rs](../../three_d/src/light.rs)：`PunctualLight`、单位与校验。
 - [effects.rs](../../three_d/src/document/effects.rs)：`EffectComponent`、`EffectTarget`、锚点与时钟。
 - [material_bindings.rs](../../three_d/src/document/material_bindings.rs)：`MeshMaterialBinding` 与 `PrefabMaterialBinding`。
-- [scene_execution.rs](../../app/cell_editor/src/scene_execution.rs)：`execution_animation` / `inspect_document` 的运行支持范围。
-- [scene_execution_view.rs](../../app/cell_editor/src/scene_execution_view.rs)：使用运行会话 observer 生成实际绘制相机。
+- [scene_execution.rs](../../frontend/scene/src/scene_execution.rs)：`execution_animation` / `inspect_document` 的运行支持范围。
+- [scene_execution_view.rs](../../frontend/scene/src/scene_execution_view.rs)：使用运行会话 observer 生成实际绘制相机。
 - [projection.rs](../../three_d/src/projection.rs)：直接 SkinnedMeshRenderer 归一化、Prefab 展开和绘制组件分支。
 
 当前 Scene/Prefab 接受文档 schema 1–5，新文档默认仍为 1。稳定材质绑定从 v2 引入，
@@ -210,7 +210,7 @@ render::StaticSceneRenderer / EffectRenderer / GaussianRenderer
 | 模块 | 拥有的内容 | 关键入口 |
 | --- | --- | --- |
 | `cell_3d`（目录 `three_d`） | 作者格式、纯校验、资源内部数据、实例投影与动画/特效计算内核 | [document](../../three_d/src/document/mod.rs)、[projection](../../three_d/src/projection.rs)、[asset](../../three_d/src/asset/mod.rs) |
-| `scene_editor` | Project Adapter、语义操作、资源依赖验证、有预算的读取与编辑准备 | [editing.rs](../../scene_editor/src/editing.rs)、[project_adapter.rs](../../scene_editor/src/project_adapter.rs)、[prefab.rs](../../scene_editor/src/prefab.rs) |
+| `scene_editor` | Project Adapter、语义操作、资源依赖验证、有预算的读取与编辑准备 | [editing.rs](../../editor/scene/src/editing.rs)、[project_adapter.rs](../../editor/scene/src/project_adapter.rs)、[prefab.rs](../../editor/scene/src/prefab.rs) |
 | `cell_project` / `db` | 会话、作品修改的权限和版本、事务、历史、发布与恢复 | [Project 文档](../../project/README.md)、[作品权威契约](editor-interaction-command-contract.md) |
 | `app/cell_editor` | 工作区组合、活动文档/选择、Inspector、每文档视口与播放会话 | [project_controller.rs](../../app/cell_editor/src/project_controller.rs)、[editor_documents.rs](../../app/cell_editor/src/editor_documents.rs) |
 | `render` | GPU 资源、视图目标和绘制提交 | [scene.rs](../../render/src/three_d/scene.rs)、[静态场景绘制合同](../../render/docs/static-scene-preview.md) |
@@ -229,16 +229,16 @@ render::StaticSceneRenderer / EffectRenderer / GaussianRenderer
 | --- | --- |
 | 实体创建、删除、父子重挂与排序 | [scene.rs](../../three_d/src/document/scene.rs)：`create_entity`、`delete_entity`、`reparent`、`reorder` |
 | 给组件增加持久字段或新类型 | [scene.rs](../../three_d/src/document/scene.rs)：`SceneComponentKind`；随后核对 Adapter、Diff、资源引用及版本迁移 |
-| 组件操作与可发现的语义能力 | [project_adapter.rs](../../scene_editor/src/project_adapter.rs)：`component_from_request`、`edit_document`；[discovery.rs](../../scene_editor/src/discovery.rs)：`referenced_assets` |
-| 无窗口实体/组件编辑请求 | [editing.rs](../../scene_editor/src/editing.rs)：`SceneEditRequest`、`prepare_scene_edit` |
+| 组件操作与可发现的语义能力 | [project_adapter.rs](../../editor/scene/src/project_adapter.rs)：`component_from_request`、`edit_document`；[discovery.rs](../../editor/scene/src/discovery.rs)：`referenced_assets` |
+| 无窗口实体/组件编辑请求 | [editing.rs](../../editor/scene/src/editing.rs)：`SceneEditRequest`、`prepare_scene_edit` |
 | GUI 命令提交 | [project_controller.rs](../../app/cell_editor/src/project_controller.rs)：`execute_scene_edit`、`scene_set_transform` |
-| Hierarchy 如何生成和派发选择/拖动 | [hierarchy_views.rs](../../app/cell_editor/src/hierarchy_views.rs)：`scene_roots`；[ui/hierarchy.rs](../../app/cell_editor/src/ui/hierarchy.rs) |
-| Inspector 与 TRS Draft | [scene_ui.rs](../../app/cell_editor/src/scene_ui.rs)：`SceneUi` |
-| Gizmo 的交互和几何 | [scene_interaction.rs](../../app/cell_editor/src/scene_interaction.rs)、[scene_gizmo.rs](../../app/cell_editor/src/scene_gizmo.rs) |
-| 视口相机、拾取、临时覆盖、GPU 准备 | [scene_preview.rs](../../app/cell_editor/src/scene_preview.rs)：`ScenePreview` |
-| 当前场景如何加载资源 | [resource_snapshot.rs](../../scene_editor/src/resource_snapshot.rs)、[scene_load_plan.rs](../../scene_editor/src/scene_load_plan.rs)、[scene_loading.rs](../../app/cell_editor/src/project_controller/scene_loading.rs) |
-| 场景运行与停止、动画/Effect 采样 | [scene_execution.rs](../../app/cell_editor/src/scene_execution.rs)、[scene_effects.rs](../../app/cell_editor/src/scene_effects.rs)、[ui/scene_run.rs](../../app/cell_editor/src/ui/scene_run.rs) |
-| 模型导入后如何成为可放置资源 | [static_import.rs](../../scene_editor/src/static_import.rs)、[prefab_import.rs](../../three_d/src/document/prefab_import.rs) |
+| Hierarchy 如何生成和派发选择/拖动 | [hierarchy_views.rs](../../frontend/shared/src/hierarchy_tree.rs)：`scene_roots`；[ui/hierarchy.rs](../../app/cell_editor/src/ui/hierarchy.rs) |
+| Inspector 与 TRS Draft | [scene_ui.rs](../../frontend/scene/src/scene_ui.rs)：`SceneUi` |
+| Gizmo 的交互和几何 | [scene_interaction.rs](../../frontend/scene_view/src/scene_interaction.rs)、[scene_gizmo.rs](../../frontend/scene_view/src/scene_gizmo.rs) |
+| 视口相机、拾取、临时覆盖、GPU 准备 | [scene_preview.rs](../../frontend/scene_view/src/scene_preview.rs)：`ScenePreview` |
+| 当前场景如何加载资源 | [resource_snapshot.rs](../../editor/scene/src/resource_snapshot.rs)、[scene_load_plan.rs](../../editor/scene/src/scene_load_plan.rs)、[scene_loading.rs](../../app/cell_editor/src/project_controller/scene_loading.rs) |
+| 场景运行与停止、动画/Effect 采样 | [scene_execution.rs](../../frontend/scene/src/scene_execution.rs)、[scene_effects.rs](../../frontend/scene_view/src/scene_effects.rs)、[ui/scene_run.rs](../../app/cell_editor/src/ui/scene_run.rs) |
+| 模型导入后如何成为可放置资源 | [static_import.rs](../../editor/scene/src/static_import.rs)、[prefab_import.rs](../../three_d/src/document/prefab_import.rs) |
 
 建议阅读顺序：`SceneDocument` → `SceneComponentKind` → `PrefabDocument` / `ModelAsset` →
 `SceneEditRequest` → `SceneResourceSnapshot` / `project_static_scene` → Hierarchy / SceneUi / ScenePreview。
@@ -258,6 +258,6 @@ render::StaticSceneRenderer / EffectRenderer / GaussianRenderer
 - 当前内建组件枚举没有 Rigidbody、Collider、AudioSource 或 BlueprintBehaviour。资源目录中有某类
   资源，不代表场景已经具有相应的组件和执行系统。
 - 旧的 [Scene 设计](scene-document-system.md)、[Prefab 设计](prefab-definition.md) 及
-  [静态快照说明](../../scene_editor/docs/static-scene-snapshot.md) 存在版本和能力描述滞后。
+  [静态快照说明](../../editor/scene/docs/static-scene-snapshot.md) 存在版本和能力描述滞后。
   例如旧快照说明概括“SkinnedMeshRenderer 全部拒绝”，当前源码已对作者 Scene 直接组件做 rest-pose
   归一化，但仍未同样覆盖 Prefab Definition。连续作品编辑应以当前 [Draft/Command 契约](editor-interaction-command-contract.md) 为准。

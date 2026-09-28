@@ -224,10 +224,6 @@ impl State {
         self.viewport
     }
 
-    pub(super) fn toolbar_is_design(&self) -> bool {
-        self.mode == UiAuthorMode::Design
-    }
-
     pub(super) fn toolbar_activate(&mut self, index: usize) {
         AuthorView::activate_toolbar(self, index);
     }
@@ -312,8 +308,23 @@ impl UiAuthorViews {
         Box::new(AuthorView::new(Kind::Canvas, self.state.clone()))
     }
 
+    pub fn mode(&self) -> UiAuthorMode {
+        self.state.borrow().mode
+    }
+
     pub fn is_design_mode(&self) -> bool {
-        self.state.borrow().mode == UiAuthorMode::Design
+        self.mode() == UiAuthorMode::Design
+    }
+
+    /// Activates this document's presentation mode using its existing lifecycle.
+    /// Mode changes are view operations, including for read-only or busy authors.
+    /// The Host validates the captured TitleBar target before calling this entry.
+    pub fn activate_titlebar_mode(&self, mode: UiAuthorMode) -> bool {
+        self.state.borrow_mut().toolbar_activate(match mode {
+            UiAuthorMode::Design => 0,
+            UiAuthorMode::Preview => 1,
+        });
+        true
     }
 
     pub fn inspector_snapshot(&self) -> Option<UiInspectorSnapshot> {
@@ -645,10 +656,10 @@ impl UiAuthorViews {
             let index = element
                 .attribute("index")
                 .and_then(|value| value.parse::<usize>().ok())
-                .filter(|index| *index < 6)
+                .filter(|index| (2..=5).contains(index))
                 .ok_or_else(|| DeclarativeError::Build {
                     tag: "UiAuthorTool".into(),
-                    message: "index must be 0..5".into(),
+                    message: "local tool index must be 2..5".into(),
                 })?;
             let label = element
                 .attribute("text")
@@ -686,10 +697,10 @@ impl UiAuthorViews {
         registry.register_composite_descriptor(
             toolbar_descriptor,
             move |context, element, _| {
-                if element.children.len() != 6 {
+                if element.children.len() != 4 {
                     return Err(DeclarativeError::Build {
                         tag: "UiAuthorToolbar".into(),
-                        message: "expected six tool buttons".into(),
+                        message: "expected four local tool buttons".into(),
                     });
                 }
                 let children = element
@@ -1023,7 +1034,6 @@ struct AuthorView {
     local_dirty: bool,
 }
 
-/// Exact current toolbar geometry; its six actions are separate XML children.
 const CANVAS_RULER_SIZE: f32 = 24.0;
 
 fn canvas_grid_step(zoom: f32) -> f32 {
@@ -2949,6 +2959,7 @@ mod tests {
             .into_iter()
             .zip(labels)
             .enumerate()
+            .skip(2)
             .map(|(index, (icon, label))| {
                 Box::new(AuthorToolButton::new(
                     index,
@@ -3609,17 +3620,11 @@ mod tests {
     fn switching_preview_back_to_design_clears_preview_input_and_restores_picking() {
         let (views, mut scene, id) = canvas_fixture();
         let size = Vec2::new(600., 400.);
-        {
-            let mut state = views.state.borrow_mut();
-            AuthorView::activate_toolbar(&mut state, 1);
-        }
+        assert!(views.activate_titlebar_mode(UiAuthorMode::Preview));
         scene.update(size, pointer(Vec2::new(40., 39.), true, false));
         scene.update(size, pointer(Vec2::new(40., 39.), false, true));
         assert!(views.state.borrow().preview_pointer.is_some());
-        {
-            let mut state = views.state.borrow_mut();
-            AuthorView::activate_toolbar(&mut state, 0);
-        }
+        assert!(views.activate_titlebar_mode(UiAuthorMode::Design));
         assert_eq!(views.state.borrow().mode, UiAuthorMode::Design);
         assert!(!views.state.borrow().preview_focused);
         assert!(views.state.borrow().preview_pointer.is_none());
@@ -3627,6 +3632,74 @@ mod tests {
         scene.update(size, pointer(Vec2::new(40., 39.), true, false));
         assert_eq!(views.state.borrow().selected, Some(id));
     }
+    #[test]
+    fn titlebar_mode_is_document_local_and_preserves_author_state() {
+        let (first, _, _) = canvas_fixture();
+        let (second, _, _) = canvas_fixture();
+        let original = first.state.borrow().document.clone().unwrap();
+        let revision = first.state.borrow().revision;
+        let epoch = first.state.borrow().epoch;
+        first.set_read_only(true);
+        first.set_busy(true);
+        assert!(first.activate_titlebar_mode(UiAuthorMode::Preview));
+        assert_eq!(first.mode(), UiAuthorMode::Preview);
+        assert_eq!(second.mode(), UiAuthorMode::Design);
+        assert!(first.state.borrow().epoch > epoch);
+        assert!(second.activate_titlebar_mode(UiAuthorMode::Preview));
+        assert!(first.activate_titlebar_mode(UiAuthorMode::Design));
+        assert_eq!(first.mode(), UiAuthorMode::Design);
+        assert_eq!(second.mode(), UiAuthorMode::Preview);
+        assert_eq!(first.state.borrow().revision, revision);
+        assert!(Arc::ptr_eq(
+            &original,
+            first.state.borrow().document.as_ref().unwrap()
+        ));
+        assert!(first.drain_actions().is_empty());
+        assert!(second.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn titlebar_design_mode_rejects_previous_preview_clipboard_session() {
+        let (views, mut scene, _) = text_preview_fixture();
+        let request = preview_command(&views, &mut scene, eui::UiCommand::Paste)
+            .clipboard_requests
+            .remove(0);
+        let before = views.state.borrow().epoch;
+        assert!(views.activate_titlebar_mode(UiAuthorMode::Design));
+        assert!(!views.state.borrow().preview_focused);
+        assert!(views.state.borrow().preview_pointer.is_none());
+        assert!(views.state.borrow().epoch > before);
+        assert!(!views.complete_clipboard(request.completion(Ok(Some("old preview".into())))));
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn compact_local_toolbar_retains_save_zoom_and_viewport_action_indices() {
+        let (views, _, _) = canvas_fixture();
+        let mut tools = toolbar_scene(&views);
+        let size = Vec2::new(240., 36.);
+        let root = views.state.borrow().document.as_ref().unwrap().root;
+        let revision = views.state.borrow().revision;
+        for (cell, expected_index) in [(0, 2), (1, 3), (2, 4), (3, 5)] {
+            let point = Vec2::new(cell as f32 * 60. + 30., 18.);
+            let zoom_before = views.state.borrow().zoom;
+            let viewport_before = views.state.borrow().viewport;
+            tools.update(size, pointer(point, true, false));
+            match expected_index {
+                2 => assert!(matches!(views.drain_actions().as_slice(),
+                    [UiAuthorAction::Save { root: saved_root, revision: saved_revision }]
+                    if *saved_root == root && *saved_revision == revision)),
+                3 => assert_eq!(views.state.borrow().zoom, zoom_before / 1.25),
+                4 => assert_eq!(views.state.borrow().zoom, zoom_before * 1.25),
+                5 => assert_ne!(views.state.borrow().viewport, viewport_before),
+                _ => unreachable!(),
+            }
+            assert_eq!(views.mode(), UiAuthorMode::Design);
+            tools.update(size, pointer(point, false, true));
+            assert!(views.drain_actions().is_empty());
+        }
+    }
+
     #[test]
     fn canvas_uses_full_origin_independent_of_floating_toolbar() {
         let (views, _, _) = canvas_fixture();
@@ -3663,8 +3736,8 @@ mod tests {
         );
         let mut tools = toolbar_scene(&views);
         tools.update(
-            Vec2::new(450., 36.),
-            pointer(Vec2::new(270., 18.), true, false),
+            Vec2::new(338., 36.),
+            pointer(Vec2::new(158., 18.), true, false),
         );
         views.invalidate_changed_views(&mut scene);
         scene.update(size, eui::UiInput::default());
@@ -3689,14 +3762,14 @@ mod tests {
             assert_eq!(s.document.as_ref().unwrap().layout(id), original.layout(id));
         }
         tools.update(
-            Vec2::new(450., 36.),
-            pointer(Vec2::new(270., 18.), false, true),
+            Vec2::new(338., 36.),
+            pointer(Vec2::new(158., 18.), false, true),
         );
         assert!(views.drain_actions().is_empty());
         let lease = views.geometry_generation();
         tools.update(
-            Vec2::new(450., 36.),
-            pointer(Vec2::new(214., 18.), true, false),
+            Vec2::new(338., 36.),
+            pointer(Vec2::new(102., 18.), true, false),
         );
         assert_eq!(views.geometry_generation(), lease);
         assert_eq!(views.state.borrow().viewport, Vec2::new(1024., 768.));

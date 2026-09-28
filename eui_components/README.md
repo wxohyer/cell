@@ -256,6 +256,14 @@ Primary Side Bar 折叠按钮，再布局 Leading Slot，并避开原生窗口�
 `BottomBar` 同样是独立 Widget，提供 `LeftSlot`、`CenterSlot` 和 `RightSlot`。
 未提供 Slot 时继续显示 `WorkbenchChrome` 的默认命令提示和状态。
 
+真实 `CenterSlot`（或 `Workbench::set_command_center`）按 Widget 的 `measure` 结果取宽高，
+优先对齐整个窗口中心，并避让 Leading、Trailing 和系统布局按钮。窄窗口把剩余宽度交给
+center 控件，由该控件实现省略或溢出呈现；TitleBar 不换行。子控件按实际高度垂直居中，
+通用默认高度仍为 35 px，应用可通过 Workbench 样式配置更高的标题栏。
+拖窗命中只排除实际 center 几何；`ChildrenOnly` 容器中的空白仍可拖窗。
+未提供 center 时保留原搜索占位的尺寸和命中行为。子槽位的布局失效会向标题栏传播，
+因此内容尺寸变化无需重建槽位子树。
+
 macOS 菜单使用系统全局菜单栏，应用只移除 TitleBar `LeadingSlot` 中的菜单；Center、Trailing 和
 三个系统布局按钮保持与其它平台一致；左侧按钮位于原生窗口按钮之后。
 Windows、Linux 和 Web 将同一命令菜单放进 Leading Slot。

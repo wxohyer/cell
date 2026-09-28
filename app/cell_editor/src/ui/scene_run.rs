@@ -9,6 +9,8 @@ use math::Rect;
 
 pub(super) struct SceneRunUi {
     pub session: SceneExecutionSession,
+    /// Frozen display identity survives failed preparation without retaining payload leases.
+    pub(super) titlebar_source: Option<(db::ProjectId, db::AssetId, SceneRunId, String)>,
     pub view: crate::scene_execution_view::SceneExecutionView,
     tasks: ProjectTaskHost<(
         SceneRunId,
@@ -19,14 +21,16 @@ pub(super) struct SceneRunUi {
     pub image: ExternalImageId,
     body: Option<WidgetId>,
     viewport: Option<WidgetId>,
-    buttons: Option<[WidgetId; 3]>,
+    pub(super) buttons: Option<[WidgetId; 3]>,
     retired_image: bool,
     previous_focus: Option<WidgetId>,
+    previous_focus_is_titlebar: bool,
 }
 impl Default for SceneRunUi {
     fn default() -> Self {
         Self {
             session: Default::default(),
+            titlebar_source: None,
             view: Default::default(),
             tasks: Default::default(),
             next_read: None,
@@ -37,6 +41,7 @@ impl Default for SceneRunUi {
             buttons: None,
             retired_image: false,
             previous_focus: None,
+            previous_focus_is_titlebar: false,
         }
     }
 }
@@ -123,68 +128,10 @@ impl Widget for RunBody {
 }
 impl CellEditor {
     pub(super) fn sync_scene_run_toolbar(&mut self) -> bool {
-        let visible = self.scene_run.active()
-            || self
-                .project_controller
-                .active_document()
-                .is_some_and(|(_, kind)| kind == crate::editor_registry::EditorKind::Scene);
-        if visible == self.scene_run.buttons.is_some() {
-            self.update_scene_run_buttons();
-            return false;
-        }
-        if !visible {
-            self.scene_run.buttons = None;
-            self.with_workbench_mut(|w| w.set_title_action(None));
-            return true;
-        }
-        let mut row = eui::WrapBox::new();
-        row.set_spacing(Vec2::new(4., 0.));
-        let run = eui_components::edit_toolbar_button("运行", "cell/actions/play");
-        let pause = eui_components::edit_toolbar_button("暂停", "cell/actions/pause");
-        let stop = eui_components::edit_toolbar_button("终止", "cell/actions/stop");
-        self.scene_run.buttons = Some([run.id(), pause.id(), stop.id()]);
-        row.push(run);
-        row.push(pause);
-        row.push(stop);
-        self.with_workbench_mut(|w| w.set_title_action(Some(Box::new(row))));
-        self.update_scene_run_buttons();
-        true
+        self.sync_editor_titlebar()
     }
     fn update_scene_run_buttons(&mut self) {
-        let Some(buttons) = self.scene_run.buttons else {
-            return;
-        };
-        let state = self.scene_run.session.state();
-        let active = self.scene_run.active();
-        for (index, id) in buttons.into_iter().enumerate() {
-            self.declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |w| {
-                    if let Some(button) = w.as_any_mut().downcast_mut::<eui::Button>() {
-                        button.set_enabled(match index {
-                            0 => {
-                                !active
-                                    || matches!(
-                                        state,
-                                        SceneExecutionState::Paused
-                                            | SceneExecutionState::Failed
-                                            | SceneExecutionState::Stopped
-                                    )
-                            }
-                            1 => state == SceneExecutionState::Running,
-                            _ => active,
-                        });
-                        if index == 0 {
-                            button.set_label(if state == SceneExecutionState::Paused {
-                                "继续"
-                            } else {
-                                "运行"
-                            });
-                        }
-                    }
-                });
-        }
+        self.sync_editor_titlebar();
     }
     fn suspend_covered_overlays(&mut self, suspended: bool) {
         self.declarative.runtime_mut().scene_mut().with_widget_mut(
@@ -196,7 +143,7 @@ impl CellEditor {
             },
         );
     }
-    fn set_scene_run_message(&mut self, message: String) {
+    pub(super) fn set_scene_run_message(&mut self, message: String) {
         if let Some(body) = self.scene_run.body {
             self.declarative
                 .runtime_mut()
@@ -211,7 +158,7 @@ impl CellEditor {
                 });
         }
     }
-    fn start_scene_run(&mut self) -> Result<(), String> {
+    pub(super) fn start_scene_run(&mut self) -> Result<(), String> {
         if self.scene_run.active() {
             if self.scene_run.session.state() == SceneExecutionState::Paused {
                 self.scene_run
@@ -245,6 +192,11 @@ impl CellEditor {
         self.project_controller.clear_material_preview();
         self.project_controller.set_visible_images(&[]);
         self.project_controller.set_visible_asset_thumbnails(&[]);
+        let titlebar_name = self
+            .editor_documents
+            .active_titlebar_document(&self.declarative)
+            .map(|(_, _, _, _, _, name)| name)
+            .unwrap_or_else(|| source.scene.name.clone());
         let ticket = self
             .scene_run
             .session
@@ -261,6 +213,8 @@ impl CellEditor {
                 return Err(error);
             }
         };
+        self.scene_run.titlebar_source =
+            Some((ticket.project, ticket.scene, ticket.run_id, titlebar_name));
         self.scene_run.cancellation = Some(ticket.context.cancellation.clone());
         // Drain an already-dispatched editor read before asking the same Session for runtime
         // resources. Starting immediately can collide with its read gate and poison the plan.
@@ -272,7 +226,22 @@ impl CellEditor {
         viewport.set_alt("场景运行 · 拖动旋转 / 右键平移 / 滚轮缩放");
         let viewport_id = viewport.id();
         let id = WidgetId::new_v4();
-        self.scene_run.previous_focus = self.declarative.runtime().scene().focused_widget();
+        let focus = self.declarative.runtime().scene().focused_widget();
+        let toolbar_focus = focus.is_some_and(|focused| {
+            self.editor_titlebar.as_ref().is_some_and(|(id, _)| {
+                self.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(*id, |w| {
+                        w.as_any()
+                            .downcast_ref::<crate::titlebar_toolbar::TitlebarToolbar>()
+                            .is_some_and(|t| t.contains_action(focused))
+                    })
+                    .unwrap_or(false)
+            })
+        });
+        self.scene_run.previous_focus = focus;
+        self.scene_run.previous_focus_is_titlebar = toolbar_focus;
         self.scene_run.body = Some(id);
         self.scene_run.viewport = Some(viewport_id);
         self.with_workbench_mut(|w| {
@@ -289,6 +258,7 @@ impl CellEditor {
         Ok(())
     }
     pub(super) fn stop_scene_run(&mut self) {
+        self.scene_run.titlebar_source = None;
         if let Some(token) = self.scene_run.cancellation.take() {
             token.cancel();
         }
@@ -304,10 +274,18 @@ impl CellEditor {
         self.with_workbench_mut(|w| {
             w.set_exclusive_body(None);
         });
-        if let Some(id) = self.scene_run.previous_focus.take() {
+        let previous = self.scene_run.previous_focus.take();
+        let toolbar_focus = std::mem::take(&mut self.scene_run.previous_focus_is_titlebar);
+        self.sync_scene_run_toolbar();
+        // The equivalent Run control has a fresh identity after leaving execution.
+        let restored = if toolbar_focus {
+            self.scene_run.buttons.map(|ids| ids[0])
+        } else {
+            previous
+        };
+        if let Some(id) = restored {
             self.declarative.runtime_mut().focus_widget(id);
         }
-        self.sync_scene_run_toolbar();
     }
     pub(super) fn update_scene_run(&mut self, dt: f32) {
         if let Some(result) = self.scene_run.tasks.poll() {
@@ -413,37 +391,11 @@ impl CellEditor {
         }
     }
     pub(super) fn scene_run_frame(&mut self, frame: &UiFrame, size: Vec2) -> Option<FrameOutput> {
-        let mut consumed = self.scene_run.active();
+        if !self.scene_run.active() {
+            return None;
+        }
         for action in &frame.actions {
-            if action.kind == UiActionKind::Activated {
-                if let Some(buttons) = self.scene_run.buttons {
-                    let result = if action.source == buttons[0] {
-                        consumed = true;
-                        Some(self.start_scene_run())
-                    } else if action.source == buttons[1] && self.scene_run.active() {
-                        consumed = true;
-                        Some(
-                            self.scene_run
-                                .session
-                                .control(SceneExecutionControl::Pause)
-                                .map(|_| ()),
-                        )
-                    } else if action.source == buttons[2] && self.scene_run.active() {
-                        consumed = true;
-                        self.stop_scene_run();
-                        Some(Ok(()))
-                    } else {
-                        None
-                    };
-                    if let Some(Err(error)) = result {
-                        if self.scene_run.active() {
-                            self.set_scene_run_message(error);
-                        } else {
-                            self.set_scene_preview_error(Some(error));
-                        }
-                    }
-                }
-            }
+            self.handle_editor_titlebar_action(action);
             if let Some(id) = self.scene_run.viewport {
                 if let Some(nav) = ImageViewportAction::from_ui(action, id) {
                     let result = match nav.intent() {
@@ -467,7 +419,10 @@ impl CellEditor {
             }
         }
         self.update_scene_run_buttons();
-        consumed.then(|| FrameOutput::new(self.declarative.runtime_mut().render(size), true))
+        Some(FrameOutput::new(
+            self.declarative.runtime_mut().render(size),
+            true,
+        ))
     }
     pub(super) fn encode_scene_run(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) -> bool {
         if self.scene_run.retired_image {
@@ -698,13 +653,18 @@ mod tests {
         app.sync_scene_run_toolbar();
         id
     }
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn run_toolbar_survives_native_menu_removal_and_covered_editor_commands_are_disabled() {
-        let mut app = CellEditor::new();
+        let (_temporary, mut app, _) = super::super::blueprint_tests::fixture();
+        let asset = super::super::blueprint_tests::create_asset(
+            &mut app,
+            crate::project_controller::ProjectAssetTemplate::Scene,
+        );
+        super::super::blueprint_tests::open(&mut app, asset);
         app.with_workbench_mut(|w| w.set_title_bar_menu(None));
-        app.sync_scene_run_toolbar();
-        assert!(app.scene_run.buttons.is_none());
-        let body = mount_test_body(&mut app);
+        app.start_scene_run().unwrap();
+        let body = app.scene_run.body.unwrap();
         let mut input = input::UiInputCollector::default();
         let frame = app.update(
             &input.next_frame_with_delta(None, 0.016),
@@ -722,7 +682,7 @@ mod tests {
                 let w = w.as_any().downcast_ref::<Workbench>().unwrap();
                 (
                     w.region_bounds(WorkbenchRegion::TitleBar),
-                    w.title_bar().trailing().is_some(),
+                    w.title_bar().center().is_some(),
                 )
             })
             .unwrap();
@@ -736,39 +696,99 @@ mod tests {
         assert_eq!(bounds.min.y, title.max.y);
         assert_eq!(bounds.max, Vec2::new(1200., 800.));
         let [run, pause, stop] = app.scene_run.buttons.unwrap();
-        assert!(
-            app.declarative
-                .runtime()
-                .scene()
-                .with_widget(run, |w| w
-                    .as_any()
-                    .downcast_ref::<eui::Button>()
-                    .unwrap()
-                    .is_enabled())
-                .unwrap()
+        let enabled = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(run, |w| w.is_enabled())
+            .unwrap();
+        assert_eq!(
+            enabled,
+            matches!(
+                app.scene_run.session.state(),
+                SceneExecutionState::Paused
+                    | SceneExecutionState::Failed
+                    | SceneExecutionState::Stopped
+            )
         );
         assert!(
             !app.declarative
                 .runtime()
                 .scene()
-                .with_widget(pause, |w| w
-                    .as_any()
-                    .downcast_ref::<eui::Button>()
-                    .unwrap()
-                    .is_enabled())
+                .with_widget(pause, |w| w.is_enabled())
                 .unwrap()
         );
         assert!(
             app.declarative
                 .runtime()
                 .scene()
-                .with_widget(stop, |w| w
-                    .as_any()
-                    .downcast_ref::<eui::Button>()
-                    .unwrap()
-                    .is_enabled())
+                .with_widget(stop, |w| w.is_enabled())
                 .unwrap()
         );
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn titlebar_stop_restores_live_author_focus_after_control_replacement() {
+        let (_temporary, mut app, _) = super::super::blueprint_tests::fixture();
+        let asset = super::super::blueprint_tests::create_asset(
+            &mut app,
+            crate::project_controller::ProjectAssetTemplate::Scene,
+        );
+        super::super::blueprint_tests::open(&mut app, asset);
+        app.sync_scene_run_toolbar();
+        let run = app.scene_run.buttons.unwrap()[0];
+        app.declarative.runtime_mut().focus_widget(run);
+        super::super::blueprint_tests::settle(&mut app, None);
+        assert_eq!(
+            app.declarative.runtime().scene().focused_widget(),
+            Some(run)
+        );
+        assert!(
+            app.handle_editor_titlebar_action(&eui::UiAction::new(run, UiActionKind::Activated))
+        );
+        assert!(app.scene_run.active());
+        let stop = app.scene_run.buttons.unwrap()[2];
+        assert!(
+            app.handle_editor_titlebar_action(&eui::UiAction::new(stop, UiActionKind::Activated))
+        );
+        assert!(!app.scene_run.active());
+        super::super::blueprint_tests::settle(&mut app, None);
+        assert_eq!(
+            app.declarative.runtime().scene().focused_widget(),
+            Some(app.scene_run.buttons.unwrap()[0])
+        );
+        assert_ne!(app.scene_run.buttons.unwrap()[0], run);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn titlebar_retains_stop_after_failed_scene_preparation() {
+        let (_temporary, mut app, _) = super::super::blueprint_tests::fixture();
+        let asset = super::super::blueprint_tests::create_asset(
+            &mut app,
+            crate::project_controller::ProjectAssetTemplate::Scene,
+        );
+        super::super::blueprint_tests::open(&mut app, asset);
+        app.start_scene_run().unwrap();
+        let identity = app.scene_run.titlebar_source.clone().unwrap();
+        assert_eq!(
+            identity.3, "New Scene.scene",
+            "runtime keeps the active document title"
+        );
+        let run = app.scene_run.session.run_id().unwrap();
+        assert!(
+            app.scene_run
+                .session
+                .complete_preparation(run, Err("fixture failure".into()))
+                .is_err()
+        );
+        app.sync_scene_run_toolbar();
+        assert_eq!(app.scene_run.titlebar_source, Some(identity));
+        let stop = app.scene_run.buttons.unwrap()[2];
+        assert!(
+            app.handle_editor_titlebar_action(&eui::UiAction::new(stop, UiActionKind::Activated))
+        );
+        assert!(!app.scene_run.active());
+        assert!(app.scene_run.titlebar_source.is_none());
     }
     #[test]
     fn stop_cancels_running_resource_chain_and_restores_same_workbench_state() {

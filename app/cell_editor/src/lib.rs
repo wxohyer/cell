@@ -14,6 +14,7 @@ mod editor_input;
 mod editor_registry;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
+mod titlebar_toolbar;
 use scene_editor_frontend::effect_binding_dialog;
 mod effect_file_picker;
 mod gltf_source;

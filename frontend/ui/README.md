@@ -31,9 +31,12 @@ opens a three-column, four-row vector-icon grid. Custom anchors and mixed select
 are displayed explicitly; selecting a preset still submits one existing layout command.
 The live [`ui/document.eui.xml`](ui/document.eui.xml) declares the three-layer
 document/AnchorPanel shell. The current canvas stays a typed leaf; the toolbar
-declares its six actions as separate `UiAuthorTool` children under a small
-responsive layout widget. These retain the current 450×36 and compact geometry,
-press-time action, icon/text/selection treatment and per-document IDs. The old
+declares save, zoom out, zoom in and canvas size as four `UiAuthorTool` children
+under a small responsive layout widget, with 338×36 preferred geometry and compact
+icon cells. Their existing action indices (2–5), press-time activation and
+per-document IDs are retained. Design/preview mode is presented by the Host's
+TitleBar; `UiAuthorViews::mode` and `activate_titlebar_mode` use the same document
+state and preview interaction/clipboard lifecycle as the original mode buttons. The old
 monolithic `AuthorView` Toolbar branch has been removed; the bounded layout and
 button presentation now live in `author_toolbar` rather than the author canvas.
 `document::UiDocument` owns the applied author revision and is the sole installer

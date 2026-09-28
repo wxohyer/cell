@@ -17,6 +17,11 @@ mod hierarchy;
 mod hierarchy_tests;
 #[path = "ui/scene_run.rs"]
 mod scene_run;
+#[path = "ui/titlebar.rs"]
+mod titlebar;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/titlebar_tests.rs"]
+mod titlebar_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/visual_regression.rs"]
 mod visual_regression;
@@ -112,6 +117,7 @@ pub struct CellEditor {
     project_controller: ProjectController,
     scene_ui: crate::scene_ui::SceneUi,
     scene_run: scene_run::SceneRunUi,
+    editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
     structure_editor: Option<crate::editor_registry::EditorKind>,
     presented_document: Option<(
@@ -358,6 +364,7 @@ impl CellEditor {
             project_controller,
             scene_ui,
             scene_run: Default::default(),
+            editor_titlebar: None,
             editor_documents,
             structure_editor: None,
             presented_document: None,
@@ -3123,6 +3130,16 @@ impl EuiApplication for CellEditor {
                     }
                 }
                 self.apply_project_outcome(outcome);
+                // Retire the previous owner even when multiple tab switches share one frame.
+                self.sync_editor_titlebar();
+                changed = true;
+                continue;
+            }
+
+            if self.handle_editor_titlebar_action(action) {
+                if self.scene_run.active() {
+                    return FrameOutput::new(self.declarative.runtime_mut().render(size), true);
+                }
                 changed = true;
                 continue;
             }

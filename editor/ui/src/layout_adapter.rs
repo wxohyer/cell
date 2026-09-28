@@ -9,6 +9,9 @@ use eui::WidgetFactoryRegistry;
 #[cfg(test)]
 #[path = "layout_fragment_action_tests.rs"]
 mod fragment_action_tests;
+#[cfg(test)]
+#[path = "property_batch_tests.rs"]
+mod property_batch_tests;
 
 /// A complete, identity-checked change of only a Label's authored font-size override.
 /// The preview must resolve CSS and theme sources after applying this author projection.
@@ -329,7 +332,16 @@ pub(super) fn apply(
     }
     let mut document = adapter.decode_layout(bytes)?;
     validate_ref(asset, &document, &request.target)?;
-    let mut pending: Vec<_> = request.arguments.values().collect();
+    let property_edits = if request.operation.as_str() == "ui.properties_set" {
+        Some(parse_property_edits(asset, &document, request)?)
+    } else {
+        None
+    };
+    let mut pending: Vec<_> = if property_edits.is_some() {
+        Vec::new()
+    } else {
+        request.arguments.values().collect()
+    };
     while let Some(value) = pending.pop() {
         match value {
             SemanticValue::Reference(r) => validate_ref(asset, &document, r)?,
@@ -581,60 +593,15 @@ pub(super) fn apply(
                 .reparent(target, parent, index(request)?, policy, &registry, budget)
                 .map_err(adapter_error)?;
         }
+        "ui.properties_set" => {
+            for edit in property_edits.expect("batch was validated before traversal") {
+                apply_property(&mut document, edit.node, &edit.property, &edit.value)?;
+            }
+        }
         "ui.property_set" => {
             let key = argument_text(request, "ui.property_name")?;
             let value = argument(request, "ui.property_value")?;
-            match key {
-                "name" => LayoutPropertyDelta::prepare(
-                    &document,
-                    target,
-                    LayoutProperty::Name,
-                    LayoutPropertyValue::Name(text(value)?.into()),
-                )
-                .map_err(adapter_error)?
-                .apply(&mut document)
-                .map_err(adapter_error)?,
-                "text" => LayoutPropertyDelta::prepare(
-                    &document,
-                    target,
-                    LayoutProperty::Text,
-                    LayoutPropertyValue::Text(text(value)?.into()),
-                )
-                .map_err(adapter_error)?
-                .apply(&mut document)
-                .map_err(adapter_error)?,
-                "visible" => LayoutPropertyDelta::prepare(
-                    &document,
-                    target,
-                    LayoutProperty::Visible,
-                    LayoutPropertyValue::Visible(boolean(value)?),
-                )
-                .map_err(adapter_error)?
-                .apply(&mut document)
-                .map_err(adapter_error)?,
-                key if key.starts_with("attribute.") => {
-                    let attribute = key.strip_prefix("attribute.").expect("checked prefix");
-                    let value = if value == &SemanticValue::Null {
-                        None
-                    } else {
-                        Some(text(value)?.into())
-                    };
-                    LayoutPropertyDelta::prepare(
-                        &document,
-                        target,
-                        LayoutProperty::Attribute(attribute.into()),
-                        LayoutPropertyValue::Attribute(value),
-                    )
-                    .map_err(adapter_error)?
-                    .apply(&mut document)
-                    .map_err(adapter_error)?;
-                }
-                _ => {
-                    return Err(invalid(
-                        "schema-3 external placement must use ui.layout_set",
-                    ));
-                }
-            }
+            apply_property(&mut document, target, key, value)?;
         }
         "ui.binding_set" => {
             let node = document.nodes.get_mut(&target).expect("validated target");
@@ -686,6 +653,138 @@ fn index(request: &SemanticActionRequest) -> Result<usize, ProjectCommandError> 
 }
 fn argument_slot(request: &SemanticActionRequest) -> Result<StoredSlot, ProjectCommandError> {
     serde_json::from_value(semantic_json(argument(request, "ui.slot")?)?).map_err(adapter_error)
+}
+
+fn apply_property(
+    document: &mut LayoutDocument,
+    target: NodeId,
+    key: &str,
+    value: &SemanticValue,
+) -> Result<(), ProjectCommandError> {
+    match key {
+        "name" => LayoutPropertyDelta::prepare(
+            document,
+            target,
+            LayoutProperty::Name,
+            LayoutPropertyValue::Name(text(value)?.into()),
+        )
+        .map_err(adapter_error)?
+        .apply(document)
+        .map_err(adapter_error)?,
+        "text" => LayoutPropertyDelta::prepare(
+            document,
+            target,
+            LayoutProperty::Text,
+            LayoutPropertyValue::Text(text(value)?.into()),
+        )
+        .map_err(adapter_error)?
+        .apply(document)
+        .map_err(adapter_error)?,
+        "visible" => LayoutPropertyDelta::prepare(
+            document,
+            target,
+            LayoutProperty::Visible,
+            LayoutPropertyValue::Visible(boolean(value)?),
+        )
+        .map_err(adapter_error)?
+        .apply(document)
+        .map_err(adapter_error)?,
+        key if key.starts_with("attribute.") => {
+            let attribute = key.strip_prefix("attribute.").expect("checked prefix");
+            let value = if value == &SemanticValue::Null {
+                None
+            } else {
+                Some(text(value)?.into())
+            };
+            LayoutPropertyDelta::prepare(
+                document,
+                target,
+                LayoutProperty::Attribute(attribute.into()),
+                LayoutPropertyValue::Attribute(value),
+            )
+            .map_err(adapter_error)?
+            .apply(document)
+            .map_err(adapter_error)?;
+        }
+        _ => {
+            return Err(invalid(
+                "schema-3 external placement must use ui.layout_set",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn parse_property_edits(
+    asset: AssetId,
+    document: &LayoutDocument,
+    request: &SemanticActionRequest,
+) -> Result<Vec<crate::author_commands::UiPropertyEdit>, ProjectCommandError> {
+    use crate::author_commands::{
+        MAX_PROPERTY_BATCH_BYTES, MAX_PROPERTY_EDITS, UiAuthorCommandPlan, UiPropertyEdit,
+        validate_property_value,
+    };
+    let error = |error: crate::author_commands::UiAuthorPlanError| {
+        ProjectCommandError::new(
+            if error.code == cell_project::ProjectSessionErrorCode::BudgetExceeded {
+                ProjectErrorCode::BudgetExceeded
+            } else {
+                ProjectErrorCode::InvalidRequest
+            },
+            error.message,
+        )
+    };
+    if request.arguments.len() != 1 {
+        return Err(invalid("ui.properties_set requires only ui.edits"));
+    }
+    let Some(SemanticValue::List(values)) = request.arguments.get(&name("ui.edits")) else {
+        return Err(invalid("ui.edits must be a list"));
+    };
+    if values.is_empty() || values.len() > MAX_PROPERTY_EDITS {
+        return Err(ProjectCommandError::new(
+            ProjectErrorCode::BudgetExceeded,
+            "property batch requires 1..=256 edits",
+        ));
+    }
+    let mut edits = Vec::with_capacity(values.len());
+    let mut bytes = 0usize;
+    for value in values {
+        let SemanticValue::Object(fields) = value else {
+            return Err(invalid("property edit must be an object"));
+        };
+        if fields.len() != 3 {
+            return Err(invalid(
+                "property edit requires exactly ui.node, ui.property_name and ui.property_value",
+            ));
+        }
+        let Some(SemanticValue::Reference(reference)) = fields.get(&name("ui.node")) else {
+            return Err(invalid("property edit requires full ui.node reference"));
+        };
+        let Some(SemanticValue::Text(property)) = fields.get(&name("ui.property_name")) else {
+            return Err(invalid("property name must be text"));
+        };
+        let value = fields
+            .get(&name("ui.property_value"))
+            .ok_or_else(|| invalid("missing property value"))?;
+        bytes = bytes
+            .checked_add(validate_property_value(property, value).map_err(error)?)
+            .filter(|n| *n <= MAX_PROPERTY_BATCH_BYTES)
+            .ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::BudgetExceeded,
+                    "property batch exceeds 64 KiB",
+                )
+            })?;
+        validate_ref(asset, document, reference)?;
+        edits.push(UiPropertyEdit {
+            node: reference_widget(reference)?,
+            property: property.clone(),
+            value: value.clone(),
+        });
+    }
+    // Same pure policy, duplicate detection and encoded-argument budget as the frontend plan.
+    UiAuthorCommandPlan::properties_set(Some(asset), edits.clone()).map_err(error)?;
+    Ok(edits)
 }
 
 pub(super) fn duplicate(

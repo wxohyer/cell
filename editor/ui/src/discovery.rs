@@ -121,6 +121,17 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 ],
             ),
             op(
+                "ui.properties_set",
+                target,
+                crate::author_commands::PROPERTIES_SET_DESCRIPTION,
+                vec![p(
+                    "ui.edits",
+                    Some(List),
+                    true,
+                    "1..=256 objects: ui.node full Reference, ui.property_name Text, ui.property_value Text for name/text/attribute.*, Bool for visible, or Null only for attribute.* reset; encoded arguments <=64 KiB",
+                )],
+            ),
+            op(
                 "ui.layout_set",
                 target,
                 "Schema 3 only: atomically replace incoming typed Slot; expected_revision required.",

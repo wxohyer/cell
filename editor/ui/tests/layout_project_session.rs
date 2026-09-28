@@ -860,3 +860,131 @@ fn l6_multi_child_canvas_migration_builds_hits_and_reopens_with_stable_sources()
         exercise(&restored, &children);
     });
 }
+
+#[test]
+fn property_batch_is_one_project_edit_with_atomic_failure_history_save_and_reopen() {
+    use ui_editor::author_commands::{UiAuthorCommandPlan, UiPropertyEdit};
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let adapter = UiProjectAdapter::layout_authoring();
+        let root = UiProjectAdapter::initial_root(f.asset);
+        for revision in 0..2 {
+            let create = f.action(
+                root,
+                "ui.widget_create",
+                BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text("label".into()))]),
+                revision,
+            );
+            f.execute(create).await;
+        }
+        let before = adapter
+            .decode_layout(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let nodes = before.nodes[&root]
+            .children
+            .iter()
+            .map(|link| link.child)
+            .collect::<Vec<_>>();
+        let old_bytes = f.session.state().working_copies[&f.asset].bytes.clone();
+        let before_history = f.session.history_state().undo_len;
+        let plan = UiAuthorCommandPlan::properties_set(
+            Some(f.asset),
+            vec![
+                UiPropertyEdit {
+                    node: nodes[0],
+                    property: "name".into(),
+                    value: SemanticValue::Text(before.nodes[&nodes[1]].name.clone()),
+                },
+                UiPropertyEdit {
+                    node: nodes[1],
+                    property: "name".into(),
+                    value: SemanticValue::Text(before.nodes[&nodes[0]].name.clone()),
+                },
+                UiPropertyEdit {
+                    node: nodes[0],
+                    property: "text".into(),
+                    value: SemanticValue::Text("批量修改".into()),
+                },
+                UiPropertyEdit {
+                    node: nodes[1],
+                    property: "attribute.font-size".into(),
+                    value: SemanticValue::Text("24".into()),
+                },
+            ],
+        )
+        .unwrap();
+        let command = f.action(plan.target, plan.operation, plan.arguments, 2);
+        let request = f.request(command);
+        let frozen = f.session.prepare_command(&request).await.unwrap();
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, old_bytes);
+        let changes = frozen.changes().to_vec();
+        let result = f.session.apply_prepared(frozen).await;
+        assert_eq!(
+            result.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            result.diagnostics
+        );
+        assert_eq!(result.diff.changes, changes);
+        assert_eq!(f.session.history_state().undo_len, before_history + 1);
+        assert_eq!(f.session.state().working_copies[&f.asset].revision, 3);
+        let after_bytes = f.session.state().working_copies[&f.asset].bytes.clone();
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, old_bytes);
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].bytes,
+            after_bytes
+        );
+        // One invalid later builtin value cannot preserve the first candidate mutation.
+        let plan = UiAuthorCommandPlan::properties_set(
+            Some(f.asset),
+            vec![
+                UiPropertyEdit {
+                    node: nodes[0],
+                    property: "text".into(),
+                    value: SemanticValue::Text("must not apply".into()),
+                },
+                UiPropertyEdit {
+                    node: nodes[1],
+                    property: "attribute.font-size".into(),
+                    value: SemanticValue::Text("bad-number".into()),
+                },
+            ],
+        )
+        .unwrap();
+        let revision = f.session.state().working_copies[&f.asset].revision;
+        let command = f.action(plan.target, plan.operation, plan.arguments, revision);
+        let request = f.request(command);
+        let state = f.session.state().clone();
+        let history = f.session.history_state();
+        let project_revision = f.session.revision();
+        assert_eq!(
+            f.session.execute(&request).await.status,
+            ProjectCommandStatus::Rejected
+        );
+        assert_eq!(f.session.state(), &state);
+        assert_eq!(f.session.history_state(), history);
+        assert_eq!(f.session.revision(), project_revision);
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "Save property batch".into(),
+        })
+        .await;
+        let storage = f.session.into_storage();
+        let reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(940_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        let copy = &reopened.state().working_copies[&f.asset];
+        assert!(!copy.dirty);
+        assert_eq!(copy.bytes, after_bytes);
+        let restored = adapter.decode_layout(&copy.bytes).unwrap();
+        assert_eq!(restored.nodes[&nodes[0]].text, "批量修改");
+        assert_eq!(restored.nodes[&nodes[1]].attributes["font-size"], "24");
+    });
+}

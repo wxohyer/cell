@@ -150,7 +150,10 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             schema.operations.retain(|op| {
                 !matches!(
                     op.action.operation.as_str(),
-                    "ui.layout_set" | "ui.widget_clone" | "ui.widget_duplicate"
+                    "ui.layout_set"
+                        | "ui.widget_clone"
+                        | "ui.widget_duplicate"
+                        | "ui.properties_set"
                 )
             });
         }
@@ -177,7 +180,10 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                         id != document.root
                     }
                     "ui.widget_create" => document.nodes[&id].kind.is_container(),
-                    "ui.layout_set" | "ui.widget_clone" | "ui.widget_duplicate" => false,
+                    "ui.layout_set"
+                    | "ui.widget_clone"
+                    | "ui.widget_duplicate"
+                    | "ui.properties_set" => false,
                     _ => true,
                 })
                 .map(|op| op.action)

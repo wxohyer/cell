@@ -8,6 +8,100 @@ use db::AssetId;
 
 use crate::{NodeId, UiProjectAdapter, layout_document::StoredSlot, project_adapter::widget_ref};
 
+pub const MAX_PROPERTY_EDITS: usize = 256;
+pub const MAX_PROPERTY_BATCH_BYTES: usize = 64 * 1024;
+pub const PROPERTIES_SET_DESCRIPTION: &str = "Schema 3: atomically set 1..=256 name/text/visible/attribute.* properties on full current-asset widget references; ui.edits entries contain exactly ui.node, ui.property_name and ui.property_value. Null clears attribute overrides only. Duplicate node/property pairs, structural and behavior attributes are rejected. Encoded arguments are limited to 64 KiB; expected_revision is required.";
+
+/// Pure author parameters; the Host retains the original document/project revisions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiPropertyEdit {
+    pub node: NodeId,
+    pub property: String,
+    pub value: SemanticValue,
+}
+
+pub(crate) fn validate_property_value(
+    property: &str,
+    value: &SemanticValue,
+) -> Result<usize, UiAuthorPlanError> {
+    let invalid = || {
+        UiAuthorPlanError::new(
+            ProjectSessionErrorCode::InvalidRequest,
+            "批量属性类型或字段不合法",
+        )
+    };
+    let valid = match property {
+        "name" | "text" => matches!(value, SemanticValue::Text(_)),
+        "visible" => matches!(value, SemanticValue::Bool(_)),
+        key if key.starts_with("attribute.") => {
+            let key = &key[10..];
+            !key.is_empty()
+                && key.len() <= 128
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && !key.starts_with("bind")
+                && !key.starts_with("on")
+                && !key.starts_with("command")
+                && !key.starts_with("slot-")
+                && !matches!(
+                    key,
+                    "id" | "name"
+                        | "tag"
+                        | "text"
+                        | "visible"
+                        | "style"
+                        | "children"
+                        | "parent"
+                        | "root"
+                        | "key"
+                        | "source-key"
+                        | "row"
+                        | "column"
+                        | "min-size"
+                        | "max-size"
+                        | "resizable"
+                        | "x"
+                        | "y"
+                        | "position"
+                        | "size"
+                        | "bounds"
+                        | "width"
+                        | "height"
+                        | "min-width"
+                        | "min-height"
+                        | "max-width"
+                        | "max-height"
+                        | "margin"
+                        | "left"
+                        | "right"
+                        | "top"
+                        | "bottom"
+                )
+                && matches!(value, SemanticValue::Text(_) | SemanticValue::Null)
+        }
+        _ => false,
+    };
+    if !valid {
+        return Err(invalid());
+    }
+    let value_bytes = match value {
+        SemanticValue::Text(text) => text.len(),
+        _ => 5,
+    };
+    property
+        .len()
+        .checked_add(value_bytes)
+        .and_then(|n| n.checked_add(64))
+        .filter(|n| *n <= MAX_PROPERTY_BATCH_BYTES)
+        .ok_or_else(|| {
+            UiAuthorPlanError::new(
+                ProjectSessionErrorCode::BudgetExceeded,
+                "批量属性超出 64 KiB 预算",
+            )
+        })
+}
+
 pub struct UiAuthorCommandPlan {
     pub asset: AssetId,
     pub target: NodeId,
@@ -35,6 +129,70 @@ fn name(value: &str) -> SemanticName {
 }
 
 impl UiAuthorCommandPlan {
+    /// Plans one atomic property batch; final builtin/document validation runs in the Adapter.
+    pub fn properties_set(
+        asset: Option<AssetId>,
+        edits: Vec<UiPropertyEdit>,
+    ) -> Result<Self, UiAuthorPlanError> {
+        if edits.is_empty() || edits.len() > MAX_PROPERTY_EDITS {
+            return Err(UiAuthorPlanError::new(
+                ProjectSessionErrorCode::BudgetExceeded,
+                "批量属性须包含 1–256 项",
+            ));
+        }
+        let asset = asset.ok_or_else(|| {
+            UiAuthorPlanError::new(ProjectSessionErrorCode::InvalidTarget, "未打开 UI 资源")
+        })?;
+        let target = edits[0].node;
+        let mut pairs = std::collections::BTreeSet::new();
+        let mut bytes = 0usize;
+        for edit in &edits {
+            bytes = bytes
+                .checked_add(validate_property_value(&edit.property, &edit.value)?)
+                .filter(|n| *n <= MAX_PROPERTY_BATCH_BYTES)
+                .ok_or_else(|| {
+                    UiAuthorPlanError::new(
+                        ProjectSessionErrorCode::BudgetExceeded,
+                        "批量属性超出 64 KiB 预算",
+                    )
+                })?;
+            if !pairs.insert((edit.node, edit.property.as_str())) {
+                return Err(UiAuthorPlanError::new(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    "批量属性包含重复目标字段",
+                ));
+            }
+        }
+        let values = edits
+            .into_iter()
+            .map(|edit| {
+                SemanticValue::Object(BTreeMap::from([
+                    (
+                        name("ui.node"),
+                        SemanticValue::Reference(Box::new(widget_ref(asset, edit.node))),
+                    ),
+                    (name("ui.property_name"), SemanticValue::Text(edit.property)),
+                    (name("ui.property_value"), edit.value),
+                ]))
+            })
+            .collect();
+        let arguments = BTreeMap::from([(name("ui.edits"), SemanticValue::List(values))]);
+        let encoded = serde_json::to_vec(&arguments).map_err(|_| {
+            UiAuthorPlanError::new(ProjectSessionErrorCode::InvalidRequest, "无法编码批量属性")
+        })?;
+        if encoded.len() > MAX_PROPERTY_BATCH_BYTES {
+            return Err(UiAuthorPlanError::new(
+                ProjectSessionErrorCode::BudgetExceeded,
+                "批量属性编码超出 64 KiB 预算",
+            ));
+        }
+        Ok(Self {
+            asset,
+            target,
+            operation: "ui.properties_set",
+            arguments,
+        })
+    }
     pub fn duplicate_nodes(
         asset: Option<AssetId>,
         root: Option<NodeId>,

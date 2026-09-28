@@ -40,6 +40,22 @@ Widget、Session 或第二份作者文档。其它 UI 命令尚待沿此边界�
 
 批量 `ui.layout_set` 的 `ui.edits` 与单项 `ui.slot` 互斥，批量删除使用 `ui.nodes`。
 所有目标必须属于同一文档并带当前 revision，一次批量修改只生成一条历史；失败保留原字节。
+
+schema 3 的 `ui.properties_set` 提供多节点、多属性的原子修改，纯规划入口为
+`author_commands::UiAuthorCommandPlan::properties_set(asset, Vec<UiPropertyEdit>)`。
+`UiPropertyEdit` 保存 `node`、`property`、`value`；计划生成完整 `ui.widget` 引用，Host
+保留原 ProjectRevision 和作者 `expected_revision` 后经 `ProjectCommand::ApplySemanticAction`
+提交。CLI 使用相同协议；领域发现 schema 和节点 affordance 均发布此操作，旧 schema 2 不发布。
+
+参数只接受 `ui.edits` 列表，每项必须恰好包含 `ui.node`（完整 Reference）、
+`ui.property_name`（Text）与 `ui.property_value`。`name` / `text` 的值为 Text，
+`visible` 为 Bool，`attribute.<key>` 为 Text 或 Null（删除覆盖）；属性参数沿现有
+单属性校验，数值样式使用已有声明式文本表示。最多 256 项，编码后的参数最多 64 KiB。
+同一节点／属性重复、跨资产／过期引用、行为参数 `bind*` / `on*` / `command*` 和
+绕过层级或 Slot 的字段均整批拒绝；结构修改仍使用独立正式操作。
+批次先完成所有身份、形状和预算检查，再复用 `LayoutPropertyDelta` 形成一个候选，
+最后统一校验完整文档与 builtin 构造参数，因此支持交换节点名称等合法最终态。
+任何后项失败不产生部分修改；成功返回完整正反 Diff、一次 Project 历史。
 `ui.widget_clone` 复制完整子树，重新生成持久 ID 并分配全文件唯一的 `_copy` 名称；
 Grid 与 Dock 的新父边使用空单元/区域，内部子树的 Slot 保持。旧 schema 2 的发现结果
 不发布该操作。复制、重排和重设父级的正式应用入口见 [Cell Editor](../../app/cell_editor/README.md)。

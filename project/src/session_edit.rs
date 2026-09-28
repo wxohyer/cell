@@ -221,6 +221,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     Ok(change) => change,
                     Err(error) => return self.edit_failure(command, error),
                 };
+                if let Err(error) = self.ensure_change_epoch(&change).await {
+                    return self.edit_failure(command, error);
+                }
                 for requirement in change.authorization_requirements(false) {
                     if let Err(error) = self.authorize_requirement(&command.principal, requirement)
                     {

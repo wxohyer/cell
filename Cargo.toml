@@ -52,6 +52,7 @@ resolver = "3"
 
 [workspace.dependencies]
 blueprint_definition = { path = "blueprint_definition" }
+blueprint_editor = { path = "editor/blueprint" }
 cell_3d = { path = "three_d" }
 cell_3d_tools = { path = "three_d_tools" }
 cell_graphics = { path = "graphics" }

@@ -6,6 +6,8 @@ description = "Project and semantic editing adapters for Cell 3D documents"
 readme = "README.md"
 
 [dependencies]
+blueprint_definition = { workspace = true }
+blueprint_editor = { workspace = true }
 cell_3d = { workspace = true }
 cell_3d_tools = { workspace = true }
 cell_storage = { workspace = true }

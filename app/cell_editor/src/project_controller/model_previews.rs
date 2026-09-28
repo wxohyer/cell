@@ -678,6 +678,32 @@ async fn load_animations(
 mod tests {
     use super::super::tests::{controller_fixture, drain_scene_tasks};
     use super::*;
+    use cell_project::ProjectStoreProvider;
+
+    fn legacy_controller_fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join(format!("{name}.cell"));
+        let provider = cell_project::DesktopProjectStoreProvider::with_user_state_root(
+            directory.path().join("state"),
+        );
+        let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
+            name: name.into(),
+            locator: Some(ProjectLocator::DesktopPath(root.clone())),
+        }))
+        .unwrap();
+        drop(session);
+        drop(provider);
+        let mut controller = ProjectController::new();
+        let opened = controller.open_project(ProjectSelection::NativePath(
+            root.to_string_lossy().into_owned(),
+        ));
+        let outcomes = drain_scene_tasks(&mut controller, opened);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        (directory, controller)
+    }
 
     #[test]
     fn model_preview_waits_for_in_flight_thumbnail_then_takes_read_priority() {
@@ -1270,7 +1296,8 @@ mod tests {
                 true,
             ),
         ] {
-            let (directory, mut controller) = controller_fixture(&format!("ModelPreview{name}"));
+            let (directory, mut controller) =
+                legacy_controller_fixture(&format!("ModelPreview{name}"));
             let before_import = controller.image_authority_for_test();
             let initial = controller.scene_import_glb(bytes.clone(), format!("{name}.glb"));
             let mut outcomes = drain_scene_tasks(&mut controller, initial);

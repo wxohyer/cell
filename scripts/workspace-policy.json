@@ -101,6 +101,8 @@
     "asset_preview": ["cell_3d", "cell_3d_tools", "cell_graphics", "cell_id", "cell_permission", "cell_project", "db", "editor_resources", "editor_ui_shared", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "scene_view", "cell_storage"],
     "resource_browser": ["cell_project", "db", "eui_components", "eui_project"],
     "ui_editor": [
+      "blueprint_definition",
+      "blueprint_editor",
       "cell_id",
       "cell_semantics",
       "cell_project",
@@ -109,6 +111,8 @@
       "math"
     ],
     "scene_editor": [
+      "blueprint_definition",
+      "blueprint_editor",
       "cell_id",
       "cell_semantics",
       "cell_project",
@@ -123,6 +127,7 @@
       "math"
     ],
     "cell_3d": [
+      "blueprint_definition",
       "cell_id",
       "db",
       "math"

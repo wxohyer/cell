@@ -31,6 +31,10 @@ pub struct ProjectDomainMigrationPlan {
     pub(crate) before: ProjectResourceState,
     pub(crate) after: ProjectResourceState,
     pub(crate) history: Vec<u8>,
+    pub(crate) selected_assets: Vec<AssetId>,
+    pub(crate) author_stamp: Option<(u64, usize, u64)>,
+    pub(crate) label: String,
+    estimated_size: usize,
     objects: BTreeMap<BlobId, Vec<u8>>,
     backups: BTreeMap<BlobId, Vec<u8>>,
     entries: Vec<DomainMigrationEntry>,
@@ -57,6 +61,9 @@ impl ProjectDomainMigrationPlan {
     pub fn history_backup_bytes(&self) -> usize {
         self.history.len()
     }
+    pub fn estimated_size_bytes(&self) -> usize {
+        self.estimated_size
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -79,12 +86,13 @@ struct Intent {
 }
 impl Intent {
     fn validate_schema(&self) -> Result<(), ProjectCommitError> {
-        if !matches!(self.schema, 1..=5)
+        if !matches!(self.schema, 1..=6)
             || (self.schema == 1 && !self.relation_objects.is_empty())
             || (self.schema < 3 && (self.target_epoch.is_some() || self.head.schema_version > 4))
             || (self.schema == 3 && (self.target_epoch != Some(5) || self.head.schema_version > 5))
             || (self.schema == 4 && (self.target_epoch != Some(6) || self.head.schema_version > 6))
             || (self.schema == 5 && (self.target_epoch != Some(7) || self.head.schema_version > 7))
+            || (self.schema == 6 && (self.target_epoch != Some(8) || self.head.schema_version > 8))
         {
             return Err(conflict("unsupported domain migration intent"));
         }
@@ -268,7 +276,8 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     if size > LIMIT {
         return Err(invalid("migration state/history backup exceeds 256 MiB"));
     }
-    for asset in selected {
+    for asset in &selected {
+        let asset = *asset;
         for capability in ["asset.view", "project.domain.edit", "project.domain.commit"] {
             crate::external_plan::authorize(state, &principal, capability, Some(asset))?;
         }
@@ -420,6 +429,8 @@ pub(crate) async fn prepare<S: AsyncStorage>(
             // project epoch and the first subsequent edit would disagree. It remains dirty
             // until the author explicitly saves it, because no Content baseline existed.
             let initial = adapter.create_document(asset)?;
+            adapter.validate_document(&initial)?;
+            target_epoch = target_epoch.max(adapter.minimum_document_epoch(&initial)?);
             if let Some(migration) = adapter.migrate_document(asset, &initial)? {
                 target_epoch = target_epoch.max(adapter.minimum_document_epoch(&migration.bytes)?);
                 let before = BlobId::for_bytes(&initial);
@@ -476,7 +487,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     )
     .await?;
     target_epoch = target_epoch.max(relations.minimum_epoch);
-    if !(3..=7).contains(&target_epoch) {
+    if !(3..=8).contains(&target_epoch) {
         return Err(invalid("unsupported migration target epoch"));
     }
     verify_existing_relations(storage, state, &relations.objects).await?;
@@ -497,6 +508,10 @@ pub(crate) async fn prepare<S: AsyncStorage>(
         before: state.clone(),
         after,
         history,
+        selected_assets: selected.into_iter().collect(),
+        author_stamp: None,
+        label: "Migrate persistent author identities".into(),
+        estimated_size: total,
         objects,
         backups,
         entries,
@@ -589,7 +604,9 @@ pub(crate) async fn install<S: AsyncStorage>(
     let intent = Intent {
         // Older recovery code ignores unknown fields. A distinct intent schema is
         // necessary before publishing a barrier, not only in the final Head format.
-        schema: if plan.target_epoch >= 7 {
+        schema: if plan.target_epoch >= 8 {
+            6
+        } else if plan.target_epoch >= 7 {
             5
         } else if plan.target_epoch >= 6 {
             4

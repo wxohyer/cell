@@ -34,7 +34,7 @@ fn tool(
     required: &[&str],
     read_only: bool,
 ) -> Value {
-    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read_only && name!="editor.view_intent","destructiveHint":matches!(name,"command.apply"|"history.undo"|"history.redo"|"project.save_all"|"document.save"),"idempotentHint":read_only || name=="operation.ack","openWorldHint":false}})
+    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read_only && name!="editor.view_intent","destructiveHint":matches!(name,"command.apply"|"history.undo"|"history.redo"|"project.save_all"|"document.save"|"domain.migration.apply"),"idempotentHint":read_only || name=="operation.ack","openWorldHint":false}})
 }
 pub fn tools() -> Value {
     let revision = json!({"type":"integer","minimum":0,"description":"Exact project_revision from the authorized query; never replaced with latest."});
@@ -86,7 +86,7 @@ pub fn tools() -> Value {
         ),
         tool(
             "command.prepare",
-            "Prepare a declared ProjectCommand at the exact baseline. Returns an operation ID; wait for its full Diff and opaque prepared handle. Does not write. E5 bindings, filesystem and lifecycle operations are unavailable.",
+            "Prepare a declared ProjectCommand at the exact baseline. Returns an operation ID; wait for its full Diff and opaque prepared handle. Does not write. Discover formally typed behavior operations on the owner asset. Arbitrary bind/on/command properties, external fragments, filesystem and lifecycle operations are unavailable.",
             json!({"command":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]},"label":{"type":"string","maxLength":1024},"expected_revision":revision}),
             &["command", "label", "expected_revision"],
             false
@@ -96,6 +96,20 @@ pub fn tools() -> Value {
             "Consume the original reviewed handle once. Never replay after Unknown. Returns an operation ID, not an assertion that Content was saved.",
             json!({"prepared":{"type":"string"}}),
             &["prepared"],
+            false
+        ),
+        tool(
+            "domain.migration.prepare",
+            "Prepare the formal project-wide domain migration barrier from the exact project revision. Returns an opaque migration handle and complete review. Saved/dirty/history images may all be affected; requires whole-project authorization. Does not apply. Review target epoch, backups, identity maps and history archive before proceeding.",
+            json!({"assets":{"type":"array","items":asset,"maxItems":4096,"uniqueItems":true,"description":"Selected asset hints; actual migration can include the complete project closure."},"label":{"type":"string","maxLength":1024},"expected_revision":revision}),
+            &["assets", "label", "expected_revision"],
+            false
+        ),
+        tool(
+            "domain.migration.apply",
+            "Consume the original same-session migration ticket once. Makes an explicit backup and history barrier; this is not an ordinary Undo transaction. Unknown outcomes must be recovered, never replayed. Returns an operation ID; wait, review result and acknowledge it.",
+            json!({"migration":{"type":"string","format":"uuid"}}),
+            &["migration"],
             false
         ),
         tool(
@@ -244,6 +258,8 @@ fn call(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         "document.query" => "query",
         "command.prepare" => "prepare",
         "command.apply" => "apply",
+        "domain.migration.prepare" => "migration_prepare",
+        "domain.migration.apply" => "migration_apply",
         "operation.get" => "operation",
         "operation.ack" => "operation_ack",
         "project.entrypoint" => "entrypoint",
@@ -345,7 +361,7 @@ pub fn run(
                         MCP_VERSION
                     };
                     Ok(
-                        json!({"protocolVersion":negotiated,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"cell-editor-bridge","version":env!("CARGO_PKG_VERSION")},"instructions":"Connect to the running editor; wait each operation and review Diff before apply. Unknown never means retry-safe. Business bindings are excluded."}),
+                        json!({"protocolVersion":negotiated,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"cell-editor-bridge","version":env!("CARGO_PKG_VERSION")},"instructions":"Connect to the running editor; wait each operation and review Diff before apply. Unknown never means retry-safe. Typed author operations are discovered on the owner asset. Arbitrary behavior attributes remain unavailable."}),
                     )
                 }
             }
@@ -429,7 +445,7 @@ mod tests {
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[0]["error"]["code"], -32000);
         assert_eq!(messages[1]["result"]["protocolVersion"], MCP_VERSION);
-        assert_eq!(messages[2]["result"]["tools"].as_array().unwrap().len(), 19);
+        assert_eq!(messages[2]["result"]["tools"].as_array().unwrap().len(), 21);
         assert_eq!(messages[3]["error"]["code"], -32700);
     }
     #[test]

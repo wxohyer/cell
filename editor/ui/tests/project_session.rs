@@ -521,7 +521,33 @@ fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
         assert_eq!(fixture.session.history_state(), history);
         assert!(!first.dirty);
         assert!(!first.read_only);
-        assert_eq!(first.schema.operations.len(), 7);
+        // The original schema-2 UI operations remain available; shared behavior
+        // discovery is additive for schema-4 images handled by the same adapter.
+        assert_eq!(
+            first
+                .schema
+                .operations
+                .iter()
+                .filter(|operation| operation.action.operation.as_str().starts_with("ui."))
+                .count(),
+            7
+        );
+        for operation in blueprint_editor::behavior::behavior_operation_schema().operations {
+            assert!(
+                first
+                    .schema
+                    .operations
+                    .iter()
+                    .any(|candidate| candidate.action.operation == operation.action.operation)
+            );
+        }
+        assert!(
+            !first
+                .snapshot
+                .nodes
+                .iter()
+                .any(|node| node.reference.kind.as_str() == "behavior.owner")
+        );
         let root = &first.snapshot.nodes[0];
         assert!(
             root.affordances

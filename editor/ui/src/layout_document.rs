@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const LAYOUT_DOCUMENT_SCHEMA_VERSION: u32 = 3;
+pub const BEHAVIOR_DOCUMENT_SCHEMA_VERSION: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutBudget {
@@ -85,6 +86,8 @@ impl UiLayoutNode {
 /// No cached parent map or node position/size is serialized. Root size comes from the host.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutDocument {
+    pub schema_version: u32,
+    pub behavior: Option<crate::behavior::UiEmbeddedBehavior>,
     pub title: String,
     pub root: UiNodeId,
     pub nodes: BTreeMap<UiNodeId, UiLayoutNode>,
@@ -152,12 +155,21 @@ pub struct LoweredLayoutDocument {
 impl LayoutDocument {
     pub fn new(title: impl Into<String>, root: UiLayoutNode) -> Self {
         Self {
+            schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
+            behavior: None,
             title: title.into(),
             root: root.id,
             nodes: BTreeMap::from([(root.id, root)]),
             stylesheet: String::new(),
         }
     }
+    /// New behavior-capable author format; upgrading an existing image remains explicit.
+    pub fn new_behavior_document(title: impl Into<String>, root: UiLayoutNode) -> Self {
+        let mut document = Self::new(title, root);
+        document.schema_version = BEHAVIOR_DOCUMENT_SCHEMA_VERSION;
+        document
+    }
+
     pub fn node(&self, id: UiNodeId) -> Option<&UiLayoutNode> {
         self.nodes.get(&id)
     }
@@ -202,6 +214,21 @@ impl LayoutDocument {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<(), LayoutError> {
+        if !matches!(
+            self.schema_version,
+            LAYOUT_DOCUMENT_SCHEMA_VERSION | BEHAVIOR_DOCUMENT_SCHEMA_VERSION
+        ) {
+            return Err(error(
+                "schema_version",
+                "UI layout accepts schema 3 or 4 only",
+            ));
+        }
+        if self.schema_version != BEHAVIOR_DOCUMENT_SCHEMA_VERSION && self.behavior.is_some() {
+            return Err(error(
+                "behavior",
+                "embedded behavior requires explicit schema-4 migration",
+            ));
+        }
         if self.nodes.is_empty() || self.nodes.len() > budget.max_nodes {
             return Err(error("nodes", "node budget exceeded or empty graph"));
         }
@@ -397,6 +424,16 @@ impl LayoutDocument {
                     .map(ToString::to_string)
                     .unwrap_or_else(|| "pure layout validation budget exceeded".into()),
             ));
+        }
+        if let Some(behavior) = &self.behavior {
+            blueprint_editor::behavior::validate_behavior_content(
+                behavior,
+                &crate::behavior::UiBehaviorHost {
+                    asset: None,
+                    document: self,
+                },
+            )
+            .map_err(|problem| error("behavior", problem.to_string()))?;
         }
         Ok(())
     }
@@ -741,6 +778,25 @@ impl LayoutDocument {
             Ok(())
         })
     }
+    pub(crate) fn reject_bound_subtree_copy(
+        &self,
+        ids: &BTreeSet<UiNodeId>,
+    ) -> Result<(), LayoutError> {
+        if self.behavior.as_ref().is_some_and(|behavior| {
+            behavior
+                .slot
+                .targets
+                .values()
+                .any(|target| ids.contains(&target.node()))
+        }) {
+            return Err(error(
+                "behavior.copy",
+                "this subtree owns behavior bindings; copying its logical closure is not supported, use a complete resource copy",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn clone_subtree(
         &mut self,
         source: UiNodeId,
@@ -755,6 +811,7 @@ impl LayoutDocument {
                 return Err(error("source", "source does not exist"));
             }
             let ids = doc.subtree_ids(source);
+            doc.reject_bound_subtree_copy(&ids.iter().copied().collect())?;
             if doc.nodes.len().saturating_add(ids.len()) > budget.max_nodes {
                 return Err(error("nodes", "clone exceeds node budget"));
             }
@@ -974,7 +1031,8 @@ impl LayoutDocument {
     ) -> Result<Vec<u8>, LayoutError> {
         self.validate_tree(registry, budget)?;
         let stored = StoredDocument {
-            schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
+            schema_version: self.schema_version,
+            behavior: self.behavior.clone(),
             title: self.title.clone(),
             root: self.root,
             nodes: self.nodes.values().cloned().collect(),
@@ -996,10 +1054,13 @@ impl LayoutDocument {
         }
         let stored: StoredDocument =
             serde_json::from_slice(bytes).map_err(|e| error("codec", e.to_string()))?;
-        if stored.schema_version != LAYOUT_DOCUMENT_SCHEMA_VERSION {
+        if !matches!(
+            stored.schema_version,
+            LAYOUT_DOCUMENT_SCHEMA_VERSION | BEHAVIOR_DOCUMENT_SCHEMA_VERSION
+        ) {
             return Err(error(
                 "schema_version",
-                "only schema 3 is accepted; legacy migration must be explicit",
+                "only schema 3 or 4 is accepted; legacy migration must be explicit",
             ));
         }
         if stored.nodes.len() > budget.max_nodes {
@@ -1012,6 +1073,8 @@ impl LayoutDocument {
             }
         }
         let document = Self {
+            schema_version: stored.schema_version,
+            behavior: stored.behavior,
             title: stored.title,
             root: stored.root,
             nodes,
@@ -1216,6 +1279,8 @@ fn bypass_attribute(key: &str) -> bool {
 #[serde(deny_unknown_fields)]
 struct StoredDocument {
     schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    behavior: Option<crate::behavior::UiEmbeddedBehavior>,
     title: String,
     root: UiNodeId,
     nodes: Vec<UiLayoutNode>,
@@ -1307,7 +1372,7 @@ mod tests {
             assert!(node.get("slot").is_none());
             assert!(node.get("parent").is_none());
         }
-        for version in [2, 4] {
+        for version in [2, 5] {
             let mut value = value.clone();
             value["schema_version"] = version.into();
             assert!(
@@ -1319,6 +1384,26 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn schema_four_roundtrip_preserves_version_and_schema_three_stays_three() {
+        let (mut document, registry, _, _) = fixture();
+        let legacy = document.encode(&registry, LayoutBudget::default()).unwrap();
+        assert_eq!(
+            LayoutDocument::decode(&legacy, &registry, LayoutBudget::default())
+                .unwrap()
+                .schema_version,
+            3
+        );
+        document.schema_version = BEHAVIOR_DOCUMENT_SCHEMA_VERSION;
+        let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
+        let decoded = LayoutDocument::decode(&bytes, &registry, LayoutBudget::default()).unwrap();
+        assert_eq!(decoded, document);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["schema_version"],
+            4
+        );
     }
 
     #[test]

@@ -24,6 +24,9 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::configured(false, false).await
+    }
+    async fn configured(definition_authoring: bool, empty: bool) -> Self {
         let mut ids = SequenceIdGenerator::new(1_000);
         let project = ids.generate::<ProjectId>();
         let asset = ids.generate();
@@ -43,6 +46,9 @@ impl Fixture {
                 updated_at: now,
             },
         );
+        if empty {
+            catalog.assets.clear();
+        }
         let scope = "project"
             .parse::<ScopePath>()
             .unwrap()
@@ -82,7 +88,11 @@ impl Fixture {
         .await
         .unwrap();
         session
-            .register_domain_adapter(Arc::new(BlueprintProjectAdapter::new()))
+            .register_domain_adapter(Arc::new(if definition_authoring {
+                BlueprintProjectAdapter::definition_authoring()
+            } else {
+                BlueprintProjectAdapter::new()
+            }))
             .unwrap();
         Self {
             principal,
@@ -771,7 +781,26 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
         let mut f = Fixture::new().await;
         let query = ProjectDomainQuery::new(f.asset);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
-        assert_eq!(before.schema.operations.len(), 11);
+        assert_eq!(
+            before
+                .schema
+                .operations
+                .iter()
+                .filter(|operation| operation
+                    .action
+                    .operation
+                    .as_str()
+                    .starts_with("blueprint."))
+                .count(),
+            11
+        );
+        assert!(
+            before
+                .schema
+                .operations
+                .iter()
+                .any(|operation| operation.action.operation.as_str() == "behavior.variable_create")
+        );
         for operation in [
             "blueprint.nodes_move",
             "blueprint.node_clone",
@@ -874,6 +903,255 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
                 .nodes
                 .len(),
             after.snapshot.nodes.len()
+        );
+    });
+}
+
+#[test]
+fn definition_migration_preserves_both_images_and_behavior_edits_share_history_copy_and_reopen() {
+    use blueprint_editor::behavior::{definition_ref, member_ref};
+    use blueprint_editor::{AuthorValue, GraphTarget};
+    use cell_project::ProjectDomainQuery;
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let create = f.semantic_request(
+            reference(f.asset, "blueprint.graph", "graph/main"),
+            "blueprint.node_create",
+            [
+                (
+                    name("blueprint.node_kind"),
+                    SemanticValue::Text("blueprint.data.float".into()),
+                ),
+                (name("blueprint.position_x"), SemanticValue::Number(1.)),
+                (name("blueprint.position_y"), SemanticValue::Number(2.)),
+            ]
+            .into(),
+            0,
+        );
+        f.execute(create).await;
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "legacy baseline".into(),
+        })
+        .await;
+        let adapter = BlueprintProjectAdapter::new();
+        let old = adapter
+            .decode(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let node = old.nodes[0].id;
+        let edit = f.semantic_request(
+            reference(
+                f.asset,
+                "blueprint.node",
+                &format!("graph/main/node/{node}"),
+            ),
+            "blueprint.property_set",
+            [
+                (
+                    name("blueprint.property_name"),
+                    SemanticValue::Text("blueprint.value".into()),
+                ),
+                (name("blueprint.property_value"), SemanticValue::Number(42.)),
+            ]
+            .into(),
+            f.session.state().working_copies[&f.asset].revision,
+        );
+        f.execute(edit).await;
+        f.execute(ProjectCommand::MigrateDomains {
+            assets: vec![f.asset],
+        })
+        .await;
+        let draft = adapter
+            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let path = VirtualPath::new(
+            cell_storage::StorageScheme::Project,
+            format!(
+                "Content/{}",
+                f.session.state().catalog.assets[&f.asset].path.as_str()
+            ),
+        )
+        .unwrap();
+        let saved = adapter
+            .decode_definition(
+                &f.session
+                    .storage()
+                    .read(&path, &OperationContext::default())
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(draft.behavior.definition.id, saved.behavior.definition.id);
+        assert_eq!(draft.main_graph, saved.main_graph);
+        assert_eq!(
+            draft
+                .behavior
+                .definition
+                .graph(draft.main_graph)
+                .unwrap()
+                .nodes[0]
+                .id,
+            node
+        );
+        assert_eq!(
+            saved
+                .behavior
+                .definition
+                .graph(saved.main_graph)
+                .unwrap()
+                .nodes[0]
+                .id,
+            node
+        );
+        assert_eq!(
+            draft
+                .behavior
+                .definition
+                .graph(draft.main_graph)
+                .unwrap()
+                .nodes[0]
+                .property,
+            blueprint_editor::NodeProperty::Float(42.)
+        );
+        assert_eq!(
+            saved
+                .behavior
+                .definition
+                .graph(saved.main_graph)
+                .unwrap()
+                .nodes[0]
+                .property,
+            blueprint_editor::NodeProperty::Float(1.)
+        );
+        assert!(f.session.state().working_copies[&f.asset].dirty);
+        let before = f.session.history_state().undo_len;
+        let revision = f.session.state().working_copies[&f.asset].revision;
+        let create = f.semantic_request(
+            definition_ref(f.asset.into_raw(), draft.behavior.definition.id),
+            "behavior.variable_create",
+            [
+                (name("behavior.name"), SemanticValue::Text("count".into())),
+                (name("behavior.type"), SemanticValue::Text("integer".into())),
+            ]
+            .into(),
+            revision,
+        );
+        f.execute(create).await;
+        assert_eq!(f.session.history_state().undo_len, before + 1);
+        let current = adapter
+            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let variable = current.behavior.definition.variables[0].id;
+        f.execute(ProjectCommand::Undo).await;
+        assert!(
+            adapter
+                .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+                .unwrap()
+                .behavior
+                .definition
+                .variables
+                .is_empty()
+        );
+        f.execute(ProjectCommand::Redo).await;
+        let current = adapter
+            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        assert_eq!(current.behavior.definition.variables[0].id, variable);
+        let revision = f.session.state().working_copies[&f.asset].revision;
+        let initial = f.semantic_request(
+            member_ref(
+                f.asset.into_raw(),
+                current.behavior.definition.id,
+                "variables",
+                variable,
+            ),
+            "behavior.slot_initial_set",
+            [(
+                name("behavior.value"),
+                blueprint_editor::behavior::author_value_semantic(&AuthorValue::Integer(3)),
+            )]
+            .into(),
+            revision,
+        );
+        f.execute(initial).await;
+        let mut query = ProjectDomainQuery::new(f.asset);
+        query.query.scope = Some(definition_ref(
+            f.asset.into_raw(),
+            current.behavior.definition.id,
+        ));
+        query.query.include_descendants = true;
+        let discovery = f.session.query_domain(&f.principal, &query).await.unwrap();
+        assert!(
+            discovery
+                .snapshot
+                .nodes
+                .iter()
+                .any(|node| node.reference.kind.as_str() == "blueprint.variable")
+        );
+        assert!(discovery.snapshot.nodes.iter().any(|node| node.reference
+            == blueprint_editor::graph_semantic_ref(
+                f.asset.into_raw(),
+                GraphTarget::Definition {
+                    definition: current.behavior.definition.id,
+                    graph: current.main_graph
+                }
+            )));
+        f.execute(ProjectCommand::DuplicateAssets {
+            assets: vec![f.asset],
+            destination: ProjectEntryRef::Folder {
+                path: AssetPath::new("Blueprints").unwrap(),
+            },
+        })
+        .await;
+        let copy = f
+            .session
+            .state()
+            .catalog
+            .assets
+            .values()
+            .find(|asset| asset.id != f.asset)
+            .unwrap()
+            .id;
+        let copied = adapter
+            .decode_definition(&f.session.state().working_copies[&copy].bytes)
+            .unwrap();
+        assert_ne!(
+            copied.behavior.definition.id,
+            current.behavior.definition.id
+        );
+        assert_ne!(copied.behavior.definition.variables[0].id, variable);
+        assert_eq!(
+            copied.behavior.slot.initial_values[&copied.behavior.definition.variables[0].id],
+            AuthorValue::Integer(3)
+        );
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "definition save".into(),
+        })
+        .await;
+        let storage = f.session.into_storage();
+        let mut reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(990_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(BlueprintProjectAdapter::definition_authoring()))
+            .unwrap();
+        let reopened_doc = adapter
+            .decode_definition(
+                &reopened
+                    .storage()
+                    .read(&path, &OperationContext::default())
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(reopened_doc.behavior.definition.variables[0].id, variable);
+        assert_eq!(
+            reopened_doc.behavior.slot.initial_values[&variable],
+            AuthorValue::Integer(3)
         );
     });
 }
@@ -1148,5 +1426,71 @@ fn blueprint_group_move_one_history_step_conflict_undo_and_save_reopen() {
             .register_domain_adapter(Arc::new(BlueprintProjectAdapter::new()))
             .unwrap();
         assert_eq!(reopened.state().working_copies[&f.asset].bytes, after);
+    });
+}
+
+#[test]
+fn standalone_only_empty_project_can_explicitly_upgrade_then_create_its_first_definition() {
+    use cell_project::ProjectDomainAdapter;
+    pollster::block_on(async {
+        let mut f = Fixture::configured(true, true).await;
+        assert!(f.session.state().catalog.assets.is_empty());
+        f.execute(ProjectCommand::MigrateDomains { assets: Vec::new() })
+            .await;
+        f.execute(ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Project {
+                id: f.session.state().catalog.project_id,
+            },
+            name: "Main.blueprint".into(),
+            kind: AssetKind::Blueprint,
+        })
+        .await;
+        let asset = *f.session.state().catalog.assets.keys().next().unwrap();
+        f.asset = asset;
+        let view = f
+            .session
+            .query_domain(&f.principal, &cell_project::ProjectDomainQuery::new(asset))
+            .await
+            .unwrap();
+        let definition = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|node| node.reference.kind.as_str() == "blueprint.definition")
+            .unwrap()
+            .reference
+            .clone();
+        let edit = f.semantic_request(
+            definition,
+            "behavior.variable_create",
+            [
+                (name("behavior.name"), SemanticValue::Text("first".into())),
+                (name("behavior.type"), SemanticValue::Text("integer".into())),
+            ]
+            .into(),
+            view.snapshot.revision,
+        );
+        f.execute(edit).await;
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset,
+            message: "first definition".into(),
+        })
+        .await;
+        let path = VirtualPath::new(
+            cell_storage::StorageScheme::Project,
+            format!(
+                "Content/{}",
+                f.session.state().catalog.assets[&asset].path.as_str()
+            ),
+        )
+        .unwrap();
+        let bytes = f
+            .session
+            .storage()
+            .read(&path, &OperationContext::default())
+            .unwrap();
+        let adapter = BlueprintProjectAdapter::definition_authoring();
+        assert_eq!(adapter.decode_definition(&bytes).unwrap().schema_version, 3);
+        assert_eq!(adapter.minimum_document_epoch(&bytes).unwrap(), 8);
     });
 }

@@ -1,7 +1,7 @@
 use crate::{
     ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError, ProjectCommandRequest,
-    ProjectDependencyImpact, ProjectDomainAdapter, ProjectErrorCode, ProjectResourceState,
-    ProjectWorkingCopy,
+    ProjectDependencyImpact, ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectErrorCode,
+    ProjectResourceState, ProjectWorkingCopy,
 };
 use cell_id::NamespacedIdGenerator;
 use cell_storage::{AsyncStorage, OperationContext, StorageScheme, VirtualPath};
@@ -77,31 +77,60 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             needed.insert((edge.target, revision));
         }
     }
-    let revision_map: BTreeMap<_, AssetRevisionId> = needed
-        .iter()
-        .map(|key| {
-            (
-                *key,
-                ids.derive(format!("copy/revision/{}/{}", key.0, key.1)),
-            )
-        })
-        .collect();
-    let mut new_objects = BTreeMap::new();
-    let mut baselines = BTreeMap::new();
+    // Discover the complete exact-version closure before allocating or rewriting
+    // any image. The dependency index alone does not cover dirty author bodies.
     let mut input_budget = 0_usize;
-    for (source, old_revision) in &needed {
-        let mut revision = state
-            .catalog
-            .revisions
-            .get(old_revision)
-            .cloned()
-            .ok_or_else(|| invalid("copy revision does not exist"))?;
-        if revision.asset_id != *source {
-            return Err(invalid("copy revision belongs to another source"));
+    let mut reference_budget = 0_usize;
+    let mut initial_documents = BTreeMap::new();
+    for source in &selected {
+        let original = &state.catalog.assets[source];
+        let adapter = adapter_for(
+            &original.kind,
+            adapters,
+            original.current_revision.is_none() && !state.working_copies.contains_key(source),
+        )?;
+        if let Some(copy) = state.working_copies.get(source) {
+            input_budget = checked_budget(input_budget, copy.bytes.len() as u64)?;
+            collect_pinned(
+                adapter,
+                &copy.bytes,
+                &selected,
+                &mut needed,
+                &mut reference_budget,
+            )?;
+        } else if original.current_revision.is_none()
+            && let Some(adapter) = adapter
+        {
+            let bytes = adapter.create_document(*source)?;
+            input_budget = checked_budget(input_budget, bytes.len() as u64)?;
+            collect_pinned(
+                Some(adapter),
+                &bytes,
+                &selected,
+                &mut needed,
+                &mut reference_budget,
+            )?;
+            initial_documents.insert(*source, bytes);
+        }
+    }
+    let mut images = BTreeMap::new();
+    let mut pending = needed.clone();
+    while let Some((source, old_revision)) = pending.pop_first() {
+        if needed.len() > 16_384 {
+            return Err(invalid("copy exact-version closure exceeds 16384 images"));
+        }
+        let revision = state.catalog.revisions.get(&old_revision).ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "copy cannot reconstruct the referenced exact revision",
+            )
+        })?;
+        if revision.asset_id != source {
+            return Err(invalid("copy exact revision belongs to another source"));
         }
         let primary = revision
             .blobs
-            .iter_mut()
+            .iter()
             .find(|blob| blob.role == "content")
             .ok_or_else(|| invalid("copy revision has no primary content"))?;
         input_budget = checked_budget(input_budget, primary.len)?;
@@ -121,8 +150,55 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
         if BlobId::for_bytes(&bytes) != primary.blob || bytes.len() as u64 != primary.len {
             return Err(invalid("copy source object failed integrity validation"));
         }
+        let adapter = adapter_for(&state.catalog.assets[&source].kind, adapters, false)?;
+        let mut discovered = BTreeSet::new();
+        collect_pinned(
+            adapter,
+            &bytes,
+            &selected,
+            &mut discovered,
+            &mut reference_budget,
+        )?;
+        for key in discovered {
+            if needed.insert(key) {
+                pending.insert(key);
+            }
+        }
+        images.insert((source, old_revision), bytes);
+    }
+    let revision_map: BTreeMap<_, AssetRevisionId> = needed
+        .iter()
+        .map(|key| {
+            (
+                *key,
+                ids.derive(format!("copy/revision/{}/{}", key.0, key.1)),
+            )
+        })
+        .collect();
+    let identities = ProjectDocumentIdentityMap {
+        assets: mapping.clone(),
+        revisions: revision_map.clone(),
+    };
+    let mut new_objects = BTreeMap::new();
+    let mut baselines = BTreeMap::new();
+    for (source, old_revision) in &needed {
+        let mut revision = state
+            .catalog
+            .revisions
+            .get(old_revision)
+            .cloned()
+            .ok_or_else(|| invalid("copy revision does not exist"))?;
+        if revision.asset_id != *source {
+            return Err(invalid("copy revision belongs to another source"));
+        }
+        let primary = revision
+            .blobs
+            .iter_mut()
+            .find(|blob| blob.role == "content")
+            .ok_or_else(|| invalid("copy revision has no primary content"))?;
+        let bytes = &images[&(*source, *old_revision)];
         let adapter = adapter_for(&state.catalog.assets[source].kind, adapters, false)?;
-        let bytes = remap(adapter, *source, mapping[source], &bytes, &mapping, true)?;
+        let bytes = remap(adapter, *source, mapping[source], bytes, &identities, true)?;
         let new_hash = BlobId::for_bytes(&bytes);
         if new_hash != primary.blob {
             new_objects.insert(new_hash, bytes.clone());
@@ -162,13 +238,12 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             .map(|adapter| adapter.domain().to_string())
             .unwrap_or_else(|| "cell.import".into());
         let copy = if let Some(copy) = state.working_copies.get(source) {
-            input_budget = checked_budget(input_budget, copy.bytes.len() as u64)?;
             let bytes = remap(
                 adapter,
                 *source,
                 *target,
                 &copy.bytes,
-                &mapping,
+                &identities,
                 !copy.dirty && original.current_revision.is_some(),
             )?;
             Some(ProjectWorkingCopy {
@@ -185,7 +260,7 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
                 dirty: false,
             })
         } else if let Some(adapter) = adapter {
-            let source_bytes = adapter.create_document(*source)?;
+            let source_bytes = &initial_documents[source];
             Some(ProjectWorkingCopy {
                 domain,
                 revision: 0,
@@ -193,8 +268,8 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
                     Some(adapter),
                     *source,
                     *target,
-                    &source_bytes,
-                    &mapping,
+                    source_bytes,
+                    &identities,
                     false,
                 )?
                 .into(),
@@ -287,11 +362,18 @@ fn remap(
     source: AssetId,
     destination: AssetId,
     bytes: &[u8],
-    mapping: &BTreeMap<AssetId, AssetId>,
+    identities: &ProjectDocumentIdentityMap,
     saved: bool,
 ) -> Result<Vec<u8>, ProjectCommandError> {
     if let Some(adapter) = adapter {
-        let copied = adapter.duplicate_document(source, destination, bytes, mapping)?;
+        for reference in adapter.referenced_assets(bytes)? {
+            identities.remap(crate::ImportAssetIdentity {
+                asset: reference.asset,
+                revision: reference.pinned_revision,
+            })?;
+        }
+        let copied =
+            adapter.duplicate_document_with_identities(source, destination, bytes, identities)?;
         if saved {
             adapter.validate_commit(&copied)?;
         } else {
@@ -314,4 +396,30 @@ fn checked_budget(current: usize, bytes: u64) -> Result<usize, ProjectCommandErr
 }
 fn invalid(error: impl std::fmt::Display) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+}
+
+fn collect_pinned(
+    adapter: Option<&dyn ProjectDomainAdapter>,
+    bytes: &[u8],
+    selected: &BTreeSet<AssetId>,
+    needed: &mut BTreeSet<(AssetId, AssetRevisionId)>,
+    reference_budget: &mut usize,
+) -> Result<(), ProjectCommandError> {
+    let Some(adapter) = adapter else {
+        return Ok(());
+    };
+    for reference in adapter.referenced_assets(bytes)? {
+        *reference_budget = reference_budget
+            .checked_add(1)
+            .ok_or_else(|| invalid("copy reference budget overflow"))?;
+        if *reference_budget > 65_536 {
+            return Err(invalid("copy reference closure exceeds 65536 references"));
+        }
+        if selected.contains(&reference.asset)
+            && let Some(revision) = reference.pinned_revision
+        {
+            needed.insert((reference.asset, revision));
+        }
+    }
+    Ok(())
 }

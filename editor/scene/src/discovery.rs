@@ -28,7 +28,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
         )
     })
     .collect();
-    ProjectDomainSchema {
+    let mut schema = ProjectDomainSchema {
         schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
         domain: "cell.scene".parse().unwrap(),
         operations: vec![
@@ -320,7 +320,11 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 ],
             ),
         ],
-    }
+    };
+    schema
+        .operations
+        .extend(blueprint_editor::behavior::behavior_operation_schema().operations);
+    schema
 }
 fn light_parameters() -> Vec<cell_semantics::SemanticParameter> {
     vec![
@@ -415,6 +419,7 @@ pub(crate) fn referenced_assets(
             _ => {}
         }
     }
+    refs.extend(crate::behavior::references(scene));
     refs.extend(crate::material_bindings::references(scene));
     refs.extend(crate::effect_bindings::references(scene));
     refs

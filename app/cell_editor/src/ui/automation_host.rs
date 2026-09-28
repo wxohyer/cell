@@ -435,6 +435,8 @@ fn authorize_delegation(
                 | "document.save"
                 | "history.undo"
                 | "history.redo"
+                | "domain.migration.prepare"
+                | "domain.migration.apply"
         )
     {
         return false;
@@ -444,7 +446,7 @@ fn authorize_delegation(
     };
     requirements.iter().all(|requirement| {
         project_scope.is_ancestor_of(&requirement.scope)
-            && matches!(
+            && (matches!(
                 requirement.capability.as_str(),
                 "asset.view"
                     | "project.domain.edit"
@@ -456,7 +458,13 @@ fn authorize_delegation(
                     | "project.resource.duplicate"
                     | "project.resource.restore"
                     | "project.resource.set_entrypoint"
-            )
+            ) || (matches!(
+                operation,
+                "domain.migration.prepare" | "domain.migration.apply"
+            ) && matches!(
+                requirement.capability.as_str(),
+                "project.migrate" | "project.checkpoint"
+            )))
     })
 }
 

@@ -1,0 +1,200 @@
+//! UI-owned targets and event capabilities for the shared embedded author definition.
+use crate::{UiNodeId, layout_document::LayoutDocument};
+use blueprint_definition::{EmbeddedBehavior, EventParameterSpec, PinType};
+use blueprint_editor::behavior::BehaviorHost;
+use cell_project::{ProjectCommandError, ProjectDomainAssetReference, ProjectErrorCode};
+use cell_semantics::{SemanticRef, SemanticValue};
+use db::AssetId;
+use eui::{UiActionKind, WidgetFactoryRegistry};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Domain-owned, closed host event vocabulary. Supported payloads are checked
+/// against each real WidgetDescriptor below; this is not a free-form bridge list.
+pub const UI_HOST_EVENTS: [&str; 5] = [
+    "ui.mount",
+    "ui.unmount",
+    "ui.activate",
+    "ui.value_changed",
+    "ui.submitted",
+];
+
+pub type UiBehaviorResource = ProjectDomainAssetReference;
+pub type UiEmbeddedBehavior = EmbeddedBehavior<UiBehaviorResource, UiBehaviorTarget>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum UiBehaviorTarget {
+    Widget { node: UiNodeId },
+}
+impl UiBehaviorTarget {
+    pub fn node(&self) -> UiNodeId {
+        match *self {
+            Self::Widget { node } => node,
+        }
+    }
+}
+
+pub(crate) struct UiBehaviorHost<'a> {
+    pub asset: Option<AssetId>,
+    pub document: &'a LayoutDocument,
+}
+fn invalid(message: impl Into<String>) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
+}
+impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
+    fn local_from_reference(
+        &self,
+        reference: &SemanticRef,
+    ) -> Result<UiBehaviorTarget, ProjectCommandError> {
+        let asset = self
+            .asset
+            .ok_or_else(|| invalid("UI target resolution requires the owning asset"))?;
+        let node = crate::project_adapter::reference_widget(reference)?;
+        if *reference != crate::project_adapter::widget_ref(asset, node) {
+            return Err(invalid(
+                "UI behavior target must be a full reference into the owning asset",
+            ));
+        }
+        let target = UiBehaviorTarget::Widget { node };
+        self.validate_local(&target)?;
+        Ok(target)
+    }
+    fn event_schema(
+        &self,
+        event: &str,
+        target: Option<&UiBehaviorTarget>,
+    ) -> Result<Vec<EventParameterSpec>, ProjectCommandError> {
+        if matches!(event, "ui.mount" | "ui.unmount") && target.is_none() {
+            return Ok(Vec::new());
+        }
+        let target =
+            target.ok_or_else(|| invalid("UI control events require an explicit widget target"))?;
+        self.validate_local(target)?;
+        let node = &self.document.nodes[&target.node()];
+        let registry = WidgetFactoryRegistry::default();
+        let descriptor = registry
+            .descriptor(&node.tag)
+            .ok_or_else(|| invalid("UI event target widget is not registered"))?;
+        let action = match event {
+            "ui.activate" => UiActionKind::Activated,
+            "ui.value_changed" => UiActionKind::ValueChanged,
+            "ui.submitted" => UiActionKind::Submitted,
+            _ => return Err(invalid("UI host event is unsupported")),
+        };
+        if !descriptor.actions.contains(&action) {
+            return Err(invalid("UI widget does not declare this event capability"));
+        }
+        if action == UiActionKind::Activated {
+            return Ok(Vec::new());
+        }
+        let data_type = match node.tag.as_str() {
+            "TextInput" => PinType::String,
+            "Slider" | "InputNumber" | "ProgressBar" => PinType::Number,
+            "Checkbox" | "Switch" => PinType::Boolean,
+            _ => {
+                return Err(invalid(
+                    "UI event payload schema is unsupported for this widget",
+                ));
+            }
+        };
+        Ok(vec![EventParameterSpec {
+            name: "value".into(),
+            data_type,
+        }])
+    }
+    fn resource_from_value(
+        &self,
+        value: &SemanticValue,
+    ) -> Result<UiBehaviorResource, ProjectCommandError> {
+        blueprint_editor::behavior::parse_resource_reference(value)
+    }
+    fn validate_resource(&self, reference: &UiBehaviorResource) -> Result<(), ProjectCommandError> {
+        if reference
+            .expected_kind
+            .as_ref()
+            .is_some_and(|kind| matches!(kind, db::AssetKind::Custom(name) if name.is_empty()))
+        {
+            return Err(invalid("UI resource binding kind must not be empty"));
+        }
+        Ok(())
+    }
+    fn validate_local(&self, target: &UiBehaviorTarget) -> Result<(), ProjectCommandError> {
+        if !self.document.nodes.contains_key(&target.node()) {
+            return Err(invalid(
+                "UI behavior references a deleted or foreign widget; remove or rebind its handler before deleting the target",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Discoverable host capabilities, with the same validator used by commands.
+pub(crate) fn event_capabilities(
+    document: &LayoutDocument,
+    target: Option<UiNodeId>,
+) -> SemanticValue {
+    let host = UiBehaviorHost {
+        asset: None,
+        document,
+    };
+    let target = target.map(|node| UiBehaviorTarget::Widget { node });
+    SemanticValue::List(
+        UI_HOST_EVENTS
+            .iter()
+            .filter_map(|event| {
+                let parameters = host.event_schema(event, target.as_ref()).ok()?;
+                Some(SemanticValue::Object(BTreeMap::from([
+                    (
+                        "behavior.host_event".parse().unwrap(),
+                        SemanticValue::Text((*event).into()),
+                    ),
+                    (
+                        "behavior.requires_target".parse().unwrap(),
+                        SemanticValue::Bool(target.is_some()),
+                    ),
+                    (
+                        "behavior.required_schema".parse().unwrap(),
+                        SemanticValue::Integer(4),
+                    ),
+                    (
+                        "behavior.required_epoch".parse().unwrap(),
+                        SemanticValue::Integer(8),
+                    ),
+                    (
+                        "behavior.needs_migration".parse().unwrap(),
+                        SemanticValue::Bool(document.schema_version < 4),
+                    ),
+                    (
+                        "behavior.inputs".parse().unwrap(),
+                        SemanticValue::List(
+                            parameters
+                                .into_iter()
+                                .map(|parameter| {
+                                    SemanticValue::Object(BTreeMap::from([
+                                        (
+                                            "behavior.name".parse().unwrap(),
+                                            SemanticValue::Text(parameter.name),
+                                        ),
+                                        (
+                                            "behavior.type".parse().unwrap(),
+                                            SemanticValue::Text(
+                                                blueprint_editor::behavior::data_type_name(
+                                                    parameter.data_type,
+                                                )
+                                                .into(),
+                                            ),
+                                        ),
+                                    ]))
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ])))
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests;

@@ -66,6 +66,43 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
         assert!(result.error_code.is_none());
         settle(&mut controller);
     }
+    let graph_a = controller.blueprint_graph_target();
+    let blueprint_editor::GraphTarget::Definition { definition, .. } = graph_a else {
+        panic!("new author documents must use canonical graph identity")
+    };
+    semantic(
+        &mut controller,
+        "blueprint.definition",
+        format!("behavior/{definition}"),
+        "behavior.graph_create",
+        vec![("behavior.name", SemanticValue::Text("Graph B".into()))],
+    );
+    let session = controller.session.as_ref().unwrap();
+    let owner = pollster::block_on(session.read_author_document(
+        ProjectAuthorDocumentRequest {
+            project: controller.current_project_id().unwrap(),
+            asset,
+            expected_project_revision: controller.blueprint_snapshot().unwrap().project_revision,
+            max_bytes: 8 * 1024 * 1024,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap();
+    let definition_body = BlueprintProjectAdapter::new()
+        .decode_definition(&owner.document.bytes)
+        .unwrap();
+    let graph_b_id = definition_body
+        .behavior
+        .definition
+        .graphs
+        .iter()
+        .find(|g| g.name == "Graph B")
+        .unwrap()
+        .id;
+    let graph_b = blueprint_editor::GraphTarget::Definition {
+        definition,
+        graph: graph_b_id,
+    };
     let before = controller
         .blueprint_author
         .snapshot
@@ -84,10 +121,6 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
         },
     });
     assert!(initial.error_code.is_none());
-    let graph_b = blueprint_editor::GraphTarget::Definition {
-        definition: cell_id::SystemIdGenerator.generate(),
-        graph: cell_id::SystemIdGenerator.generate(),
-    };
     assert!(controller.select_blueprint_graph_target(graph_b));
     let deadline = Instant::now() + Duration::from_secs(10);
     while controller.has_pending_operation() {
@@ -98,14 +131,32 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
         std::thread::yield_now();
     }
     assert_eq!(controller.blueprint_graph_target(), graph_b);
-    assert!(controller.blueprint_snapshot().is_none());
+    controller.start_blueprint_refresh();
+    settle(&mut controller);
+    assert_eq!(controller.blueprint_snapshot().unwrap().graph, graph_b);
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .is_empty()
+    );
     // Even a delayed successful read of A cannot install into B's view.
     controller.apply_blueprint_event(BlueprintTaskEvent::Loaded {
         key: old_key,
         result: Ok(before),
     });
-    assert!(controller.blueprint_snapshot().is_none());
-    assert!(controller.select_blueprint_graph_target(blueprint_editor::GraphTarget::LegacyMain));
+    assert_eq!(controller.blueprint_snapshot().unwrap().graph, graph_b);
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .is_empty()
+    );
+    assert!(controller.select_blueprint_graph_target(old_key.3));
     controller.start_blueprint_refresh();
     settle(&mut controller);
     assert_eq!(
@@ -158,10 +209,11 @@ fn create(controller: &mut ProjectController, template: blueprint_editor::NodeTe
         .iter()
         .map(|n| n.id)
         .collect();
+    let graph = controller.blueprint_snapshot().unwrap().graph;
     semantic(
         controller,
         "blueprint.graph",
-        "graph/main".into(),
+        graph.graph_path().to_string(),
         "blueprint.node_create",
         vec![
             (
@@ -191,10 +243,11 @@ fn create(controller: &mut ProjectController, template: blueprint_editor::NodeTe
 fn author_create_move_property_delete_and_shared_undo_redo() {
     let (_temp, mut controller, _asset) = fixture();
     let node = create(&mut controller, blueprint_editor::NodeTemplate::Float);
+    let graph = controller.blueprint_snapshot().unwrap().graph;
     semantic(
         &mut controller,
         "blueprint.node",
-        format!("graph/main/node/{node}"),
+        graph.node_path(node).to_string(),
         "blueprint.node_move",
         vec![
             ("blueprint.position_x", SemanticValue::Number(125.)),
@@ -214,7 +267,7 @@ fn author_create_move_property_delete_and_shared_undo_redo() {
     semantic(
         &mut controller,
         "blueprint.node",
-        format!("graph/main/node/{node}"),
+        graph.node_path(node).to_string(),
         "blueprint.property_set",
         vec![
             (
@@ -237,7 +290,7 @@ fn author_create_move_property_delete_and_shared_undo_redo() {
     semantic(
         &mut controller,
         "blueprint.node",
-        format!("graph/main/node/{node}"),
+        graph.node_path(node).to_string(),
         "blueprint.node_delete",
         vec![],
     );
@@ -278,17 +331,18 @@ fn author_connect_save_and_reopen_keeps_persistent_pin_identity() {
     let source = create(&mut controller, blueprint_editor::NodeTemplate::BeginPlay);
     let target = create(&mut controller, blueprint_editor::NodeTemplate::PrintString);
     let s = controller.blueprint_snapshot().unwrap();
+    let graph = s.graph;
     let from = s.document.node(source).unwrap().pin_id(0).unwrap();
     let to = s.document.node(target).unwrap().pin_id(0).unwrap();
     let target_ref = blueprint_ref(
         asset,
         "blueprint.pin",
-        format!("graph/main/node/{target}/pin/{to}"),
+        graph.pin_path(target, to).to_string(),
     );
     semantic(
         &mut controller,
         "blueprint.pin",
-        format!("graph/main/node/{source}/pin/{from}"),
+        graph.pin_path(source, from).to_string(),
         "blueprint.pin_connect",
         vec![(
             "blueprint.target_pin",

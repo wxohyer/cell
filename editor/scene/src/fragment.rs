@@ -62,6 +62,25 @@ fn capture(
     entities: &[SceneEntityId],
 ) -> Result<SceneDocument, ProjectCommandError> {
     let roots = scene_selection_roots(scene, entities)?;
+    if let Some(behavior) = &scene.behavior {
+        let mut selected = BTreeSet::new();
+        let mut pending = roots.clone();
+        while let Some(id) = pending.pop() {
+            if selected.insert(id) {
+                pending.extend(scene.entities[&id].children.iter().copied());
+            }
+        }
+        if behavior.slot.targets.values().any(|target| match target {
+            cell_3d::document::SceneBehaviorTarget::Entity { entity }
+            | cell_3d::document::SceneBehaviorTarget::Component { entity, .. } => {
+                selected.contains(entity)
+            }
+        }) {
+            return Err(invalid(
+                "subtree copy includes behavior-bound targets; copy the whole resource or explicitly remove those bindings first",
+            ));
+        }
+    }
     let mut document = SceneDocument::new("Scene fragment");
     document.schema_version = scene.schema_version;
     document.roots = roots.clone();
@@ -113,6 +132,11 @@ pub fn copy_scene_fragment(
 }
 
 fn validate_fragment_document(scene: &SceneDocument) -> Result<(), ProjectCommandError> {
+    if scene.behavior.is_some() {
+        return Err(invalid(
+            "Scene subtree fragments cannot contain owner-level behavior",
+        ));
+    }
     if scene.roots.is_empty()
         || scene.entities.len() > MAX_SCENE_FRAGMENT_ENTITIES
         || scene.components.len() > MAX_FRAGMENT_COMPONENTS

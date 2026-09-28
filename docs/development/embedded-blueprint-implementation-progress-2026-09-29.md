@@ -7,8 +7,8 @@
 | 阶段 | 状态 | 提交 |
 | --- | --- | --- |
 | M0 公开接口与合同 | 已完成 | `ea69c1c0` |
-| M1 纯定义与地址 | 已完成 | 本阶段提交 |
-| M2 资源内嵌与持久操作 | 未开始 | — |
+| M1 纯定义与地址 | 已完成 | `8dd812f6` |
+| M2 资源内嵌与持久操作 | 代码与自动门禁完成；原生操控待解锁 | 本阶段提交 |
 | M3 运行内核与会话 | 未开始 | — |
 | M4 UI 交互 | 未开始 | — |
 | M5 Scene/Prefab 行为 | 未开始 | — |
@@ -51,3 +51,19 @@ M0 没有宣称浏览器运行通过。扩大 wasm all-targets 时，已有 Nati
 - 测试：纯定义/Blueprint Editor 共 58 passed；Blueprint 前端 154 passed/1 既有 GPU ignored；共享前端 19 passed；App 蓝图定向 41 passed/7 既有 ignored。补充 App 回归证明 A 写入后切 B 不丢确认结果、切回 A 可读持久值；双图 scoped Session 不互相命中。
 - 编译：纯定义、Blueprint Editor/前端与 Cell Editor 的 wasm 库检查通过；Cell Editor Native tests 编译通过。日志 `/tmp/embedded-m1-*.log`。
 - 文档、受影响文件 rustfmt、diff --check 和依赖政策检查通过。M1 未进行新的 Native/Web 视觉验收；这是作者身份与定义抽取阶段，UI/Scene 内嵌持久化及运行闭环在后续阶段完成。
+
+## M2 实现与证据
+
+- Blueprint schema 3、UI schema 4、Scene/Prefab schema 6 已接入；旧构造器/旧正文普通保存保留格式，新正式适配器显式启用。Project epoch 8 与 Intent 6 防止旧 writer/恢复器重写新文档。
+- 纯 EmbeddedBehavior、变量/事件/接口/端口/Binding/Handler 身份及 Slot 已实现。普通创建不复用删除过的 ID；确定性映射用于初始化、迁移和复制双镜像。None 只适用于 Object/Any，未知字段和新增 Slot map 的重复 JSON 键拒绝。
+- 同一个 owning asset 的行为 ensure、处理器、图/节点/连接、变量、初值、接口和绑定使用共享 helper、宿主校验及完整正逆 Diff；GUI Controller 与公开 Command 走同一资源 Adapter，不建隐藏资产或独立历史。
+- 字体、布局/Slot/批量属性、Transform、材质/特效等原有编辑保留完整行为。含关联目标的子树/片段复制明确拒绝尚未支持的逻辑闭包；整资源复制与包导入重映射内部身份、资源与精确版本。
+- 新 ProjectDocumentIdentityMap 为 saved/dirty/历史镜像提供全批次精确版本映射；有限循环与多历史普通复制已验证。现有包仍每资产一份正文，非当前历史 pin 明确拒绝，没有退回 latest。
+- 正式 opaque 迁移 Port 与 CLI/MCP `domain.migration.prepare/apply` 支持完整审阅、授权复核、预算和一次消费。SameSession、Head、作者状态、注册配置与权限变化使旧计划失效；Applied 后通知故障保留原成功回执。
+- Cell Editor 新建空项目初始化到 8；已有项目菜单明确“备份并归档旧历史”。缓存 Session 的领域注册配置可由可信组合根更新，不推进作者历史。CreateAsset 的初始正文在发布前验证格式屏障，memory-first 确认采用同一门禁。
+- Controller 完整读取所属资源图，采用确切 Definition/Graph；真实双图切换仍消费 A 的迟到成功，不能安装到 B。完整 graph record 用于内部 Diff，公开查询裁剪大记录且声明被省略值，短身份/类型/端口可查询。属性/移动局部重放严格匹配完整确认结果，未用弱比较换取性能。
+- 测试：纯定义/Blueprint Editor 73 passed；UI Editor 全包 99 passed，资源 strict 定向 1 passed；cell_3d/Scene Editor 315 passed/1 既有 ignored。Project 定向 182 passed、精确复制 memory-first 5 passed；Root 最终 Project lib 156 passed 与 Native 迁移端口 3 passed。
+- App Controller 最终 133 passed/6 既有 ignored，memory-first 作者整合 14 passed。新增 UI/Scene 所属图创建、共享 Undo/Redo、保存关闭重开与字节一致性均通过；新格式属性回显、真实双图和旧版本门禁覆盖。自动化迁移/宿主创作 2 passed、schema 6 passed。
+- 编译：纯/编辑器、UI/Scene、Project 与 App wasm 库检查通过；原生 QA Bundle 和独立 Bridge 已构建。完整日志 `/tmp/embedded-m2-*.log`、`/tmp/ui-embedded-*.log`。Scene 全包 doc 初次遇 E0463 artifact 错误，单独重跑 doc 通过；初次命令没有标为整体成功。
+
+原生操控当前受环境限制：更新 QA Bundle 后，CUA 启动报告 Mac 已锁屏且不能自动解锁；已请求用户手动解锁。实际菜单点击、运行中的独立 MCP 创作与 App 关闭重开尚未完成，不能将 Native Session 测试或原生构建替代这些证据。解锁后继续该验收；浏览器实际运行仍未验收。M2 没有宣称行为已运行，执行内核及宿主仍按 M3–M5 推进。

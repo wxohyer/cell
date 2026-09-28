@@ -61,7 +61,9 @@ pub use lifecycle::{
     ProjectLifecycleCommand, ProjectLifecycleCommands, ProjectLifecycleOutcome,
     ProjectLifecycleRequest, ProjectLifecycleResult,
 };
+mod prepared_migration;
 mod transaction;
+pub use prepared_migration::{ProjectDomainMigrationPreview, ProjectPreparedDomainMigration};
 mod user_state_writer;
 #[cfg(target_arch = "wasm32")]
 mod web_external;
@@ -84,8 +86,8 @@ pub use command::{
 pub use desktop_startup::{DesktopProjectStartup, DesktopProjectStartupError};
 pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
-    ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainAssetReference,
-    ProjectDomainMigration,
+    ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectDomainApplyResult,
+    ProjectDomainAssetReference, ProjectDomainMigration,
 };
 pub use domain_query::{
     DOMAIN_QUERY_MAX_BYTES, ProjectDomainOperation, ProjectDomainQuery, ProjectDomainSchema,

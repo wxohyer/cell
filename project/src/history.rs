@@ -389,6 +389,28 @@ where
         Ok(())
     }
 
+    pub fn configure_domain_adapter(
+        &mut self,
+        adapter: Arc<dyn ProjectDomainAdapter>,
+    ) -> Result<(), ProjectCommandError> {
+        let Some(index) = self
+            .domain_adapters
+            .iter()
+            .position(|existing| existing.domain() == adapter.domain())
+        else {
+            return self.register_domain_adapter(adapter);
+        };
+        let next = self.state_epoch.checked_add(1).ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::RevisionOverflow,
+                "adapter configuration generation exhausted",
+            )
+        })?;
+        self.domain_adapters[index] = adapter;
+        self.state_epoch = next;
+        Ok(())
+    }
+
     pub fn domain_adapter_names(&self) -> Vec<String> {
         let mut names = self
             .domain_adapters
@@ -554,6 +576,24 @@ where
         principal: PrincipalContext,
         assets: &[db::AssetId],
     ) -> Result<crate::ProjectDomainMigrationPlan, ProjectCommandError> {
+        if self.recovery_required {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before preparing an author-format migration",
+            ));
+        }
+        if self.access_mode != ProjectAccessMode::Writable {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::PermissionDenied,
+                "read-only sessions cannot prepare author-format migration",
+            ));
+        }
+        if self.has_unpublished_edits() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "publish accepted session edits before preparing author-format migration",
+            ));
+        }
         let (undo, redo) = self.history.entries_for_backup();
         let history = serde_json::to_vec(&serde_json::json!({"schema": 1,
             "undo": undo.iter().map(ProjectChangeSet::backup_record).collect::<Vec<_>>(),
@@ -562,7 +602,7 @@ where
         .map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
         })?;
-        crate::domain_migration::prepare(
+        let mut plan = crate::domain_migration::prepare(
             &self.storage,
             &self.state,
             self.revision,
@@ -571,7 +611,13 @@ where
             &self.domain_adapters,
             history,
         )
-        .await
+        .await?;
+        plan.author_stamp = Some((
+            self.state_epoch,
+            self.domain_adapters.len(),
+            self.entrypoint_policy_generation,
+        ));
+        Ok(plan)
     }
 
     pub async fn apply_domain_migration(
@@ -587,7 +633,7 @@ where
             command_id: plan.id,
             expected_revision: plan.expected_revision(),
             principal: plan.principal.clone(),
-            label: "Migrate persistent author identities".into(),
+            label: plan.label.clone(),
             merge_key: None,
             dry_run: false,
             command: ProjectCommand::MigrateDomains {
@@ -596,6 +642,22 @@ where
         };
         if let Err(error) = self.validate_request(&request) {
             return self.failure(&request, error);
+        }
+        if plan.author_stamp.is_some_and(|stamp| {
+            stamp
+                != (
+                    self.state_epoch,
+                    self.domain_adapters.len(),
+                    self.entrypoint_policy_generation,
+                )
+        }) {
+            return self.failure(
+                &request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "migration author state or registered capabilities changed after preparation",
+                ),
+            );
         }
         if self.state != plan.before {
             return self.failure(
@@ -631,6 +693,24 @@ where
                     return self.failure(&request, error);
                 }
             }
+        }
+        // A no-op is still an observation of the reviewed authority. Installation
+        // checks this too, but Validated must not bypass the physical Head check.
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        match publisher.head().await {
+            Ok(Some(head)) if head == plan.head => {}
+            Ok(_) => {
+                return self.failure(
+                    &request,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RevisionConflict,
+                        "migration Head changed after preparation",
+                    ),
+                );
+            }
+            Err(error) => return self.failure(&request, persistence_error(error.into())),
         }
         if !plan.needs_migration() {
             return self.validated(&request);
@@ -1549,6 +1629,20 @@ where
     ) -> Result<(), ProjectCommandError> {
         let mut minimum = 2;
         for operation in change.operations() {
+            // Metadata-only creation has an implicit initial author document. Check
+            // its format now, before publishing an asset the current Head cannot open.
+            if let crate::ProjectResourceOperation::SetAsset {
+                id, before: None, after: Some(record),
+            } = operation
+                && record.current_revision.is_none()
+                && !change.operations().iter().any(|op| matches!(op,
+                    crate::ProjectResourceOperation::SetWorkingCopy { asset, after: Some(_), .. } if asset == id))
+                && let Some(adapter) = self.domain_adapters.iter().find(|adapter| adapter.supports(&record.kind))
+            {
+                let initial = adapter.create_document(*id)?;
+                adapter.validate_document(&initial)?;
+                minimum = minimum.max(adapter.minimum_document_epoch(&initial)?);
+            }
             if let crate::ProjectResourceOperation::SetWorkingCopy {
                 asset,
                 after: Some(copy),

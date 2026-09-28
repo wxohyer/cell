@@ -112,3 +112,54 @@ cargo check --locked -p ui_editor --target wasm32-unknown-unknown
 
 授权查询和审阅后应用使用[项目领域发现端口](../../docs/architecture/project-domain-discovery.md)，
 查询读取当前草稿，领域适配器不建立独立历史。
+
+## 内嵌行为文档（schema 4）
+
+`UiProjectAdapter::behavior_authoring()` 是显式开启内嵌蓝图的作者入口：新建 schema 4，
+迁移 schema 2/3 到 4，要求 Project 格式 epoch 8。`layout_authoring()` 继续新建 3、
+迁移 2→3；`new/default` 继续新建 2。普通加载、布局/属性/字体编辑、保存不会自动升级，
+旧 schema 2/3 文档仍要求原来的 epoch 3。格式升级通过
+[Project 迁移屏障](../../docs/architecture/project-domain-migration.md)发布保存与草稿双镜像，
+保留迁移备份、原有稳定节点身份，并归档之前的历史。
+
+schema 4 在同一 `LayoutDocument` 内可选保存 `behavior`，采用
+[共享定义与作者操作](../blueprint/README.md)的 `EmbeddedBehavior`：纯蓝图定义保存图、变量、
+声明事件、接口和处理器；Slot 保存宿主资源引用、同文档 Widget 目标和实例初值。
+不存在行为时不编码该字段。已有层级、父边 Slot、CSS、字体覆盖和行为共同参与完整校验；
+单属性、批量、字体缓存、结构操作与保存重开保留整份行为。未知内嵌字段明确拒绝，
+不会通过解码再编码静默删除新版本信息。
+
+正式操作仍经 `ProjectCommand::ApplySemanticAction`：`behavior.ensure`、`behavior.remove`、
+`behavior.event_handler_ensure` 和共享的图/变量/接口/绑定操作。完整查询仍使用 `cell.ui`
+header，并发布 `behavior.owner` 及共享 `blueprint.*` 节点、属性、引用与操作；Diff 和逆 Diff
+比较完整候选。处理器创建是一次事务，重复创建同一宿主事件/目标不会复制处理器；
+无权限、过期修订、外国目标、不支持的能力及任何候选校验失败均保留之前已确认的字节。
+作者模型不读取运行时 Widget；运行执行与宿主事件派发由应用组合层接入。
+
+事件目录由 `behavior::UiBehaviorHost` 与真实 EUI `WidgetDescriptor` 共用验证来源：
+
+| 宿主事件 | 目标 | 参数 |
+| --- | --- | --- |
+| `ui.mount` / `ui.unmount` | 行为所有者；不带 Widget | 无 |
+| `ui.activate` | 声明 Activated 能力的 Widget | 无 |
+| `ui.value_changed` / `ui.submitted` | 声明相应能力、且已支持载荷的 Widget | `value`：TextInput 为 string，Slider/InputNumber/ProgressBar 为 number，Checkbox/Switch 为 boolean |
+
+没有该能力的控件不发布事件。未知事件及尚未支持的载荷明确拒绝。Widget 的只读
+`ui.behavior_events` 发布事件名称、`requires_target`、参数名称/类型、
+`required_schema=4`、`required_epoch=8` 和 `needs_migration`；根节点
+`ui.behavior_owner_events` 发布生命周期目录。schema 3 查询也发布这些目录，使模型能在
+升级前发现真实能力；执行行为编辑仍要求显式升级。schema 4 的 `behavior.owner` 另发布
+只读 `ui.behavior_events` 生命周期目录。声明自定义事件通过共享的类型化事件 Reference
+绑定，不开放任意宿主事件字符串。
+
+资源绑定使用 Project 的 `ProjectDomainAssetReference`，资源 kind、存在性、权限与
+可选精确 revision 由正式 Project 关系校验处理。删除仍被行为引用的 Widget 返回诊断，
+需要先删除处理器或解除绑定。完整资源复制和包重映射使用整批
+`ProjectDocumentIdentityMap`：同时重新派生 UI 与蓝图身份、映射本地目标及资源，
+内部精确 revision 必须存在对应映射，不能改为最新版本；外部引用保留。
+资源依赖发现返回全部行为资源绑定。
+
+当前外观剪贴板 `LayoutFragment` 不包含行为闭包，因此复制/克隆任何被行为 Slot
+引用的子树会明确拒绝；删除或替换该子树也不能产生悬空绑定。未关联行为的子树仍可
+使用现有片段操作。需要保留行为时采用完整资源复制。跨文档子树的行为闭包移植是后续
+能力，不通过丢弃逻辑实现表面成功。

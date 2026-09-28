@@ -171,6 +171,43 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
         document.encode().map_err(asset_error)
     }
 
+    fn duplicate_document_with_identities(
+        &self,
+        _: AssetId,
+        _: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut document = AssetDocument::decode(bytes).map_err(asset_error)?;
+        crate::package_remap::asset_document_exact_resources(&mut document, identities)?;
+        document.encode().map_err(asset_error)
+    }
+
+    fn prepare_package_document_with_identities(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut document = Self::decode_kind(bytes, context.kind)?;
+        if document
+            .references()
+            .iter()
+            .any(|(reference, _)| !identities.assets.contains_key(&reference.asset))
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "resource package is missing a referenced asset",
+            ));
+        }
+        crate::package_remap::asset_document_exact_resources(&mut document, identities)?;
+        document
+            .validate_blob_manifest(context.blobs)
+            .map_err(asset_error)?;
+        document.encode().map_err(asset_error)
+    }
+
     fn prepare_package_document(
         &self,
         _: AssetId,

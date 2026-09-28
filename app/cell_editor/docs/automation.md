@@ -2,9 +2,14 @@
 
 本机端点属于运行中 `CellEditor` Host，所有作品查询和修改复用该窗口已有的唯一
 `ProjectSessionHandle`。桥接进程不打开项目、不创建第二个可写会话、不接受调用者自报的 Principal。
-协议版本为 `1`。Bridge 禁止通过 `ui.property_set` 写入 bind*/on*/command* 行为属性；
-外部 `ui.fragment` 粘贴在正式领域行为策略可声明前返回 Unsupported（不另造 fragment parser）。
-读取已有作者数据、同域复制与其它正式操作遵守原 Adapter 合同，不提供新业务绑定编辑。E5 的 UI 到 Blueprint 业务绑定、登录认证与业务脚本不在该接口范围内。
+协议版本为 `1`。正式内嵌行为作者操作由 UI / Scene / Prefab 自己的 Domain Adapter 发布，
+仍通过 `ProjectCommand::ApplySemanticAction` 的准备、审阅与应用执行。Bridge 不按操作名称的
+`blueprint.*` 前缀将请求重定向到另一份 Blueprint 资产：`asset` 永远是拥有内嵌定义的原资源。
+
+Bridge 保持禁止通过 `ui.property_set` 写入 bind*/on*/command* 自由行为属性；旧 `ui.binding_set`
+也不替代正式类型化行为合同。外部 `ui.fragment` 在正式领域行为复制策略可声明前返回 Unsupported。
+定义、图、变量、事件和绑定只使用所属资产查询出来的正式能力与完整目标。
+
 
 ## 启动与实例发现
 
@@ -52,6 +57,7 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 | `view` | `editor.view_intent` | 明确 asset 的激活、设计/预览、fit、实际倍率 |
 | `observe` | `preview.observe` | 可选 `expected_generation`；运行态敏感内容脱敏 |
 | `perform` | `preview.perform` | 固定 `asset, expected_generation, target, action`；Focus / Activate / SetValue / UTF-8 selection / scroll |
+| `request` | `domain.migration.prepare` / `domain.migration.apply` | 独立原版本迁移审阅与原 opaque ticket 应用；不是普通 Undo |
 
 示例（ID 和 revision 必须由当前查询取得）：
 
@@ -117,6 +123,61 @@ CLI 查询 Failed/Unknown 或 rejected/conflict/unsupported 结果时返回非�
 同 startup 的旧 ID 在保留期内仍不能重提交，跨 generation 不披露原 payload。
 期满后的 Unknown 不表示之前未执行，不能据此重放。
 
+## 内嵌行为的资产与版本边界
+
+1. `project.catalog` 获取宿主资源；`capabilities.discover` 以原宿主 asset 查询完整公开能力。
+2. `document.query` 返回同一个宿主作者 revision 的 UI/Scene 对象及 Definition/Graph/Node/Pin 等来源。
+   复用完整 SemanticRef，不仅取节点 UUID，也不把 `graph/main` 当任意内嵌图别名。
+3. 新内嵌目标用 `behavior/{DefinitionId}/graphs/{GraphId}` 及完整 owner/project 身份，
+   `LegacyMain` 只用于旧独立 Blueprint 兼容。显示名称不是身份。
+4. 正式行为修改依旧保留宿主 `project_revision` 和 `document_revision`，
+   不引入第二份 Definition 作者 revision、持久正文或历史。
+5. 每条准备/应用/查询确定回执经 `operation.ack` 释放；Unknown/Pending 不确认也不重放。
+
+`Request::Capabilities` 的 `schemas.behavior_operation_schema` 直接来自共享作者 helper；
+真正可执行的目标和 affordance 以该宿主的 `capabilities.discover` / `document.query` 为准。
+公开 `DefinitionId/GraphId/VariableId/EventId/ExportId/PortId/HandlerId/BindingId` 前缀，
+变量、handler、interface 不要求调用者自己预分配或复用内部 Pin/Port ID。
+
+AuthorValue 参数是 namespaced SemanticValue，而不是内部持久 DTO：
+
+```json
+{"kind":"object","value":{"behavior.kind":{"kind":"text","value":"integer"},"behavior.value":{"kind":"integer","value":0}}}
+```
+
+端口参数是 List<Object>，每个对象的 `behavior.name`、`behavior.type` 为 Text。
+资源参数的 `behavior.asset` 是 typed AssetId Text，`behavior.expected_kind` 和
+`behavior.pinned_revision` 是可选 typed Text；精确 pin 不能静默退回 latest。
+来源 target、graph、variable、event 等则使用正式返回的完整 Reference。
+模板参数所属字段、必填性、支持事件和类型以正式操作 schema 描述为准。
+
+常用正式操作（完整字段及目标以发现结果为准）：
+
+| 操作 | 目标 | 参数要点 |
+| --- | --- | --- |
+| `behavior.ensure` / `remove` | `behavior.owner` | 空 arguments；不另建资产或历史。 |
+| `behavior.event_handler_ensure` | `behavior.owner` | 恰好 `behavior.host_event: Text` 或 `behavior.event: Reference` 二选一；Host 控件事件按公开目录提供 target，custom Event 禁止任意 host target。 |
+| `behavior.graph_create` / `graph_rename` / `graph_delete` | Definition / Graph | name 或空参数；Graph 使用显式 Definition/Graph 路径。 |
+| `behavior.variable_create` / `set` / `delete` | Definition / Variable | name、type、AuthorValue；变量初值用独立 `slot_initial_set/remove`。 |
+| `behavior.event_create/set/delete` | Definition / Event | name、inputs；端口每次最多 256，总数受 Definition 预算限制。 |
+| `behavior.interface_create/set/delete` | Definition / Interface | kind=property/command/event，inputs/outputs及匹配的 variable/event/graph完整Reference。 |
+| `behavior.binding_create/remove` | Definition / Binding | kind=resource/local_target；创建稳定声明后再赋对应 Slot。 |
+| `behavior.resource_bind` / `local_bind` | Binding | `behavior.resource` namespacedObject，或 `behavior.target` 完整宿主局部Reference。 |
+| 既有 `blueprint.*` 图操作 | 内嵌 Graph / Node / Pin | 资产仍是原 UI/Scene/Prefab，模板允许值与字段约束从正式 schema 读取。 |
+
+Host 事件目录来源于正式 Adapter：UI 对象/owner 的 `ui.behavior_events`，Scene/Prefab
+owner 的 `behavior.host_events`；不要从展示文字或源码猜 `onClick` 字符串权限。
+当前图操作通过同一 Project 校验、单次作者事务、完整 Diff、撤销与保存路径执行；
+图尚未完成或不可执行不等于无法保存，运行能力仍有独立阶段门禁。
+
+领域需要先迁移时，执行独立 `domain.migration.prepare` 并审阅全量 review，再消费原票据。
+目标格式为 Project epoch 8、UI 4、Blueprint 3、Scene 6；迁移可以涉及 saved/dirty、历史和退休资产
+闭包，所选 assets 只是正式 Project 处理器的输入，不能假设全部修改范围仅为选中项。
+备份、检查点、两次发布与历史屏障是正式迁移的一部分，不伪装为“迁移加创建处理器的一次 Undo”。
+迁移结果确定后重新查询新基线，再建立行为请求。票据不可由 JSON 或作者 bytes 伪造。Migration handles 最多 4 个、总计划估算预算 256 MiB、
+有效期 300 秒；完整 review 最大 8 MiB，超预算拒绝而不是截断。prepare 为后台纯准备，
+apply 纳入 Host 作者 Busy；票据在原 instance/session/generation 及读取版本范围内一次消费。
+
 ## MCP stdio 配置
 
 `cell_editor_bridge mcp` 支持 MCP `2025-11-25` 和 `2025-06-18` 版本协商、initialize、
@@ -165,7 +226,7 @@ Pending 及尚不确定的写结果不被自动淘汰，容量满明确拒绝新
 Undo、SaveAll、grant/Busy、切项目、IPC 重连与 stdio 协商有可执行回归。
 实际 GUI/MCP 联通、Native/Web 编译和预览几何验收由实施记录分别报告；服务启动和配置示例
 本身不证明 UI 制作流程通过。耐久回执、跨重启确切去重、公网、跨用户协作、Windows named pipe
-及 E5 业务绑定仍按获批计划后续处理。
+仍按获批计划后续处理；行为运行与 UI 事件派发按内嵌蓝图后续阶段独立验收。
 
 参考：[MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、
 [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、

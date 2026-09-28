@@ -30,6 +30,7 @@ pub struct DesktopProjectSession {
     principal: PrincipalContext,
     resource: Option<Mutex<ProjectResourceSession<DesktopFsStorage>>>,
     command_ids: Mutex<SystemIdGenerator>,
+    migration_binding: std::sync::Arc<()>,
     external: Mutex<DesktopProjectWatcher>,
     _lease: Option<ProjectWriteLease>,
 }
@@ -415,6 +416,31 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
 }
 
 impl ProjectSessionAdapterPort for DesktopProjectSession {
+    fn configure_domain_adapter(
+        &self,
+        adapter: std::sync::Arc<dyn crate::ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.resource
+            .as_ref()
+            .ok_or_else(|| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "configure domain adapter",
+                    "unmanaged project has no local adapter registry",
+                )
+            })?
+            .lock()
+            .map_err(|_| {
+                desktop_port_error(
+                    "configure domain adapter",
+                    DesktopProjectCommandError::Poisoned,
+                )
+            })?
+            .configure_domain_adapter(adapter)
+            .map_err(|e| {
+                ProjectSessionPortError::from_command("configure domain adapter", e.code, e.message)
+            })
+    }
     fn register_entrypoint_policy(
         &self,
         policy: crate::ProjectEntrypointPolicy,
@@ -673,6 +699,96 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                 .map_err(|e| {
                     ProjectSessionPortError::from_command("prepare import graph", e.code, e.message)
                 })
+        })
+    }
+    fn prepare_domain_migration(
+        &self,
+        assets: Vec<db::AssetId>,
+        label: String,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedDomainMigration> {
+        Box::pin(async move {
+            self.ensure_discovery_write_ready()
+                .map_err(|e| desktop_port_error("prepare domain migration", e))?;
+            crate::prepared_migration::validate_label(&label)?;
+            let resource = self
+                .resource
+                .as_ref()
+                .ok_or_else(|| {
+                    desktop_port_error(
+                        "prepare domain migration",
+                        DesktopProjectCommandError::ReadOnly,
+                    )
+                })?
+                .lock()
+                .map_err(|_| {
+                    desktop_port_error(
+                        "prepare domain migration",
+                        DesktopProjectCommandError::Poisoned,
+                    )
+                })?;
+            if resource.revision() != expected_revision {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "prepare domain migration",
+                    "migration project revision changed",
+                ));
+            }
+            let mut plan = pollster::block_on(
+                resource.prepare_domain_migration(self.principal.clone(), &assets),
+            )
+            .map_err(|e| {
+                ProjectSessionPortError::from_command("prepare domain migration", e.code, e.message)
+            })?;
+            plan.label = label;
+            Ok(crate::ProjectPreparedDomainMigration::local(
+                plan,
+                self.migration_binding.clone(),
+            ))
+        })
+    }
+    fn apply_domain_migration(
+        &self,
+        prepared: crate::ProjectPreparedDomainMigration,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async move {
+            self.ensure_discovery_write_ready()
+                .map_err(|e| desktop_port_error("apply domain migration", e))?;
+            let plan = prepared.into_local(&self.migration_binding)?;
+            if plan.principal != self.principal {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::PermissionDenied,
+                    "apply domain migration",
+                    "migration principal differs from this session",
+                ));
+            }
+            let mut resource = self
+                .resource
+                .as_ref()
+                .ok_or_else(|| {
+                    desktop_port_error(
+                        "apply domain migration",
+                        DesktopProjectCommandError::ReadOnly,
+                    )
+                })?
+                .lock()
+                .map_err(|_| {
+                    desktop_port_error(
+                        "apply domain migration",
+                        DesktopProjectCommandError::Poisoned,
+                    )
+                })?;
+            let mut result = pollster::block_on(resource.apply_domain_migration(plan));
+            if result.status == crate::ProjectCommandStatus::Applied {
+                match self.external.lock() {
+                    Ok(mut watcher) => watcher.acknowledge(resource.last_publication().expect("applied migration publication")),
+                    Err(_) => result.diagnostics.push(crate::ProjectDiagnostic::new(
+                        crate::ProjectErrorCode::FaultedSession,
+                        "migration was Applied; external watcher is unavailable, reopen this session before further writes",
+                    )),
+                }
+            }
+            Ok(result)
         })
     }
     fn prepare_command(
@@ -1071,6 +1187,7 @@ impl DesktopProjectSession {
             principal,
             resource,
             command_ids: Mutex::new(SystemIdGenerator),
+            migration_binding: std::sync::Arc::new(()),
             external: Mutex::new(external),
             _lease: lease,
         })

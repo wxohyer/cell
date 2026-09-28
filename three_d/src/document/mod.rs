@@ -13,3 +13,9 @@ pub use prefab_import::{PREFAB_MODEL_BINDING, PrefabImportDraft};
 
 mod effects;
 pub use effects::*;
+
+#[cfg(test)]
+mod behavior_format_tests;
+
+mod behavior;
+pub use behavior::{SceneBehaviorResource, SceneBehaviorTarget, SceneEmbeddedBehavior};

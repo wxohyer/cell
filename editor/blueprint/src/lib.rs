@@ -5,6 +5,8 @@
 //! front-ends can share exactly the same editor behaviour.
 
 pub mod author_commands;
+pub mod behavior;
+mod definition_document;
 mod fragment;
 pub mod graph_address;
 pub mod inspector_schema;
@@ -35,4 +37,15 @@ pub use blueprint_definition::{
 pub use graph_address::{
     graph_semantic_ref, node_semantic_ref, parse_graph_target, parse_node_target, parse_pin_target,
     pin_semantic_ref,
+};
+
+pub use blueprint_definition::{
+    AuthorValue, BehaviorIdentityMap, BindingDeclaration, BindingKind, EmbeddedBehavior,
+    EventDeclaration, EventHandlerDeclaration, EventId, EventParameterSpec, ExportId, HandlerId,
+    InterfaceDeclaration, InterfaceKind, PortDeclaration, PortId, VariableDeclaration, VariableId,
+};
+
+pub use definition_document::{
+    LegacyViewSeed, NoLocalTarget, StandaloneBehaviorHost, StandaloneBlueprintDocument,
+    decode_definition, encode_definition,
 };

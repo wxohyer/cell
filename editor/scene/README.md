@@ -88,3 +88,27 @@ ImportRecord 通过领域伴随资源声明参与打包闭包，因此单独导�
 精确 baseline 关联；普通 Scene 不声明此关系，使用该模型的场景不会被反向拉入资源包。
 
 [共享 CPU 资源](docs/shared-cpu-resources.md)说明有界共享读取、验证后的解码结果、single-flight取消与保活计费。
+
+## 内嵌行为与正式命令
+
+`SceneProjectAdapter::new_behavior` / `PrefabProjectAdapter::new_behavior` 显式创建 schema 6
+文档并注册到 Project epoch 8；旧构造器保留原新建与迁移目标。已存在文档须通过正式
+`MigrateDomains` 的保存基线/WorkingCopy 双镜像、备份与历史屏障升级，不在编辑中顺带迁移。
+
+宿主委托 blueprint_editor 的共享行为 reducer、发现与图编辑，仍以所属 Scene/Prefab 的
+`ApplySemanticAction` 提交一个完整正文和完整正反 Diff。Transform、材质、特效、Gaussian
+等原有修改保留同一行为字段；删除行为绑定的实体或组件拒绝，须先显式解绑。
+
+schema 6 的 `behavior.owner` 快照发布 `behavior.host_events`：Scene 为
+`scene.ready` / `scene.closed`，Prefab 为 `prefab.ready` / `prefab.closed`，参数为空，
+均不接受 local target。`behavior.local_target_events` 为空；实体/组件可作稳定局部绑定，
+尚不宣称有 Animator 或组件事件。目录、参数 allowed 值和提交校验来自同一 Host 声明。
+这些是作者能力，运行事件接入仍属于后续 RunSession/Scene Host 阶段。
+
+整资源复制采用 Project 的完整资产/精确 revision map，同时重映射 Definition、图、节点、
+Pin、变量、接口、绑定、Handler 和宿主实体/组件。绑定资源并入 `referenced_assets`，包导入
+重映射其资源与精确版本。普通复制可保留同一资产的多历史 pin；资源包仍沿既有规则拒绝
+非 current pin，不能以新复制接口声称包历史格式已经扩展。
+
+子树复制/片段不能携带 Owner 行为：选择包含任一行为绑定目标时明确拒绝；未绑定子树保持
+既有复制规则，Owner 行为继续只属于原资源。需要复制完整行为时使用整资源复制命令。

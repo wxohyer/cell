@@ -161,6 +161,11 @@ fn schema_two_roundtrip_and_compile_facade_keep_original_identity_and_format() {
     let mut ids = SequenceIdGenerator::new(92000);
     let graph = ids.generate();
     let definition = BlueprintDefinition {
+        variables: vec![],
+        events: vec![],
+        interfaces: vec![],
+        handlers: vec![],
+        bindings: vec![],
         id: ids.generate(),
         graphs: vec![GraphDefinition {
             id: graph,
@@ -254,10 +259,41 @@ fn scoped_revision_overflow_and_property_replay_cannot_mutate_or_retarget() {
         arguments,
         0,
     );
-    let result = session.apply_action(&edit).unwrap();
+    session.apply_action(&edit).unwrap();
     let adapter = BlueprintProjectAdapter::new();
+    let GraphTarget::Definition { definition, graph } = a else {
+        unreachable!()
+    };
+    let mut body = BlueprintDefinition::new(definition);
+    body.graphs.push(GraphDefinition {
+        id: graph,
+        name: "main".into(),
+        data: editor.to_graph_data().unwrap(),
+    });
+    let mut document = StandaloneBlueprintDocument {
+        schema_version: 3,
+        behavior: EmbeddedBehavior {
+            definition: body,
+            slot: BehaviorSlot::default(),
+        },
+        main_graph: graph,
+        legacy_view: None,
+    };
+    let published = adapter
+        .apply_action(
+            asset,
+            &adapter.encode_definition(&document).unwrap(),
+            0,
+            &edit,
+        )
+        .unwrap();
+    document = adapter.decode_definition(&published.bytes).unwrap();
+    assert_eq!(
+        document.behavior.definition.graph(graph).unwrap(),
+        &session.editor().to_graph_data().unwrap()
+    );
     let projected = adapter
-        .replay_confirmed_property_for_graph(asset, a, 0, &editor, &edit, &result.diff)
+        .replay_confirmed_property_for_graph(asset, a, 0, &editor, &edit, &published.diff)
         .unwrap();
     assert_eq!(
         projected.to_graph_data().unwrap(),
@@ -265,7 +301,7 @@ fn scoped_revision_overflow_and_property_replay_cannot_mutate_or_retarget() {
     );
     assert!(
         adapter
-            .replay_confirmed_property_for_graph(asset, b, 0, &editor, &edit, &result.diff)
+            .replay_confirmed_property_for_graph(asset, b, 0, &editor, &edit, &published.diff)
             .is_none()
     );
     let plan = blueprint_editor::author_commands::BlueprintAuthorPlan::from_kind_for_graph(

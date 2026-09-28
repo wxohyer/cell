@@ -1,0 +1,354 @@
+use crate::{PrefabProjectAdapter, SceneProjectAdapter};
+use blueprint_definition::*;
+use cell_3d::document::*;
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_project::{ProjectDocumentIdentityMap, ProjectDomainAdapter};
+use std::collections::BTreeMap;
+
+pub(crate) fn fixture() -> (db::AssetId, SceneDocument, SceneEntityId, SceneComponentId) {
+    let mut ids = SequenceIdGenerator::new(66_000_000);
+    let asset = ids.generate();
+    let mut scene = SceneDocument::new("owned behavior")
+        .migrate_behavior()
+        .unwrap()
+        .unwrap();
+    let entity = scene.create_entity(&mut ids, None, "bound").unwrap();
+    let component = scene.entities[&entity].components[0];
+    let binding = ids.generate();
+    let mut definition = BlueprintDefinition::new(ids.generate());
+    definition.bindings.push(BindingDeclaration {
+        id: binding,
+        name: "target".into(),
+        kind: BindingKind::LocalTarget,
+    });
+    scene.behavior = Some(EmbeddedBehavior {
+        definition,
+        slot: BehaviorSlot {
+            targets: BTreeMap::from([(
+                binding,
+                SceneBehaviorTarget::Component { entity, component },
+            )]),
+            ..Default::default()
+        },
+    });
+    scene.validate().unwrap();
+    (asset, scene, entity, component)
+}
+
+#[test]
+fn codec_transform_and_resource_copy_keep_one_definition_and_rewrite_local_targets() {
+    let (asset, mut scene, entity, component) = fixture();
+    let adapter = SceneProjectAdapter::new_behavior();
+    let behavior = scene.behavior.clone();
+    scene
+        .set_transform(
+            entity,
+            SceneTransform {
+                translation: [7., 8., 9.],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let bytes = adapter.encode(&scene).unwrap();
+    let reopened = adapter.decode(&bytes).unwrap();
+    assert_eq!(reopened.behavior, behavior);
+    let destination = SequenceIdGenerator::new(66_001_000).generate();
+    let copy = adapter
+        .decode(
+            &adapter
+                .duplicate_document_with_identities(
+                    asset,
+                    destination,
+                    &bytes,
+                    &ProjectDocumentIdentityMap {
+                        assets: BTreeMap::from([(asset, destination)]),
+                        revisions: Default::default(),
+                    },
+                )
+                .unwrap(),
+        )
+        .unwrap();
+    let behavior = copy.behavior.as_ref().unwrap();
+    assert_ne!(
+        behavior.definition.id,
+        scene.behavior.as_ref().unwrap().definition.id
+    );
+    let target = behavior.slot.targets.values().next().unwrap();
+    let SceneBehaviorTarget::Component {
+        entity: target_entity,
+        component: target_component,
+    } = target
+    else {
+        panic!("wrong target kind")
+    };
+    assert_ne!(*target_entity, entity);
+    assert_ne!(*target_component, component);
+    assert_eq!(copy.components[target_component].entity, *target_entity);
+    assert_eq!(copy.entities[target_entity].name, "bound");
+    assert_eq!(adapter.encode(&scene).unwrap(), bytes);
+}
+
+#[test]
+fn deletion_or_subtree_copy_cannot_silently_drop_owner_bindings() {
+    let (asset, mut scene, entity, _) = fixture();
+    let before = scene.clone();
+    assert!(crate::fragment::delete_scene_entities(&mut scene, &[entity]).is_err());
+    assert_eq!(scene, before);
+    let project = SequenceIdGenerator::new(66_001_100).generate();
+    assert!(crate::copy_scene_fragment(project, asset, &scene, &[entity]).is_err());
+    let mut ids = SequenceIdGenerator::new(66_001_200);
+    assert!(crate::fragment::duplicate_scene_entities(&mut scene, &[entity], &mut ids).is_err());
+    assert_eq!(scene, before);
+}
+
+#[test]
+fn prefab_keeps_embedded_blueprint_namespace_but_translates_host_paths() {
+    let (asset, scene, entity, _) = fixture();
+    let prefab = PrefabDocument {
+        format: "cell.prefab".into(),
+        schema_version: 6,
+        root: entity,
+        scene,
+    };
+    let adapter = PrefabProjectAdapter::new_behavior();
+    let bytes = adapter.encode(&prefab).unwrap();
+    let snapshot = adapter.query_snapshot(asset, &bytes, 0).unwrap();
+    assert_eq!(
+        snapshot
+            .nodes
+            .iter()
+            .filter(|node| node.reference.kind.as_str() == "behavior.owner")
+            .count(),
+        1
+    );
+    assert!(
+        snapshot
+            .nodes
+            .iter()
+            .any(|node| node.reference.kind.as_str() == "prefab.document")
+    );
+    assert!(
+        !snapshot
+            .nodes
+            .iter()
+            .any(|node| node.reference.kind.as_str() == "scene.document")
+    );
+    assert_eq!(adapter.decode(&bytes).unwrap(), prefab);
+}
+
+#[test]
+fn event_inventory_is_owner_specific_and_no_entity_events_are_claimed() {
+    let (asset, scene, entity, _) = fixture();
+    for prefab in [false, true] {
+        let snapshot = if prefab {
+            let document = PrefabDocument {
+                format: "cell.prefab".into(),
+                schema_version: 6,
+                root: entity,
+                scene: scene.clone(),
+            };
+            let adapter = PrefabProjectAdapter::new_behavior();
+            adapter
+                .query_snapshot(asset, &adapter.encode(&document).unwrap(), 0)
+                .unwrap()
+        } else {
+            let adapter = SceneProjectAdapter::new_behavior();
+            adapter
+                .query_snapshot(asset, &adapter.encode(&scene).unwrap(), 0)
+                .unwrap()
+        };
+        let owner = snapshot
+            .nodes
+            .iter()
+            .find(|node| node.reference.kind.as_str() == "behavior.owner")
+            .unwrap();
+        let catalog = &owner.properties[&"behavior.host_events".parse().unwrap()].value;
+        let cell_semantics::SemanticValue::List(values) = catalog else {
+            panic!("catalog is not a list")
+        };
+        assert_eq!(values.len(), 2);
+        let cell_semantics::SemanticValue::Object(first) = &values[0] else {
+            panic!("event is not an object")
+        };
+        assert_eq!(
+            first[&"behavior.event".parse().unwrap()],
+            cell_semantics::SemanticValue::Text(
+                if prefab {
+                    "prefab.ready"
+                } else {
+                    "scene.ready"
+                }
+                .into()
+            )
+        );
+        assert_eq!(
+            first[&"behavior.target_allowed".parse().unwrap()],
+            cell_semantics::SemanticValue::Bool(false)
+        );
+        assert_eq!(
+            owner.properties[&"behavior.local_target_events".parse().unwrap()].value,
+            cell_semantics::SemanticValue::List(Vec::new())
+        );
+        let action = owner
+            .affordances
+            .iter()
+            .find(|action| action.operation.as_str() == "behavior.event_handler_ensure")
+            .unwrap();
+        assert_eq!(
+            action
+                .parameters
+                .iter()
+                .find(|parameter| parameter.name.as_str() == "behavior.host_event")
+                .unwrap()
+                .schema
+                .allowed
+                .len(),
+            2
+        );
+    }
+    let old = SceneDocument::new("old");
+    let adapter = SceneProjectAdapter::new_behavior();
+    assert!(
+        !adapter
+            .query_snapshot(asset, &adapter.encode(&old).unwrap(), 0)
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|node| node.reference.kind.as_str() == "behavior.owner")
+    );
+}
+
+#[test]
+fn host_namespace_or_payload_mismatch_cannot_be_saved() {
+    let (asset, mut scene, _, _) = fixture();
+    let mut ids = SequenceIdGenerator::new(66_200_000);
+    let graph = ids.generate();
+    let event = ids.generate();
+    let entry = ids.generate();
+    let behavior = scene.behavior.as_mut().unwrap();
+    behavior.definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: "Ready".into(),
+        data: GraphData {
+            nodes: vec![NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.])],
+            connections: Vec::new(),
+        },
+    });
+    behavior.definition.events.push(EventDeclaration {
+        id: event,
+        name: "Ready".into(),
+        parameters: Vec::new(),
+    });
+    behavior.definition.handlers.push(EventHandlerDeclaration {
+        id: ids.generate(),
+        event,
+        graph,
+        entry,
+        target: None,
+        host_event: "prefab.ready".into(),
+    });
+    let adapter = SceneProjectAdapter::new_behavior();
+    let bytes = adapter.encode(&scene).unwrap();
+    assert!(adapter.validate_document(&bytes).is_err());
+    assert!(adapter.query_snapshot(asset, &bytes, 0).is_err());
+    scene.behavior.as_mut().unwrap().definition.handlers[0].host_event = "scene.ready".into();
+    let bytes = adapter.encode(&scene).unwrap();
+    adapter.validate_document(&bytes).unwrap();
+    scene.behavior.as_mut().unwrap().definition.events[0]
+        .parameters
+        .push(PortDeclaration {
+            id: ids.generate(),
+            name: "unexpected".into(),
+            data_type: PinType::Number,
+        });
+    assert!(
+        adapter
+            .validate_document(&adapter.encode(&scene).unwrap())
+            .is_err()
+    );
+}
+
+#[test]
+fn package_document_retains_behavior_and_maps_declared_resource_and_local_bindings() {
+    let (source, mut scene, entity, _) = fixture();
+    let mut ids = SequenceIdGenerator::new(66_300_000);
+    let destination = ids.generate();
+    let material = ids.generate();
+    let copied_material = ids.generate();
+    let old_pin = ids.generate();
+    let new_pin = ids.generate();
+    let binding = ids.generate();
+    let behavior = scene.behavior.as_mut().unwrap();
+    behavior.definition.bindings.push(BindingDeclaration {
+        id: binding,
+        name: "surface".into(),
+        kind: BindingKind::Resource,
+    });
+    behavior.slot.resources.insert(
+        binding,
+        SceneBehaviorResource {
+            asset: material,
+            revision: Some(old_pin),
+            kind: db::AssetKind::Material,
+        },
+    );
+    let adapter = SceneProjectAdapter::new_behavior();
+    let bytes = adapter.encode(&scene).unwrap();
+    assert!(
+        adapter
+            .referenced_assets(&bytes)
+            .unwrap()
+            .iter()
+            .any(|reference| reference.asset == material
+                && reference.pinned_revision == Some(old_pin)
+                && reference.expected_kind == Some(db::AssetKind::Material))
+    );
+    let map = ProjectDocumentIdentityMap {
+        assets: BTreeMap::from([(source, destination), (material, copied_material)]),
+        revisions: BTreeMap::from([((material, old_pin), new_pin)]),
+    };
+    let bindings = BTreeMap::new();
+    let kind = db::AssetKind::Scene;
+    let context = cell_project::ImportDocumentContext {
+        identity: cell_project::ImportAssetIdentity {
+            asset: destination,
+            revision: Some(ids.generate()),
+        },
+        kind: &kind,
+        blobs: &[],
+        bindings: &bindings,
+    };
+    let imported = adapter
+        .decode(
+            &adapter
+                .prepare_package_document_with_identities(source, &bytes, &context, &map)
+                .unwrap(),
+        )
+        .unwrap();
+    let behavior = imported.behavior.as_ref().unwrap();
+    assert_eq!(
+        behavior.slot.resources.values().next().unwrap(),
+        &SceneBehaviorResource {
+            asset: copied_material,
+            revision: Some(new_pin),
+            kind: db::AssetKind::Material
+        }
+    );
+    assert!(behavior.slot.targets.values().all(|target| match target {
+        SceneBehaviorTarget::Entity { entity: id }
+        | SceneBehaviorTarget::Component { entity: id, .. } =>
+            *id != entity && imported.entities.contains_key(id),
+    }));
+    assert_ne!(
+        behavior.definition.id,
+        scene.behavior.as_ref().unwrap().definition.id
+    );
+    let mut incomplete = map.clone();
+    incomplete.assets.remove(&material);
+    assert!(
+        adapter
+            .prepare_package_document_with_identities(source, &bytes, &context, &incomplete)
+            .is_err()
+    );
+    assert_eq!(adapter.encode(&scene).unwrap(), bytes);
+}

@@ -83,9 +83,22 @@ impl PrefabDocument {
         Ok(Some(upgraded))
     }
 
+    /// The nested scene stores one definition; Prefab remains its sole behavior owner.
+    pub fn migrate_behavior(&self) -> Result<Option<Self>, PrefabDocumentError> {
+        self.validate()?;
+        let Some(scene) = self.scene.migrate_behavior()? else {
+            return Ok(None);
+        };
+        let mut upgraded = self.clone();
+        upgraded.schema_version = scene.schema_version;
+        upgraded.scene = scene;
+        upgraded.validate()?;
+        Ok(Some(upgraded))
+    }
+
     pub fn validate(&self) -> Result<(), PrefabDocumentError> {
         if self.format != "cell.prefab"
-            || !matches!(self.schema_version, 1..=5)
+            || !matches!(self.schema_version, 1..=6)
             || self.schema_version != self.scene.schema_version
         {
             return Err(PrefabDocumentError::UnsupportedFormat);

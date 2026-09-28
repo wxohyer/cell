@@ -271,6 +271,18 @@ pub trait ProjectSessionQueryPort {
 
 /// Domain adapter registration owned by the application composition root.
 pub trait ProjectSessionAdapterPort {
+    /// Trusted composition update for a cached local session. Changes invalidate
+    /// prepared work; author bytes, history and published revision are unchanged.
+    fn configure_domain_adapter(
+        &self,
+        _adapter: Arc<dyn ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "configure domain adapter",
+            "provider does not support trusted domain reconfiguration",
+        ))
+    }
     /// Immutable declarations from the trusted composition root, never an author operation.
     fn register_entrypoint_policy(
         &self,
@@ -424,6 +436,22 @@ pub trait ProjectSessionCommandPort {
                 "provider does not support prepared commands",
             ))
         })
+    }
+    /// Explicit format barrier with backup and history archive, separate from normal Undo.
+    /// The returned plan is bound to this provider/session and is consumed once on apply.
+    fn prepare_domain_migration(
+        &self,
+        _assets: Vec<db::AssetId>,
+        _label: String,
+        _expected_revision: crate::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedDomainMigration> {
+        unsupported_import("prepare domain migration")
+    }
+    fn apply_domain_migration(
+        &self,
+        _plan: crate::ProjectPreparedDomainMigration,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        unsupported_import("apply domain migration")
     }
     fn apply_prepared(
         &self,

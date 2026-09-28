@@ -21,9 +21,23 @@ pub struct SceneProjectAdapter {
     runtime: bool,
     effects: bool,
     gaussian: bool,
+    behavior: bool,
 }
 
 impl SceneProjectAdapter {
+    pub(crate) fn duplicate_with_identity_map(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut scene = self.decode(bytes)?;
+        crate::package_remap::scene_exact_resources(&mut scene, identities)?;
+        let bytes = self.encode(&scene)?;
+        self.duplicate_with_revisions(source, destination, &bytes, &identities.assets, None)
+    }
+
     pub(crate) fn duplicate_with_revisions(
         &self,
         _source: AssetId,
@@ -194,7 +208,46 @@ impl SceneProjectAdapter {
             components.insert(component.id, component);
         }
         scene.components = components;
+        if let Some(behavior) = &scene.behavior {
+            let mapping = blueprint_definition::BehaviorIdentityMap::for_namespace(
+                destination.into_raw(),
+                &behavior.definition,
+            )
+            .map_err(adapter_error)?;
+            let mut behavior = mapping.apply(behavior).map_err(adapter_error)?;
+            for resource in behavior.slot.resources.values_mut() {
+                let mut reference = cell_3d::asset::AssetRef {
+                    asset: resource.asset,
+                    revision: resource.revision,
+                };
+                crate::package_remap::reference(&mut reference, assets, identities)?;
+                resource.asset = reference.asset;
+                resource.revision = reference.revision;
+            }
+            for target in behavior.slot.targets.values_mut() {
+                match target {
+                    cell_3d::document::SceneBehaviorTarget::Entity { entity } => {
+                        *entity = entity_id(*entity)
+                    }
+                    cell_3d::document::SceneBehaviorTarget::Component { entity, component } => {
+                        *entity = entity_id(*entity);
+                        *component = component_id(*component);
+                    }
+                }
+            }
+            scene.behavior = Some(behavior);
+        }
         self.encode(&scene)
+    }
+
+    /// Opt into schema 6 author behavior; existing adapters retain their migration targets.
+    pub fn new_behavior() -> Self {
+        Self {
+            runtime: true,
+            effects: true,
+            gaussian: true,
+            behavior: true,
+        }
     }
 
     pub fn new() -> Self {
@@ -202,6 +255,7 @@ impl SceneProjectAdapter {
             runtime: false,
             effects: false,
             gaussian: false,
+            behavior: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -209,6 +263,7 @@ impl SceneProjectAdapter {
             runtime: true,
             effects: true,
             gaussian: false,
+            behavior: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -216,6 +271,7 @@ impl SceneProjectAdapter {
             runtime: true,
             effects: false,
             gaussian: false,
+            behavior: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -223,6 +279,7 @@ impl SceneProjectAdapter {
             runtime: true,
             effects: true,
             gaussian: true,
+            behavior: false,
         }
     }
 
@@ -244,7 +301,45 @@ impl SceneProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<(), ProjectCommandError> {
+        self.edit_document_for_owner(asset, scene, revision, request, false)
+    }
+
+    pub(crate) fn edit_document_for_owner(
+        &self,
+        asset: AssetId,
+        scene: &mut SceneDocument,
+        revision: u64,
+        request: &SemanticActionRequest,
+        is_prefab: bool,
+    ) -> Result<(), ProjectCommandError> {
         cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
+        if request.operation.as_str().starts_with("behavior.")
+            || request.operation.as_str().starts_with("blueprint.")
+        {
+            if !self.behavior
+                || scene.schema_version < cell_3d::document::SCENE_BEHAVIOR_SCHEMA_VERSION
+            {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "embedded behavior requires explicit Scene/Prefab schema 6 migration",
+                ));
+            }
+            let host = crate::behavior::SceneBehaviorHost {
+                asset: Some(asset),
+                scene,
+                is_prefab,
+            };
+            let result = blueprint_editor::behavior::apply_behavior_request(
+                asset.into_raw(),
+                revision,
+                scene.behavior.as_ref(),
+                request,
+                &host,
+            )?;
+            scene.behavior = result.behavior;
+            scene.validate().map_err(adapter_error)?;
+            return crate::behavior::validate_host(Some(asset), scene, is_prefab);
+        }
         if request
             .expected_revision
             .is_some_and(|value| value != revision)
@@ -274,7 +369,7 @@ impl SceneProjectAdapter {
         }
         apply_request(scene, asset, request)?;
         scene.validate().map_err(adapter_error)?;
-        Ok(())
+        crate::behavior::validate_host(Some(asset), scene, is_prefab)
     }
 
     fn snapshot(
@@ -283,8 +378,28 @@ impl SceneProjectAdapter {
         revision: u64,
         scene: &SceneDocument,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        self.snapshot_for_owner(asset, revision, scene, false)
+    }
+
+    pub(crate) fn snapshot_for_owner(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        scene: &SceneDocument,
+        is_prefab: bool,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
         let mut snapshot = SemanticSnapshot::new(name("cell.scene"), revision);
         snapshot.nodes.push(scene_root_node(asset, scene));
+        if scene.schema_version >= cell_3d::document::SCENE_BEHAVIOR_SCHEMA_VERSION {
+            snapshot.nodes[0].properties.insert(
+                name("scene.behavior"),
+                SemanticProperty {
+                    value: author_value(&scene.behavior)?,
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+        }
         for entity in scene.entities.values() {
             let mut node = entity_node(asset, entity);
             node.properties.insert(
@@ -309,103 +424,85 @@ impl SceneProjectAdapter {
             );
             snapshot.nodes.push(node);
         }
+        if scene.schema_version >= cell_3d::document::SCENE_BEHAVIOR_SCHEMA_VERSION {
+            let host = crate::behavior::SceneBehaviorHost {
+                asset: Some(asset),
+                scene,
+                is_prefab,
+            };
+            let mut behavior = blueprint_editor::behavior::shared_behavior_snapshot(
+                asset.into_raw(),
+                revision,
+                scene.behavior.as_ref(),
+                &host,
+            )?;
+            if let Some(owner) = behavior
+                .nodes
+                .iter_mut()
+                .find(|node| node.reference.kind.as_str() == "behavior.owner")
+            {
+                owner.properties.insert(
+                    name("behavior.host_events"),
+                    SemanticProperty {
+                        value: host.event_catalog(),
+                        mutable: false,
+                        sensitive: false,
+                    },
+                );
+                owner.properties.insert(
+                    name("behavior.local_target_events"),
+                    SemanticProperty {
+                        value: SemanticValue::List(Vec::new()),
+                        mutable: false,
+                        sensitive: false,
+                    },
+                );
+                for action in &mut owner.affordances {
+                    if action.operation.as_str() == "behavior.event_handler_ensure" {
+                        if let Some(parameter) = action
+                            .parameters
+                            .iter_mut()
+                            .find(|parameter| parameter.name.as_str() == "behavior.host_event")
+                        {
+                            parameter.schema.allowed = host
+                                .owner_events()
+                                .iter()
+                                .map(|value| SemanticValue::Text((*value).into()))
+                                .collect();
+                        }
+                    }
+                }
+                owner.relations.push(SemanticRelation {
+                    kind: name("semantic.contained_by"),
+                    source: owner.reference.clone(),
+                    target: scene_root_ref(asset),
+                    label: None,
+                });
+            }
+            if !self.behavior {
+                for node in &mut behavior.nodes {
+                    node.affordances.clear();
+                }
+            }
+            snapshot.nodes.extend(behavior.nodes);
+        }
         snapshot.canonicalize();
         Ok(snapshot)
     }
-}
 
-impl ProjectDomainAdapter for SceneProjectAdapter {
-    fn minimum_project_epoch(&self) -> u32 {
-        if self.gaussian {
-            7
-        } else if self.effects {
-            7
-        } else if self.runtime {
-            6
-        } else {
-            2
-        }
-    }
-
-    fn validates_relations(&self) -> bool {
-        true
-    }
-    fn validate_relations(
+    pub(crate) fn query_snapshot_for_owner(
         &self,
         asset: AssetId,
-        bytes: &[u8],
-        descriptors: &cell_project::ProjectDomainDescriptors,
-    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
-        let scene = self.decode(bytes)?;
-        let a = crate::material_bindings::validate(&scene, descriptors)?;
-        let b = crate::effect_bindings::validate(asset, &scene, false, descriptors)?;
-        let mut missing = Vec::new();
-        for c in [a, b] {
-            if let cell_project::ProjectDomainRelationCheck::Require(r) = c {
-                missing.extend(r);
-            }
-        }
-        Ok(if missing.is_empty() {
-            cell_project::ProjectDomainRelationCheck::Complete
-        } else {
-            cell_project::ProjectDomainRelationCheck::Require(missing)
-        })
-    }
-    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
-        Ok(match self.decode(bytes)?.schema_version {
-            1 => 2,
-            2 => 5,
-            3 => 6,
-            4 => 7,
-            5 => 7,
-            _ => unreachable!("validated schema"),
-        })
-    }
-    fn migrate_document(
-        &self,
-        _asset: AssetId,
-        bytes: &[u8],
-    ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
-        let before = self.decode(bytes)?;
-        let Some(after) = (if self.gaussian {
-            before.migrate_gaussian()
-        } else if self.effects {
-            before.migrate_effects()
-        } else if self.runtime {
-            before.migrate_runtime()
-        } else {
-            before.migrate_material_bindings()
-        })
-        .map_err(adapter_error)?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(cell_project::ProjectDomainMigration {
-            from_schema: before.schema_version,
-            to_schema: after.schema_version,
-            bytes: self.encode(&after)?,
-            identity_map: crate::material_bindings::identity_map(&before),
-        }))
-    }
-    fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
-        Ok(crate::discovery::schema())
-    }
-    fn referenced_assets(
-        &self,
-        bytes: &[u8],
-    ) -> Result<Vec<cell_project::ProjectDomainAssetReference>, ProjectCommandError> {
-        Ok(crate::discovery::referenced_assets(&self.decode(bytes)?))
-    }
-    fn query_snapshot(
-        &self,
-        asset: AssetId,
-        bytes: &[u8],
+        scene: &SceneDocument,
         revision: u64,
+        is_prefab: bool,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let scene = self.decode(bytes)?;
-        let mut snapshot = self.snapshot(asset, revision, &scene)?;
+        let mut snapshot = self.snapshot_for_owner(asset, revision, scene, is_prefab)?;
         let schema = crate::discovery::schema();
         for node in &mut snapshot.nodes {
+            if !node.reference.kind.as_str().starts_with("scene.") {
+                continue;
+            }
             node.affordances = schema
                 .operations
                 .iter()
@@ -462,6 +559,117 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         }
         Ok(snapshot)
     }
+}
+
+impl ProjectDomainAdapter for SceneProjectAdapter {
+    fn minimum_project_epoch(&self) -> u32 {
+        if self.behavior {
+            8
+        } else if self.gaussian {
+            7
+        } else if self.effects {
+            7
+        } else if self.runtime {
+            6
+        } else {
+            2
+        }
+    }
+
+    fn validates_relations(&self) -> bool {
+        true
+    }
+    fn validate_relations(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        let scene = self.decode(bytes)?;
+        let a = crate::material_bindings::validate(&scene, descriptors)?;
+        let b = crate::effect_bindings::validate(asset, &scene, false, descriptors)?;
+        let mut missing = Vec::new();
+        for c in [a, b] {
+            if let cell_project::ProjectDomainRelationCheck::Require(r) = c {
+                missing.extend(r);
+            }
+        }
+        Ok(if missing.is_empty() {
+            cell_project::ProjectDomainRelationCheck::Complete
+        } else {
+            cell_project::ProjectDomainRelationCheck::Require(missing)
+        })
+    }
+    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+        Ok(match self.decode(bytes)?.schema_version {
+            1 => 2,
+            2 => 5,
+            3 => 6,
+            4 => 7,
+            5 => 7,
+            6 => 8,
+            _ => unreachable!("validated schema"),
+        })
+    }
+    fn migrate_document(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
+        let before = self.decode(bytes)?;
+        let Some(after) = (if self.behavior {
+            before.migrate_behavior()
+        } else if self.gaussian {
+            before.migrate_gaussian()
+        } else if self.effects {
+            before.migrate_effects()
+        } else if self.runtime {
+            before.migrate_runtime()
+        } else {
+            before.migrate_material_bindings()
+        })
+        .map_err(adapter_error)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(cell_project::ProjectDomainMigration {
+            from_schema: before.schema_version,
+            to_schema: after.schema_version,
+            bytes: self.encode(&after)?,
+            identity_map: crate::material_bindings::identity_map(&before),
+        }))
+    }
+    fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
+        let mut schema = crate::discovery::schema();
+        if !self.behavior {
+            schema.operations.retain(|operation| {
+                !operation.action.operation.as_str().starts_with("behavior.")
+                    && !operation
+                        .action
+                        .operation
+                        .as_str()
+                        .starts_with("blueprint.")
+            });
+        }
+        Ok(schema)
+    }
+    fn referenced_assets(
+        &self,
+        bytes: &[u8],
+    ) -> Result<Vec<cell_project::ProjectDomainAssetReference>, ProjectCommandError> {
+        Ok(crate::discovery::referenced_assets(&self.decode(bytes)?))
+    }
+    fn query_snapshot(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let scene = self.decode(bytes)?;
+        let mut snapshot = self.query_snapshot_for_owner(asset, &scene, revision, false)?;
+        blueprint_editor::behavior::prune_behavior_snapshot_for_query(&mut snapshot);
+        Ok(snapshot)
+    }
 
     fn domain(&self) -> SemanticName {
         name("cell.scene")
@@ -472,7 +680,11 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
     }
 
     fn create_document(&self, _asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        self.encode(&SceneDocument::new("Scene"))
+        let mut scene = SceneDocument::new("Scene");
+        if self.behavior {
+            scene = scene.migrate_behavior().map_err(adapter_error)?.unwrap();
+        }
+        self.encode(&scene)
     }
 
     fn apply_action(
@@ -505,6 +717,36 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         self.duplicate_with_revisions(source, destination, bytes, assets, None)
     }
 
+    fn duplicate_document_with_identities(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        self.duplicate_with_identity_map(source, destination, bytes, identities)
+    }
+
+    fn prepare_package_document_with_identities(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &cell_project::ImportDocumentContext<'_>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !context.blobs.is_empty() {
+            return Err(invalid("Scene packages do not contain opaque data blocks"));
+        }
+        if self
+            .referenced_assets(bytes)?
+            .iter()
+            .any(|reference| !identities.assets.contains_key(&reference.asset))
+        {
+            return Err(invalid("resource package is missing a referenced asset"));
+        }
+        self.duplicate_with_identity_map(source, context.identity.asset, bytes, identities)
+    }
+
     fn prepare_package_document(
         &self,
         source: AssetId,
@@ -529,7 +771,8 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
     }
 
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
-        self.decode(bytes).map(|_| ())
+        let scene = self.decode(bytes)?;
+        crate::behavior::validate_host(None, &scene, false)
     }
 }
 

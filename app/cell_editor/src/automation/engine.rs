@@ -1,5 +1,8 @@
 use super::{native::Server, protocol::*};
-use cell_project::{AuthorizationRequirement, ProjectPreparedCommand, ProjectSessionHandle};
+use cell_project::{
+    AuthorizationRequirement, ProjectPreparedCommand, ProjectPreparedDomainMigration,
+    ProjectSessionHandle,
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -38,7 +41,13 @@ struct Prepared {
     plan: ProjectPreparedCommand,
     created: Instant,
 }
+struct PreparedMigration {
+    generation: u64,
+    plan: ProjectPreparedDomainMigration,
+    created: Instant,
+}
 enum Finished {
+    Migration(Result<ProjectPreparedDomainMigration, BridgeError>),
     Value(Reply),
     View {
         intent: ViewIntent,
@@ -71,6 +80,7 @@ pub struct Automation {
     receipts: HashMap<String, Receipt>,
     tombstones: HashMap<String, Tombstone>,
     prepared: HashMap<String, Prepared>,
+    migrations: HashMap<String, PreparedMigration>,
     tx: SyncSender<Completion>,
     rx: Receiver<Completion>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -89,6 +99,7 @@ impl Automation {
             receipts: HashMap::new(),
             tombstones: HashMap::new(),
             prepared: HashMap::new(),
+            migrations: HashMap::new(),
             tx,
             rx,
             wake,
@@ -115,7 +126,10 @@ impl Automation {
             self.generation = ctx.session_generation;
             self.grant = uuid::Uuid::new_v4().to_string();
             self.prepared.clear();
+            self.migrations.clear();
         }
+        self.migrations
+            .retain(|_, ticket| ticket.created.elapsed() < Duration::from_secs(300));
         self.prepared
             .retain(|_, v| v.created.elapsed() < Duration::from_secs(300));
         self.receipts.retain(|_, v| {
@@ -139,6 +153,67 @@ impl Automation {
                 }
             }
             let state = match completion.result {
+                Finished::Migration(result) => match result {
+                    Err(error) => OperationState::Failed { error },
+                    Ok(plan) => {
+                        if completion.generation != ctx.session_generation {
+                            OperationState::Failed {
+                                error: BridgeError::new(
+                                    "instance_changed",
+                                    "project changed during migration preparation",
+                                ),
+                            }
+                        } else if self.migrations.len() >= MAX_MIGRATIONS
+                            || self
+                                .migrations
+                                .values()
+                                .map(|ticket| ticket.plan.preview().estimated_size_bytes)
+                                .sum::<usize>()
+                                .checked_add(plan.preview().estimated_size_bytes)
+                                .is_none_or(|bytes| bytes > MAX_MIGRATION_BYTES)
+                        {
+                            OperationState::Failed {
+                                error: BridgeError::new(
+                                    "budget_exceeded",
+                                    "migration ticket count or plan budget exceeded",
+                                ),
+                            }
+                        } else if let Err(error) = plan.authorization_requirements() {
+                            OperationState::Failed {
+                                error: error.into(),
+                            }
+                        } else if !plan.authorization_requirements().is_ok_and(|requirements| {
+                            (ctx.authorize)("domain.migration.prepare", requirements)
+                        }) {
+                            OperationState::Failed {
+                                error: BridgeError::new(
+                                    "permission_denied",
+                                    "migration affects capabilities or scopes outside delegation",
+                                ),
+                            }
+                        } else {
+                            match encode_bounded(plan.preview(), MAX_RESULT_BYTES / 2) {
+                                Err(error) => OperationState::Failed { error },
+                                Ok(encoded) => {
+                                    let review: Value = serde_json::from_slice(&encoded)
+                                        .expect("encoded formal migration review");
+                                    let handle = uuid::Uuid::new_v4().to_string();
+                                    self.migrations.insert(
+                                        handle.clone(),
+                                        PreparedMigration {
+                                            generation: completion.generation,
+                                            plan,
+                                            created: Instant::now(),
+                                        },
+                                    );
+                                    OperationState::Completed {
+                                        result: json!({"migration":handle,"review":review,"expires_in_seconds":300,"ordinary_undo":false}),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 Finished::Value(result) => terminal(result),
                 Finished::View {
                     intent,
@@ -624,6 +699,8 @@ impl Automation {
             Request::Entrypoint { .. } => ("project.entrypoint", false),
             Request::Prepare { command, .. } => (command_operation(command), false),
             Request::Apply { .. } => ("command.apply", true),
+            Request::MigrationPrepare { .. } => ("domain.migration.prepare", false),
+            Request::MigrationApply { .. } => ("domain.migration.apply", true),
             Request::SaveAll { .. } => ("project.save_all", true),
             Request::SaveDocument { .. } => ("document.save", true),
             Request::History { redo, .. } => (
@@ -669,6 +746,47 @@ impl Automation {
         } else {
             None
         };
+        let migration = if let Request::MigrationApply { migration } = &request {
+            let ticket=self.migrations.get(migration).ok_or_else(||BridgeError::new("unknown","migration ticket expired, consumed or belongs to another startup; do not replay an unknown write"))?;
+            if ticket.generation != ctx.session_generation {
+                return Err(BridgeError::new(
+                    "instance_changed",
+                    "migration ticket belongs to a retired project",
+                ));
+            }
+            let requirements = ticket
+                .plan
+                .authorization_requirements()
+                .map_err(BridgeError::from)?;
+            if !(ctx.authorize)("domain.migration.prepare", requirements)
+                || !(ctx.authorize)("domain.migration.apply", requirements)
+            {
+                return denied();
+            }
+            Some(
+                self.migrations
+                    .remove(migration)
+                    .expect("checked migration handle")
+                    .plan,
+            )
+        } else {
+            None
+        };
+        if let Request::MigrationPrepare { assets, label, .. } = &request {
+            if assets.len() > 4096 || label.is_empty() || label.len() > 1024 || label.contains('\0')
+            {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "migration requires at most 4096 assets and a 1..1024 UTF-8 byte label without NUL",
+                ));
+            }
+            if self.migrations.len() >= MAX_MIGRATIONS {
+                return Err(BridgeError::new(
+                    "budget_exceeded",
+                    "migration ticket capacity reached",
+                ));
+            }
+        }
         if let Request::Prepare { command, label, .. } = &request {
             validate_command(command)?;
             if label.len() > 1024 {
@@ -698,7 +816,7 @@ impl Automation {
             // Future is constructed and driven on this worker; the GUI never blocks on I/O.
             // Catching a provider panic preserves Unknown instead of encouraging a replay.
             let completed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run(session, request, prepared)
+                run(session, request, prepared, migration)
             }));
             let result = completed.unwrap_or_else(|_| {
                 Finished::Value(Err(BridgeError::new(
@@ -901,8 +1019,28 @@ fn run(
     session: ProjectSessionHandle,
     request: Request,
     prepared: Option<ProjectPreparedCommand>,
+    migration: Option<ProjectPreparedDomainMigration>,
 ) -> Finished {
     let result: Reply = match request {
+        Request::MigrationPrepare {
+            assets,
+            label,
+            expected_revision,
+        } => {
+            return Finished::Migration(
+                pollster::block_on(session.prepare_domain_migration(
+                    assets,
+                    label,
+                    expected_revision,
+                ))
+                .map_err(Into::into),
+            );
+        }
+        Request::MigrationApply { .. } => pollster::block_on(
+            session.apply_domain_migration(migration.expect("checked opaque migration ticket")),
+        )
+        .map(|result| serde_json::to_value(result).expect("formal migration result"))
+        .map_err(Into::into),
         Request::Entrypoint { query } => pollster::block_on(session.query_entrypoint(query))
             .map(|v| serde_json::to_value(v).unwrap())
             .map_err(Into::into),
@@ -2243,3 +2381,11 @@ mod acknowledgement_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tests/migration_protocol_tests.rs"]
+mod migration_protocol_tests;
+
+#[cfg(test)]
+#[path = "tests/hosted_behavior_protocol_tests.rs"]
+mod hosted_behavior_protocol_tests;

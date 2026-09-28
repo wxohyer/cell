@@ -78,6 +78,8 @@ impl LayoutFragment {
         let root_id = root.id;
         nodes.insert(root_id, root);
         let document = LayoutDocument {
+            schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
+            behavior: None,
             title: String::new(),
             root: root_id,
             nodes,
@@ -135,6 +137,7 @@ impl LayoutDocument {
                 pending.extend(self.nodes[&id].children.iter().rev().map(|link| link.child));
             }
         }
+        self.reject_bound_subtree_copy(&nodes.iter().map(|node| node.id).collect())?;
         let fragment = LayoutFragment {
             schema_version: 1,
             roots,

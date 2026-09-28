@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NodeData {
     pub id: NodeId,
     pub template: NodeTemplate,
@@ -82,7 +83,7 @@ impl NodeData {
         }
         Ok(())
     }
-    fn text_bytes(&self) -> usize {
+    pub(crate) fn text_bytes(&self) -> usize {
         self.title.len().saturating_add(match &self.property {
             NodeProperty::Text(value) | NodeProperty::Object(value) => value.len(),
             NodeProperty::PrintString(value) => value.text.len().saturating_add(value.key.len()),
@@ -92,6 +93,7 @@ impl NodeData {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConnectionData {
     pub from_node: NodeId,
     pub from_pin: BlueprintPinId,
@@ -99,6 +101,7 @@ pub struct ConnectionData {
     pub to_pin: BlueprintPinId,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GraphData {
     pub nodes: Vec<NodeData>,
     pub connections: Vec<ConnectionData>,
@@ -110,6 +113,8 @@ pub struct DefinitionLimits {
     pub nodes: usize,
     pub connections: usize,
     pub text_bytes: usize,
+    pub declarations: usize,
+    pub ports: usize,
 }
 impl Default for DefinitionLimits {
     fn default() -> Self {
@@ -118,6 +123,8 @@ impl Default for DefinitionLimits {
             nodes: 4096,
             connections: 16384,
             text_bytes: 16 * 1024 * 1024,
+            declarations: 4096,
+            ports: 16384,
         }
     }
 }
@@ -127,6 +134,9 @@ pub enum DefinitionError {
     DuplicateIdentity,
     InvalidNode(NodeId),
     InvalidConnection,
+    InvalidDeclaration(String),
+    InvalidValue,
+    InvalidBinding,
 }
 impl std::fmt::Display for DefinitionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -184,17 +194,41 @@ impl GraphData {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GraphDefinition {
     pub id: GraphId,
     pub name: String,
     pub data: GraphData,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BlueprintDefinition {
     pub id: DefinitionId,
     pub graphs: Vec<GraphDefinition>,
+    #[serde(default)]
+    pub variables: Vec<VariableDeclaration>,
+    #[serde(default)]
+    pub events: Vec<EventDeclaration>,
+    #[serde(default)]
+    pub interfaces: Vec<InterfaceDeclaration>,
+    #[serde(default)]
+    pub handlers: Vec<EventHandlerDeclaration>,
+    #[serde(default)]
+    pub bindings: Vec<BindingDeclaration>,
 }
 impl BlueprintDefinition {
+    pub fn new(id: DefinitionId) -> Self {
+        Self {
+            id,
+            graphs: Vec::new(),
+            variables: Vec::new(),
+            events: Vec::new(),
+            interfaces: Vec::new(),
+            handlers: Vec::new(),
+            bindings: Vec::new(),
+        }
+    }
+
     pub fn graph(&self, id: GraphId) -> Option<&GraphData> {
         self.graphs
             .iter()
@@ -213,6 +247,11 @@ impl BlueprintDefinition {
         let mut bytes = 0usize;
         for graph in &self.graphs {
             graph.data.validate(limits)?;
+            if graph.name.trim().is_empty() || graph.name.len() > 1024 {
+                return Err(DefinitionError::InvalidDeclaration(
+                    "invalid graph name".into(),
+                ));
+            }
             if !graphs.insert(graph.id) {
                 return Err(DefinitionError::DuplicateIdentity);
             }
@@ -232,21 +271,58 @@ impl BlueprintDefinition {
                 return Err(DefinitionError::Budget);
             }
         }
-        Ok(())
+        self.validate_declarations(limits, bytes)
     }
 }
 
 /// Author configuration only: the host retains its resource and local target types.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "ResourceRef: Deserialize<'de>, LocalTarget: Deserialize<'de>")
+)]
 pub struct BehaviorSlot<ResourceRef, LocalTarget> {
+    #[serde(default, deserialize_with = "deserialize_unique_map")]
+    pub initial_values: BTreeMap<VariableId, AuthorValue>,
+    #[serde(deserialize_with = "deserialize_unique_map")]
     pub resources: BTreeMap<BindingId, ResourceRef>,
+    #[serde(deserialize_with = "deserialize_unique_map")]
     pub targets: BTreeMap<BindingId, LocalTarget>,
 }
 impl<R, L> Default for BehaviorSlot<R, L> {
     fn default() -> Self {
         Self {
+            initial_values: BTreeMap::new(),
             resources: BTreeMap::new(),
             targets: BTreeMap::new(),
         }
     }
+}
+
+fn deserialize_unique_map<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    K: Deserialize<'de> + Ord,
+    V: Deserialize<'de>,
+{
+    struct Unique<K, V>(std::marker::PhantomData<(K, V)>);
+    impl<'de, K: Deserialize<'de> + Ord, V: Deserialize<'de>> serde::de::Visitor<'de> for Unique<K, V> {
+        type Value = BTreeMap<K, V>;
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a behavior map without repeated keys")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut access: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut values = BTreeMap::new();
+            while let Some((key, value)) = access.next_entry()? {
+                if values.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate behavior slot key"));
+                }
+            }
+            Ok(values)
+        }
+    }
+    deserializer.deserialize_map(Unique(std::marker::PhantomData))
 }

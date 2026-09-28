@@ -1,5 +1,6 @@
 //! Project adapters and semantic editing for Cell 3D documents.
 
+mod behavior;
 mod discovery;
 mod material_bindings;
 mod material_editing;
@@ -61,3 +62,9 @@ mod effect_snapshot;
 pub use effect_snapshot::{SceneEffectAnchor, SceneEffectInstance};
 
 use editor_resources::effect_resources;
+
+#[cfg(test)]
+mod behavior_copy_tests;
+
+#[cfg(test)]
+mod behavior_binding_tests;

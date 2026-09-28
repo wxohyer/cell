@@ -272,8 +272,9 @@ fn confirmed_node_move_skips_full_delivery_and_matches_author_read() {
     ))
     .unwrap();
     let decoded = BlueprintProjectAdapter::new()
-        .decode(&actual.document.bytes)
-        .unwrap();
+        .decode_graph(&actual.document.bytes, Some(before.graph))
+        .unwrap()
+        .1;
     assert_eq!(decoded.node(node).unwrap().position, Vec2::new(248., 119.));
     // A second, one-axis move starts from the receipt-derived revision and
     // keeps the same no-read contract for a continuous editing session.
@@ -358,8 +359,9 @@ fn confirmed_property_skips_full_delivery_and_matches_author_read() {
     ))
     .unwrap();
     let decoded = BlueprintProjectAdapter::new()
-        .decode(&actual.document.bytes)
-        .unwrap();
+        .decode_graph(&actual.document.bytes, Some(before.graph))
+        .unwrap()
+        .1;
     let saved = decoded.node(node).unwrap();
     let displayed = projected.document.node(node).unwrap();
     assert_eq!(saved.property, displayed.property);

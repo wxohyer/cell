@@ -1,4 +1,5 @@
 pub mod author_commands;
+pub mod behavior;
 mod discovery;
 pub mod layout_delta;
 pub mod layout_document;

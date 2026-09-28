@@ -14,6 +14,8 @@ use cell_id::IdGeneratorExt;
 use read_tasks::ReadTaskControl;
 #[cfg(feature = "memory-authoring-test")]
 use session_recovery_host::SessionRecoveryHost;
+mod author_graph;
+mod behavior_author;
 mod blueprint_author;
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
 mod ui_author;
@@ -2199,14 +2201,24 @@ impl ProjectController {
                         .await
                         .into_session()
                     {
-                        Ok(session) => ProjectTaskEvent::ProjectOpened {
-                            label: format!("创建项目 · {}", session.manifest().name),
-                            session,
-                            projects: Vec::new(),
-                            browser_state: None,
-                            scene_tool_state: None,
-                            scene_tool_warning: None,
-                        },
+                        Ok(session) => {
+                            if let Err(error) =
+                                behavior_author::initialize_new_editor_project(session.as_ref())
+                                    .await
+                            {
+                                return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(
+                                    error,
+                                ));
+                            }
+                            ProjectTaskEvent::ProjectOpened {
+                                label: format!("创建项目 · {}", session.manifest().name),
+                                session,
+                                projects: Vec::new(),
+                                browser_state: None,
+                                scene_tool_state: None,
+                                scene_tool_warning: None,
+                            }
+                        }
                         Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
                     }
                 },
@@ -3945,6 +3957,14 @@ impl ProjectController {
                 {
                     Ok(session) => match provider.list_projects().await {
                         Ok(projects) => {
+                            if let Err(error) =
+                                behavior_author::initialize_new_editor_project(session.as_ref())
+                                    .await
+                            {
+                                return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(
+                                    error,
+                                ));
+                            }
                             let label = format!("创建项目 · {}", session.manifest().name);
                             ProjectTaskEvent::ProjectOpened {
                                 label,
@@ -4118,19 +4138,23 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         Err(error) => return Err(error.to_string()),
     };
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
-        Arc::new(blueprint_editor::BlueprintProjectAdapter::new()),
-        Arc::new(ui_editor::UiProjectAdapter::layout_authoring()),
-        Arc::new(scene_editor::SceneProjectAdapter::new_gaussian()),
-        Arc::new(scene_editor::PrefabProjectAdapter::new_gaussian()),
+        Arc::new(blueprint_editor::BlueprintProjectAdapter::definition_authoring()),
+        Arc::new(ui_editor::UiProjectAdapter::behavior_authoring()),
+        Arc::new(scene_editor::SceneProjectAdapter::new_behavior()),
+        Arc::new(scene_editor::PrefabProjectAdapter::new_behavior()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),
     ];
     for adapter in adapters {
-        if !registered
+        if registered
             .iter()
             .any(|name| name == adapter.domain().as_str())
         {
+            session
+                .configure_domain_adapter(adapter)
+                .map_err(|error| error.to_string())?;
+        } else {
             session
                 .register_domain_adapter(adapter)
                 .map_err(|error| error.to_string())?;

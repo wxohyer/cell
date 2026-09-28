@@ -142,7 +142,16 @@ impl ProjectController {
 
     fn blueprint_key(&self) -> Option<(ProjectId, AssetId, u64, GraphTarget)> {
         let (asset, kind) = self.active_document()?;
-        if kind != EditorKind::Blueprint {
+        if kind != EditorKind::Blueprint
+            && !(matches!(
+                kind,
+                EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab
+            ) && self
+                .blueprint_author
+                .graph_targets
+                .get(&(self.current_project_id()?, asset))
+                .is_some_and(|target| matches!(target, GraphTarget::Definition { .. })))
+        {
             return None;
         }
         Some((
@@ -314,6 +323,10 @@ impl ProjectController {
             return None;
         }
         let session = self.session.as_ref()?.clone();
+        let select_initial = !self
+            .blueprint_author
+            .graph_targets
+            .contains_key(&(key.0, key.1));
         #[cfg(feature = "memory-authoring-test")]
         let session_edits = self.blueprint_author.session_edits;
         self.blueprint_author.attempted = Some(key);
@@ -332,12 +345,13 @@ impl ProjectController {
             move || async move {
                 #[cfg(feature = "memory-authoring-test")]
                 let result = if session_edits {
-                    read_blueprint_session_snapshot(session.as_ref(), key, None).await
+                    read_blueprint_session_snapshot(session.as_ref(), key, None, select_initial)
+                        .await
                 } else {
-                    read_blueprint_snapshot(session.as_ref(), key).await
+                    read_blueprint_snapshot(session.as_ref(), key, select_initial).await
                 };
                 #[cfg(not(feature = "memory-authoring-test"))]
-                let result = read_blueprint_snapshot(session.as_ref(), key).await;
+                let result = read_blueprint_snapshot(session.as_ref(), key, select_initial).await;
                 ProjectTaskEvent::Blueprint(BlueprintTaskEvent::Loaded { key, result })
             },
             "正在读取 Blueprint…".into(),
@@ -351,7 +365,7 @@ impl ProjectController {
         &mut self,
         event: BlueprintTaskEvent,
     ) -> ProjectControllerOutcome {
-        let (key, result) = match event {
+        let (mut key, result) = match event {
             BlueprintTaskEvent::Loaded { key, result } => (key, result),
             #[cfg(feature = "memory-authoring-test")]
             BlueprintTaskEvent::SessionEdited {
@@ -384,6 +398,12 @@ impl ProjectController {
                 self.record_session_accepted(key.0, session, &accepted);
                 if self.current_project_id() != Some(key.0) {
                     return outcome("原项目 Blueprint 编辑已被会话接受");
+                }
+                if self
+                    .active_document()
+                    .is_some_and(|(asset, kind)| asset == key.1 && kind != EditorKind::Blueprint)
+                {
+                    self.invalidate_scene_snapshot();
                 }
                 self.model.can_undo = accepted.history.can_undo;
                 self.model.can_redo = accepted.history.can_redo;
@@ -570,6 +590,25 @@ impl ProjectController {
         let discard_submitted_edit = result.is_err();
         match result {
             Ok(snapshot) => {
+                if snapshot.graph != key.3 {
+                    // Only an unselected first-open view may choose the canonical graph.
+                    // Explicit LegacyMain never aliases a new definition for author requests.
+                    if key.3 != GraphTarget::LegacyMain
+                        || self
+                            .blueprint_author
+                            .graph_targets
+                            .contains_key(&(key.0, key.1))
+                    {
+                        self.blueprint_author.error =
+                            Some("读取结果的图身份与当前目标不一致".into());
+                        return outcome("读取结果的图身份与当前目标不一致");
+                    }
+                    self.blueprint_author
+                        .graph_targets
+                        .insert((key.0, key.1), snapshot.graph);
+                    key.3 = snapshot.graph;
+                    self.blueprint_author.attempted = Some(key);
+                }
                 self.blueprint_author
                     .selected_nodes
                     .retain(|id| snapshot.document.node(*id).is_some());
@@ -584,6 +623,7 @@ impl ProjectController {
                 if let Some((context, previous)) = self.blueprint_author.created_selection.take() {
                     if context.project == snapshot.project
                         && context.asset == snapshot.asset
+                        && context.graph == snapshot.graph
                         && context.document_revision < snapshot.document_revision
                     {
                         let nodes = snapshot
@@ -631,6 +671,7 @@ pub(super) enum BlueprintEditDelivery {
 async fn read_blueprint_snapshot(
     session: &dyn ProjectSessionPort,
     key: (ProjectId, AssetId, u64, GraphTarget),
+    select_initial: bool,
 ) -> Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError> {
     let author = session
         .read_author_document(
@@ -638,7 +679,7 @@ async fn read_blueprint_snapshot(
                 project: key.0,
                 asset: key.1,
                 expected_project_revision: ProjectRevision::new(key.2),
-                max_bytes: 8 * 1024 * 1024,
+                max_bytes: 32 * 1024 * 1024,
             },
             OperationContext::default(),
         )
@@ -650,27 +691,20 @@ async fn read_blueprint_snapshot(
             message,
         )
     };
-    if author.project != key.0
-        || author.asset != key.1
-        || author.project_revision.value() != key.2
-        || author.document.domain != "cell.blueprint"
+    if author.project != key.0 || author.asset != key.1 || author.project_revision.value() != key.2
     {
         return Err(fail("Blueprint 作者文档身份不一致".into()));
     }
-    if key.3 != GraphTarget::LegacyMain {
-        return Err(blueprint_failure(
-            ProjectSessionErrorCode::Unsupported,
-            "旧 Blueprint 格式只提供 LegacyMain；内嵌图须由所属资源 Adapter 读取",
-        ));
-    }
-    let document = BlueprintProjectAdapter::new()
-        .decode(&author.document.bytes)
-        .map_err(|e| fail(e.to_string()))?;
+    let (graph, document) = super::author_graph::decode_owner_graph(
+        &author.document.domain,
+        &author.document.bytes,
+        if select_initial { None } else { Some(key.3) },
+    )?;
     if document.nodes.len() > 4096 || document.connections.len() > 16384 {
         return Err(fail("Blueprint 超出当前显示预算".into()));
     }
     Ok(Arc::new(BlueprintAuthorSnapshot {
-        graph: key.3,
+        graph,
         project: key.0,
         asset: key.1,
         project_revision: author.project_revision,
@@ -687,14 +721,9 @@ async fn read_blueprint_session_snapshot(
     session: &dyn ProjectSessionPort,
     key: (ProjectId, AssetId, u64, GraphTarget),
     expected_cursor: Option<cell_project::ProjectEditCursor>,
+    select_initial: bool,
 ) -> Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError> {
     let cursor = session.edit_cursor()?;
-    if key.3 != GraphTarget::LegacyMain {
-        return Err(blueprint_failure(
-            ProjectSessionErrorCode::Unsupported,
-            "旧 Blueprint 格式只提供 LegacyMain；内嵌图须由所属资源 Adapter 读取",
-        ));
-    }
     if expected_cursor.is_some_and(|expected| expected != cursor) {
         return Err(blueprint_failure(
             ProjectSessionErrorCode::RevisionConflict,
@@ -702,24 +731,23 @@ async fn read_blueprint_session_snapshot(
         ));
     }
     let revision = ProjectRevision::new(key.2);
-    match session.session_author_image(key.0, key.1, revision, cursor, 8 * 1024 * 1024) {
+    match session.session_author_image(key.0, key.1, revision, cursor, 32 * 1024 * 1024) {
         Ok(image) => {
             if image.project != key.0
                 || image.asset != key.1
                 || image.published_revision != revision
                 || image.cursor != cursor
-                || image.document.domain != "cell.blueprint"
             {
                 return Err(blueprint_failure(
                     ProjectSessionErrorCode::InvalidTarget,
                     "Blueprint 会话作者映像身份不一致",
                 ));
             }
-            let document = BlueprintProjectAdapter::new()
-                .decode(&image.document.bytes)
-                .map_err(|error| {
-                    blueprint_failure(ProjectSessionErrorCode::InvalidRequest, error.to_string())
-                })?;
+            let (graph, document) = super::author_graph::decode_owner_graph(
+                &image.document.domain,
+                &image.document.bytes,
+                if select_initial { None } else { Some(key.3) },
+            )?;
             if document.nodes.len() > 4096 || document.connections.len() > 16384 {
                 return Err(blueprint_failure(
                     ProjectSessionErrorCode::BudgetExceeded,
@@ -727,7 +755,7 @@ async fn read_blueprint_session_snapshot(
                 ));
             }
             Ok(Arc::new(BlueprintAuthorSnapshot {
-                graph: key.3,
+                graph,
                 project: key.0,
                 asset: key.1,
                 project_revision: revision,
@@ -738,7 +766,7 @@ async fn read_blueprint_session_snapshot(
             }))
         }
         Err(error) if error.code() == ProjectSessionErrorCode::Unsupported => {
-            let snapshot = read_blueprint_snapshot(session, key).await?;
+            let snapshot = read_blueprint_snapshot(session, key, select_initial).await?;
             if session.edit_cursor()? != cursor {
                 return Err(blueprint_failure(
                     ProjectSessionErrorCode::RevisionConflict,
@@ -758,7 +786,7 @@ async fn read_blueprint_delivery(
     key: (ProjectId, AssetId, u64, GraphTarget),
     projection: BrowserProjection,
 ) -> Result<BlueprintEditDelivery, ProjectSessionPortError> {
-    let snapshot = read_blueprint_snapshot(session, key).await?;
+    let snapshot = read_blueprint_snapshot(session, key, false).await?;
     let explorer = session.current_explorer_snapshot()?;
     if explorer.project_id != key.0 || explorer.generation != key.2 {
         return Err(blueprint_failure(
@@ -830,13 +858,34 @@ fn project_moved_blueprint(
     {
         return None;
     }
-    #[derive(Default)]
+    #[derive(Default, PartialEq)]
     struct Coordinates {
         x: Option<(f32, f32)>,
         y: Option<(f32, f32)>,
     }
     let mut coordinates = BTreeMap::<NodeId, Coordinates>::new();
+    let mut graph_record = None;
     for change in &diff.changes {
+        if let SemanticChange::PropertyChanged {
+            target,
+            property,
+            before: Some(SemanticValue::Text(before)),
+            after: Some(SemanticValue::Text(after)),
+        } = change
+            && property.as_str() == "behavior.graph_record"
+        {
+            if baseline.graph == GraphTarget::LegacyMain
+                || *target
+                    != blueprint_editor::graph_semantic_ref(
+                        baseline.asset.into_raw(),
+                        baseline.graph,
+                    )
+                || graph_record.replace((before, after)).is_some()
+            {
+                return None;
+            }
+            continue;
+        }
         let SemanticChange::PropertyChanged {
             target,
             property,
@@ -891,6 +940,54 @@ fn project_moved_blueprint(
             "blueprint.position_y" if entry.y.replace((old, new)).is_none() => {}
             _ => return None,
         }
+    }
+    if let Some((before_record, after_record)) = graph_record {
+        let before_data = baseline.document.to_graph_data().ok()?;
+        if serde_json::to_string(&before_data).ok()? != *before_record {
+            return None;
+        }
+        let after_data: blueprint_editor::GraphData = serde_json::from_str(after_record).ok()?;
+        after_data.validate(Default::default()).ok()?;
+        if after_data.nodes.len() != before_data.nodes.len() {
+            return None;
+        }
+        let mut only_positions = after_data.clone();
+        let mut expected = BTreeMap::new();
+        for ((old, new), without_positions) in before_data
+            .nodes
+            .iter()
+            .zip(&after_data.nodes)
+            .zip(&mut only_positions.nodes)
+        {
+            if old.id != new.id {
+                return None;
+            }
+            without_positions.position = old.position;
+            let mut axes = Coordinates::default();
+            if old.position[0] != new.position[0] {
+                axes.x = Some((old.position[0], new.position[0]));
+            }
+            if old.position[1] != new.position[1] {
+                axes.y = Some((old.position[1], new.position[1]));
+            }
+            if axes.x.is_some() || axes.y.is_some() {
+                expected.insert(old.id, axes);
+            }
+        }
+        // Exact serialized comparison preserves signed zeros and ordered author fields.
+        // Every non-position change must use the full owning-document read path.
+        if serde_json::to_string(&only_positions).ok()? != *before_record || expected != coordinates
+        {
+            return None;
+        }
+        let document = BlueprintEditor::from_graph_data(&after_data).ok()?;
+        return Some(Arc::new(BlueprintAuthorSnapshot {
+            document: Arc::new(document),
+            project_revision: result.revision,
+            document_revision: *after_author,
+            dirty: true,
+            ..baseline.clone()
+        }));
     }
     // Check every changed target against the displayed author before cloning.
     for (id, change) in &coordinates {
@@ -1119,7 +1216,13 @@ impl ProjectController {
             Ok(s) => s,
             Err(e) => return e,
         };
-        let baseline = self.blueprint_author.snapshot.as_ref().cloned();
+        // Embedded graph edits may change host projections as well. Read the complete
+        // owning document and invalidate its UI/Scene cache after Applied.
+        let baseline = self
+            .active_document()
+            .is_some_and(|(_, kind)| kind == EditorKind::Blueprint)
+            .then(|| self.blueprint_author.snapshot.as_ref().cloned())
+            .flatten();
         let key = (
             snapshot.project,
             snapshot.asset,
@@ -1289,6 +1392,7 @@ impl ProjectController {
                                 session.as_ref(),
                                 key,
                                 Some(accepted.to),
+                                false,
                             )
                             .await,
                         )

@@ -20,6 +20,7 @@ pub struct ProjectDomainMigration {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectDomainAssetReference {
     pub asset: AssetId,
     /// None means any active asset; typed built-in slots declare their required kind.
@@ -28,7 +29,84 @@ pub struct ProjectDomainAssetReference {
     pub pinned_revision: Option<db::AssetRevisionId>,
 }
 
+/// Frozen identities for an entire resource copy or portable package import.
+/// Saved and unsaved images use the same map. Exact versions are keyed by their
+/// original owner as well as revision; missing pins never fall back to latest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectDocumentIdentityMap {
+    pub assets: std::collections::BTreeMap<AssetId, AssetId>,
+    pub revisions: std::collections::BTreeMap<(AssetId, db::AssetRevisionId), db::AssetRevisionId>,
+}
+
+impl ProjectDocumentIdentityMap {
+    pub fn remap(
+        &self,
+        source: crate::ImportAssetIdentity,
+    ) -> Result<crate::ImportAssetIdentity, ProjectCommandError> {
+        let Some(asset) = self.assets.get(&source.asset) else {
+            return Ok(source);
+        };
+        let revision = source
+            .revision
+            .map(|revision| {
+                self.revisions
+                    .get(&(source.asset, revision))
+                    .copied()
+                    .ok_or_else(|| {
+                        ProjectCommandError::new(
+                            crate::ProjectErrorCode::Unsupported,
+                            "copied asset has no exact mapping for the referenced revision",
+                        )
+                    })
+            })
+            .transpose()?;
+        Ok(crate::ImportAssetIdentity {
+            asset: *asset,
+            revision,
+        })
+    }
+}
+
 pub trait ProjectDomainAdapter: Send + Sync {
+    /// Exact-version package contract. Existing package adapters keep their old
+    /// entry point when there is at most one imported version per source asset.
+    fn prepare_package_document_with_identities(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &crate::ImportDocumentContext<'_>,
+        identities: &ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        for reference in self.referenced_assets(bytes)? {
+            identities.remap(crate::ImportAssetIdentity {
+                asset: reference.asset,
+                revision: reference.pinned_revision,
+            })?;
+        }
+        let mut assets = std::collections::BTreeMap::new();
+        for (source, target) in &identities.assets {
+            let mut revisions = identities
+                .revisions
+                .iter()
+                .filter(|((asset, _), _)| asset == source)
+                .map(|(_, revision)| *revision);
+            let revision = revisions.next();
+            if revisions.next().is_some() {
+                return Err(ProjectCommandError::new(
+                    crate::ProjectErrorCode::Unsupported,
+                    "legacy package adapter cannot remap multiple exact source revisions",
+                ));
+            }
+            assets.insert(
+                *source,
+                crate::ImportAssetIdentity {
+                    asset: *target,
+                    revision,
+                },
+            );
+        }
+        self.prepare_package_document(source, bytes, context, &assets)
+    }
     /// A document owned by this domain accompanies any referenced resource during packaging.
     /// Used for typed ownership records that preserve a resource's associated outputs.
     fn packages_with_referenced_assets(&self, _target_kind: &AssetKind) -> bool {
@@ -47,6 +125,14 @@ pub trait ProjectDomainAdapter: Send + Sync {
             return Err(ProjectCommandError::new(
                 crate::ProjectErrorCode::Unsupported,
                 "domain does not support packaged auxiliary blocks",
+            ));
+        }
+        if self.referenced_assets(bytes)?.iter().any(|reference| {
+            reference.pinned_revision.is_some() && assets.contains_key(&reference.asset)
+        }) {
+            return Err(ProjectCommandError::new(
+                crate::ProjectErrorCode::Unsupported,
+                "domain must implement exact-version package copying",
             ));
         }
         self.duplicate_document(
@@ -154,6 +240,25 @@ pub trait ProjectDomainAdapter: Send + Sync {
             crate::ProjectErrorCode::Unsupported,
             "domain does not implement identity-preserving copy",
         ))
+    }
+    /// Copies a document with the complete asset and exact-version map.
+    /// Legacy asset-only adapters are safe only for unpinned internal references.
+    fn duplicate_document_with_identities(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if self.referenced_assets(bytes)?.iter().any(|reference| {
+            reference.pinned_revision.is_some() && identities.assets.contains_key(&reference.asset)
+        }) {
+            return Err(ProjectCommandError::new(
+                crate::ProjectErrorCode::Unsupported,
+                "domain must implement exact-version document copying",
+            ));
+        }
+        self.duplicate_document(source, destination, bytes, &identities.assets)
     }
     fn migrate_document(
         &self,

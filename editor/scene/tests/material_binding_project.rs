@@ -91,6 +91,16 @@ impl ProjectDomainAdapter for EditableScene {
     ) -> Result<Option<ProjectDomainMigration>, ProjectCommandError> {
         self.0.migrate_document(asset, bytes)
     }
+    fn duplicate_document_with_identities(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        self.0
+            .duplicate_document_with_identities(source, destination, bytes, identities)
+    }
     fn duplicate_document(
         &self,
         source: AssetId,
@@ -1148,7 +1158,7 @@ fn four_copy_combinations_anchor_definition_targets_to_the_copied_definition_onl
 }
 
 #[test]
-fn copy_preserves_external_material_pins_and_rejects_internal_pins_atomically() {
+fn copy_preserves_external_material_pins_and_remaps_internal_historical_pins_atomically() {
     pollster::block_on(async {
         for prefab_owner in [false, true] {
             let mut f = Fixture::new(false).await;
@@ -1218,20 +1228,45 @@ fn copy_preserves_external_material_pins_and_rejects_internal_pins_atomically() 
                 assets: vec![owner, f.identity.material],
                 destination,
             });
-            let error = f
-                .session
-                .prepare_command(&request)
-                .await
-                .err()
-                .expect("mapped pin requires a revision mapping");
-            assert_eq!(error.code, ProjectErrorCode::Unsupported);
-            let result = f.session.execute(&request).await;
-            assert_eq!(
-                result.status,
-                ProjectCommandStatus::Unsupported,
-                "{result:?}"
-            );
+            let plan = f.session.prepare_command(&request).await.unwrap();
             f.unchanged(&before);
+            let result = f.session.apply_prepared(plan).await;
+            assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+            let copied_owner = copied_asset(
+                &f,
+                &before,
+                if prefab_owner {
+                    AssetKind::Prefab
+                } else {
+                    AssetKind::Scene
+                },
+            );
+            let copied_material = copied_asset(&f, &before, AssetKind::Material);
+            let refs = if prefab_owner {
+                PrefabProjectAdapter::new()
+                    .referenced_assets(&f.saved(copied_owner))
+                    .unwrap()
+            } else {
+                SceneProjectAdapter::new()
+                    .referenced_assets(&f.saved(copied_owner))
+                    .unwrap()
+            };
+            let pin = refs
+                .iter()
+                .find(|reference| reference.asset == copied_material)
+                .unwrap()
+                .pinned_revision
+                .unwrap();
+            assert_ne!(Some(pin), value.unwrap().revision);
+            assert_eq!(
+                f.session.state().catalog.revisions[&pin].asset_id,
+                copied_material
+            );
+            assert_ne!(
+                f.session.state().catalog.assets[&copied_material].current_revision,
+                Some(pin)
+            );
+            assert!(f.read(copied_owner).await.is_ok());
         }
     });
 }

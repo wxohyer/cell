@@ -6,6 +6,7 @@ description = "Platform-independent 3D authoring documents and resource contract
 readme = "README.md"
 
 [dependencies]
+blueprint_definition = { workspace = true }
 cell_id = { workspace = true }
 db = { path = "../db" }
 math = { path = "../math" }

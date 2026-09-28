@@ -305,6 +305,18 @@ impl ProjectSessionQueryPort for WebProjectSession {
 }
 
 impl ProjectSessionAdapterPort for WebProjectSession {
+    fn configure_domain_adapter(
+        &self,
+        adapter: std::sync::Arc<dyn ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.resource
+            .try_borrow_mut()
+            .map_err(|_| web_port_error("configure domain adapter", WebProjectError::SessionBusy))?
+            .configure_domain_adapter(adapter)
+            .map_err(|e| {
+                ProjectSessionPortError::from_command("configure domain adapter", e.code, e.message)
+            })
+    }
     fn register_entrypoint_policy(
         &self,
         policy: crate::ProjectEntrypointPolicy,
@@ -574,6 +586,90 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 .map_err(|e| {
                     ProjectSessionPortError::from_command("prepare import graph", e.code, e.message)
                 })
+        })
+    }
+    fn prepare_domain_migration(
+        &self,
+        assets: Vec<db::AssetId>,
+        label: String,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedDomainMigration> {
+        Box::pin(async move {
+            crate::prepared_migration::validate_label(&label)?;
+            let resource = self
+                .writable_resource()
+                .map_err(|e| web_port_error("prepare domain migration", e))?;
+            if resource.revision() != expected_revision
+                || self.generation.has_external_generation(resource.revision())
+            {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "prepare domain migration",
+                    "migration revision or external generation changed",
+                ));
+            }
+            let mut plan = resource
+                .prepare_domain_migration(self.principal.clone(), &assets)
+                .await
+                .map_err(|e| {
+                    ProjectSessionPortError::from_command(
+                        "prepare domain migration",
+                        e.code,
+                        e.message,
+                    )
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "prepare domain migration",
+                    "external generation changed during preparation",
+                ));
+            }
+            plan.label = label;
+            Ok(crate::ProjectPreparedDomainMigration::local(
+                plan,
+                self.migration_binding.clone(),
+            ))
+        })
+    }
+    fn apply_domain_migration(
+        &self,
+        prepared: crate::ProjectPreparedDomainMigration,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async move {
+            let plan = prepared.into_local(&self.migration_binding)?;
+            if plan.principal != self.principal {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::PermissionDenied,
+                    "apply domain migration",
+                    "migration principal differs from this session",
+                ));
+            }
+            let mut resource = self
+                .writable_resource()
+                .map_err(|e| web_port_error("apply domain migration", e))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "apply domain migration",
+                    "external generation changed",
+                ));
+            }
+            resource.begin_write();
+            let mut result = resource.apply_domain_migration(plan).await;
+            resource.finish();
+            if result.status == ProjectCommandStatus::Applied {
+                if let Err(error) = self.generation.publish(result.revision) {
+                    result.diagnostics.push(crate::ProjectDiagnostic::new(
+                        crate::ProjectErrorCode::OperationFailed,
+                        format!(
+                            "project generation notification failed: {}",
+                            js_message(error)
+                        ),
+                    ));
+                }
+            }
+            Ok(result)
         })
     }
     fn prepare_command(
@@ -864,6 +960,7 @@ pub struct WebProjectSession {
     principal: PrincipalContext,
     resource: crate::web_resource_cell::WebResourceCell,
     command_ids: RefCell<SystemIdGenerator>,
+    migration_binding: std::sync::Arc<()>,
     generation: WebProjectGenerationChannel,
     _lease: Option<WebProjectWriteLease>,
 }
@@ -934,6 +1031,7 @@ impl WebProjectSession {
             principal,
             resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
+            migration_binding: std::sync::Arc::new(()),
             generation,
             _lease: Some(lease),
         })
@@ -1001,6 +1099,7 @@ impl WebProjectSession {
             principal,
             resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
+            migration_binding: std::sync::Arc::new(()),
             generation,
             _lease: lease,
         })

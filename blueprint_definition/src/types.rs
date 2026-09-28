@@ -304,7 +304,8 @@ pub enum PinDirection {
     Output,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PinType {
     Flow,
     Boolean,
@@ -383,7 +384,12 @@ impl PinDefinition {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind", content = "value")]
+#[serde(
+    rename_all = "snake_case",
+    tag = "kind",
+    content = "value",
+    deny_unknown_fields
+)]
 pub enum NodeProperty {
     Float(f64),
     Integer(i64),
@@ -436,6 +442,7 @@ impl PrintStringColor {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PrintStringProperty {
     pub text: String,
     pub print_to_screen: bool,

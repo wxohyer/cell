@@ -139,6 +139,22 @@ requirements 推断；受限代理首期须持完整项目 write grant 才能调
   处理更新、新增、删除与 dirty 冲突；成功只确认本事务发布的路径，其他外改保留告警。
 - 多文件 Import、Explorer 批量 Move/Copy 与 Checkpoint 均保持单一 ChangeSet/独立生命周期。
 
+整资源复制通过 `ProjectDocumentIdentityMap` 传递全批次 AssetId 与
+`(源 AssetId, 精确 AssetRevisionId)` 映射。`duplicate_document_with_identities` 在保存基线、
+未保存 WorkingCopy 和被引用历史镜像上使用同一映射；内部稳定身份仍由领域按目标资产确定性重建。
+Project 先扫描全部镜像的 `referenced_assets` 并展开所选资源之间的 pinned 版本闭包，再分配和
+重写正文；输入总量最多 64 MiB、精确镜像最多 16,384、累计声明引用最多 65,536，超预算整批拒绝。
+有限循环引用可用预分配版本 ID 重建，不需要替换为 latest。映射内缺少某个精确版本时明确拒绝，
+映射外的资产与版本保持不变。没有 pinned 内部引用的旧 Adapter 默认委托原 `duplicate_document`；
+旧 Adapter 不会被默认为支持精确版本复制。
+
+包导入复用同一映射与 `ImportAssetIdentity`，通过
+`prepare_package_document_with_identities` 传给领域；旧包 Adapter 在每个源资产至多一份版本时
+仍可委托原接口；多历史版本的映射不能压平后委托旧接口。现有包格式仍只携带每个源资产的一份
+正文，非当前版本 pin 或互相冲突的版本需求继续明确拒绝；本改动未扩展包历史格式。
+包所声明源版本以外的 pin 不回退到其导入版本。
+Project 不解码 Blueprint/UI/Scene 正文，领域必须完整声明引用并保留类型和内部目标身份校验。
+
 `ProjectCommand::SaveAll` 将会话中的所有 dirty 作者 WorkingCopy（包括没有打开编辑页签的资源）
 作为一个完整候选，通过领域保存校验、引用读取授权和跨资源关系校验后一次发布 Head。
 普通 `prepare_command` / `apply_prepared` 可审阅并应用这一个冻结批次，不逐文档发布。
@@ -172,6 +188,18 @@ Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另
 crate 内部分层、运行时对象所有权与源码索引见[内部架构](docs/architecture.md)。
 
 ## 验证
+
+`ProjectSessionCommandPort::prepare_domain_migration/apply_domain_migration` 提供与平台无关的
+显式格式屏障。可序列化的 Preview 描述完整迁移镜像、身份映射、备份、检查点和预算；
+可执行计划绑定原 Session/Principal/Head 与作者状态、Adapter/政策 generation，不能
+Deserialize 或 Clone。准备不写盘，应用保留备份并归档旧历史；空计划也复核当前 Head。
+成功发布后的通知故障保留 Applied 并附诊断，不转成可被误重试的普通失败。
+
+组合根可通过 `configure_domain_adapter` 更新缓存本地 Session 的正式领域配置。
+这是可信 Host 注册端口，未对作者 Command 开放；它只使 prepared 失效，不改作者正文、
+已发布 Revision 或历史。远程不支持时明确拒绝，不由客户端替代服务端规则。
+当前 Head 读取支持 2–8；内嵌行为要求 8。通用新建默认仍为 4，Cell Editor 对其新建的
+空项目通过上述正式端口初始化到 8，已有项目保持显式迁移。
 
 ```bash
 cargo test -p cell_project

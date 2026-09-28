@@ -39,6 +39,11 @@ fn pure_definition_enforces_global_persistent_identity_and_cumulative_budgets() 
         connections: vec![],
     };
     let mut definition = BlueprintDefinition {
+        variables: vec![],
+        events: vec![],
+        interfaces: vec![],
+        handlers: vec![],
+        bindings: vec![],
         id: ids.generate(),
         graphs: vec![
             GraphDefinition {

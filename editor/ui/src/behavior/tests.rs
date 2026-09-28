@@ -1,0 +1,910 @@
+use super::*;
+use crate::layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode};
+use blueprint_definition::*;
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_project::{ProjectDocumentIdentityMap, ProjectDomainAdapter};
+use cell_semantics::{SemanticActionRequest, SemanticValue};
+use std::collections::BTreeMap;
+
+fn name(value: &str) -> cell_semantics::SemanticName {
+    value.parse().unwrap()
+}
+fn fixture() -> (crate::UiProjectAdapter, AssetId, LayoutDocument, UiNodeId) {
+    let adapter = crate::UiProjectAdapter::behavior_authoring();
+    let registry = WidgetFactoryRegistry::default();
+    let mut ids = SequenceIdGenerator::new(780_000);
+    let asset = ids.generate();
+    let mut document =
+        LayoutDocument::new_behavior_document("Embedded", UiLayoutNode::new("OverlayPanel"));
+    let root = document.root;
+    let label = document
+        .add_node(
+            root,
+            0,
+            UiLayoutNode::new("Label"),
+            document.default_slot(root, &registry).unwrap(),
+            &registry,
+            LayoutBudget::default(),
+        )
+        .unwrap();
+    let local: BindingId = ids.generate();
+    let resource: BindingId = ids.generate();
+    let variable: VariableId = ids.generate();
+    document.behavior = Some(UiEmbeddedBehavior {
+        definition: BlueprintDefinition {
+            id: ids.generate(),
+            graphs: vec![GraphDefinition {
+                id: ids.generate(),
+                name: "main".into(),
+                data: GraphData {
+                    nodes: vec![],
+                    connections: vec![],
+                },
+            }],
+            variables: vec![VariableDeclaration {
+                id: variable,
+                name: "greeting".into(),
+                data_type: PinType::String,
+                default: AuthorValue::String("hello".into()),
+            }],
+            events: vec![],
+            interfaces: vec![InterfaceDeclaration {
+                id: ids.generate(),
+                name: "greeting".into(),
+                kind: InterfaceKind::Property,
+                inputs: vec![],
+                outputs: vec![],
+                graph: None,
+                variable: Some(variable),
+                event: None,
+            }],
+            handlers: vec![],
+            bindings: vec![
+                BindingDeclaration {
+                    id: local,
+                    name: "label".into(),
+                    kind: BindingKind::LocalTarget,
+                },
+                BindingDeclaration {
+                    id: resource,
+                    name: "external".into(),
+                    kind: BindingKind::Resource,
+                },
+            ],
+        },
+        slot: BehaviorSlot {
+            targets: BTreeMap::from([(local, UiBehaviorTarget::Widget { node: label })]),
+            resources: BTreeMap::from([(
+                resource,
+                UiBehaviorResource {
+                    asset: ids.generate(),
+                    expected_kind: Some(db::AssetKind::Blueprint),
+                    pinned_revision: Some(ids.generate()),
+                },
+            )]),
+            initial_values: BTreeMap::from([(variable, AuthorValue::String("instance".into()))]),
+        },
+    });
+    (adapter, asset, document, label)
+}
+fn property(
+    asset: AssetId,
+    node: UiNodeId,
+    revision: u64,
+    key: &str,
+    value: SemanticValue,
+) -> SemanticActionRequest {
+    SemanticActionRequest {
+        request_id: SequenceIdGenerator::new(790_000).generate(),
+        target: crate::project_adapter::widget_ref(asset, node),
+        operation: name("ui.property_set"),
+        arguments: BTreeMap::from([
+            (name("ui.property_name"), SemanticValue::Text(key.into())),
+            (name("ui.property_value"), value),
+        ]),
+        expected_revision: Some(revision),
+        dry_run: false,
+    }
+}
+fn behavior_bytes(document: &LayoutDocument) -> Vec<u8> {
+    serde_json::to_vec(document.behavior.as_ref().unwrap()).unwrap()
+}
+
+#[test]
+fn schema_four_is_explicit_and_creation_modes_keep_old_contracts() {
+    let (adapter, asset, document, _) = fixture();
+    let bytes = adapter.encode_layout(&document).unwrap();
+    assert_eq!(adapter.decode_layout(&bytes).unwrap(), document);
+    assert_eq!(adapter.minimum_document_epoch(&bytes).unwrap(), 8);
+    assert_eq!(adapter.minimum_project_epoch(), 8);
+    let legacy_layout = crate::UiProjectAdapter::layout_authoring();
+    let old = legacy_layout.create_document(asset).unwrap();
+    assert_eq!(legacy_layout.decode_layout(&old).unwrap().schema_version, 3);
+    assert_eq!(adapter.minimum_document_epoch(&old).unwrap(), 3);
+    assert_eq!(
+        legacy_layout
+            .migrate_document(asset, &old)
+            .unwrap()
+            .map(|m| m.to_schema),
+        None
+    );
+    let migrated = adapter.migrate_document(asset, &old).unwrap().unwrap();
+    assert_eq!((migrated.from_schema, migrated.to_schema), (3, 4));
+    assert_eq!(
+        adapter.decode_layout(&migrated.bytes).unwrap().root,
+        legacy_layout.decode_layout(&old).unwrap().root
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(
+            &crate::UiProjectAdapter::new()
+                .create_document(asset)
+                .unwrap()
+        )
+        .unwrap()["schema_version"],
+        2
+    );
+    let mut denied = document.clone();
+    denied.schema_version = 3;
+    assert!(adapter.encode_layout(&denied).is_err());
+}
+
+#[test]
+fn sparse_font_and_batch_properties_preserve_entire_behavior_image() {
+    let (adapter, asset, document, label) = fixture();
+    let before = behavior_bytes(&document);
+    let bytes = adapter.encode_layout(&document).unwrap();
+    let edited = adapter
+        .apply_action(
+            asset,
+            &bytes,
+            0,
+            &property(
+                asset,
+                label,
+                0,
+                "attribute.font-size",
+                SemanticValue::Text("24".into()),
+            ),
+        )
+        .unwrap();
+    let after = adapter.decode_layout(&edited.bytes).unwrap();
+    assert_eq!(after.schema_version, 4);
+    assert_eq!(behavior_bytes(&after), before);
+    let stats = adapter.font_edit_stats();
+    assert_eq!(stats.sparse_edits, 1);
+    let plan = crate::author_commands::UiAuthorCommandPlan::properties_set(
+        Some(asset),
+        vec![crate::author_commands::UiPropertyEdit {
+            node: label,
+            property: "text".into(),
+            value: SemanticValue::Text("edited".into()),
+        }],
+    )
+    .unwrap();
+    let request = SemanticActionRequest {
+        request_id: SequenceIdGenerator::new(800_000).generate(),
+        target: crate::project_adapter::widget_ref(asset, plan.target),
+        operation: name(plan.operation),
+        arguments: plan.arguments,
+        expected_revision: Some(1),
+        dry_run: false,
+    };
+    let batch = adapter
+        .apply_action(asset, &edited.bytes, 1, &request)
+        .unwrap();
+    assert_eq!(
+        behavior_bytes(&adapter.decode_layout(&batch.bytes).unwrap()),
+        before
+    );
+    let slot = eui::OverlaySlot {
+        horizontal: eui::Align::Center,
+        ..Default::default()
+    };
+    let layout = crate::author_commands::UiAuthorCommandPlan::layout_set(
+        Some(asset),
+        vec![(label, slot.into())],
+    )
+    .unwrap();
+    let layout_request = self::request(
+        crate::project_adapter::widget_ref(asset, layout.target),
+        2,
+        layout.operation,
+        layout.arguments,
+    );
+    let moved = adapter
+        .apply_action(asset, &batch.bytes, 2, &layout_request)
+        .unwrap();
+    assert_eq!(
+        behavior_bytes(&adapter.decode_layout(&moved.bytes).unwrap()),
+        before
+    );
+    assert!(!moved.diff.changes.is_empty());
+    let invalid = property(
+        asset,
+        label,
+        2,
+        "attribute.font-size",
+        SemanticValue::Text("0".into()),
+    );
+    assert!(
+        adapter
+            .apply_action(asset, &batch.bytes, 2, &invalid)
+            .is_err()
+    );
+    assert_eq!(
+        behavior_bytes(&adapter.decode_layout(&batch.bytes).unwrap()),
+        before
+    );
+}
+
+#[test]
+fn bound_subtrees_cannot_be_deleted_or_copied_through_appearance_fragments() {
+    let (_adapter, _, mut document, label) = fixture();
+    let before = document.clone();
+    let registry = WidgetFactoryRegistry::default();
+    assert!(
+        document
+            .delete_subtrees(vec![label], &registry, LayoutBudget::default())
+            .is_err()
+    );
+    assert_eq!(document, before);
+    assert!(
+        document
+            .copy_fragment(&[label], &registry, LayoutBudget::default())
+            .is_err()
+    );
+    let root = document.root;
+    assert!(
+        document
+            .clone_subtree(
+                label,
+                root,
+                1,
+                crate::layout_document::ReparentLayout::Preserve,
+                &registry,
+                LayoutBudget::default()
+            )
+            .is_err()
+    );
+    assert_eq!(document, before);
+}
+
+#[test]
+fn complete_resource_copy_remaps_local_ids_and_exact_pins_without_latest_fallback() {
+    let (adapter, asset, document, label) = fixture();
+    let bytes = adapter.encode_layout(&document).unwrap();
+    let reference = document
+        .behavior
+        .as_ref()
+        .unwrap()
+        .slot
+        .resources
+        .values()
+        .next()
+        .unwrap();
+    let mut ids = SequenceIdGenerator::new(810_000);
+    let destination = ids.generate();
+    let copied_asset = ids.generate();
+    let copied_revision = ids.generate();
+    let mut map = ProjectDocumentIdentityMap::default();
+    map.assets.insert(asset, destination);
+    map.assets.insert(reference.asset, copied_asset);
+    assert!(
+        adapter
+            .duplicate_document_with_identities(asset, destination, &bytes, &map)
+            .is_err()
+    );
+    map.revisions.insert(
+        (reference.asset, reference.pinned_revision.unwrap()),
+        copied_revision,
+    );
+    let copied = adapter
+        .duplicate_document_with_identities(asset, destination, &bytes, &map)
+        .unwrap();
+    let context = cell_project::ImportDocumentContext {
+        identity: cell_project::ImportAssetIdentity {
+            asset: destination,
+            revision: None,
+        },
+        kind: &db::AssetKind::Custom("ui".into()),
+        blobs: &[],
+        bindings: &BTreeMap::new(),
+    };
+    let packaged = adapter
+        .prepare_package_document_with_identities(asset, &bytes, &context, &map)
+        .unwrap();
+    assert_eq!(packaged, copied);
+    assert_eq!(
+        adapter.referenced_assets(&bytes).unwrap(),
+        vec![reference.clone()]
+    );
+    let copied = adapter.decode_layout(&copied).unwrap();
+    let behavior = copied.behavior.as_ref().unwrap();
+    assert_ne!(
+        behavior.definition.id,
+        document.behavior.as_ref().unwrap().definition.id
+    );
+    assert!(
+        copied
+            .nodes
+            .keys()
+            .all(|node| !document.nodes.contains_key(node))
+    );
+    assert!(
+        behavior
+            .slot
+            .targets
+            .values()
+            .all(|target| copied.nodes.contains_key(&target.node()) && target.node() != label)
+    );
+    assert_eq!(
+        behavior.slot.resources.values().next().unwrap().asset,
+        copied_asset
+    );
+    assert_eq!(
+        behavior
+            .slot
+            .resources
+            .values()
+            .next()
+            .unwrap()
+            .pinned_revision,
+        Some(copied_revision)
+    );
+    assert_eq!(
+        behavior.slot.initial_values.values().next().unwrap(),
+        &AuthorValue::String("instance".into())
+    );
+}
+
+#[test]
+fn event_schema_is_typed_and_based_on_real_widget_capabilities() {
+    let (_, asset, mut document, label) = fixture();
+    let host = UiBehaviorHost {
+        asset: Some(asset),
+        document: &document,
+    };
+    assert!(
+        host.event_schema(
+            "ui.activate",
+            Some(&UiBehaviorTarget::Widget { node: label })
+        )
+        .is_err()
+    );
+    assert!(host.event_schema("unknown", None).is_err());
+    assert!(host.event_schema("ui.mount", None).unwrap().is_empty());
+    document.nodes.get_mut(&label).unwrap().tag = "TextInput".into();
+    let host = UiBehaviorHost {
+        asset: Some(asset),
+        document: &document,
+    };
+    assert_eq!(
+        host.event_schema(
+            "ui.value_changed",
+            Some(&UiBehaviorTarget::Widget { node: label })
+        )
+        .unwrap(),
+        vec![EventParameterSpec {
+            name: "value".into(),
+            data_type: PinType::String
+        }]
+    );
+}
+
+fn request(
+    target: SemanticRef,
+    revision: u64,
+    operation: &str,
+    arguments: BTreeMap<cell_semantics::SemanticName, SemanticValue>,
+) -> SemanticActionRequest {
+    SemanticActionRequest {
+        request_id: SequenceIdGenerator::new(830_000).generate(),
+        target,
+        operation: name(operation),
+        arguments,
+        expected_revision: Some(revision),
+        dry_run: false,
+    }
+}
+#[test]
+fn handler_ensure_is_atomic_idempotent_owner_scoped_and_completely_discovered() {
+    let adapter = crate::UiProjectAdapter::behavior_authoring();
+    let registry = WidgetFactoryRegistry::default();
+    let asset: AssetId = SequenceIdGenerator::new(820_000).generate();
+    let mut document =
+        LayoutDocument::new_behavior_document("Events", UiLayoutNode::new("OverlayPanel"));
+    let root = document.root;
+    let button = document
+        .add_node(
+            root,
+            0,
+            UiLayoutNode::new("Button"),
+            document.default_slot(root, &registry).unwrap(),
+            &registry,
+            LayoutBudget::default(),
+        )
+        .unwrap();
+    let bytes = adapter.encode_layout(&document).unwrap();
+    let args = BTreeMap::from([
+        (
+            name("behavior.host_event"),
+            SemanticValue::Text("ui.activate".into()),
+        ),
+        (
+            name("behavior.target"),
+            SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(asset, button))),
+        ),
+    ]);
+    let owner = blueprint_editor::behavior::behavior_owner_ref(asset.into_raw());
+    let ensure = request(
+        owner.clone(),
+        0,
+        "behavior.event_handler_ensure",
+        args.clone(),
+    );
+    let result = adapter.apply_action(asset, &bytes, 0, &ensure).unwrap();
+    let after = adapter.decode_layout(&result.bytes).unwrap();
+    let behavior = after.behavior.as_ref().unwrap();
+    assert_eq!(behavior.definition.handlers.len(), 1);
+    assert_eq!(behavior.definition.events.len(), 1);
+    assert_eq!(
+        behavior.slot.targets.values().next(),
+        Some(&UiBehaviorTarget::Widget { node: button })
+    );
+    assert!(!result.diff.changes.is_empty() && !result.reverse_diff.changes.is_empty());
+    let snapshot = adapter.query_snapshot(asset, &result.bytes, 1).unwrap();
+    assert!(
+        snapshot
+            .nodes
+            .iter()
+            .any(|node| node.reference.kind.as_str() == "blueprint.handler")
+    );
+    assert!(
+        snapshot
+            .nodes
+            .iter()
+            .any(|node| node.reference.kind.as_str() == "blueprint.node")
+    );
+    assert!(
+        snapshot
+            .nodes
+            .iter()
+            .any(|node| node.reference.kind.as_str() == "blueprint.binding")
+    );
+    let again = adapter
+        .apply_action(
+            asset,
+            &result.bytes,
+            1,
+            &request(owner.clone(), 1, "behavior.event_handler_ensure", args),
+        )
+        .unwrap();
+    assert_eq!(
+        adapter.decode_layout(&again.bytes).unwrap().behavior,
+        after.behavior
+    );
+    assert!(again.diff.changes.is_empty());
+    let mut stale = ensure;
+    stale.expected_revision = Some(0);
+    assert!(
+        adapter
+            .apply_action(asset, &again.bytes, 2, &stale)
+            .is_err()
+    );
+    let mut wrong = request(owner.clone(), 2, "behavior.ensure", BTreeMap::new());
+    wrong.target = blueprint_editor::behavior::behavior_owner_ref(
+        SequenceIdGenerator::new(840_000)
+            .generate::<AssetId>()
+            .into_raw(),
+    );
+    assert!(
+        adapter
+            .apply_action(asset, &again.bytes, 2, &wrong)
+            .is_err()
+    );
+    let remove = adapter
+        .apply_action(
+            asset,
+            &again.bytes,
+            2,
+            &request(owner, 2, "behavior.remove", BTreeMap::new()),
+        )
+        .unwrap();
+    assert!(
+        adapter
+            .decode_layout(&remove.bytes)
+            .unwrap()
+            .behavior
+            .is_none()
+    );
+    assert!(!remove.diff.changes.is_empty());
+    let mut legacy = document;
+    legacy.schema_version = 3;
+    let legacy = adapter.encode_layout(&legacy).unwrap();
+    assert!(
+        adapter
+            .apply_action(
+                asset,
+                &legacy,
+                0,
+                &request(
+                    blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+                    0,
+                    "behavior.ensure",
+                    BTreeMap::new()
+                )
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn unsupported_events_and_widget_capabilities_fail_without_creating_behavior() {
+    let adapter = crate::UiProjectAdapter::behavior_authoring();
+    let registry = WidgetFactoryRegistry::default();
+    let asset: AssetId = SequenceIdGenerator::new(850_000).generate();
+    let document = LayoutDocument::new_behavior_document("Invalid", UiLayoutNode::new("Label"));
+    let bytes = adapter.encode_layout(&document).unwrap();
+    for event in ["ui.activate", "ui.unknown", "ui.value_changed"] {
+        let action = request(
+            blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+            0,
+            "behavior.event_handler_ensure",
+            BTreeMap::from([
+                (
+                    name("behavior.host_event"),
+                    SemanticValue::Text(event.into()),
+                ),
+                (
+                    name("behavior.target"),
+                    SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(
+                        asset,
+                        document.root,
+                    ))),
+                ),
+            ]),
+        );
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        assert!(adapter.decode_layout(&bytes).unwrap().behavior.is_none());
+        assert!(
+            adapter
+                .decode_layout(&bytes)
+                .unwrap()
+                .validate_tree(&registry, LayoutBudget::default())
+                .is_ok()
+        );
+    }
+}
+
+#[test]
+fn schema_three_discovers_real_event_payloads_and_required_migration_before_writes() {
+    let adapter = crate::UiProjectAdapter::behavior_authoring();
+    let registry = WidgetFactoryRegistry::default();
+    let asset: AssetId = SequenceIdGenerator::new(850_000).generate();
+    let mut document = LayoutDocument::new("Legacy events", UiLayoutNode::new("OverlayPanel"));
+    let root = document.root;
+    let mut ids = Vec::new();
+    for (index, tag) in ["Button", "TextInput", "Label"].into_iter().enumerate() {
+        ids.push(
+            document
+                .add_node(
+                    root,
+                    index,
+                    UiLayoutNode::new(tag),
+                    document.default_slot(root, &registry).unwrap(),
+                    &registry,
+                    LayoutBudget::default(),
+                )
+                .unwrap(),
+        );
+    }
+    let schema = adapter.operation_schema().unwrap();
+    let handler = schema
+        .operations
+        .iter()
+        .find(|operation| operation.action.operation.as_str() == "behavior.event_handler_ensure")
+        .unwrap();
+    let parameter = handler
+        .action
+        .parameters
+        .iter()
+        .find(|parameter| parameter.name.as_str() == "behavior.host_event")
+        .unwrap();
+    assert_eq!(
+        parameter.schema.allowed,
+        UI_HOST_EVENTS.map(|event| SemanticValue::Text(event.into()))
+    );
+    let bytes = adapter.encode_layout(&document).unwrap();
+    let snapshot = adapter.query_snapshot(asset, &bytes, 7).unwrap();
+    assert!(
+        !snapshot
+            .nodes
+            .iter()
+            .any(|node| node.reference.kind.as_str() == "behavior.owner")
+    );
+    let events =
+        |node: UiNodeId, key: &str| -> Vec<BTreeMap<cell_semantics::SemanticName, SemanticValue>> {
+            let node = snapshot
+                .nodes
+                .iter()
+                .find(|entry| entry.reference == crate::project_adapter::widget_ref(asset, node))
+                .unwrap();
+            let property = &node.properties[&name(key)];
+            assert!(!property.mutable && !property.sensitive);
+            let SemanticValue::List(values) = &property.value else {
+                panic!("event catalog must be a list")
+            };
+            values
+                .iter()
+                .map(|value| {
+                    let SemanticValue::Object(value) = value else {
+                        panic!("event metadata must be typed")
+                    };
+                    value.clone()
+                })
+                .collect()
+        };
+    let button = events(ids[0], "ui.behavior_events");
+    assert_eq!(button.len(), 1);
+    assert_eq!(
+        button[0][&name("behavior.host_event")],
+        SemanticValue::Text("ui.activate".into())
+    );
+    assert_eq!(
+        button[0][&name("behavior.requires_target")],
+        SemanticValue::Bool(true)
+    );
+    assert_eq!(
+        button[0][&name("behavior.required_schema")],
+        SemanticValue::Integer(4)
+    );
+    assert_eq!(
+        button[0][&name("behavior.required_epoch")],
+        SemanticValue::Integer(8)
+    );
+    assert_eq!(
+        button[0][&name("behavior.needs_migration")],
+        SemanticValue::Bool(true)
+    );
+    assert!(events(ids[2], "ui.behavior_events").is_empty());
+    let input = events(ids[1], "ui.behavior_events");
+    for event in ["ui.value_changed", "ui.submitted"] {
+        let event = input
+            .iter()
+            .find(|entry| entry[&name("behavior.host_event")] == SemanticValue::Text(event.into()))
+            .unwrap();
+        assert_eq!(
+            event[&name("behavior.inputs")],
+            SemanticValue::List(vec![SemanticValue::Object(BTreeMap::from([
+                (name("behavior.name"), SemanticValue::Text("value".into())),
+                (name("behavior.type"), SemanticValue::Text("string".into()))
+            ]))])
+        );
+    }
+    let owner = events(root, "ui.behavior_owner_events");
+    assert_eq!(owner.len(), 2);
+    assert!(
+        owner
+            .iter()
+            .all(|event| event[&name("behavior.requires_target")] == SemanticValue::Bool(false))
+    );
+    document.schema_version = 4;
+    let upgraded = adapter.encode_layout(&document).unwrap();
+    let snapshot = adapter.query_snapshot(asset, &upgraded, 8).unwrap();
+    let owner = snapshot
+        .nodes
+        .iter()
+        .find(|node| node.reference.kind.as_str() == "behavior.owner")
+        .unwrap();
+    let SemanticValue::List(events) = &owner.properties[&name("ui.behavior_events")].value else {
+        panic!("missing lifecycle catalog")
+    };
+    assert!(events.iter().all(|event| matches!(event, SemanticValue::Object(fields) if fields[&name("behavior.needs_migration")] == SemanticValue::Bool(false))));
+}
+
+#[test]
+fn unknown_embedded_fields_are_rejected_before_sparse_cache_accepts_the_image() {
+    let (adapter, asset, document, label) = fixture();
+    let bytes = adapter.encode_layout(&document).unwrap();
+    for path in [
+        "behavior",
+        "definition",
+        "graph",
+        "slot",
+        "variable",
+        "target",
+        "initial_value",
+        "resource",
+    ] {
+        let mut image: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let value = match path {
+            "behavior" => &mut image["behavior"],
+            "definition" => &mut image["behavior"]["definition"],
+            "graph" => &mut image["behavior"]["definition"]["graphs"][0],
+            "slot" => &mut image["behavior"]["slot"],
+            "variable" => &mut image["behavior"]["definition"]["variables"][0],
+            "resource" => image["behavior"]["slot"]["resources"]
+                .as_object_mut()
+                .unwrap()
+                .values_mut()
+                .next()
+                .unwrap(),
+            "target" => image["behavior"]["slot"]["targets"]
+                .as_object_mut()
+                .unwrap()
+                .values_mut()
+                .next()
+                .unwrap(),
+            "initial_value" => image["behavior"]["slot"]["initial_values"]
+                .as_object_mut()
+                .unwrap()
+                .values_mut()
+                .next()
+                .unwrap(),
+            _ => unreachable!(),
+        };
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("future_behavior_field".into(), serde_json::json!(true));
+        let invalid = serde_json::to_vec(&image).unwrap();
+        assert!(adapter.decode_layout(&invalid).is_err(), "{path}");
+        assert!(
+            adapter
+                .apply_action(
+                    asset,
+                    &invalid,
+                    0,
+                    &property(
+                        asset,
+                        label,
+                        0,
+                        "attribute.font-size",
+                        SemanticValue::Text("24".into())
+                    )
+                )
+                .is_err(),
+            "{path}"
+        );
+    }
+    let accepted = adapter
+        .apply_action(
+            asset,
+            &bytes,
+            0,
+            &property(
+                asset,
+                label,
+                0,
+                "attribute.font-size",
+                SemanticValue::Text("24".into()),
+            ),
+        )
+        .unwrap();
+    assert_eq!(
+        behavior_bytes(&adapter.decode_layout(&accepted.bytes).unwrap()),
+        behavior_bytes(&document)
+    );
+}
+
+#[test]
+fn graph_variable_interface_and_initial_edits_delegate_to_shared_owner_reducer() {
+    let (adapter, asset, document, _) = fixture();
+    let original = adapter.encode_layout(&document).unwrap();
+    let definition = document.behavior.as_ref().unwrap().definition.id;
+    let root = blueprint_editor::behavior::definition_ref(asset.into_raw(), definition);
+    let mut bytes = original.clone();
+    for (revision, operation, arguments) in [
+        (
+            0,
+            "behavior.graph_create",
+            BTreeMap::from([(name("behavior.name"), SemanticValue::Text("login".into()))]),
+        ),
+        (
+            1,
+            "behavior.variable_create",
+            BTreeMap::from([
+                (name("behavior.name"), SemanticValue::Text("ready".into())),
+                (name("behavior.type"), SemanticValue::Text("boolean".into())),
+            ]),
+        ),
+    ] {
+        let result = adapter
+            .apply_action(
+                asset,
+                &bytes,
+                revision,
+                &request(root.clone(), revision, operation, arguments),
+            )
+            .unwrap();
+        assert!(!result.diff.changes.is_empty() && !result.reverse_diff.changes.is_empty());
+        bytes = result.bytes;
+    }
+    let current = adapter.decode_layout(&bytes).unwrap();
+    let variable = current
+        .behavior
+        .as_ref()
+        .unwrap()
+        .definition
+        .variables
+        .iter()
+        .find(|value| value.name == "ready")
+        .unwrap()
+        .id;
+    let variable_ref =
+        blueprint_editor::behavior::member_ref(asset.into_raw(), definition, "variables", variable);
+    let boolean_value = SemanticValue::Object(BTreeMap::from([
+        (name("behavior.kind"), SemanticValue::Text("boolean".into())),
+        (name("behavior.value"), SemanticValue::Bool(true)),
+    ]));
+    bytes = adapter
+        .apply_action(
+            asset,
+            &bytes,
+            2,
+            &request(
+                variable_ref.clone(),
+                2,
+                "behavior.slot_initial_set",
+                BTreeMap::from([(name("behavior.value"), boolean_value)]),
+            ),
+        )
+        .unwrap()
+        .bytes;
+    let result = adapter
+        .apply_action(
+            asset,
+            &bytes,
+            3,
+            &request(
+                root.clone(),
+                3,
+                "behavior.interface_create",
+                BTreeMap::from([
+                    (name("behavior.name"), SemanticValue::Text("isReady".into())),
+                    (
+                        name("behavior.kind"),
+                        SemanticValue::Text("property".into()),
+                    ),
+                    (
+                        name("behavior.variable"),
+                        SemanticValue::Reference(Box::new(variable_ref.clone())),
+                    ),
+                ]),
+            ),
+        )
+        .unwrap();
+    let current = adapter.decode_layout(&result.bytes).unwrap();
+    assert_eq!(current.nodes, document.nodes);
+    assert_eq!(current.stylesheet, document.stylesheet);
+    let behavior = current.behavior.as_ref().unwrap();
+    assert_eq!(
+        behavior.slot.initial_values[&variable],
+        AuthorValue::Boolean(true)
+    );
+    assert!(
+        behavior
+            .definition
+            .graphs
+            .iter()
+            .any(|graph| graph.name == "login")
+    );
+    assert!(
+        behavior
+            .definition
+            .interfaces
+            .iter()
+            .any(|export| export.name == "isReady" && export.variable == Some(variable))
+    );
+    let failed = adapter.apply_action(
+        asset,
+        &result.bytes,
+        4,
+        &request(variable_ref, 4, "behavior.variable_delete", BTreeMap::new()),
+    );
+    assert!(
+        failed.is_err(),
+        "exported variable deletion must not leave dangling interface"
+    );
+    assert_eq!(adapter.decode_layout(&result.bytes).unwrap(), current);
+}

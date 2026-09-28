@@ -6,6 +6,8 @@ description = "UI-neutral Cell UI document model and project adapter"
 
 [dependencies]
 cell_id = { workspace = true }
+blueprint_definition = { workspace = true }
+blueprint_editor = { workspace = true }
 cell_project = { workspace = true }
 cell_semantics = { workspace = true }
 db = { path = "../../db" }

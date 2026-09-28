@@ -57,6 +57,28 @@ pub fn prepare_tags() -> &'static [&'static str] {
 fn defs() -> Map<String, Value> {
     let mut d = Map::new();
     d.insert("AssetId".into(), typed_id::<db::AssetId>());
+    d.insert(
+        "DefinitionId".into(),
+        typed_id::<blueprint_editor::DefinitionId>(),
+    );
+    d.insert("GraphId".into(), typed_id::<blueprint_editor::GraphId>());
+    d.insert(
+        "BindingId".into(),
+        typed_id::<blueprint_editor::BindingId>(),
+    );
+    d.insert(
+        "VariableId".into(),
+        typed_id::<blueprint_editor::VariableId>(),
+    );
+    d.insert("EventId".into(), typed_id::<blueprint_editor::EventId>());
+    d.insert("ExportId".into(), typed_id::<blueprint_editor::ExportId>());
+    d.insert("PortId".into(), typed_id::<blueprint_editor::PortId>());
+    d.insert(
+        "HandlerId".into(),
+        typed_id::<blueprint_editor::HandlerId>(),
+    );
+    d.insert("GraphTarget".into(),json!({"oneOf":[{"const":"LegacyMain"},object(json!({"Definition":object(json!({"definition":reference("DefinitionId"),"graph":reference("GraphId")}),&["definition","graph"])}),&["Definition"])],"description":"LegacyMain is schema-2 standalone compatibility only; embedded hosts require the full Definition/Graph identity."}));
+    d.insert("GraphAddress".into(),object(json!({"project":reference("ProjectId"),"owner":reference("AssetId"),"target":reference("GraphTarget")}),&["project","owner","target"]));
     d.insert("UiNodeId".into(), typed_id::<ui_editor::UiNodeId>());
     d.insert(
         "BlueprintNodeId".into(),
@@ -206,7 +228,45 @@ fn defs() -> Map<String, Value> {
     d.insert("ProjectCommand".into(), json!({"oneOf":commands}));
     d.insert("BridgePreparedCommand".into(), json!({"oneOf":prepared}));
     slots(&mut d);
+    behavior_arguments(&mut d);
     d
+}
+fn behavior_object(properties: Value, required: &[&str]) -> Value {
+    scalar("object", object(properties, required))
+}
+fn behavior_arguments(d: &mut Map<String, Value>) {
+    let ty = scalar(
+        "text",
+        json!({"type":"string","enum":["boolean","integer","number","string","text","name","color","vector","object","any"]}),
+    );
+    let kind = |name: &str| scalar("text", json!({"const":name}));
+    let leaf = |name: &str, value: Value| {
+        behavior_object(
+            json!({"behavior.kind":kind(name),"behavior.value":value}),
+            &["behavior.kind", "behavior.value"],
+        )
+    };
+    let number = scalar("number", json!({"type":"number"}));
+    d.insert("BehaviorAuthorValueArgument".into(),json!({"oneOf":[
+        leaf("integer",scalar("integer",json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX}))),
+        leaf("number",number.clone()),leaf("boolean",scalar("bool",json!({"type":"boolean"}))),
+        leaf("string",scalar("text",json!({"type":"string"}))),leaf("text",scalar("text",json!({"type":"string"}))),leaf("name",scalar("text",json!({"type":"string"}))),
+        leaf("color",scalar("list",vector(number.clone(),4))),leaf("vector",scalar("list",vector(number,3))),
+        leaf("binding",scalar("text",reference("BindingId"))),behavior_object(json!({"behavior.kind":kind("none"),"behavior.value":variant("kind","null",json!({}),&[])}),&["behavior.kind"])
+    ],"description":"Formal namespaced SemanticValue argument, not the raw internal AuthorValue kind/value serde DTO. Binding must already be declared in the same Definition."}));
+    d.insert("BehaviorPortArguments".into(),scalar("list",json!({"type":"array","maxItems":256,"items":behavior_object(json!({"behavior.name":scalar("text",json!({"type":"string"})),"behavior.type":ty}),&["behavior.name","behavior.type"])})));
+    d.insert("BehaviorResourceArgument".into(),behavior_object(json!({"behavior.asset":scalar("text",reference("AssetId")),"behavior.pinned_revision":scalar("text",reference("AssetRevisionId")),"behavior.expected_kind":scalar("text",json!({"type":"string","enum":["binary","blueprint","ui","scene","prefab","animation","model","material","texture","cell.effect","gaussian-splat"]}))}),&["behavior.asset"]));
+    for request in ["SemanticActionRequest", "BridgeSemanticActionRequest"] {
+        for (argument, definition) in [
+            ("behavior.value", "BehaviorAuthorValueArgument"),
+            ("behavior.inputs", "BehaviorPortArguments"),
+            ("behavior.outputs", "BehaviorPortArguments"),
+            ("behavior.resource", "BehaviorResourceArgument"),
+        ] {
+            d.get_mut(request).expect("formal semantic request schema")["properties"]["arguments"]
+                ["properties"][argument] = reference(definition);
+        }
+    }
 }
 fn slots(d: &mut Map<String, Value>) {
     let nonnegative = json!({"type":"number","minimum":0,"maximum":f32::MAX});
@@ -291,7 +351,12 @@ fn slot_value(raw: &Value) -> Value {
     scalar("text", raw.clone())
 }
 pub fn bundle() -> Value {
-    json!({"$defs":defs(),"supported_prepare_commands":prepare_tags(),"semantic_schema_version":cell_semantics::SEMANTIC_SCHEMA_VERSION,"asset_query_schema_version":cell_project::ASSET_QUERY_SCHEMA_VERSION,"slot_argument_definition":"SlotValueStoredSlot","typed_id_prefixes":{"project":db::ProjectId::PREFIX,"asset":db::AssetId::PREFIX,"asset_revision":db::AssetRevisionId::PREFIX,"ui_node":ui_editor::UiNodeId::PREFIX,"blueprint_node":blueprint_editor::BlueprintNodeId::PREFIX,"blueprint_pin":blueprint_editor::BlueprintPinId::PREFIX,"semantic_request":cell_semantics::SemanticRequestId::PREFIX,"semantic_session":cell_semantics::SemanticSessionId::PREFIX,"checkpoint":db::ProjectCheckpointId::PREFIX},"author_semantic_request":{"expected_revision":"required exact document revision, not null","dry_run":false},"slot_rules":{"units":"pixels use logical pixels; percent/fraction/anchor/pivot values are normalized 0..1","margin_order":["left","top","right","bottom"],"array_limits":"min/max are width,height pairs; null means no maximum","cross_fields":"max >= min; stretched anchor min < max and corresponding item length Auto; Dock Center uses pixels 0, min 0, max null, resizable false; Slot kind must match parent child policy"},"validation":"Wire shapes do not replace domain validation, authorization, policy, revision or layout compatibility."})
+    let limits = blueprint_editor::DefinitionLimits::default();
+    let mut bundle = json!({"$defs":defs(),"supported_prepare_commands":prepare_tags(),"semantic_schema_version":cell_semantics::SEMANTIC_SCHEMA_VERSION,"asset_query_schema_version":cell_project::ASSET_QUERY_SCHEMA_VERSION,"slot_argument_definition":"SlotValueStoredSlot","typed_id_prefixes":{"project":db::ProjectId::PREFIX,"asset":db::AssetId::PREFIX,"asset_revision":db::AssetRevisionId::PREFIX,"ui_node":ui_editor::UiNodeId::PREFIX,"blueprint_node":blueprint_editor::BlueprintNodeId::PREFIX,"blueprint_pin":blueprint_editor::BlueprintPinId::PREFIX,"blueprint_definition":blueprint_editor::DefinitionId::PREFIX,"blueprint_graph":blueprint_editor::GraphId::PREFIX,"blueprint_binding":blueprint_editor::BindingId::PREFIX,"blueprint_variable":blueprint_editor::VariableId::PREFIX,"blueprint_event":blueprint_editor::EventId::PREFIX,"blueprint_export":blueprint_editor::ExportId::PREFIX,"blueprint_port":blueprint_editor::PortId::PREFIX,"blueprint_handler":blueprint_editor::HandlerId::PREFIX,"semantic_request":cell_semantics::SemanticRequestId::PREFIX,"semantic_session":cell_semantics::SemanticSessionId::PREFIX,"checkpoint":db::ProjectCheckpointId::PREFIX},"author_semantic_request":{"expected_revision":"required exact document revision, not null","dry_run":false},"slot_rules":{"units":"pixels use logical pixels; percent/fraction/anchor/pivot values are normalized 0..1","margin_order":["left","top","right","bottom"],"array_limits":"min/max are width,height pairs; null means no maximum","cross_fields":"max >= min; stretched anchor min < max and corresponding item length Auto; Dock Center uses pixels 0, min 0, max null, resizable false; Slot kind must match parent child policy"},"behavior_argument_definitions":{"behavior.value":"BehaviorAuthorValueArgument","behavior.inputs":"BehaviorPortArguments","behavior.outputs":"BehaviorPortArguments","behavior.resource":"BehaviorResourceArgument"},"behavior_budget":{"graphs":limits.graphs,"nodes":limits.nodes,"connections":limits.connections,"text_bytes":limits.text_bytes,"declarations":limits.declarations,"ports":limits.ports},"validation":"Wire shapes do not replace domain validation, authorization, policy, revision or layout compatibility."});
+    bundle["behavior_operation_schema"] =
+        serde_json::to_value(blueprint_editor::behavior::behavior_operation_schema())
+            .expect("formal shared behavior schema");
+    bundle
 }
 pub fn command_input() -> Value {
     let mut schema = object(
@@ -516,5 +581,74 @@ mod tests {
         ] {
             assert!(!prepared.contains(&tag));
         }
+    }
+}
+
+#[cfg(test)]
+mod graph_address_tests {
+    use super::*;
+    use cell_id::IdGeneratorExt;
+    #[test]
+    fn full_graph_address_and_embedded_ids_are_public_and_keep_formal_serde() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let address = blueprint_editor::GraphAddress {
+            project: ids.generate::<db::ProjectId>(),
+            owner: ids.generate::<db::AssetId>(),
+            target: blueprint_editor::GraphTarget::Definition {
+                definition: ids.generate(),
+                graph: ids.generate(),
+            },
+        };
+        let encoded = serde_json::to_value(address).unwrap();
+        let decoded: blueprint_editor::GraphAddress<db::ProjectId, db::AssetId> =
+            serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(address, decoded);
+        assert!(
+            encoded["target"]["Definition"]["definition"]
+                .as_str()
+                .unwrap()
+                .starts_with(blueprint_editor::DefinitionId::PREFIX)
+        );
+        let schema = bundle();
+        assert_eq!(
+            schema["typed_id_prefixes"]["blueprint_graph"],
+            blueprint_editor::GraphId::PREFIX
+        );
+        assert_eq!(
+            schema["$defs"]["GraphAddress"]["required"],
+            json!(["project", "owner", "target"])
+        );
+        assert_eq!(
+            schema["$defs"]["GraphTarget"]["oneOf"][0]["const"],
+            "LegacyMain"
+        );
+    }
+}
+
+#[cfg(test)]
+mod behavior_wire_tests {
+    use super::*;
+    #[test]
+    fn author_values_and_ports_are_namespaced_semantic_values_not_raw_dtos() {
+        let integer = json!({"kind":"object","value":{"behavior.kind":{"kind":"text","value":"integer"},"behavior.value":{"kind":"integer","value":0}}});
+        let decoded: cell_semantics::SemanticValue = serde_json::from_value(integer).unwrap();
+        assert!(matches!(decoded, cell_semantics::SemanticValue::Object(_)));
+        let ports = json!({"kind":"list","value":[{"kind":"object","value":{"behavior.name":{"kind":"text","value":"count"},"behavior.type":{"kind":"text","value":"integer"}}}]});
+        assert!(serde_json::from_value::<cell_semantics::SemanticValue>(ports).is_ok());
+        let raw = json!({"kind":"object","value":{"kind":{"kind":"text","value":"integer"},"value":{"kind":"integer","value":0}}});
+        assert!(serde_json::from_value::<cell_semantics::SemanticValue>(raw).is_err());
+        let schema = bundle();
+        assert_eq!(
+            schema["typed_id_prefixes"]["blueprint_variable"],
+            blueprint_editor::VariableId::PREFIX
+        );
+        assert_eq!(
+            schema["behavior_budget"]["declarations"],
+            blueprint_editor::DefinitionLimits::default().declarations
+        );
+        assert_eq!(
+            schema["behavior_operation_schema"],
+            serde_json::to_value(blueprint_editor::behavior::behavior_operation_schema()).unwrap()
+        );
     }
 }

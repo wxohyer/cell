@@ -757,20 +757,14 @@ impl ProjectController {
                         }
                     };
                     check()?;
-                    // Domain migrations have a dedicated backup/archive protocol behind
-                    // execute_command; the port does not expose a prepared migration token.
-                    if matches!(command, ProjectCommand::MigrateDomains { .. }) {
-                        let current = session.current_explorer_snapshot()?;
-                        if current.project_id != key.project
-                            || current.generation != revision.value()
-                        {
-                            return Err(failure(
-                                ProjectSessionErrorCode::RevisionConflict,
-                                "UI 迁移输入已过期",
-                            ));
-                        }
+                    // The format barrier uses the same opaque prepare/apply port as Agent;
+                    // its backup/history archive is separate from ordinary author Undo.
+                    if let ProjectCommand::MigrateDomains { assets } = command {
+                        let prepared = session
+                            .prepare_domain_migration(assets, label.clone(), revision)
+                            .await?;
                         check()?;
-                        return session.execute_command(command, label.clone()).await;
+                        return session.apply_domain_migration(prepared).await;
                     }
                     let prepared = session
                         .prepare_command(command, label.clone(), revision)

@@ -17,15 +17,88 @@ use crate::{
 const BLUEPRINT_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Default)]
-pub struct BlueprintProjectAdapter;
+pub struct BlueprintProjectAdapter {
+    definition_authoring: bool,
+}
 
 impl BlueprintProjectAdapter {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+    pub fn definition_authoring() -> Self {
+        Self {
+            definition_authoring: true,
+        }
+    }
+    pub fn decode_definition(
+        &self,
+        bytes: &[u8],
+    ) -> Result<crate::StandaloneBlueprintDocument, ProjectCommandError> {
+        crate::decode_definition(bytes)
+    }
+    pub fn encode_definition(
+        &self,
+        document: &crate::StandaloneBlueprintDocument,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        crate::encode_definition(document)
+    }
+    pub fn decode_graph(
+        &self,
+        bytes: &[u8],
+        requested: Option<crate::GraphTarget>,
+    ) -> Result<(crate::GraphTarget, BlueprintEditor), ProjectCommandError> {
+        let value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
+        if value["schema_version"].as_u64() == Some(2) {
+            if requested.is_some_and(|target| target != crate::GraphTarget::LegacyMain) {
+                return Err(invalid_request(
+                    "explicit definition graph cannot alias schema 2",
+                ));
+            }
+            return Ok((crate::GraphTarget::LegacyMain, self.decode(bytes)?));
+        }
+        let document = crate::decode_definition(bytes)?;
+        let target = requested.unwrap_or(crate::GraphTarget::Definition {
+            definition: document.behavior.definition.id,
+            graph: document.main_graph,
+        });
+        let crate::GraphTarget::Definition { definition, graph } = target else {
+            return Err(invalid_request(
+                "legacy graph reference is stale after explicit migration",
+            ));
+        };
+        if definition != document.behavior.definition.id {
+            return Err(invalid_request("graph belongs to another definition"));
+        }
+        let data = document
+            .behavior
+            .definition
+            .graph(graph)
+            .ok_or_else(|| invalid_request("graph does not exist"))?;
+        let mut editor = BlueprintEditor::from_graph_data(data).map_err(adapter_error)?;
+        if let Some(seed) = document
+            .legacy_view
+            .filter(|_| graph == document.main_graph)
+        {
+            editor.view.origin = Vec2::new(seed.origin[0], seed.origin[1]);
+            editor.view.zoom = seed.zoom;
+        }
+        Ok((target, editor))
     }
 
     pub fn decode(&self, bytes: &[u8]) -> Result<BlueprintEditor, ProjectCommandError> {
+        if bytes.len() > 32 * 1024 * 1024 {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "legacy Blueprint exceeds 32 MiB",
+            ));
+        }
         let document: BlueprintDocument = serde_json::from_slice(bytes).map_err(adapter_error)?;
+        if document.nodes.len() > 4096 || document.connections.len() > 16384 {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "legacy Blueprint graph budget exceeded",
+            ));
+        }
         if document.schema_version != BLUEPRINT_DOCUMENT_SCHEMA_VERSION {
             return Err(adapter_failure(format!(
                 "unsupported Blueprint document schema {}",
@@ -171,7 +244,7 @@ impl BlueprintProjectAdapter {
             return None;
         }
         let registry = BlueprintNodeRegistry::new();
-        let before = BlueprintSemanticAdapter::new_for_graph(
+        let mut before = BlueprintSemanticAdapter::new_for_graph(
             asset.into_raw(),
             graph,
             revision,
@@ -189,7 +262,7 @@ impl BlueprintProjectAdapter {
         )
         .ok()?;
         projected.selected_node = None;
-        let after = BlueprintSemanticAdapter::new_for_graph(
+        let mut after = BlueprintSemanticAdapter::new_for_graph(
             asset.into_raw(),
             graph,
             revision.checked_add(1)?,
@@ -197,8 +270,23 @@ impl BlueprintProjectAdapter {
             &registry,
         )
         .node_family_snapshot(node)?;
-        (cell_semantics::diff_complete_snapshots(&before, &after).ok()? == *confirmed)
-            .then_some(projected)
+        if graph != crate::GraphTarget::LegacyMain {
+            for node in before.nodes.iter_mut().chain(&mut after.nodes) {
+                crate::behavior::normalize_graph_node(node);
+            }
+        }
+        let mut expected = cell_semantics::diff_complete_snapshots(&before, &after).ok()?;
+        if graph != crate::GraphTarget::LegacyMain {
+            let record = crate::behavior::expected_graph_record_diff(
+                asset.into_raw(),
+                graph,
+                &baseline.to_graph_data().ok()?,
+                &projected.to_graph_data().ok()?,
+            )
+            .ok()?;
+            expected.changes.splice(0..0, record.changes);
+        }
+        (expected == *confirmed).then_some(projected)
     }
 
     fn snapshot(
@@ -380,7 +468,11 @@ fn node_semantic_ref(asset: AssetId, node: NodeId) -> SemanticRef {
 
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
     fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
-        Ok(crate::semantics::project_operation_schema())
+        let mut schema = crate::behavior::behavior_operation_schema();
+        schema
+            .operations
+            .retain(|operation| operation.action.operation.as_str() != "behavior.remove");
+        Ok(schema)
     }
     fn query_snapshot(
         &self,
@@ -388,6 +480,12 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        if document_schema(bytes)? == 3 {
+            let mut snapshot =
+                definition_snapshot(asset, revision, &crate::decode_definition(bytes)?)?;
+            crate::behavior::prune_behavior_snapshot_for_query(&mut snapshot);
+            return Ok(snapshot);
+        }
         let mut snapshot = self.snapshot(asset, revision, &self.decode(bytes)?)?;
         let schema = crate::semantics::project_operation_schema();
         for node in &mut snapshot.nodes {
@@ -407,7 +505,28 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
-        3
+        if self.definition_authoring { 8 } else { 3 }
+    }
+    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+        match document_schema(bytes)? {
+            1 | 2 => Ok(3),
+            3 => {
+                crate::decode_definition(bytes)?;
+                Ok(8)
+            }
+            _ => Err(invalid_request("unsupported Blueprint schema")),
+        }
+    }
+    fn referenced_assets(
+        &self,
+        bytes: &[u8],
+    ) -> Result<Vec<cell_project::ProjectDomainAssetReference>, ProjectCommandError> {
+        if document_schema(bytes)? != 3 {
+            self.decode(bytes)?;
+            return Ok(Vec::new());
+        }
+        let document = crate::decode_definition(bytes)?;
+        Ok(document.behavior.slot.resources.into_values().collect())
     }
 
     fn domain(&self) -> SemanticName {
@@ -418,7 +537,12 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         matches!(kind, AssetKind::Blueprint)
     }
 
-    fn create_document(&self, _asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+    fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        if self.definition_authoring {
+            return crate::encode_definition(&crate::definition_document::empty_definition(
+                asset.into_raw(),
+            ));
+        }
         self.encode(&BlueprintEditor::new())
     }
 
@@ -429,6 +553,72 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        if document_schema(bytes)? == 3 {
+            let mut document = crate::decode_definition(bytes)?;
+            if request.operation.as_str() == "behavior.remove" {
+                return Err(invalid_request(
+                    "standalone Blueprint owns its definition; delete the asset through Project Command",
+                ));
+            }
+            let before = (request.operation.as_str() == "behavior.graph_delete")
+                .then(|| definition_snapshot(asset, revision, &document))
+                .transpose()?;
+            let result = crate::behavior::apply_behavior_request(
+                asset.into_raw(),
+                revision,
+                Some(&document.behavior),
+                request,
+                &crate::StandaloneBehaviorHost,
+            )?;
+            document.behavior = result
+                .behavior
+                .ok_or_else(|| invalid_request("standalone behavior cannot be removed"))?;
+            if document
+                .behavior
+                .definition
+                .graph(document.main_graph)
+                .is_none()
+            {
+                document.main_graph = document
+                    .behavior
+                    .definition
+                    .graphs
+                    .first()
+                    .ok_or_else(|| {
+                        invalid_request("standalone Blueprint must retain a main graph")
+                    })?
+                    .id;
+                document.legacy_view = None;
+            }
+            let bytes = crate::encode_definition(&document)?;
+            if let Some(before) = before {
+                let after = definition_snapshot(
+                    asset,
+                    revision
+                        .checked_add(1)
+                        .ok_or_else(|| invalid_request("revision exhausted"))?,
+                    &document,
+                )?;
+                return Ok(ProjectDomainApplyResult {
+                    bytes,
+                    diff: cell_semantics::diff_complete_snapshots(&before, &after)
+                        .map_err(adapter_error)?,
+                    reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
+                        .map_err(adapter_error)?,
+                });
+            }
+            return Ok(ProjectDomainApplyResult {
+                bytes,
+                diff: result.diff,
+                reverse_diff: result.reverse_diff,
+            });
+        }
+        if request.operation.as_str().starts_with("behavior.") {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "NeedsMigration: Blueprint schema 2 must explicitly migrate before behavior authoring",
+            ));
+        }
         cell_project::validate_domain_request(
             &crate::semantics::project_operation_schema(),
             request,
@@ -483,6 +673,17 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         bytes: &[u8],
         _assets: &std::collections::BTreeMap<AssetId, AssetId>,
     ) -> Result<Vec<u8>, ProjectCommandError> {
+        if document_schema(bytes)? == 3 {
+            return self.duplicate_document_with_identities(
+                _source,
+                destination,
+                bytes,
+                &cell_project::ProjectDocumentIdentityMap {
+                    assets: _assets.clone(),
+                    revisions: Default::default(),
+                },
+            );
+        }
         let mut editor = self.decode(bytes)?;
         let ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
         let mapping: std::collections::BTreeMap<NodeId, NodeId> = editor
@@ -511,11 +712,142 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         self.encode(&editor)
     }
 
+    fn duplicate_document_with_identities(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if document_schema(bytes)? != 3 {
+            return self.duplicate_document(source, destination, bytes, &identities.assets);
+        }
+        let mut document = crate::decode_definition(bytes)?;
+        let map = crate::BehaviorIdentityMap::for_namespace(
+            destination.into_raw(),
+            &document.behavior.definition,
+        )
+        .map_err(adapter_error)?;
+        document.main_graph = map.graphs[&document.main_graph];
+        document.behavior = crate::behavior::remap_embedded_behavior(
+            &document.behavior,
+            &map,
+            |resource| {
+                let identity = identities.remap(cell_project::ImportAssetIdentity {
+                    asset: resource.asset,
+                    revision: resource.pinned_revision,
+                })?;
+                Ok(cell_project::ProjectDomainAssetReference {
+                    asset: identity.asset,
+                    pinned_revision: identity.revision,
+                    expected_kind: resource.expected_kind.clone(),
+                })
+            },
+            |target| match *target {},
+        )?;
+        crate::encode_definition(&document)
+    }
+    fn prepare_package_document_with_identities(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &cell_project::ImportDocumentContext<'_>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !context.blobs.is_empty() {
+            return Err(invalid_request("Blueprint has no auxiliary package blocks"));
+        }
+        self.duplicate_document_with_identities(source, context.identity.asset, bytes, identities)
+    }
+    fn prepare_package_document(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &cell_project::ImportDocumentContext<'_>,
+        assets: &std::collections::BTreeMap<AssetId, cell_project::ImportAssetIdentity>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let references = self.referenced_assets(bytes)?;
+        let mut pins = std::collections::BTreeMap::<
+            AssetId,
+            std::collections::BTreeSet<db::AssetRevisionId>,
+        >::new();
+        for reference in &references {
+            if assets.contains_key(&reference.asset) {
+                if let Some(revision) = reference.pinned_revision {
+                    pins.entry(reference.asset).or_default().insert(revision);
+                }
+            }
+        }
+        if pins.values().any(|versions| versions.len() > 1) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "legacy package map cannot collapse multiple exact source revisions",
+            ));
+        }
+        let identities = cell_project::ProjectDocumentIdentityMap {
+            assets: assets
+                .iter()
+                .map(|(source, target)| (*source, target.asset))
+                .collect(),
+            revisions: references
+                .iter()
+                .filter_map(|reference| {
+                    Some((
+                        (reference.asset, reference.pinned_revision?),
+                        assets.get(&reference.asset)?.revision?,
+                    ))
+                })
+                .collect(),
+        };
+        self.prepare_package_document_with_identities(source, bytes, context, &identities)
+    }
+
     fn migrate_document(
         &self,
         asset: AssetId,
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
+        if document_schema(bytes)? == 3 {
+            crate::decode_definition(bytes)?;
+            return Ok(None);
+        }
+        if document_schema(bytes)? == 2 {
+            let editor = self.decode(bytes)?;
+            let mut document = crate::definition_document::empty_definition(asset.into_raw());
+            let graph = document.main_graph;
+            document.behavior.definition.graphs[0].data =
+                editor.to_graph_data().map_err(adapter_error)?;
+            document.legacy_view = Some(crate::LegacyViewSeed {
+                origin: [editor.view.origin.x, editor.view.origin.y],
+                zoom: editor.view.zoom,
+            });
+            // Stable old nodes/pins survive; only definition/graph addresses are introduced.
+            let target = crate::GraphTarget::Definition {
+                definition: document.behavior.definition.id,
+                graph,
+            };
+            let mut identity_map =
+                std::collections::BTreeMap::from([("graph/main".into(), target.graph_path())]);
+            for node in &editor.nodes {
+                identity_map.insert(
+                    crate::GraphTarget::LegacyMain.node_path(node.id),
+                    target.node_path(node.id),
+                );
+                for index in 0..node.pin_count() {
+                    let pin = node.pin_id(index).expect("validated pin");
+                    identity_map.insert(
+                        crate::GraphTarget::LegacyMain.pin_path(node.id, pin),
+                        target.pin_path(node.id, pin),
+                    );
+                }
+            }
+            return Ok(Some(cell_project::ProjectDomainMigration {
+                from_schema: 2,
+                to_schema: 3,
+                bytes: crate::encode_definition(&document)?,
+                identity_map,
+            }));
+        }
         let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
         if value["schema_version"].as_u64() == Some(2) {
             self.decode(bytes)?;
@@ -604,6 +936,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     }
 
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        if document_schema(bytes)? == 3 {
+            return crate::decode_definition(bytes).map(|_| ());
+        }
         self.decode(bytes).map(|_| ())
     }
 
@@ -611,8 +946,62 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         // A saved author graph may be incomplete. Decode checks persistent identities,
         // properties and every connection; executable control flow is checked only
         // when the user runs/compiles the Blueprint.
-        self.decode(bytes).map(|_| ())
+        self.validate_document(bytes)
     }
+}
+
+fn document_schema(bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+    if bytes.len() > 32 * 1024 * 1024 {
+        return Err(ProjectCommandError::new(
+            ProjectErrorCode::BudgetExceeded,
+            "Blueprint exceeds 32 MiB",
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
+    value
+        .get("schema_version")
+        .and_then(|value| value.as_u64())
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| invalid_request("Blueprint schema version is missing"))
+}
+fn definition_snapshot(
+    asset: AssetId,
+    revision: u64,
+    document: &crate::StandaloneBlueprintDocument,
+) -> Result<SemanticSnapshot, ProjectCommandError> {
+    let mut snapshot = crate::behavior::shared_behavior_snapshot(
+        asset.into_raw(),
+        revision,
+        Some(&document.behavior),
+        &crate::StandaloneBehaviorHost,
+    )?;
+    let root = snapshot
+        .nodes
+        .iter_mut()
+        .find(|node| node.reference == crate::behavior::behavior_owner_ref(asset.into_raw()))
+        .expect("behavior root");
+    root.affordances
+        .retain(|action| action.operation.as_str() != "behavior.remove");
+    root.properties.insert(
+        semantic_name("blueprint.main_graph"),
+        cell_semantics::SemanticProperty {
+            value: SemanticValue::Text(document.main_graph.to_string()),
+            mutable: false,
+            sensitive: false,
+        },
+    );
+    root.properties.insert(
+        semantic_name("blueprint.legacy_view"),
+        cell_semantics::SemanticProperty {
+            value: SemanticValue::Text(
+                serde_json::to_string(&document.legacy_view).map_err(adapter_error)?,
+            ),
+            mutable: false,
+            sensitive: false,
+        },
+    );
+    snapshot.canonicalize();
+    Ok(snapshot)
 }
 
 pub(crate) fn validate_identities(editor: &BlueprintEditor) -> Result<(), ProjectCommandError> {
@@ -1144,6 +1533,7 @@ fn adapter_error(error: impl std::fmt::Display) -> ProjectCommandError {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BlueprintDocument {
     schema_version: u32,
     view_origin: [f32; 2],

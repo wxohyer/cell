@@ -78,6 +78,8 @@ impl Page {
 }
 
 struct Root {
+    schema_version: u32,
+    behavior: Option<Arc<crate::behavior::UiEmbeddedBehavior>>,
     title: Arc<String>,
     root: NodeId,
     stylesheet: Arc<String>,
@@ -114,6 +116,8 @@ impl Root {
         );
         let nodes: Vec<_> = document.nodes.into_values().map(Arc::new).collect();
         Ok(Self {
+            schema_version: document.schema_version,
+            behavior: document.behavior.map(Arc::new),
             title: Arc::new(document.title),
             root: document.root,
             stylesheet: Arc::new(document.stylesheet),
@@ -127,6 +131,8 @@ impl Root {
         #[derive(Serialize)]
         struct Image<'a> {
             schema_version: u32,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            behavior: Option<&'a crate::behavior::UiEmbeddedBehavior>,
             title: &'a str,
             root: NodeId,
             nodes: Vec<&'a UiLayoutNode>,
@@ -135,7 +141,8 @@ impl Root {
         let mut nodes = Vec::with_capacity(self.page.len());
         self.page.visit(&mut nodes);
         let bytes = serde_json::to_vec(&Image {
-            schema_version: 3,
+            schema_version: self.schema_version,
+            behavior: self.behavior.as_deref(),
             title: &self.title,
             root: self.root,
             nodes,
@@ -323,6 +330,8 @@ impl UiProjectAdapter {
             }]
         };
         let next = Arc::new(Root {
+            schema_version: root.schema_version,
+            behavior: root.behavior.clone(),
             title: root.title.clone(),
             root: root.root,
             stylesheet: root.stylesheet.clone(),

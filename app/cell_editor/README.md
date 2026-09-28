@@ -12,6 +12,22 @@
 `src/ui/tests.rs` 与同目录的专题测试文件中。测试入口不进入生产调用链。
 本轮收尾状态见[审查修复计划](../../docs/development/cell-editor-review-remediation-2026-09-27.md)。
 
+## 内嵌蓝图作者格式
+
+正式注册使用 Blueprint `definition_authoring()`、UI `behavior_authoring()`、Scene/Prefab
+`new_behavior()`：新文档分别为 schema 3/4/6。UI、Scene、Prefab 的可选定义与所属资产一起
+保存、撤销与复制；公开行为及图命令由所属 Adapter 处理，不建立隐藏 Blueprint 资产。
+Controller 从完整所属文档提取指定 Definition/Graph 的只读投影，编辑仍提交同一资产。
+
+新建的空项目在发布作者资源之前通过正式迁移端口初始化到 Project epoch 8。
+已有项目普通打开保持原格式；文件菜单的“升级内嵌蓝图格式（备份并归档旧历史）”
+显式准备并应用迁移。CLI/MCP 使用相同的 `domain.migration.prepare/apply`，迁移拥有备份与
+历史屏障，不能当作普通 Undo。旧格式的行为操作返回 NeedsMigration。
+
+完整设计、阶段边界和实际证据见[实施计划](../../docs/development/embedded-blueprint-implementation-plan-2026-09-29.md)
+及[实施记录](../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)。
+作者格式完成不代表事件已经执行；独立 RunSession、UI/Scene 运行宿主与逻辑表面按后续阶段接入。
+
 编辑器输入映射由 [`input/cell_editor.input.ron`](input/cell_editor.input.ron) 定义。桌面与 Web
 Host 在首帧前统一校验并加载该 RON；编辑器逻辑只读取 `InputFrame` 中的 Action，不在业务代码中
 重新声明平台键鼠映射。

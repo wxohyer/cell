@@ -894,3 +894,175 @@ fn raw_content_epoch_does_not_require_relation_opt_in() {
         assert_eq!(f.session.state(), &state);
     });
 }
+
+struct EpochEightAdapter;
+impl ProjectDomainAdapter for EpochEightAdapter {
+    fn domain(&self) -> cell_semantics::SemanticName {
+        EpochAdapter(None).domain()
+    }
+    fn supports(&self, kind: &AssetKind) -> bool {
+        EpochAdapter(None).supports(kind)
+    }
+    fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        EpochAdapter(None).create_document(asset)
+    }
+    fn apply_action(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: u64,
+        _: &cell_semantics::SemanticActionRequest,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        unreachable!()
+    }
+    fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        EpochAdapter(None).validate_document(bytes)
+    }
+    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+        self.validate_document(bytes)?;
+        Ok(if bytes.starts_with(b"v2 ") { 8 } else { 2 })
+    }
+    fn migrate_document(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<ProjectDomainMigration>, ProjectCommandError> {
+        EpochAdapter(None).migrate_document(asset, bytes)
+    }
+}
+
+async fn epoch_eight_fixture() -> Fixture {
+    let mut f = migration_fixture().await;
+    f.session.domain_adapters.clear();
+    f.session
+        .register_domain_adapter(Arc::new(EpochEightAdapter))
+        .unwrap();
+    f
+}
+
+#[test]
+fn epoch_eight_barrier_rejects_previous_writer_and_recovers_each_write_boundary() {
+    pollster::block_on(async {
+        let mut successful = epoch_eight_fixture().await;
+        let before = head(&successful.session).await;
+        assert_eq!(before.schema_version, 4);
+        let plan = successful
+            .session
+            .prepare_domain_migration(successful.principal.clone(), &[successful.asset])
+            .await
+            .unwrap();
+        assert_eq!(plan.target_epoch(), 8);
+        assert_eq!(head(&successful.session).await, before);
+        assert_eq!(
+            successful.session.apply_domain_migration(plan).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let boundaries = successful.session.storage().writes.load(Ordering::SeqCst);
+        let mut seen_intent = false;
+        let mut seen_barrier = false;
+        for fail_at in 1..=boundaries {
+            let mut f = epoch_eight_fixture().await;
+            let plan = f
+                .session
+                .prepare_domain_migration(f.principal.clone(), &[f.asset])
+                .await
+                .unwrap();
+            let barrier: crate::ProjectCommitId =
+                NamespacedIdGenerator::new(*plan.id.as_raw()).derive("domain-migration/barrier");
+            f.session.storage().fail_at.store(fail_at, Ordering::SeqCst);
+            let _ = f.session.apply_domain_migration(plan).await;
+            f.session.storage().fail_at.store(0, Ordering::SeqCst);
+            if let Some(intent) = read_json(f.session.storage(), ACTIVE) {
+                seen_intent = true;
+                assert_eq!(intent["schema"], 6);
+                assert_eq!(intent["target_epoch"], 8);
+                // Exact version acceptance range in baseline 8dd812f6.
+                assert!(!matches!(intent["schema"].as_u64(), Some(1..=5)));
+            }
+            for directory in ["journal", "archive"] {
+                if let Some(journal) = read_json(
+                    f.session.storage(),
+                    &format!(".cell/publication/{directory}/{}.json", barrier.as_raw()),
+                ) {
+                    seen_barrier = true;
+                    assert_eq!(journal["after"]["schema_version"], 8);
+                    assert!(!matches!(
+                        journal["after"]["schema_version"].as_u64(),
+                        Some(2..=7)
+                    ));
+                }
+            }
+            let mut reopened = Session::open(
+                f.session.into_storage(),
+                ProjectAccessMode::Writable,
+                SequenceIdGenerator::new(2_800_000),
+                HistoryLimits::default(),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("boundary {fail_at}: {error}"));
+            reopened
+                .register_domain_adapter(Arc::new(EpochEightAdapter))
+                .unwrap();
+            let retry = reopened
+                .prepare_domain_migration(f.principal.clone(), &[f.asset])
+                .await
+                .unwrap();
+            assert_eq!(retry.target_epoch(), 8);
+            if retry.needs_migration() {
+                let result = reopened.apply_domain_migration(retry).await;
+                assert_eq!(
+                    result.status,
+                    ProjectCommandStatus::Applied,
+                    "boundary {fail_at}: {result:?}"
+                );
+            }
+            assert_eq!(head(&reopened).await.schema_version, 8);
+            assert!(
+                reopened.state().working_copies[&f.asset]
+                    .bytes
+                    .starts_with(b"v2 ")
+            );
+            assert!(reopened.state().working_copies[&f.asset].dirty);
+        }
+        assert!(seen_intent && seen_barrier);
+    });
+}
+
+#[test]
+fn prepared_noop_domain_migration_rejects_external_head_change() {
+    pollster::block_on(async {
+        let mut fixture = fixture(b"v2 saved", Some(b"v2 draft"), None).await;
+        let plan = fixture
+            .session
+            .prepare_domain_migration(fixture.principal.clone(), &[fixture.asset])
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.session.apply_domain_migration(plan).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let plan = fixture
+            .session
+            .prepare_domain_migration(fixture.principal.clone(), &[fixture.asset])
+            .await
+            .unwrap();
+        assert!(!plan.needs_migration());
+        let revision = fixture.session.revision();
+        let before = fixture.session.state().clone();
+        let mut external = head(&fixture.session).await;
+        external.generation += 1;
+        fixture
+            .session
+            .storage()
+            .write_atomic(
+                &path(".cell/HEAD.json"),
+                &serde_json::to_vec(&external).unwrap(),
+                &OperationContext::default(),
+            )
+            .unwrap();
+        let result = fixture.session.apply_domain_migration(plan).await;
+        assert_eq!(result.status, ProjectCommandStatus::Conflict, "{result:?}");
+        assert_eq!(fixture.session.revision(), revision);
+        assert_eq!(fixture.session.state(), &before);
+    });
+}

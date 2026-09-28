@@ -1,0 +1,1640 @@
+//! Shared owner-document behavior authoring. Host adapters own publication and host-specific validation.
+use crate::*;
+use cell_id::{CellId, IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
+use cell_project::{ProjectCommandError, ProjectDomainSchema, ProjectErrorCode};
+use cell_semantics::*;
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+pub trait BehaviorHost<R, L> {
+    fn local_from_reference(&self, reference: &SemanticRef) -> Result<L, ProjectCommandError>;
+    fn event_schema(
+        &self,
+        event: &str,
+        target: Option<&L>,
+    ) -> Result<Vec<EventParameterSpec>, ProjectCommandError>;
+    fn resource_from_value(&self, value: &SemanticValue) -> Result<R, ProjectCommandError>;
+    fn validate_resource(&self, resource: &R) -> Result<(), ProjectCommandError>;
+    fn validate_local(&self, target: &L) -> Result<(), ProjectCommandError>;
+}
+pub struct BehaviorApplyResult<R, L> {
+    pub behavior: Option<EmbeddedBehavior<R, L>>,
+    pub diff: SemanticDiff,
+    pub reverse_diff: SemanticDiff,
+}
+fn failure(message: impl Into<String>) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
+}
+fn definition_error(error: DefinitionError) -> ProjectCommandError {
+    ProjectCommandError::new(
+        if error == DefinitionError::Budget {
+            ProjectErrorCode::BudgetExceeded
+        } else {
+            ProjectErrorCode::InvalidRequest
+        },
+        error.to_string(),
+    )
+}
+fn name(value: &str) -> SemanticName {
+    value.parse().expect("built-in behavior name")
+}
+pub fn behavior_owner_ref(document: CellId) -> SemanticRef {
+    SemanticRef::document_path(
+        name("behavior.owner"),
+        document,
+        SemanticPath::new("behavior").unwrap(),
+    )
+}
+pub fn definition_ref(document: CellId, id: DefinitionId) -> SemanticRef {
+    SemanticRef::document_path(
+        name("blueprint.definition"),
+        document,
+        SemanticPath::new(format!("behavior/{id}")).unwrap(),
+    )
+}
+pub fn validate_behavior<R, L>(
+    _: CellId,
+    behavior: &EmbeddedBehavior<R, L>,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<(), ProjectCommandError> {
+    validate_behavior_content(behavior, host)
+}
+pub fn validate_behavior_content<R, L>(
+    behavior: &EmbeddedBehavior<R, L>,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<(), ProjectCommandError> {
+    behavior
+        .validate(Default::default())
+        .map_err(definition_error)?;
+    for resource in behavior.slot.resources.values() {
+        host.validate_resource(resource)?;
+    }
+    for local in behavior.slot.targets.values() {
+        host.validate_local(local)?;
+    }
+    for handler in &behavior.definition.handlers {
+        if handler.host_event == "behavior.custom" {
+            if handler.target.is_some() {
+                return Err(failure("custom event cannot bind arbitrary host target"));
+            }
+            continue;
+        }
+        let target = handler
+            .target
+            .map(|id| {
+                behavior
+                    .slot
+                    .targets
+                    .get(&id)
+                    .ok_or_else(|| failure("event target binding is missing"))
+            })
+            .transpose()?;
+        let parameters = host.event_schema(&handler.host_event, target)?;
+        let event = behavior
+            .definition
+            .events
+            .iter()
+            .find(|event| event.id == handler.event)
+            .ok_or_else(|| failure("handler event is missing"))?;
+        if parameters.len() != event.parameters.len()
+            || parameters
+                .iter()
+                .zip(&event.parameters)
+                .any(|(expected, actual)| {
+                    expected.name != actual.name || expected.data_type != actual.data_type
+                })
+        {
+            return Err(failure(
+                "host event signature is incompatible with the author declaration",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn parse_resource_reference(
+    value: &SemanticValue,
+) -> Result<cell_project::ProjectDomainAssetReference, ProjectCommandError> {
+    let SemanticValue::Object(values) = value else {
+        return Err(failure("resource must be an object"));
+    };
+    if values.keys().any(|key| {
+        ![
+            "behavior.asset",
+            "behavior.expected_kind",
+            "behavior.pinned_revision",
+        ]
+        .contains(&key.as_str())
+    }) {
+        return Err(failure("unknown resource reference field"));
+    }
+    let text = |key: &str| -> Result<Option<&str>, ProjectCommandError> {
+        match values.get(&name(key)) {
+            Some(SemanticValue::Text(value)) => Ok(Some(value)),
+            None => Ok(None),
+            _ => Err(failure("resource reference fields must be text")),
+        }
+    };
+    let asset = text("behavior.asset")?
+        .ok_or_else(|| failure("resource asset is required"))?
+        .parse()
+        .map_err(|_| failure("invalid typed resource asset"))?;
+    let pinned_revision = text("behavior.pinned_revision")?
+        .map(|value| {
+            value
+                .parse()
+                .map_err(|_| failure("invalid typed resource revision"))
+        })
+        .transpose()?;
+    let expected_kind = text("behavior.expected_kind")?
+        .map(|kind| match kind {
+            "binary" => Ok(db::AssetKind::Binary),
+            "blueprint" => Ok(db::AssetKind::Blueprint),
+            "ui" => Ok(db::AssetKind::Custom("ui".into())),
+            "scene" => Ok(db::AssetKind::Scene),
+            "prefab" => Ok(db::AssetKind::Prefab),
+            "animation" => Ok(db::AssetKind::Animation),
+            "model" => Ok(db::AssetKind::Model),
+            "material" => Ok(db::AssetKind::Material),
+            "texture" => Ok(db::AssetKind::Texture),
+            "cell.effect" => Ok(db::AssetKind::Custom("cell.effect".into())),
+            "gaussian-splat" => Ok(db::AssetKind::Custom("gaussian-splat".into())),
+            _ => Err(failure("unsupported resource kind")),
+        })
+        .transpose()?;
+    Ok(cell_project::ProjectDomainAssetReference {
+        asset,
+        expected_kind,
+        pinned_revision,
+    })
+}
+
+pub fn member_ref(
+    document: CellId,
+    definition: DefinitionId,
+    group: &str,
+    id: impl std::fmt::Display,
+) -> SemanticRef {
+    let kind = match group {
+        "variables" => "blueprint.variable",
+        "events" => "blueprint.event",
+        "interfaces" => "blueprint.interface",
+        "bindings" => "blueprint.binding",
+        "handlers" => "blueprint.handler",
+        _ => unreachable!(),
+    };
+    SemanticRef::document_path(
+        name(kind),
+        document,
+        SemanticPath::new(format!("behavior/{definition}/{group}/{id}"))
+            .expect("typed member path"),
+    )
+}
+fn property(value: SemanticValue) -> SemanticProperty {
+    SemanticProperty {
+        value,
+        mutable: true,
+        sensitive: false,
+    }
+}
+fn metadata<T: Serialize>(value: &T) -> Result<SemanticValue, ProjectCommandError> {
+    let value = serde_json::to_string(value).map_err(|error| failure(error.to_string()))?;
+    if value.len() > 32 * 1024 * 1024 {
+        return Err(ProjectCommandError::new(
+            ProjectErrorCode::BudgetExceeded,
+            "behavior projection exceeds its byte budget",
+        ));
+    }
+    Ok(SemanticValue::Text(value))
+}
+fn contained(node: &mut SemanticNode, parent: SemanticRef) {
+    node.relations.push(SemanticRelation {
+        kind: name("semantic.contained_by"),
+        source: node.reference.clone(),
+        target: parent,
+        label: None,
+    });
+}
+fn semantic_node(reference: SemanticRef, label: String, operations: &[&str]) -> SemanticNode {
+    let schema = behavior_operation_schema();
+    SemanticNode {
+        kind: reference.kind.clone(),
+        reference,
+        label,
+        description: None,
+        state: SemanticState {
+            enabled: true,
+            ..Default::default()
+        },
+        properties: BTreeMap::new(),
+        relations: Vec::new(),
+        origin: None,
+        affordances: schema
+            .operations
+            .into_iter()
+            .filter(|operation| operations.contains(&operation.action.operation.as_str()))
+            .map(|operation| operation.action)
+            .collect(),
+    }
+}
+pub fn normalize_graph_node(node: &mut SemanticNode) {
+    node.state.selected = false;
+    node.state.status = None;
+    let schema = behavior_operation_schema();
+    node.affordances = node
+        .affordances
+        .iter()
+        .filter_map(|action| {
+            schema
+                .operations
+                .iter()
+                .find(|operation| operation.action.operation == action.operation)
+                .map(|operation| operation.action.clone())
+        })
+        .collect();
+}
+/// Complete graph persistence record delta used by local Applied projections.
+pub fn expected_graph_record_diff(
+    document: CellId,
+    graph: GraphTarget,
+    before: &GraphData,
+    after: &GraphData,
+) -> Result<SemanticDiff, ProjectCommandError> {
+    let before = metadata(before)?;
+    let after = metadata(after)?;
+    Ok(SemanticDiff {
+        changes: if before == after {
+            Vec::new()
+        } else {
+            vec![SemanticChange::PropertyChanged {
+                target: graph_semantic_ref(document, graph),
+                property: name("behavior.graph_record"),
+                before: Some(before),
+                after: Some(after),
+            }]
+        },
+    })
+}
+/// Public query projection only. Complete internal snapshots/Diffs must never call this.
+pub fn prune_behavior_snapshot_for_query(snapshot: &mut SemanticSnapshot) {
+    fn value_bytes(value: &SemanticValue) -> usize {
+        match value {
+            SemanticValue::Text(value) => value.len(),
+            SemanticValue::List(values) => values.iter().map(value_bytes).sum(),
+            SemanticValue::Object(values) => values.values().map(value_bytes).sum(),
+            _ => 0,
+        }
+    }
+    for node in &mut snapshot.nodes {
+        if !node.reference.kind.as_str().starts_with("behavior.")
+            && !node.reference.kind.as_str().starts_with("blueprint.")
+        {
+            continue;
+        }
+        let mut omitted = Vec::new();
+        for key in ["behavior.graph_record", "behavior.initial_value_record"] {
+            if let Some(value) = node.properties.remove(&name(key)) {
+                let bytes = value_bytes(&value.value);
+                node.properties.insert(
+                    name(if key == "behavior.graph_record" {
+                        "behavior.graph_record_bytes"
+                    } else {
+                        "behavior.initial_value_record_bytes"
+                    }),
+                    SemanticProperty {
+                        value: SemanticValue::Integer(bytes as i64),
+                        mutable: false,
+                        sensitive: false,
+                    },
+                );
+            }
+        }
+        for (key, property) in &mut node.properties {
+            if key.as_str() != "behavior.node_order" && value_bytes(&property.value) > 16 * 1024 {
+                omitted.push(SemanticValue::Object(
+                    [
+                        (name("behavior.field"), SemanticValue::Text(key.to_string())),
+                        (
+                            name("behavior.bytes"),
+                            SemanticValue::Integer(value_bytes(&property.value) as i64),
+                        ),
+                    ]
+                    .into(),
+                ));
+                property.value = SemanticValue::Null;
+                property.mutable = false;
+            }
+        }
+        if !omitted.is_empty() {
+            node.properties.insert(
+                name("behavior.omitted_large_values"),
+                SemanticProperty {
+                    value: SemanticValue::List(omitted),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+        }
+        if node.label.len() > 1024 {
+            node.label = node.label.chars().take(256).collect();
+        }
+    }
+    snapshot.canonicalize();
+}
+fn port_snapshot(
+    document: CellId,
+    definition: DefinitionId,
+    group: &str,
+    owner: String,
+    port: &PortDeclaration,
+) -> Result<SemanticNode, ProjectCommandError> {
+    let parent = SemanticRef::document_path(
+        name(if group == "events" {
+            "blueprint.event"
+        } else {
+            "blueprint.interface"
+        }),
+        document,
+        SemanticPath::new(format!("behavior/{definition}/{group}/{owner}")).unwrap(),
+    );
+    let reference = SemanticRef::document_path(
+        name("blueprint.interface_port"),
+        document,
+        SemanticPath::new(format!(
+            "behavior/{definition}/{group}/{owner}/ports/{}",
+            port.id
+        ))
+        .unwrap(),
+    );
+    let mut node = semantic_node(reference, port.name.clone(), &[]);
+    node.properties
+        .insert(name("behavior.declaration"), property(metadata(port)?));
+    node.properties.insert(
+        name("behavior.id"),
+        property(SemanticValue::Text(port.id.to_string())),
+    );
+    node.properties.insert(
+        name("behavior.name"),
+        property(SemanticValue::Text(port.name.clone())),
+    );
+    node.properties.insert(
+        name("behavior.type"),
+        property(SemanticValue::Text(data_type_name(port.data_type).into())),
+    );
+    contained(&mut node, parent);
+    Ok(node)
+}
+pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
+    document: CellId,
+    revision: u64,
+    current: Option<&EmbeddedBehavior<R, L>>,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<SemanticSnapshot, ProjectCommandError> {
+    let mut snapshot = SemanticSnapshot::new(name("cell.blueprint"), revision);
+    let mut root = semantic_node(
+        behavior_owner_ref(document),
+        "Behavior".into(),
+        if current.is_some() {
+            &[
+                "behavior.ensure",
+                "behavior.remove",
+                "behavior.event_handler_ensure",
+            ]
+        } else {
+            &["behavior.ensure", "behavior.event_handler_ensure"]
+        },
+    );
+    root.properties.insert(
+        name("behavior.present"),
+        property(SemanticValue::Bool(current.is_some())),
+    );
+    snapshot.nodes.push(root);
+    if let Some(current) = current {
+        validate_behavior(document, current, host)?;
+        let definition = &current.definition;
+        let mut root = semantic_node(
+            definition_ref(document, definition.id),
+            "Blueprint definition".into(),
+            &[
+                "behavior.graph_create",
+                "behavior.variable_create",
+                "behavior.event_create",
+                "behavior.interface_create",
+                "behavior.binding_create",
+            ],
+        );
+        root.properties.insert(
+            name("behavior.definition_id"),
+            property(SemanticValue::Text(definition.id.to_string())),
+        );
+        contained(&mut root, behavior_owner_ref(document));
+        snapshot.nodes.push(root);
+        for graph in &definition.graphs {
+            let editor = BlueprintEditor::from_graph_data(&graph.data)
+                .map_err(|error| failure(error.to_string()))?;
+            let registry = BlueprintNodeRegistry::new();
+            let target = GraphTarget::Definition {
+                definition: definition.id,
+                graph: graph.id,
+            };
+            let mut nodes = BlueprintSemanticAdapter::new_for_graph(
+                document, target, revision, &editor, &registry,
+            )
+            .complete_snapshot()
+            .nodes;
+            for node in &mut nodes {
+                // Persistent diffs never carry transient editor selection or run status.
+                normalize_graph_node(node);
+                if node.reference == graph_semantic_ref(document, target) {
+                    node.label = graph.name.clone();
+                    contained(node, definition_ref(document, definition.id));
+                    node.properties.insert(
+                        name("behavior.graph_name"),
+                        property(SemanticValue::Text(graph.name.clone())),
+                    );
+                    node.properties.insert(
+                        name("behavior.graph_record"),
+                        property(metadata(&graph.data)?),
+                    );
+                    node.properties.insert(
+                        name("behavior.node_order"),
+                        SemanticProperty {
+                            value: SemanticValue::List(
+                                graph
+                                    .data
+                                    .nodes
+                                    .iter()
+                                    .map(|node| SemanticValue::Text(node.id.to_string()))
+                                    .collect(),
+                            ),
+                            mutable: false,
+                            sensitive: false,
+                        },
+                    );
+                    node.affordances.extend(
+                        behavior_operation_schema()
+                            .operations
+                            .into_iter()
+                            .filter(|op| {
+                                ["behavior.graph_delete", "behavior.graph_rename"]
+                                    .contains(&op.action.operation.as_str())
+                            })
+                            .map(|op| op.action),
+                    );
+                }
+            }
+            snapshot.nodes.extend(nodes);
+        }
+        for variable in &definition.variables {
+            let mut node = semantic_node(
+                member_ref(document, definition.id, "variables", variable.id),
+                variable.name.clone(),
+                &[
+                    "behavior.variable_set",
+                    "behavior.variable_delete",
+                    "behavior.slot_initial_set",
+                    "behavior.slot_initial_remove",
+                ],
+            );
+            node.properties
+                .insert(name("behavior.declaration"), property(metadata(variable)?));
+            node.properties.insert(
+                name("behavior.id"),
+                property(SemanticValue::Text(variable.id.to_string())),
+            );
+            node.properties.insert(
+                name("behavior.name"),
+                property(SemanticValue::Text(variable.name.clone())),
+            );
+            node.properties.insert(
+                name("behavior.type"),
+                property(SemanticValue::Text(
+                    data_type_name(variable.data_type).into(),
+                )),
+            );
+            node.properties.insert(
+                name("behavior.default"),
+                property(author_value_semantic(&variable.default)),
+            );
+            if let Some(value) = current.slot.initial_values.get(&variable.id) {
+                node.properties.insert(
+                    name("behavior.initial_value"),
+                    property(author_value_semantic(value)),
+                );
+                node.properties.insert(
+                    name("behavior.initial_value_record"),
+                    property(metadata(value)?),
+                );
+            }
+            contained(&mut node, definition_ref(document, definition.id));
+            snapshot.nodes.push(node);
+        }
+        for event in &definition.events {
+            let mut node = semantic_node(
+                member_ref(document, definition.id, "events", event.id),
+                event.name.clone(),
+                &["behavior.event_set", "behavior.event_delete"],
+            );
+            node.properties
+                .insert(name("behavior.declaration"), property(metadata(event)?));
+            node.properties.insert(
+                name("behavior.id"),
+                property(SemanticValue::Text(event.id.to_string())),
+            );
+            node.properties.insert(
+                name("behavior.name"),
+                property(SemanticValue::Text(event.name.clone())),
+            );
+            node.properties.insert(
+                name("behavior.port_count"),
+                property(SemanticValue::Integer(event.parameters.len() as i64)),
+            );
+            contained(&mut node, definition_ref(document, definition.id));
+            snapshot.nodes.push(node);
+            for port in &event.parameters {
+                snapshot.nodes.push(port_snapshot(
+                    document,
+                    definition.id,
+                    "events",
+                    event.id.to_string(),
+                    port,
+                )?);
+            }
+        }
+        for export in &definition.interfaces {
+            let mut node = semantic_node(
+                member_ref(document, definition.id, "interfaces", export.id),
+                export.name.clone(),
+                &["behavior.interface_set", "behavior.interface_delete"],
+            );
+            node.properties
+                .insert(name("behavior.declaration"), property(metadata(export)?));
+            node.properties.insert(
+                name("behavior.id"),
+                property(SemanticValue::Text(export.id.to_string())),
+            );
+            node.properties.insert(
+                name("behavior.name"),
+                property(SemanticValue::Text(export.name.clone())),
+            );
+            node.properties.insert(
+                name("behavior.kind"),
+                property(SemanticValue::Text(
+                    match export.kind {
+                        InterfaceKind::Property => "property",
+                        InterfaceKind::Command => "command",
+                        InterfaceKind::Event => "event",
+                    }
+                    .into(),
+                )),
+            );
+            contained(&mut node, definition_ref(document, definition.id));
+            snapshot.nodes.push(node);
+            for port in export.inputs.iter().chain(&export.outputs) {
+                snapshot.nodes.push(port_snapshot(
+                    document,
+                    definition.id,
+                    "interfaces",
+                    export.id.to_string(),
+                    port,
+                )?);
+            }
+        }
+        for binding in &definition.bindings {
+            let mut node = semantic_node(
+                member_ref(document, definition.id, "bindings", binding.id),
+                binding.name.clone(),
+                if binding.kind == BindingKind::Resource {
+                    &["behavior.binding_remove", "behavior.resource_bind"]
+                } else {
+                    &["behavior.binding_remove", "behavior.local_bind"]
+                },
+            );
+            node.properties
+                .insert(name("behavior.declaration"), property(metadata(binding)?));
+            node.properties.insert(
+                name("behavior.id"),
+                property(SemanticValue::Text(binding.id.to_string())),
+            );
+            node.properties.insert(
+                name("behavior.name"),
+                property(SemanticValue::Text(binding.name.clone())),
+            );
+            node.properties.insert(
+                name("behavior.kind"),
+                property(SemanticValue::Text(
+                    if binding.kind == BindingKind::Resource {
+                        "resource"
+                    } else {
+                        "local_target"
+                    }
+                    .into(),
+                )),
+            );
+            if let Some(value) = current.slot.resources.get(&binding.id) {
+                node.properties
+                    .insert(name("behavior.resource"), property(metadata(value)?));
+            }
+            if let Some(value) = current.slot.targets.get(&binding.id) {
+                node.properties
+                    .insert(name("behavior.target"), property(metadata(value)?));
+            }
+            contained(&mut node, definition_ref(document, definition.id));
+            snapshot.nodes.push(node);
+        }
+        for handler in &definition.handlers {
+            let mut node = semantic_node(
+                member_ref(document, definition.id, "handlers", handler.id),
+                handler.host_event.clone(),
+                &["behavior.handler_remove"],
+            );
+            node.properties
+                .insert(name("behavior.declaration"), property(metadata(handler)?));
+            contained(&mut node, definition_ref(document, definition.id));
+            snapshot.nodes.push(node);
+        }
+    }
+    snapshot.canonicalize();
+    Ok(snapshot)
+}
+
+fn parameter(
+    key: &str,
+    kind: SemanticValueKind,
+    required: bool,
+    description: &str,
+) -> SemanticParameter {
+    SemanticParameter {
+        name: name(key),
+        label: key.into(),
+        description: Some(description.into()),
+        schema: SemanticValueSchema {
+            kind: Some(kind),
+            required,
+            ..Default::default()
+        },
+    }
+}
+fn text_parameter(key: &str, required: bool) -> SemanticParameter {
+    parameter(
+        key,
+        SemanticValueKind::Text,
+        required,
+        "Nonempty bounded UTF-8 text, max 1024 bytes",
+    )
+}
+fn type_parameter(required: bool) -> SemanticParameter {
+    let mut value = text_parameter("behavior.type", required);
+    value.schema.allowed = [
+        "boolean", "integer", "number", "string", "text", "name", "color", "vector", "object",
+        "any",
+    ]
+    .into_iter()
+    .map(|value| SemanticValue::Text(value.into()))
+    .collect();
+    value
+}
+fn value_parameter(required: bool) -> SemanticParameter {
+    parameter(
+        "behavior.value",
+        SemanticValueKind::Object,
+        required,
+        "Object keys behavior.kind and behavior.value: kind=boolean/integer/number/string/text/name/color/vector/binding/none; value=Bool/Integer/Number/Text/4-number List/3-number List/typed BindingId Text/Null, respectively. Unknown keys and incompatible types are rejected.",
+    )
+}
+fn ports_parameter(key: &str) -> SemanticParameter {
+    let mut p = parameter(
+        key,
+        SemanticValueKind::List,
+        false,
+        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, persistent PortIds retained for surviving names.",
+    );
+    p.schema.item = Some(Box::new(SemanticValueSchema::of_kind(
+        SemanticValueKind::Object,
+    )));
+    p
+}
+fn reference_parameter(key: &str) -> SemanticParameter {
+    parameter(
+        key,
+        SemanticValueKind::Reference,
+        false,
+        "Complete document/path/kind identity in this owner and definition; no bare UUID aliases",
+    )
+}
+fn interface_parameters(required: bool) -> Vec<SemanticParameter> {
+    let mut kind = text_parameter("behavior.kind", required);
+    kind.schema.allowed = ["property", "command", "event"]
+        .into_iter()
+        .map(|kind| SemanticValue::Text(kind.into()))
+        .collect();
+    let mut result = vec![
+        text_parameter("behavior.name", required),
+        kind,
+        ports_parameter("behavior.inputs"),
+        ports_parameter("behavior.outputs"),
+        reference_parameter("behavior.graph"),
+        reference_parameter("behavior.variable"),
+        reference_parameter("behavior.event"),
+    ];
+    for parameter in &mut result {
+        if ["behavior.graph", "behavior.variable", "behavior.event"]
+            .contains(&parameter.name.as_str())
+        {
+            parameter.schema.kind = None;
+            parameter.description=Some("Complete in-owner definition reference, or explicit Null to clear a previous optional link. All other value kinds are rejected.".into());
+        }
+    }
+    result
+}
+pub fn behavior_operation_schema() -> ProjectDomainSchema {
+    let specifications: Vec<(&str, &str, Vec<SemanticParameter>)> = vec![
+        ("behavior.ensure", "behavior.owner", vec![]),
+        ("behavior.remove", "behavior.owner", vec![]),
+        (
+            "behavior.event_handler_ensure",
+            "behavior.owner",
+            vec![
+                text_parameter("behavior.host_event", false),
+                reference_parameter("behavior.target"),
+                reference_parameter("behavior.event"),
+                text_parameter("behavior.name", false),
+            ],
+        ),
+        (
+            "behavior.graph_create",
+            "blueprint.definition",
+            vec![text_parameter("behavior.name", true)],
+        ),
+        (
+            "behavior.graph_rename",
+            "blueprint.graph",
+            vec![text_parameter("behavior.name", true)],
+        ),
+        ("behavior.graph_delete", "blueprint.graph", vec![]),
+        (
+            "behavior.variable_create",
+            "blueprint.definition",
+            vec![
+                text_parameter("behavior.name", true),
+                type_parameter(true),
+                value_parameter(false),
+            ],
+        ),
+        (
+            "behavior.variable_set",
+            "blueprint.variable",
+            vec![
+                text_parameter("behavior.name", false),
+                type_parameter(false),
+                value_parameter(false),
+            ],
+        ),
+        ("behavior.variable_delete", "blueprint.variable", vec![]),
+        (
+            "behavior.slot_initial_set",
+            "blueprint.variable",
+            vec![value_parameter(true)],
+        ),
+        ("behavior.slot_initial_remove", "blueprint.variable", vec![]),
+        (
+            "behavior.event_create",
+            "blueprint.definition",
+            vec![
+                text_parameter("behavior.name", true),
+                ports_parameter("behavior.inputs"),
+            ],
+        ),
+        (
+            "behavior.event_set",
+            "blueprint.event",
+            vec![
+                text_parameter("behavior.name", false),
+                ports_parameter("behavior.inputs"),
+            ],
+        ),
+        ("behavior.event_delete", "blueprint.event", vec![]),
+        (
+            "behavior.interface_create",
+            "blueprint.definition",
+            interface_parameters(true),
+        ),
+        (
+            "behavior.interface_set",
+            "blueprint.interface",
+            interface_parameters(false),
+        ),
+        ("behavior.interface_delete", "blueprint.interface", vec![]),
+        (
+            "behavior.binding_create",
+            "blueprint.definition",
+            vec![
+                text_parameter("behavior.name", true),
+                text_parameter("behavior.kind", true),
+            ],
+        ),
+        ("behavior.binding_remove", "blueprint.binding", vec![]),
+        (
+            "behavior.resource_bind",
+            "blueprint.binding",
+            vec![parameter(
+                "behavior.resource",
+                SemanticValueKind::Object,
+                true,
+                "Object {behavior.asset:typed AssetId Text,behavior.expected_kind:Text?,behavior.pinned_revision:typed AssetRevisionId Text?}; kinds binary/blueprint/ui/scene/prefab/animation/model/material/texture/cell.effect/gaussian-splat. Project verifies exact revision ownership and authorization.",
+            )],
+        ),
+        (
+            "behavior.local_bind",
+            "blueprint.binding",
+            vec![parameter(
+                "behavior.target",
+                SemanticValueKind::Reference,
+                true,
+                "Complete live owner-local SemanticRef validated by the registered host",
+            )],
+        ),
+        ("behavior.handler_remove", "blueprint.handler", vec![]),
+    ];
+    let mut operations = crate::semantics::project_operation_schema().operations;
+    operations.extend(specifications.into_iter().map(|(operation, kind, mut parameters)| {
+        if operation == "behavior.binding_create" { parameters.iter_mut().find(|p| p.name.as_str() == "behavior.kind").unwrap().schema.allowed = [SemanticValue::Text("resource".into()), SemanticValue::Text("local_target".into())].into(); }
+        cell_project::ProjectDomainOperation {
+        target_kinds: [name(kind)].into(), action: SemanticActionDescriptor {
+            operation: name(operation), label: operation.into(), description: Some(if operation == "behavior.event_handler_ensure" { "Exactly one of behavior.host_event Text or behavior.event complete declared Event Reference is required. Host-event targets are validated by actual host capabilities; custom event references forbid behavior.target. Ensures one handler atomically; existing matching handler retains identity.".into() } else { "Atomic owner-document behavior edit; frozen author revision required. Host capabilities verified by domain. No implicit migration or runtime writes.".into() }), parameters,
+            permission: Some(name("project.domain.edit")), risk: ActionRisk::Reversible, reversible: true,
+        }
+    }}));
+    ProjectDomainSchema {
+        schema_version: SEMANTIC_SCHEMA_VERSION,
+        domain: name("cell.blueprint"),
+        operations,
+    }
+}
+
+fn optional_text<'a>(
+    request: &'a SemanticActionRequest,
+    key: &str,
+) -> Result<Option<&'a str>, ProjectCommandError> {
+    match request.arguments.get(&name(key)) {
+        None => Ok(None),
+        Some(SemanticValue::Text(value)) if !value.trim().is_empty() && value.len() <= 1024 => {
+            Ok(Some(value))
+        }
+        _ => Err(failure(format!(
+            "{key} must be nonempty text up to 1024 bytes"
+        ))),
+    }
+}
+fn required_text<'a>(
+    request: &'a SemanticActionRequest,
+    key: &str,
+) -> Result<&'a str, ProjectCommandError> {
+    optional_text(request, key)?.ok_or_else(|| failure(format!("{key} is required")))
+}
+fn argument<'a>(
+    request: &'a SemanticActionRequest,
+    key: &str,
+) -> Result<&'a SemanticValue, ProjectCommandError> {
+    request
+        .arguments
+        .get(&name(key))
+        .ok_or_else(|| failure(format!("{key} is required")))
+}
+pub fn parse_data_type(value: &str) -> Result<PinType, ProjectCommandError> {
+    Ok(match value {
+        "boolean" => PinType::Boolean,
+        "integer" => PinType::Integer,
+        "number" => PinType::Number,
+        "string" => PinType::String,
+        "text" => PinType::Text,
+        "name" => PinType::Name,
+        "color" => PinType::Color,
+        "vector" => PinType::Vector,
+        "object" => PinType::Object,
+        "any" => PinType::Any,
+        _ => return Err(failure("invalid behavior data type")),
+    })
+}
+
+pub fn data_type_name(ty: PinType) -> &'static str {
+    match ty {
+        PinType::Boolean => "boolean",
+        PinType::Integer => "integer",
+        PinType::Number => "number",
+        PinType::String => "string",
+        PinType::Text => "text",
+        PinType::Name => "name",
+        PinType::Color => "color",
+        PinType::Vector => "vector",
+        PinType::Object => "object",
+        PinType::Any => "any",
+        PinType::Flow => "flow",
+    }
+}
+pub fn author_value_semantic(value: &AuthorValue) -> SemanticValue {
+    let (kind, value) = match value {
+        AuthorValue::Integer(v) => ("integer", SemanticValue::Integer(*v)),
+        AuthorValue::Number(v) => ("number", SemanticValue::Number(*v)),
+        AuthorValue::Boolean(v) => ("boolean", SemanticValue::Bool(*v)),
+        AuthorValue::String(v) => ("string", SemanticValue::Text(v.clone())),
+        AuthorValue::Text(v) => ("text", SemanticValue::Text(v.clone())),
+        AuthorValue::Name(v) => ("name", SemanticValue::Text(v.clone())),
+        AuthorValue::Color(v) => (
+            "color",
+            SemanticValue::List(
+                v.iter()
+                    .map(|v| SemanticValue::Number(f64::from(*v)))
+                    .collect(),
+            ),
+        ),
+        AuthorValue::Vector(v) => (
+            "vector",
+            SemanticValue::List(v.iter().copied().map(SemanticValue::Number).collect()),
+        ),
+        AuthorValue::Binding(v) => ("binding", SemanticValue::Text(v.to_string())),
+        AuthorValue::None => ("none", SemanticValue::Null),
+    };
+    SemanticValue::Object(
+        [
+            (name("behavior.kind"), SemanticValue::Text(kind.into())),
+            (name("behavior.value"), value),
+        ]
+        .into(),
+    )
+}
+pub fn parse_author_value(value: &SemanticValue) -> Result<AuthorValue, ProjectCommandError> {
+    let SemanticValue::Object(values) = value else {
+        return Err(failure("author value must be an object"));
+    };
+    if values
+        .keys()
+        .any(|key| !["behavior.kind", "behavior.value"].contains(&key.as_str()))
+    {
+        return Err(failure("unknown author value field"));
+    }
+    let Some(SemanticValue::Text(kind)) = values.get(&name("behavior.kind")) else {
+        return Err(failure("author value kind is required"));
+    };
+    let value = values
+        .get(&name("behavior.value"))
+        .unwrap_or(&SemanticValue::Null);
+    let array = |count: usize| -> Result<Vec<f64>, ProjectCommandError> {
+        let SemanticValue::List(items) = value else {
+            return Err(failure("color/vector must be a numeric list"));
+        };
+        if items.len() != count {
+            return Err(failure("invalid color/vector length"));
+        }
+        items
+            .iter()
+            .map(|item| match item {
+                SemanticValue::Number(v) if v.is_finite() => Ok(*v),
+                _ => Err(failure("color/vector component is invalid")),
+            })
+            .collect()
+    };
+    Ok(match (kind.as_str(), value) {
+        ("integer", SemanticValue::Integer(v)) => AuthorValue::Integer(*v),
+        ("number", SemanticValue::Number(v)) if v.is_finite() => AuthorValue::Number(*v),
+        ("boolean", SemanticValue::Bool(v)) => AuthorValue::Boolean(*v),
+        ("string", SemanticValue::Text(v)) => AuthorValue::String(v.clone()),
+        ("text", SemanticValue::Text(v)) => AuthorValue::Text(v.clone()),
+        ("name", SemanticValue::Text(v)) => AuthorValue::Name(v.clone()),
+        ("color", _) => {
+            let a = array(4)?;
+            let color = [a[0] as f32, a[1] as f32, a[2] as f32, a[3] as f32];
+            if color.iter().any(|v| !v.is_finite()) {
+                return Err(failure("color component exceeds finite f32 range"));
+            }
+            AuthorValue::Color(color)
+        }
+        ("vector", _) => {
+            let a = array(3)?;
+            AuthorValue::Vector([a[0], a[1], a[2]])
+        }
+        ("binding", SemanticValue::Text(v)) => {
+            AuthorValue::Binding(v.parse().map_err(|_| failure("invalid typed BindingId"))?)
+        }
+        ("none", SemanticValue::Null) => AuthorValue::None,
+        _ => return Err(failure("author value does not match its declared kind")),
+    })
+}
+fn default_value(ty: PinType) -> AuthorValue {
+    match ty {
+        PinType::Boolean => AuthorValue::Boolean(false),
+        PinType::Integer => AuthorValue::Integer(0),
+        PinType::Number => AuthorValue::Number(0.),
+        PinType::String => AuthorValue::String(String::new()),
+        PinType::Text => AuthorValue::Text(String::new()),
+        PinType::Name => AuthorValue::Name(String::new()),
+        PinType::Color => AuthorValue::Color([0.; 4]),
+        PinType::Vector => AuthorValue::Vector([0.; 3]),
+        _ => AuthorValue::None,
+    }
+}
+fn ports(
+    request: &SemanticActionRequest,
+    key: &str,
+    old: &[PortDeclaration],
+) -> Result<Vec<PortDeclaration>, ProjectCommandError> {
+    let Some(value) = request.arguments.get(&name(key)) else {
+        return Ok(old.to_vec());
+    };
+    let SemanticValue::List(values) = value else {
+        return Err(failure("ports must be a list"));
+    };
+    if values.len() > 256 {
+        return Err(failure("port count exceeds 256"));
+    }
+    values
+        .iter()
+        .map(|value| {
+            let SemanticValue::Object(fields) = value else {
+                return Err(failure("port must be an object"));
+            };
+            if fields
+                .keys()
+                .any(|key| !["behavior.name", "behavior.type"].contains(&key.as_str()))
+            {
+                return Err(failure("unknown port field"));
+            }
+            let Some(SemanticValue::Text(port_name)) = fields.get(&name("behavior.name")) else {
+                return Err(failure("port name required"));
+            };
+            if port_name.trim().is_empty() || port_name.len() > 1024 {
+                return Err(failure("invalid port name"));
+            }
+            let Some(SemanticValue::Text(ty)) = fields.get(&name("behavior.type")) else {
+                return Err(failure("port type required"));
+            };
+            Ok(PortDeclaration {
+                id: old
+                    .iter()
+                    .find(|port| port.name == *port_name)
+                    .map(|port| port.id)
+                    .unwrap_or_else(|| SystemIdGenerator.generate()),
+                name: port_name.clone(),
+                data_type: parse_data_type(ty)?,
+            })
+        })
+        .collect()
+}
+fn member_id<T: std::str::FromStr + Copy + std::fmt::Display>(
+    reference: &SemanticRef,
+    document: CellId,
+    definition: DefinitionId,
+    group: &str,
+) -> Result<T, ProjectCommandError> {
+    let SemanticIdentity::DocumentPath {
+        document: owner,
+        path,
+    } = &reference.identity
+    else {
+        return Err(failure("member must use a complete document path"));
+    };
+    let prefix = format!("behavior/{definition}/{group}/");
+    let id = path
+        .as_str()
+        .strip_prefix(&prefix)
+        .ok_or_else(|| failure("member belongs to another definition"))?
+        .parse::<T>()
+        .map_err(|_| failure("invalid typed declaration identity"))?;
+    if *owner != document || member_ref(document, definition, group, id) != *reference {
+        return Err(failure("member belongs to another owner or kind"));
+    }
+    Ok(id)
+}
+fn reference_argument<'a>(
+    request: &'a SemanticActionRequest,
+    key: &str,
+) -> Result<Option<&'a SemanticRef>, ProjectCommandError> {
+    match request.arguments.get(&name(key)) {
+        None | Some(SemanticValue::Null) => Ok(None),
+        Some(SemanticValue::Reference(reference)) => Ok(Some(reference)),
+        _ => Err(failure("complete reference required")),
+    }
+}
+pub fn deterministic_initial_behavior<R, L>(document: CellId) -> EmbeddedBehavior<R, L> {
+    let ids = NamespacedIdGenerator::new(document);
+    let id = ids.derive("behavior/definition");
+    let graph = ids.derive("behavior/main");
+    let mut definition = BlueprintDefinition::new(id);
+    definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: "main".into(),
+        data: GraphData::default(),
+    });
+    EmbeddedBehavior {
+        definition,
+        slot: BehaviorSlot::default(),
+    }
+}
+pub fn fresh_author_behavior<R, L>() -> EmbeddedBehavior<R, L> {
+    let mut definition = BlueprintDefinition::new(SystemIdGenerator.generate());
+    definition.graphs.push(GraphDefinition {
+        id: SystemIdGenerator.generate(),
+        name: "main".into(),
+        data: GraphData::default(),
+    });
+    EmbeddedBehavior {
+        definition,
+        slot: BehaviorSlot::default(),
+    }
+}
+pub fn apply_behavior_request<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    current_revision: u64,
+    current: Option<&EmbeddedBehavior<R, L>>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<BehaviorApplyResult<R, L>, ProjectCommandError> {
+    cell_project::validate_domain_request(&behavior_operation_schema(), request)?;
+    if request.dry_run {
+        return Err(failure(
+            "behavior dry-run must use the Project prepare boundary",
+        ));
+    }
+    if request.expected_revision != Some(current_revision) {
+        return Err(ProjectCommandError::new(
+            ProjectErrorCode::RevisionConflict,
+            "owner author revision changed",
+        ));
+    }
+    let next_revision = current_revision.checked_add(1).ok_or_else(|| {
+        ProjectCommandError::new(
+            ProjectErrorCode::RevisionOverflow,
+            "owner revision exhausted",
+        )
+    })?;
+    let before = shared_behavior_snapshot(document, current_revision, current, host)?;
+    let target = before
+        .nodes
+        .iter()
+        .find(|node| node.reference == request.target)
+        .ok_or_else(|| failure("behavior target is stale or belongs to another owner"))?;
+    if !target
+        .affordances
+        .iter()
+        .any(|action| action.operation == request.operation)
+    {
+        return Err(failure("behavior operation is unavailable for this target"));
+    }
+    let mut candidate = current.cloned();
+    match request.operation.as_str() {
+        "behavior.ensure" => {
+            if candidate.is_none() {
+                candidate = Some(fresh_author_behavior());
+            }
+        }
+        "behavior.remove" => candidate = None,
+        "behavior.event_handler_ensure" => {
+            if candidate.is_none() {
+                candidate = Some(fresh_author_behavior());
+            }
+            ensure_event_handler(document, candidate.as_mut().unwrap(), request, host)?;
+        }
+        _ => {
+            let behavior = candidate
+                .as_mut()
+                .ok_or_else(|| failure("behavior does not exist"))?;
+            apply_content_request(document, behavior, request, host)?;
+        }
+    }
+    let after = shared_behavior_snapshot(document, next_revision, candidate.as_ref(), host)?;
+    Ok(BehaviorApplyResult {
+        behavior: candidate,
+        diff: diff_complete_snapshots(&before, &after)
+            .map_err(|error| failure(error.to_string()))?,
+        reverse_diff: diff_complete_snapshots(&after, &before)
+            .map_err(|error| failure(error.to_string()))?,
+    })
+}
+fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    behavior: &mut EmbeddedBehavior<R, L>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<(), ProjectCommandError> {
+    let source = optional_text(request, "behavior.host_event")?;
+    let custom = reference_argument(request, "behavior.event")?;
+    if source.is_some() == custom.is_some() {
+        return Err(failure(
+            "exactly one host_event or declared event reference is required",
+        ));
+    }
+    let target = reference_argument(request, "behavior.target")?
+        .map(|reference| host.local_from_reference(reference))
+        .transpose()?;
+    if let Some(local) = &target {
+        host.validate_local(local)?;
+    }
+    if custom.is_some() && target.is_some() {
+        return Err(failure("custom events do not use arbitrary host targets"));
+    }
+    let (event_id, event_name, host_event, specs) = if let Some(custom) = custom {
+        let id = member_id(custom, document, behavior.definition.id, "events")?;
+        let event = behavior
+            .definition
+            .events
+            .iter()
+            .find(|event| event.id == id)
+            .ok_or_else(|| failure("custom event does not exist"))?;
+        (
+            id,
+            event.name.clone(),
+            "behavior.custom".to_owned(),
+            event
+                .parameters
+                .iter()
+                .map(|port| EventParameterSpec {
+                    name: port.name.clone(),
+                    data_type: port.data_type,
+                })
+                .collect(),
+        )
+    } else {
+        let source = source.unwrap();
+        if source == "behavior.custom" {
+            return Err(failure("custom event requires a typed event reference"));
+        }
+        let specs = host.event_schema(source, target.as_ref())?;
+        (
+            SystemIdGenerator.generate(),
+            optional_text(request, "behavior.name")?
+                .unwrap_or(source)
+                .to_owned(),
+            source.to_owned(),
+            specs,
+        )
+    };
+    if let Some(existing) = behavior.definition.handlers.iter().find(|handler| {
+        handler.host_event == host_event
+            && (custom.is_some() && handler.event == event_id
+                || custom.is_none()
+                    && handler
+                        .target
+                        .and_then(|id| behavior.slot.targets.get(&id))
+                        .map(|local| serde_json::to_string(local).ok())
+                        == target
+                            .as_ref()
+                            .map(|local| serde_json::to_string(local).ok()))
+    }) {
+        if let Some(label) = optional_text(request, "behavior.name")? {
+            let id = existing.event;
+            let graph = existing.graph;
+            behavior
+                .definition
+                .events
+                .iter_mut()
+                .find(|event| event.id == id)
+                .unwrap()
+                .name = label.into();
+            behavior
+                .definition
+                .graphs
+                .iter_mut()
+                .find(|value| value.id == graph)
+                .unwrap()
+                .name = label.into();
+        }
+        return Ok(());
+    }
+    let ids = NamespacedIdGenerator::new(*behavior.definition.id.as_raw());
+    let handler_id: HandlerId = SystemIdGenerator.generate();
+    let graph: GraphId = SystemIdGenerator.generate();
+    let entry: NodeId = SystemIdGenerator.generate();
+    if !behavior
+        .definition
+        .events
+        .iter()
+        .any(|event| event.id == event_id)
+    {
+        behavior.definition.events.push(EventDeclaration {
+            id: event_id,
+            name: event_name.clone(),
+            parameters: specs
+                .into_iter()
+                .map(|spec| PortDeclaration {
+                    id: ids.derive(format!("event-port/{event_id}/{}", spec.name)),
+                    name: spec.name,
+                    data_type: spec.data_type,
+                })
+                .collect(),
+        });
+    }
+    let binding = if let Some(target) = target {
+        let id = SystemIdGenerator.generate();
+        behavior.definition.bindings.push(BindingDeclaration {
+            id,
+            name: format!("{event_name} target"),
+            kind: BindingKind::LocalTarget,
+        });
+        behavior.slot.targets.insert(id, target);
+        Some(id)
+    } else {
+        None
+    };
+    let mut node = NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.]);
+    node.title = event_name.clone();
+    behavior.definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: event_name,
+        data: GraphData {
+            nodes: vec![node],
+            connections: Vec::new(),
+        },
+    });
+    behavior.definition.handlers.push(EventHandlerDeclaration {
+        id: handler_id,
+        event: event_id,
+        graph,
+        entry,
+        target: binding,
+        host_event,
+    });
+    Ok(())
+}
+fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    behavior: &mut EmbeddedBehavior<R, L>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<(), ProjectCommandError> {
+    let definition_id = behavior.definition.id;
+    match request.operation.as_str() {
+        "behavior.graph_create" => behavior.definition.graphs.push(GraphDefinition {
+            id: SystemIdGenerator.generate(),
+            name: required_text(request, "behavior.name")?.into(),
+            data: GraphData::default(),
+        }),
+        "behavior.graph_rename" | "behavior.graph_delete" => {
+            let (_, target) = parse_graph_target(&request.target)
+                .ok_or_else(|| failure("graph reference required"))?;
+            let GraphTarget::Definition { definition, graph } = target else {
+                return Err(failure("legacy graph is not an embedded target"));
+            };
+            if definition != definition_id {
+                return Err(failure("foreign definition"));
+            }
+            if request.operation.as_str() == "behavior.graph_rename" {
+                behavior
+                    .definition
+                    .graphs
+                    .iter_mut()
+                    .find(|value| value.id == graph)
+                    .ok_or_else(|| failure("graph missing"))?
+                    .name = required_text(request, "behavior.name")?.into();
+            } else {
+                behavior.definition.graphs.retain(|value| value.id != graph);
+            }
+        }
+        "behavior.variable_create" => {
+            let ty = parse_data_type(required_text(request, "behavior.type")?)?;
+            let default = request
+                .arguments
+                .get(&name("behavior.value"))
+                .map(parse_author_value)
+                .transpose()?
+                .unwrap_or_else(|| default_value(ty));
+            behavior.definition.variables.push(VariableDeclaration {
+                id: SystemIdGenerator.generate(),
+                name: required_text(request, "behavior.name")?.into(),
+                data_type: ty,
+                default,
+            });
+        }
+        "behavior.variable_set"
+        | "behavior.variable_delete"
+        | "behavior.slot_initial_set"
+        | "behavior.slot_initial_remove" => {
+            let id =
+                member_id::<VariableId>(&request.target, document, definition_id, "variables")?;
+            if request.operation.as_str() == "behavior.variable_delete" {
+                behavior
+                    .definition
+                    .variables
+                    .retain(|variable| variable.id != id);
+                behavior.slot.initial_values.remove(&id);
+            } else if request.operation.as_str() == "behavior.slot_initial_remove" {
+                behavior.slot.initial_values.remove(&id);
+            } else if request.operation.as_str() == "behavior.slot_initial_set" {
+                behavior.slot.initial_values.insert(
+                    id,
+                    parse_author_value(argument(request, "behavior.value")?)?,
+                );
+            } else {
+                let variable = behavior
+                    .definition
+                    .variables
+                    .iter_mut()
+                    .find(|variable| variable.id == id)
+                    .ok_or_else(|| failure("variable missing"))?;
+                if let Some(value) = optional_text(request, "behavior.name")? {
+                    variable.name = value.into();
+                }
+                if let Some(value) = optional_text(request, "behavior.type")? {
+                    variable.data_type = parse_data_type(value)?;
+                }
+                if let Some(value) = request.arguments.get(&name("behavior.value")) {
+                    variable.default = parse_author_value(value)?;
+                }
+            }
+        }
+        "behavior.event_create" => {
+            let inputs = ports(request, "behavior.inputs", &[])?;
+            behavior.definition.events.push(EventDeclaration {
+                id: SystemIdGenerator.generate(),
+                name: required_text(request, "behavior.name")?.into(),
+                parameters: inputs,
+            });
+        }
+        "behavior.event_set" | "behavior.event_delete" => {
+            let id = member_id::<EventId>(&request.target, document, definition_id, "events")?;
+            if request.operation.as_str() == "behavior.event_delete" {
+                behavior.definition.events.retain(|event| event.id != id);
+            } else {
+                let event = behavior
+                    .definition
+                    .events
+                    .iter_mut()
+                    .find(|event| event.id == id)
+                    .ok_or_else(|| failure("event missing"))?;
+                if let Some(value) = optional_text(request, "behavior.name")? {
+                    event.name = value.into();
+                }
+                event.parameters = ports(request, "behavior.inputs", &event.parameters)?;
+            }
+        }
+        "behavior.interface_create" | "behavior.interface_set" => {
+            let mut export = if request.operation.as_str() == "behavior.interface_create" {
+                InterfaceDeclaration {
+                    id: SystemIdGenerator.generate(),
+                    name: required_text(request, "behavior.name")?.into(),
+                    kind: InterfaceKind::Command,
+                    inputs: Vec::new(),
+                    outputs: Vec::new(),
+                    graph: None,
+                    variable: None,
+                    event: None,
+                }
+            } else {
+                let id =
+                    member_id::<ExportId>(&request.target, document, definition_id, "interfaces")?;
+                behavior
+                    .definition
+                    .interfaces
+                    .iter()
+                    .find(|export| export.id == id)
+                    .cloned()
+                    .ok_or_else(|| failure("interface missing"))?
+            };
+            if let Some(value) = optional_text(request, "behavior.name")? {
+                export.name = value.into();
+            }
+            if let Some(value) = optional_text(request, "behavior.kind")? {
+                export.kind = match value {
+                    "property" => InterfaceKind::Property,
+                    "command" => InterfaceKind::Command,
+                    "event" => InterfaceKind::Event,
+                    _ => return Err(failure("invalid interface kind")),
+                };
+            }
+            export.inputs = ports(request, "behavior.inputs", &export.inputs)?;
+            export.outputs = ports(request, "behavior.outputs", &export.outputs)?;
+            if request.arguments.contains_key(&name("behavior.variable")) {
+                export.variable = reference_argument(request, "behavior.variable")?
+                    .map(|reference| member_id(reference, document, definition_id, "variables"))
+                    .transpose()?;
+            }
+            if request.arguments.contains_key(&name("behavior.event")) {
+                export.event = reference_argument(request, "behavior.event")?
+                    .map(|reference| member_id(reference, document, definition_id, "events"))
+                    .transpose()?;
+            }
+            if request.arguments.contains_key(&name("behavior.graph")) {
+                export.graph = reference_argument(request, "behavior.graph")?
+                    .map(|reference| {
+                        let Some((owner, GraphTarget::Definition { definition, graph })) =
+                            parse_graph_target(reference)
+                        else {
+                            return Err(failure("explicit graph reference required"));
+                        };
+                        if owner != document || definition != definition_id {
+                            return Err(failure("interface graph belongs to another owner"));
+                        }
+                        Ok(graph)
+                    })
+                    .transpose()?;
+            }
+            behavior
+                .definition
+                .interfaces
+                .retain(|value| value.id != export.id);
+            behavior.definition.interfaces.push(export);
+        }
+        "behavior.interface_delete" => {
+            let id = member_id::<ExportId>(&request.target, document, definition_id, "interfaces")?;
+            behavior
+                .definition
+                .interfaces
+                .retain(|value| value.id != id);
+        }
+        "behavior.binding_create" => {
+            let kind = match required_text(request, "behavior.kind")? {
+                "resource" => BindingKind::Resource,
+                "local_target" => BindingKind::LocalTarget,
+                _ => return Err(failure("binding kind must be resource or local_target")),
+            };
+            behavior.definition.bindings.push(BindingDeclaration {
+                id: SystemIdGenerator.generate(),
+                name: required_text(request, "behavior.name")?.into(),
+                kind,
+            });
+        }
+        "behavior.binding_remove" => {
+            let id = member_id::<BindingId>(&request.target, document, definition_id, "bindings")?;
+            behavior.definition.bindings.retain(|value| value.id != id);
+            behavior.slot.resources.remove(&id);
+            behavior.slot.targets.remove(&id);
+        }
+        "behavior.resource_bind" => {
+            let id = member_id::<BindingId>(&request.target, document, definition_id, "bindings")?;
+            let value = host.resource_from_value(argument(request, "behavior.resource")?)?;
+            host.validate_resource(&value)?;
+            behavior.slot.resources.insert(id, value);
+        }
+        "behavior.local_bind" => {
+            let id = member_id::<BindingId>(&request.target, document, definition_id, "bindings")?;
+            let reference = reference_argument(request, "behavior.target")?
+                .ok_or_else(|| failure("local target reference required"))?;
+            let value = host.local_from_reference(reference)?;
+            host.validate_local(&value)?;
+            behavior.slot.targets.insert(id, value);
+        }
+        "behavior.handler_remove" => {
+            let id = member_id::<HandlerId>(&request.target, document, definition_id, "handlers")?;
+            behavior
+                .definition
+                .handlers
+                .retain(|handler| handler.id != id);
+        }
+        operation if operation.starts_with("blueprint.") => {
+            let graph = crate::parse_graph_target(&request.target)
+                .map(|(_, graph)| graph)
+                .or_else(|| crate::parse_node_target(&request.target).map(|(_, graph, _)| graph))
+                .or_else(|| crate::parse_pin_target(&request.target).map(|(_, graph, _, _)| graph))
+                .ok_or_else(|| failure("explicit graph identity required"))?;
+            let GraphTarget::Definition {
+                definition,
+                graph: graph_id,
+            } = graph
+            else {
+                return Err(failure("legacy graph cannot alias an embedded graph"));
+            };
+            if definition != definition_id {
+                return Err(failure("foreign definition"));
+            }
+            let data = &mut behavior
+                .definition
+                .graphs
+                .iter_mut()
+                .find(|graph| graph.id == graph_id)
+                .ok_or_else(|| failure("graph missing"))?
+                .data;
+            let mut editor = BlueprintEditor::from_graph_data(data)
+                .map_err(|error| failure(error.to_string()))?;
+            apply_semantic_request_for_graph(
+                &mut editor,
+                &BlueprintNodeRegistry::new(),
+                document,
+                graph,
+                request,
+            )?;
+            *data = editor
+                .to_graph_data()
+                .map_err(|error| failure(error.to_string()))?;
+        }
+        _ => return Err(failure("unsupported behavior author operation")),
+    }
+    Ok(())
+}
+
+pub fn remap_embedded_behavior<R: Clone, L: Clone>(
+    source: &EmbeddedBehavior<R, L>,
+    map: &BehaviorIdentityMap,
+    mut resource: impl FnMut(&R) -> Result<R, ProjectCommandError>,
+    mut local: impl FnMut(&L) -> Result<L, ProjectCommandError>,
+) -> Result<EmbeddedBehavior<R, L>, ProjectCommandError> {
+    let mut target = map.apply(source).map_err(definition_error)?;
+    for value in target.slot.resources.values_mut() {
+        *value = resource(value)?;
+    }
+    for value in target.slot.targets.values_mut() {
+        *value = local(value)?;
+    }
+    target
+        .validate(Default::default())
+        .map_err(definition_error)?;
+    Ok(target)
+}

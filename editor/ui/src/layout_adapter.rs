@@ -1,4 +1,4 @@
-//! Schema-3 project integration. The legacy public codec remains schema-2 only.
+//! Schema-3/4 project integration. The legacy public codec remains schema-2 only.
 use super::*;
 use crate::layout_delta::{LayoutProperty, LayoutPropertyDelta, LayoutPropertyValue};
 use crate::layout_document::{
@@ -118,7 +118,7 @@ pub(super) fn is_layout(bytes: &[u8]) -> Result<bool, ProjectCommandError> {
         return Err(adapter_failure("UI document byte budget exceeded"));
     }
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
-    Ok(value["schema_version"].as_u64() == Some(3))
+    Ok(matches!(value["schema_version"].as_u64(), Some(3 | 4)))
 }
 
 impl UiProjectAdapter {
@@ -134,7 +134,12 @@ impl UiProjectAdapter {
         let mut root = UiLayoutNode::new("OverlayPanel");
         root.id = Self::initial_root(asset);
         root.name = "root".into();
-        self.encode_layout(&LayoutDocument::new("UI Document", root))
+        let document = if self.create_behavior {
+            LayoutDocument::new_behavior_document("UI Document", root)
+        } else {
+            LayoutDocument::new("UI Document", root)
+        };
+        self.encode_layout(&document)
     }
     pub fn decode_layout(&self, bytes: &[u8]) -> Result<LayoutDocument, ProjectCommandError> {
         let registry = WidgetFactoryRegistry::default();
@@ -224,6 +229,10 @@ pub(super) fn snapshot(
             property("ui.text", SemanticValue::Text(node.text.clone())),
             property("ui.tag", SemanticValue::Text(node.tag.clone())),
             property("ui.visible", SemanticValue::Bool(node.visible)),
+            readonly_property(
+                "ui.behavior_events",
+                crate::behavior::event_capabilities(document, Some(node.id)),
+            ),
             property(
                 "ui.attributes",
                 json_semantic(serde_json::to_value(&node.attributes).map_err(adapter_error)?)?,
@@ -247,6 +256,10 @@ pub(super) fn snapshot(
         ]);
         if node.id == document.root {
             properties.extend([
+                readonly_property(
+                    "ui.behavior_owner_events",
+                    crate::behavior::event_capabilities(document, None),
+                ),
                 property(
                     "ui.document_title",
                     SemanticValue::Text(document.title.clone()),
@@ -255,7 +268,10 @@ pub(super) fn snapshot(
                     "ui.stylesheet",
                     SemanticValue::Text(document.stylesheet.clone()),
                 ),
-                property("ui.schema_version", SemanticValue::Integer(3)),
+                property(
+                    "ui.schema_version",
+                    SemanticValue::Integer(document.schema_version.into()),
+                ),
             ]);
         }
         if let Some(slot) = index.layout(node.id) {
@@ -319,6 +335,32 @@ pub(super) fn snapshot(
                 span: None,
             }),
         });
+    }
+    if document.schema_version == crate::layout_document::BEHAVIOR_DOCUMENT_SCHEMA_VERSION {
+        let mut behavior = blueprint_editor::behavior::shared_behavior_snapshot(
+            asset.into_raw(),
+            revision,
+            document.behavior.as_ref(),
+            &crate::behavior::UiBehaviorHost {
+                asset: Some(asset),
+                document,
+            },
+        )?;
+        if let Some(owner) = behavior
+            .nodes
+            .iter_mut()
+            .find(|node| node.reference.kind.as_str() == "behavior.owner")
+        {
+            owner.properties.insert(
+                name("ui.behavior_events"),
+                readonly_property(
+                    "ui.behavior_events",
+                    crate::behavior::event_capabilities(document, None),
+                )
+                .1,
+            );
+        }
+        snapshot.nodes.extend(behavior.nodes);
     }
     snapshot.canonicalize();
     Ok(snapshot)
@@ -824,10 +866,11 @@ fn parse_property_edits(
     Ok(edits)
 }
 
-pub(super) fn duplicate(
+pub(super) fn duplicate_with_identities(
     adapter: &UiProjectAdapter,
     destination: AssetId,
     bytes: &[u8],
+    identities: &cell_project::ProjectDocumentIdentityMap,
 ) -> Result<Vec<u8>, ProjectCommandError> {
     let mut document = adapter.decode_layout(bytes)?;
     let ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
@@ -836,6 +879,35 @@ pub(super) fn duplicate(
         .keys()
         .map(|id| (*id, ids.derive(format!("ui/copy/{id}"))))
         .collect();
+    if let Some(behavior) = &document.behavior {
+        let map = blueprint_definition::BehaviorIdentityMap::for_namespace(
+            destination.into_raw(),
+            &behavior.definition,
+        )
+        .map_err(adapter_error)?;
+        document.behavior = Some(blueprint_editor::behavior::remap_embedded_behavior(
+            behavior,
+            &map,
+            |reference| {
+                let remapped = identities.remap(cell_project::ImportAssetIdentity {
+                    asset: reference.asset,
+                    revision: reference.pinned_revision,
+                })?;
+                Ok(crate::behavior::UiBehaviorResource {
+                    asset: remapped.asset,
+                    expected_kind: reference.expected_kind.clone(),
+                    pinned_revision: remapped.revision,
+                })
+            },
+            |target| {
+                Ok(crate::behavior::UiBehaviorTarget::Widget {
+                    node: *mapping.get(&target.node()).ok_or_else(|| {
+                        invalid("UI behavior copy target is not part of its owner")
+                    })?,
+                })
+            },
+        )?);
+    }
     document.root = mapping[&document.root];
     document.nodes = document
         .nodes
@@ -1456,4 +1528,10 @@ mod tests {
         assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
         assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
     }
+}
+
+fn readonly_property(key: &str, value: SemanticValue) -> (SemanticName, SemanticProperty) {
+    let (key, mut property) = property(key, value);
+    property.mutable = false;
+    (key, property)
 }

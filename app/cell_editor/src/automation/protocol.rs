@@ -13,6 +13,8 @@ pub const TOMBSTONE_TTL_SECONDS: u64 = 600;
 pub const MAX_TOMBSTONE_SUMMARY_BYTES: usize = 512;
 pub const MAX_RECEIPT_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_PREPARED_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_MIGRATIONS: usize = 4;
+pub const MAX_MIGRATION_BYTES: usize = 256 * 1024 * 1024;
 
 /// Fail serialization before allocating beyond the negotiated budget.
 pub fn encode_bounded(value: &impl Serialize, limit: usize) -> Result<Vec<u8>, BridgeError> {
@@ -73,6 +75,14 @@ pub enum Request {
     },
     Apply {
         prepared: String,
+    },
+    MigrationPrepare {
+        assets: Vec<db::AssetId>,
+        label: String,
+        expected_revision: ProjectRevision,
+    },
+    MigrationApply {
+        migration: String,
     },
     Operation {
         operation: String,
@@ -255,7 +265,7 @@ pub enum OperationState {
     Unknown,
 }
 pub fn capabilities() -> Value {
-    let value = serde_json::json!({"protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["editor.state","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform"],"limits":{"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":false});
+    let value = serde_json::json!({"protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["editor.state","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","domain.migration.prepare","domain.migration.apply","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform"],"limits":{"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"migration_handles":MAX_MIGRATIONS,"migration_plan_bytes":MAX_MIGRATION_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"legacy_binding_properties":false,"binding_operations_scope":"formal typed behavior commands only; legacy ui.binding_set and free behavior attributes remain unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
     value
 }
 

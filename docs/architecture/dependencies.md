@@ -33,6 +33,10 @@ python3 scripts/workspace_dependencies.py --check
 - `blueprint_definition → cell_id` 用于保留领域持久身份，纯定义只另依赖 serde。
   `blueprint_editor → blueprint_definition` 用于编辑投影、校验与编译输入，不建立第二份作者正文。
   `frontend_shared → cell_id` 用于容器/子文档视图租约；共享层不解释 Blueprint 领域类型。
+- `cell_3d / ui_editor → blueprint_definition` 保存资源内嵌的纯作者定义与宿主类型化绑定。
+  `ui_editor / scene_editor → blueprint_editor` 仅委托共享作者 reducer、语义投影与校验，
+  由所属资源 Adapter 编码整份文档并经统一 Project Command 提交；不持有 Blueprint Widget 或独立历史。
+  `scene_editor → blueprint_definition` 使用纯预算、事件声明和复制身份映射，保持定义类型归属。
 - 正式 crate 的 normal/dev/build 和平台条件依赖均不得指向 `app/*`、`arena/*`、`examples/*`。
 - `eui_components` 可以依赖 `eui` 和 `math`，不得依赖 `eui_winit`、领域服务、
   `app/*` 或 `arena/*`；领域数据由应用适配为组件 ViewModel。

@@ -29,8 +29,9 @@ fn actual_blueprint_adapter_accepts_in_memory_then_saves_and_reopens() {
     let node = baseline.document.nodes[0].id;
     let session = controller.session.as_ref().unwrap().clone();
     let cursor = session.edit_cursor().unwrap();
-    let plan = BlueprintAuthorPlan::from_kind(
+    let plan = BlueprintAuthorPlan::from_kind_for_graph(
         asset,
+        baseline.graph,
         &baseline.document,
         crate::blueprint_actions::BlueprintEditKind::SetProperty {
             node,
@@ -75,8 +76,9 @@ fn actual_blueprint_adapter_accepts_in_memory_then_saves_and_reopens() {
         )
         .unwrap();
     let graph = BlueprintProjectAdapter::new()
-        .decode(&image.document.bytes)
-        .unwrap();
+        .decode_graph(&image.document.bytes, Some(baseline.graph))
+        .unwrap()
+        .1;
     assert_eq!(graph.node(node).unwrap().title, "Accepted in session");
 
     let saved = pollster::block_on(session.save_all_session_edits(
@@ -423,8 +425,9 @@ fn blueprint_controller_rejects_stale_cursor_then_reads_accepted_authority() {
     drain_scene_tasks(&mut controller, created);
     let stale = controller.blueprint_snapshot().unwrap().clone();
     let node = stale.document.nodes[0].id;
-    let plan = BlueprintAuthorPlan::from_kind(
+    let plan = BlueprintAuthorPlan::from_kind_for_graph(
         asset,
+        stale.graph,
         &stale.document,
         crate::blueprint_actions::BlueprintEditKind::SetProperty {
             node,

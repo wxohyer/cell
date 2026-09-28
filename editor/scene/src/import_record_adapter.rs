@@ -127,6 +127,43 @@ impl ProjectDomainAdapter for ImportRecordAdapter {
             .map(|_| ())
             .map_err(domain_error)
     }
+    fn duplicate_document_with_identities(
+        &self,
+        _: AssetId,
+        _: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut record = ImportRecord::decode(bytes).map_err(domain_error)?;
+        crate::package_remap::import_record_exact_resources(&mut record, identities)?;
+        record.encode().map_err(domain_error)
+    }
+
+    fn prepare_package_document_with_identities(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !self.supports(context.kind) {
+            return Err(invalid("import record asset kind"));
+        }
+        let mut record = ImportRecord::decode(bytes).map_err(domain_error)?;
+        if record
+            .references()
+            .iter()
+            .any(|reference| !identities.assets.contains_key(&reference.asset))
+        {
+            return Err(invalid("package import baseline target is absent"));
+        }
+        crate::package_remap::import_record_exact_resources(&mut record, identities)?;
+        record
+            .validate_blob_manifest(context.blobs)
+            .map_err(domain_error)?;
+        record.encode().map_err(domain_error)
+    }
+
     fn prepare_package_document(
         &self,
         _: AssetId,

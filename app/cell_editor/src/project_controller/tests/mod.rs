@@ -1,6 +1,7 @@
 //! Integration regressions for the production Host; no parallel author model.
 use super::*;
 use cell_id::IdGeneratorExt;
+mod embedded_behavior_tests;
 mod entrypoints_tests;
 mod save_all_tests;
 #[cfg(feature = "memory-authoring-test")]
@@ -910,6 +911,12 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
     register_session_adapters(session.as_ref()).unwrap();
     register_session_adapters(session.as_ref()).unwrap();
     assert_editor_domains(session.as_ref());
+    // This fixture composes a brand new empty session by hand. Apply the same
+    // explicit format initialization as the production create-project flow.
+    pollster::block_on(behavior_author::initialize_new_editor_project(
+        session.as_ref(),
+    ))
+    .unwrap();
 
     let mut controller = ProjectController {
         package_export: None,

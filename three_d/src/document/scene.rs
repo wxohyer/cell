@@ -13,14 +13,18 @@ pub const SCENE_DOCUMENT_SCHEMA_VERSION: u32 = 1;
 pub const SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION: u32 = 2;
 pub const SCENE_RUNTIME_SCHEMA_VERSION: u32 = 3;
 pub const SCENE_GAUSSIAN_SCHEMA_VERSION: u32 = 5;
+pub const SCENE_BEHAVIOR_SCHEMA_VERSION: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SceneDocument {
     pub schema_version: u32,
     pub name: String,
     pub roots: Vec<SceneEntityId>,
     pub entities: BTreeMap<SceneEntityId, SceneEntity>,
     pub components: BTreeMap<SceneComponentId, SceneComponent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behavior: Option<super::SceneEmbeddedBehavior>,
 }
 
 impl SceneDocument {
@@ -31,6 +35,7 @@ impl SceneDocument {
             roots: Vec::new(),
             entities: BTreeMap::new(),
             components: BTreeMap::new(),
+            behavior: None,
         }
     }
 
@@ -57,6 +62,18 @@ impl SceneDocument {
         }
         let mut upgraded = self.migrate_effects()?.unwrap_or_else(|| self.clone());
         upgraded.schema_version = SCENE_GAUSSIAN_SCHEMA_VERSION;
+        upgraded.validate()?;
+        Ok(Some(upgraded))
+    }
+
+    /// Explicitly enable embedded author behavior after preserving all previous upgrades.
+    pub fn migrate_behavior(&self) -> Result<Option<Self>, SceneDocumentError> {
+        self.validate()?;
+        if self.schema_version >= SCENE_BEHAVIOR_SCHEMA_VERSION {
+            return Ok(None);
+        }
+        let mut upgraded = self.migrate_gaussian()?.unwrap_or_else(|| self.clone());
+        upgraded.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
         upgraded.validate()?;
         Ok(Some(upgraded))
     }
@@ -342,11 +359,12 @@ impl SceneDocument {
     }
 
     pub fn validate(&self) -> Result<(), SceneDocumentError> {
-        if !matches!(self.schema_version, 1..=5) {
+        if !matches!(self.schema_version, 1..=6) {
             return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
         }
         self.validate_material_bindings()?;
         self.validate_effects()?;
+        self.validate_behavior()?;
         let mut seen = BTreeSet::new();
         let mut components_seen = BTreeSet::new();
         let mut stack: Vec<_> = self.roots.iter().map(|id| (*id, None)).collect();
@@ -596,6 +614,8 @@ pub enum SceneValue {
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SceneDocumentError {
+    #[error("invalid embedded behavior: {0}")]
+    InvalidBehavior(String),
     #[error("Gaussian renderer requires Scene v5")]
     InvalidGaussian,
     #[error("invalid effect binding or unsupported Scene effect schema")]

@@ -162,7 +162,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ));
             }
         }
-        let mut package_identities = BTreeMap::new();
+        let mut package_identities = crate::ProjectDocumentIdentityMap::default();
         if !graph.package_sources.is_empty() {
             if graph.package_sources.len() != graph.assets.len() {
                 return Err(invalid(
@@ -173,8 +173,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 let identity = identities
                     .get(key)
                     .ok_or_else(|| invalid("unknown package source key"))?;
-                if package_identities.insert(source.asset, *identity).is_some() {
+                if package_identities
+                    .assets
+                    .insert(source.asset, identity.asset)
+                    .is_some()
+                {
                     return Err(invalid("duplicate package source asset"));
+                }
+                if let Some(revision) = source.revision {
+                    package_identities.revisions.insert(
+                        (source.asset, revision),
+                        identity
+                            .revision
+                            .ok_or_else(|| invalid("package destination has no revision"))?,
+                    );
                 }
             }
         }
@@ -360,7 +372,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 bindings: &bindings,
             };
             let bytes = if let Some(source) = graph.package_sources.get(&node.key) {
-                adapter.prepare_package_document(
+                // Validate every declared pin before dispatch, including adapters
+                // overriding the new entry point. Never substitute current/latest.
+                for reference in adapter.referenced_assets(&node.document)? {
+                    package_identities.remap(ImportAssetIdentity {
+                        asset: reference.asset,
+                        revision: reference.pinned_revision,
+                    })?;
+                }
+                adapter.prepare_package_document_with_identities(
                     source.asset,
                     &node.document,
                     &import_context,

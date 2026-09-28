@@ -74,7 +74,9 @@ pending 与恢复共用版本规则；已完成的意图不会阻止再次迁移
 领域按每份正文声明要求。启用关系校验的候选保存 baseline、不同作者正文以及已加载的
 精确版本均累计要求；写入、Undo/Redo 和领域读取需满足当前 Head 屏障。
 原始 content 读取也检查已注册 Adapter 的正文要求，此检查不依赖关系校验的 opt-in。
-显式迁移用该要求计算 target_epoch，准备时不写入；当前支持 Head 2–5，新建仍为 4。
+显式迁移用该要求计算 target_epoch，准备时不写入；当前支持 Head 2–8，新建仍为 4。
+内嵌行为格式要求 epoch 8，迁移 Intent 使用 schema 6 和 `target_epoch=8`；旧 writer 的
+Head、Journal 和 Intent 版本接受范围均拒绝这一屏障。既有文档不因打开或注册 Adapter 自动升级。
 第一条屏障 Journal 即声明目标 epoch，Journal/Head 祖先链不得倒退。epoch 5 继续使用
 既有引用式 Session 格式，不升级 db 资源描述或引入具体领域数据。
 

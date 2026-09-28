@@ -209,6 +209,12 @@ pub(super) fn migrate(
         nodes.insert(node.id, node);
     }
     let document = LayoutDocument {
+        schema_version: if adapter.create_behavior {
+            crate::layout_document::BEHAVIOR_DOCUMENT_SCHEMA_VERSION
+        } else {
+            crate::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION
+        },
+        behavior: None,
         title: old.title,
         root: old.root,
         nodes,
@@ -217,7 +223,7 @@ pub(super) fn migrate(
     let bytes = adapter.encode_layout(&document)?;
     Ok(cell_project::ProjectDomainMigration {
         from_schema: 2,
-        to_schema: 3,
+        to_schema: document.schema_version,
         bytes,
         identity_map,
     })

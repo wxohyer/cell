@@ -28,6 +28,7 @@ const UI_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 #[derive(Default)]
 pub struct UiProjectAdapter {
     create_layout: bool,
+    create_behavior: bool,
     font_cache: font_edit_cache::FontEditCache,
 }
 
@@ -42,6 +43,68 @@ impl UiProjectAdapter {
             create_layout: true,
             ..Self::default()
         }
+    }
+
+    /// Explicit schema-4 creation/migration. The schema-3 opt-in remains compatible.
+    pub fn behavior_authoring() -> Self {
+        Self {
+            create_layout: true,
+            create_behavior: true,
+            ..Self::default()
+        }
+    }
+
+    fn apply_embedded_behavior(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        cell_project::validate_domain_request(
+            &blueprint_editor::behavior::behavior_operation_schema(),
+            request,
+        )?;
+        if !layout_adapter::is_layout(bytes)? {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "embedded UI behavior requires explicit schema-4 migration",
+            ));
+        }
+        let mut document = self.decode_layout(bytes)?;
+        if document.schema_version != crate::layout_document::BEHAVIOR_DOCUMENT_SCHEMA_VERSION {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "embedded UI behavior requires explicit schema-4 migration",
+            ));
+        }
+        let before = layout_adapter::snapshot(asset, revision, &document)?;
+        let applied = blueprint_editor::behavior::apply_behavior_request(
+            asset.into_raw(),
+            revision,
+            document.behavior.as_ref(),
+            request,
+            &crate::behavior::UiBehaviorHost {
+                asset: Some(asset),
+                document: &document,
+            },
+        )?;
+        document.behavior = applied.behavior;
+        let output = self.encode_layout(&document)?;
+        let after = layout_adapter::snapshot(
+            asset,
+            revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("UI author revision exhausted"))?,
+            &document,
+        )?;
+        Ok(ProjectDomainApplyResult {
+            bytes: output,
+            diff: cell_semantics::diff_complete_snapshots(&before, &after)
+                .map_err(adapter_error)?,
+            reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
+                .map_err(adapter_error)?,
+        })
     }
 
     pub fn initial_root(asset: AssetId) -> NodeId {
@@ -146,6 +209,21 @@ impl UiProjectAdapter {
 impl ProjectDomainAdapter for UiProjectAdapter {
     fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
         let mut schema = crate::discovery::schema();
+        schema
+            .operations
+            .extend(blueprint_editor::behavior::behavior_operation_schema().operations);
+        for operation in &mut schema.operations {
+            if operation.action.operation.as_str() == "behavior.event_handler_ensure" {
+                for parameter in &mut operation.action.parameters {
+                    if parameter.name.as_str() == "behavior.host_event" {
+                        parameter.schema.allowed = crate::behavior::UI_HOST_EVENTS
+                            .iter()
+                            .map(|event| SemanticValue::Text((*event).into()))
+                            .collect();
+                    }
+                }
+            }
+        }
         if !self.create_layout {
             schema.operations.retain(|op| {
                 !matches!(
@@ -167,7 +245,10 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
         if layout_adapter::is_layout(bytes)? {
-            return layout_adapter::snapshot(asset, revision, &self.decode_layout(bytes)?);
+            let mut snapshot =
+                layout_adapter::snapshot(asset, revision, &self.decode_layout(bytes)?)?;
+            blueprint_editor::behavior::prune_behavior_snapshot_for_query(&mut snapshot);
+            return Ok(snapshot);
         }
         let document = self.decode(bytes)?;
         let mut snapshot = self.snapshot(asset, revision, &document);
@@ -195,7 +276,16 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
-        3
+        if self.create_behavior { 8 } else { 3 }
+    }
+
+    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+        let value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
+        if value["schema_version"].as_u64() == Some(4) {
+            Ok(8)
+        } else {
+            Ok(3)
+        }
     }
 
     fn domain(&self) -> SemanticName {
@@ -221,6 +311,11 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        if request.operation.as_str().starts_with("behavior.")
+            || request.target.kind.as_str().starts_with("blueprint.")
+        {
+            return self.apply_embedded_behavior(asset, bytes, revision, request);
+        }
         cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
         if let Some(result) = self.try_font_edit(asset, bytes, revision, request)? {
             return Ok(result);
@@ -285,10 +380,18 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         _source: AssetId,
         destination: AssetId,
         bytes: &[u8],
-        _assets: &BTreeMap<AssetId, AssetId>,
+        assets: &BTreeMap<AssetId, AssetId>,
     ) -> Result<Vec<u8>, ProjectCommandError> {
         if layout_adapter::is_layout(bytes)? {
-            return layout_adapter::duplicate(self, destination, bytes);
+            return layout_adapter::duplicate_with_identities(
+                self,
+                destination,
+                bytes,
+                &cell_project::ProjectDocumentIdentityMap {
+                    assets: assets.clone(),
+                    revisions: BTreeMap::new(),
+                },
+            );
         }
         let document = self.decode(bytes)?;
         let ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
@@ -315,13 +418,54 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         ))
     }
 
+    fn duplicate_document_with_identities(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if layout_adapter::is_layout(bytes)? {
+            return layout_adapter::duplicate_with_identities(self, destination, bytes, identities);
+        }
+        self.duplicate_document(source, destination, bytes, &identities.assets)
+    }
+    fn prepare_package_document_with_identities(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &cell_project::ImportDocumentContext<'_>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !context.blobs.is_empty() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "UI author package does not accept auxiliary blocks",
+            ));
+        }
+        self.duplicate_document_with_identities(source, context.identity.asset, bytes, identities)
+    }
+
     fn migrate_document(
         &self,
         asset: AssetId,
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         if layout_adapter::is_layout(bytes)? {
-            self.decode_layout(bytes)?;
+            let mut document = self.decode_layout(bytes)?;
+            if self.create_behavior && document.schema_version == 3 {
+                document.schema_version = crate::layout_document::BEHAVIOR_DOCUMENT_SCHEMA_VERSION;
+                return Ok(Some(cell_project::ProjectDomainMigration {
+                    from_schema: 3,
+                    to_schema: 4,
+                    identity_map: document
+                        .nodes
+                        .keys()
+                        .map(|id| (format!("ui/widget/{id}"), format!("ui/widget/{id}")))
+                        .collect(),
+                    bytes: self.encode_layout(&document)?,
+                }));
+            }
             return Ok(None);
         }
         let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
@@ -385,6 +529,54 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             bytes: self.encode(&document)?,
             identity_map,
         }))
+    }
+
+    fn validates_relations(&self) -> bool {
+        true
+    }
+    fn validate_relations(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        let references = self.referenced_assets(bytes)?;
+        let mut missing = Vec::new();
+        for reference in references {
+            if let Some(descriptor) = descriptors.get(reference.asset, reference.pinned_revision) {
+                if reference
+                    .expected_kind
+                    .as_ref()
+                    .is_some_and(|kind| *kind != descriptor.kind)
+                {
+                    return Err(invalid(
+                        "UI behavior resource binding has an incompatible asset kind",
+                    ));
+                }
+            } else {
+                missing.push(reference);
+            }
+        }
+        Ok(if missing.is_empty() {
+            cell_project::ProjectDomainRelationCheck::Complete
+        } else {
+            cell_project::ProjectDomainRelationCheck::Require(missing)
+        })
+    }
+
+    fn referenced_assets(
+        &self,
+        bytes: &[u8],
+    ) -> Result<Vec<cell_project::ProjectDomainAssetReference>, ProjectCommandError> {
+        if !layout_adapter::is_layout(bytes)? {
+            return Ok(Vec::new());
+        }
+        let document = self.decode_layout(bytes)?;
+        Ok(document
+            .behavior
+            .as_ref()
+            .map(|behavior| behavior.slot.resources.values().cloned().collect())
+            .unwrap_or_default())
     }
 
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
@@ -616,7 +808,7 @@ fn validate_reference(
     Ok(())
 }
 
-fn reference_widget(reference: &SemanticRef) -> Result<NodeId, ProjectCommandError> {
+pub(crate) fn reference_widget(reference: &SemanticRef) -> Result<NodeId, ProjectCommandError> {
     let SemanticIdentity::DocumentPath { path, .. } = &reference.identity else {
         return Err(invalid("UI target must use a document path"));
     };

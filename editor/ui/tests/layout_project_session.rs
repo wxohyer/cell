@@ -1064,3 +1064,199 @@ fn property_batch_is_one_project_edit_with_atomic_failure_history_save_and_reope
         assert_eq!(restored.nodes[&nodes[1]].attributes["font-size"], "24");
     });
 }
+
+#[test]
+fn schema_four_handler_creation_undo_conflict_save_reopen_preserves_single_authority() {
+    pollster::block_on(async {
+        let mut f = Fixture::with_adapter(UiProjectAdapter::behavior_authoring()).await;
+        let plan = f
+            .session
+            .prepare_domain_migration(f.principal.clone(), &[])
+            .await
+            .unwrap();
+        assert_eq!(plan.target_epoch(), 8);
+        let migrated = f.session.apply_domain_migration(plan).await;
+        assert_eq!(
+            migrated.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            migrated.diagnostics
+        );
+        let adapter = UiProjectAdapter::behavior_authoring();
+        let root = UiProjectAdapter::initial_root(f.asset);
+        let create = f.action(
+            root,
+            "ui.widget_create",
+            BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text("button".into()))]),
+            0,
+        );
+        f.execute(create).await;
+        let before = f.session.state().working_copies[&f.asset].bytes.clone();
+        let document = adapter.decode_layout(&before).unwrap();
+        assert_eq!(document.schema_version, 4);
+        let button = document.nodes[&root].children[0].child;
+        let author_revision = f.session.state().working_copies[&f.asset].revision;
+        let owner = blueprint_editor::behavior::behavior_owner_ref(f.asset.into_raw());
+        let request = SemanticActionRequest {
+            request_id: f.ids.generate(),
+            target: owner,
+            operation: name("behavior.event_handler_ensure"),
+            arguments: BTreeMap::from([
+                (
+                    name("behavior.host_event"),
+                    SemanticValue::Text("ui.activate".into()),
+                ),
+                (
+                    name("behavior.target"),
+                    SemanticValue::Reference(Box::new(widget_ref(f.asset, button))),
+                ),
+            ]),
+            expected_revision: Some(author_revision),
+            dry_run: false,
+        };
+        let command = ProjectCommand::ApplySemanticAction {
+            asset: f.asset,
+            request: request.clone(),
+        };
+        f.execute(command).await;
+        let accepted = f.session.state().working_copies[&f.asset].bytes.clone();
+        let behavior = adapter.decode_layout(&accepted).unwrap().behavior.unwrap();
+        assert_eq!(behavior.definition.handlers.len(), 1);
+        assert_eq!(
+            behavior.slot.targets.values().next().unwrap().node(),
+            button
+        );
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, before);
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, accepted);
+        let frozen = f.session.state().working_copies[&f.asset].bytes.clone();
+        let stale = ProjectCommand::ApplySemanticAction {
+            asset: f.asset,
+            request,
+        };
+        let stale = f.request(stale);
+        let failed = f.session.execute(&stale).await;
+        assert_ne!(failed.status, ProjectCommandStatus::Applied);
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, frozen);
+        let revision = f.session.state().working_copies[&f.asset].revision;
+        let plan = ui_editor::author_commands::UiAuthorCommandPlan::properties_set(
+            Some(f.asset),
+            vec![ui_editor::author_commands::UiPropertyEdit {
+                node: button,
+                property: "text".into(),
+                value: SemanticValue::Text("Login".into()),
+            }],
+        )
+        .unwrap();
+        let edit = f.action(plan.target, plan.operation, plan.arguments, revision);
+        f.execute(edit).await;
+        assert_eq!(
+            adapter
+                .decode_layout(&f.session.state().working_copies[&f.asset].bytes)
+                .unwrap()
+                .behavior
+                .as_ref(),
+            Some(&behavior)
+        );
+        f.execute(ProjectCommand::SaveAll).await;
+        let mut reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(940_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(UiProjectAdapter::behavior_authoring()))
+            .unwrap();
+        let saved = &reopened.state().working_copies[&f.asset];
+        assert!(!saved.dirty);
+        let restored = adapter.decode_layout(&saved.bytes).unwrap();
+        assert_eq!(restored.behavior.as_ref(), Some(&behavior));
+        assert_eq!(restored.nodes[&button].text, "Login");
+    });
+}
+
+#[test]
+fn schema_two_and_three_saved_and_dirty_images_explicitly_migrate_to_four() {
+    for source_adapter in [
+        UiProjectAdapter::new(),
+        UiProjectAdapter::layout_authoring(),
+    ] {
+        pollster::block_on(async {
+            let mut f = Fixture::with_adapter(source_adapter).await;
+            let root = UiProjectAdapter::initial_root(f.asset);
+            let create = f.action(
+                root,
+                "ui.widget_create",
+                BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text("button".into()))]),
+                0,
+            );
+            f.execute(create).await;
+            f.execute(ProjectCommand::CommitWorkingCopy {
+                asset: f.asset,
+                message: "legacy baseline".into(),
+            })
+            .await;
+            let revision = f.session.state().working_copies[&f.asset].revision;
+            let edit = f.action(
+                root,
+                "ui.property_set",
+                BTreeMap::from([
+                    (name("ui.property_name"), SemanticValue::Text("text".into())),
+                    (
+                        name("ui.property_value"),
+                        SemanticValue::Text("dirty title".into()),
+                    ),
+                ]),
+                revision,
+            );
+            f.execute(edit).await;
+            let mut reopened = ProjectResourceSession::open(
+                f.session.into_storage(),
+                ProjectAccessMode::Writable,
+                SequenceIdGenerator::new(80000),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            reopened
+                .register_domain_adapter(Arc::new(UiProjectAdapter::behavior_authoring()))
+                .unwrap();
+            let plan = reopened
+                .prepare_domain_migration(f.principal, &[f.asset])
+                .await
+                .unwrap();
+            assert_eq!(plan.entries().len(), 2);
+            assert_eq!(plan.target_epoch(), 8);
+            let result = reopened.apply_domain_migration(plan).await;
+            assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+            let draft = &reopened.state().working_copies[&f.asset];
+            assert!(draft.dirty);
+            assert!(!reopened.history_state().can_undo);
+            let adapter = UiProjectAdapter::behavior_authoring();
+            let dirty = adapter.decode_layout(&draft.bytes).unwrap();
+            assert_eq!(dirty.schema_version, 4);
+            assert!(dirty.behavior.is_none());
+            assert_eq!(dirty.nodes[&root].text, "dirty title");
+            use cell_storage::{OperationContext, Storage};
+            let storage = reopened.into_storage();
+            let saved = storage
+                .read(
+                    &"project://Content/UI/Main.eui".parse().unwrap(),
+                    &OperationContext::default(),
+                )
+                .unwrap();
+            let baseline = adapter.decode_layout(&saved).unwrap();
+            assert_eq!(baseline.schema_version, 4);
+            assert!(baseline.behavior.is_none());
+            assert_eq!(baseline.nodes[&root].text, "");
+            assert_eq!(
+                baseline.nodes[&root].children[0].child,
+                dirty.nodes[&root].children[0].child
+            );
+        });
+    }
+}

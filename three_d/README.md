@@ -63,3 +63,15 @@ cargo check --locked -p cell_3d -p scene_editor --target wasm32-unknown-unknown
 
 固定 v1 fixture 检查字节、身份、重开及纯错误分类；项目权限、复制、引用、Undo/Redo 与
 保存重开继续由 scene_editor 的项目会话集成回归覆盖。编译不代表三维渲染或 GUI 已验收。
+
+## 资源内嵌行为格式 v6
+
+Scene/Prefab v6 提供 `behavior: Option<SceneEmbeddedBehavior>`。它保存纯
+`blueprint_definition::EmbeddedBehavior` 和宿主类型化资源、实体/组件绑定，不保存 Editor、
+运行实例或第二份资产身份。Prefab 仅在内部 Scene 结构保存这一个字段，由外层 Prefab
+作为行为 Owner。无行为时省略字段，旧格式 JSON 不被普通打开或保存自动升级。
+
+`migrate_behavior` 沿既有材质、运行、特效和 Gaussian 升级链显式到 v6，保留原层级与
+持久身份；Project epoch 8 保护持久发布和旧 writer。新格式严格拒绝未知顶层字段，
+`validate` 检查定义预算、声明关系以及本地实体/组件所属关系。
+资源存在性、精确版本、权限与宿主事件能力由 scene_editor / Project 继续验证。

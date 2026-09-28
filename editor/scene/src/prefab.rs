@@ -14,13 +14,25 @@ pub struct PrefabProjectAdapter {
     runtime: bool,
     effects: bool,
     gaussian: bool,
+    behavior: bool,
 }
 impl PrefabProjectAdapter {
+    /// Opt into schema 6 author behavior; existing adapters retain their migration targets.
+    pub fn new_behavior() -> Self {
+        Self {
+            runtime: true,
+            effects: true,
+            gaussian: true,
+            behavior: true,
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             runtime: false,
             effects: false,
             gaussian: false,
+            behavior: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -28,6 +40,7 @@ impl PrefabProjectAdapter {
             runtime: true,
             effects: true,
             gaussian: false,
+            behavior: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -35,6 +48,7 @@ impl PrefabProjectAdapter {
             runtime: true,
             effects: false,
             gaussian: false,
+            behavior: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -42,6 +56,7 @@ impl PrefabProjectAdapter {
             runtime: true,
             effects: true,
             gaussian: true,
+            behavior: false,
         }
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -59,9 +74,13 @@ impl PrefabProjectAdapter {
         prefab: &PrefabDocument,
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let adapter = SceneProjectAdapter::new();
+        let adapter = if self.behavior {
+            SceneProjectAdapter::new_behavior()
+        } else {
+            SceneProjectAdapter::new()
+        };
         let mut snapshot =
-            adapter.query_snapshot(asset, &adapter.encode(&prefab.scene)?, revision)?;
+            adapter.query_snapshot_for_owner(asset, &prefab.scene, revision, true)?;
         snapshot.domain = "cell.prefab".parse().unwrap();
         for node in &mut snapshot.nodes {
             let is_root_entity = node.reference == crate::entity_ref(asset, prefab.root);
@@ -118,7 +137,9 @@ impl PrefabProjectAdapter {
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
-        if self.gaussian {
+        if self.behavior {
+            8
+        } else if self.gaussian {
             7
         } else if self.effects {
             7
@@ -160,6 +181,7 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
             3 => 6,
             4 => 7,
             5 => 7,
+            6 => 8,
             _ => unreachable!("validated schema"),
         })
     }
@@ -169,7 +191,9 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         let before = self.decode(bytes)?;
-        let Some(after) = (if self.gaussian {
+        let Some(after) = (if self.behavior {
+            before.migrate_behavior()
+        } else if self.gaussian {
             before.migrate_gaussian()
         } else if self.effects {
             before.migrate_effects()
@@ -224,6 +248,16 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
     }
     fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
         let mut schema = crate::discovery::schema();
+        if !self.behavior {
+            schema.operations.retain(|operation| {
+                !operation.action.operation.as_str().starts_with("behavior.")
+                    && !operation
+                        .action
+                        .operation
+                        .as_str()
+                        .starts_with("blueprint.")
+            });
+        }
         schema.domain = self.domain();
         schema
             .operations
@@ -245,7 +279,9 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        self.snapshot(asset, &self.decode(bytes)?, revision)
+        let mut snapshot = self.snapshot(asset, &self.decode(bytes)?, revision)?;
+        blueprint_editor::behavior::prune_behavior_snapshot_for_query(&mut snapshot);
+        Ok(snapshot)
     }
     fn referenced_assets(
         &self,
@@ -256,10 +292,15 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         ))
     }
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        self.encode(&PrefabDocument::new(asset, "Prefab"))
+        let mut prefab = PrefabDocument::new(asset, "Prefab");
+        if self.behavior {
+            prefab = prefab.migrate_behavior().map_err(prefab_error)?.unwrap();
+        }
+        self.encode(&prefab)
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
-        self.decode(bytes).map(|_| ())
+        let prefab = self.decode(bytes)?;
+        crate::behavior::validate_host(None, &prefab.scene, true)
     }
     fn apply_action(
         &self,
@@ -302,9 +343,13 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
                 Ok((translate_name(&name, "prefab", "scene"), value))
             })
             .collect::<Result<_, ProjectCommandError>>()?;
-        let adapter = SceneProjectAdapter::new();
+        let adapter = if self.behavior {
+            SceneProjectAdapter::new_behavior()
+        } else {
+            SceneProjectAdapter::new()
+        };
         let mut after = before;
-        adapter.edit_document(asset, &mut after.scene, revision, &translated)?;
+        adapter.edit_document_for_owner(asset, &mut after.scene, revision, &translated, true)?;
         after.validate().map_err(prefab_error)?;
         let after_snapshot = self.snapshot(asset, &after, revision + 1)?;
         Ok(ProjectDomainApplyResult {
@@ -332,6 +377,45 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         prefab.root = prefab.scene.roots[0];
         self.encode(&prefab)
     }
+    fn duplicate_document_with_identities(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut prefab = self.decode(bytes)?;
+        let adapter = SceneProjectAdapter::new();
+        prefab.scene = adapter.decode(&adapter.duplicate_with_identity_map(
+            source,
+            destination,
+            &adapter.encode(&prefab.scene)?,
+            identities,
+        )?)?;
+        prefab.root = prefab.scene.roots[0];
+        self.encode(&prefab)
+    }
+
+    fn prepare_package_document_with_identities(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &cell_project::ImportDocumentContext<'_>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !context.blobs.is_empty() {
+            return Err(invalid("Prefab packages do not contain opaque data blocks"));
+        }
+        if self
+            .referenced_assets(bytes)?
+            .iter()
+            .any(|reference| !identities.assets.contains_key(&reference.asset))
+        {
+            return Err(invalid("resource package is missing a referenced asset"));
+        }
+        self.duplicate_document_with_identities(source, context.identity.asset, bytes, identities)
+    }
+
     fn prepare_package_document(
         &self,
         source: AssetId,
@@ -380,6 +464,15 @@ fn translate_ref(
             "Prefab author reference must be a document path",
         ));
     };
+    // Embedded Blueprint identities belong to this outer asset and have their own
+    // canonical namespace; only the host Scene/Prefab paths are translated.
+    if (reference.kind.as_str() == "behavior.owner" && path.as_str() == "behavior")
+        || ((reference.kind.as_str().starts_with("blueprint.")
+            || reference.kind.as_str().starts_with("behavior."))
+            && path.as_str().starts_with("behavior/"))
+    {
+        return Ok(());
+    }
     let suffix = path
         .as_str()
         .strip_prefix(&format!("{from}/"))

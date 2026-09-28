@@ -1,4 +1,5 @@
 mod browser_port;
+mod project_save;
 mod read_tasks;
 mod resource_packages;
 mod scene_edit_queue;
@@ -277,6 +278,13 @@ enum ProjectTaskEvent {
         result: cell_project::ProjectCommandResult,
         label: String,
         effects: CommandCompletionEffects,
+    },
+    #[cfg(feature = "memory-authoring-test")]
+    ProjectSessionSaved {
+        project: ProjectId,
+        session: ProjectSessionHandle,
+        label: String,
+        result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     },
     ExternalReloaded {
         changed_paths: usize,
@@ -2298,32 +2306,6 @@ impl ProjectController {
         )
     }
 
-    pub fn save_project(&mut self) -> ProjectControllerOutcome {
-        #[cfg(feature = "memory-authoring-test")]
-        if self.blueprint_author.session_edits
-            && self
-                .active_document()
-                .is_some_and(|(_, kind)| kind == EditorKind::Blueprint)
-        {
-            return self.save_blueprint_session_edits("保存项目");
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if self.ui_author.session_edits && self.active_ui_asset().is_some() {
-            return self.save_ui_session_edits("保存项目");
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.session_edits && self.active_scene_asset().is_some() {
-            return self.save_scene_session_edits("保存项目");
-        }
-        self.execute(
-            ProjectCommand::CreateCheckpoint {
-                message: "Cell Editor manual save".into(),
-            },
-            "保存项目",
-            CommandCompletionEffects::default(),
-        )
-    }
-
     pub fn create_asset(
         &mut self,
         parent: Option<&ProjectBrowserEntryRef>,
@@ -3226,6 +3208,10 @@ impl ProjectController {
                 effects,
             } => {
                 self.scene_import_cancel = None;
+                if result.status == ProjectCommandStatus::Validated && result.diagnostics.is_empty()
+                {
+                    return outcome(format!("{label} · 无变化"));
+                }
                 let retained_scene_stale = self
                     .scene
                     .snapshot
@@ -3291,6 +3277,13 @@ impl ProjectController {
                     ..ProjectControllerOutcome::default()
                 }
             }
+            #[cfg(feature = "memory-authoring-test")]
+            ProjectTaskEvent::ProjectSessionSaved {
+                project,
+                session,
+                label,
+                result,
+            } => self.apply_project_session_save(project, session, label, result),
             ProjectTaskEvent::SceneImportCompleted { project, result } => {
                 self.scene_import_cancel = None;
                 if self

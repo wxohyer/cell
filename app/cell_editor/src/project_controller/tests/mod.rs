@@ -1,6 +1,7 @@
 //! Integration regressions for the production Host; no parallel author model.
 use super::*;
 use cell_id::IdGeneratorExt;
+mod save_all_tests;
 #[cfg(feature = "memory-authoring-test")]
 #[path = "session_author_tests.rs"]
 mod session_author_tests;

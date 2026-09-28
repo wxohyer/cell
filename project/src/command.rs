@@ -75,6 +75,8 @@ pub enum ProjectCommand {
     RestoreCheckpoint {
         checkpoint: ProjectCheckpointId,
     },
+    /// Atomically commit all dirty author WorkingCopies as one reversible publication.
+    /// Memory-first sessions with unpublished edits require their separate edit-cursor API.
     SaveAll,
     ReloadExternalChanges,
     CloseProject,

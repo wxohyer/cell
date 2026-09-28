@@ -755,7 +755,13 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .collect::<Vec<_>>(),
         vec!["文件", "编辑", "视图", "帮助"]
     );
-    assert_eq!(groups[0].items.len(), 9);
+    assert_eq!(groups[0].items.len(), 10);
+    assert!(
+        groups[0]
+            .items
+            .iter()
+            .any(|item| item.command == "file.create-checkpoint" && item.title == "创建检查点")
+    );
     assert!(
         groups[0]
             .items

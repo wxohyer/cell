@@ -25,6 +25,7 @@ pub enum CellEditorCommand {
     ImportProject,
     ImportGlb,
     SaveProject,
+    CreateCheckpoint,
     NewBlueprint,
     NewUi,
     NewScene,
@@ -54,6 +55,7 @@ impl CellEditorCommand {
             Self::ImportProject => "file.import-project",
             Self::ImportGlb => "file.import-glb",
             Self::SaveProject => "file.save-project",
+            Self::CreateCheckpoint => "file.create-checkpoint",
             Self::NewBlueprint => "file.new-blueprint",
             Self::NewUi => "file.new-ui",
             Self::NewScene => "file.new-scene",
@@ -83,6 +85,7 @@ impl CellEditorCommand {
             Self::ImportProject => "导入项目…",
             Self::ImportGlb => "导入 GLB…",
             Self::SaveProject => "保存项目",
+            Self::CreateCheckpoint => "创建检查点",
             Self::NewBlueprint => "创建蓝图",
             Self::NewUi => "创建 UI",
             Self::NewScene => "创建场景",
@@ -121,6 +124,7 @@ impl CellEditorCommand {
             Self::Duplicate => Some("CmdOrCtrl+D"),
             Self::SelectAll => Some("CmdOrCtrl+A"),
             Self::Delete
+            | Self::CreateCheckpoint
             | Self::ImportProject
             | Self::ImportGlb
             | Self::Rename
@@ -152,6 +156,7 @@ impl CellEditorCommand {
             Self::Rename => Some("F2"),
             Self::SelectAll => Some("Ctrl+A"),
             Self::ImportImages
+            | Self::CreateCheckpoint
             | Self::ImportProject
             | Self::ImportGlb
             | Self::ImportGaussian
@@ -170,6 +175,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::ImportProject,
     CellEditorCommand::ImportGlb,
     CellEditorCommand::SaveProject,
+    CellEditorCommand::CreateCheckpoint,
     CellEditorCommand::NewBlueprint,
     CellEditorCommand::NewUi,
     CellEditorCommand::NewScene,
@@ -328,6 +334,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::Documentation
             | CellEditorCommand::About => true,
             CellEditorCommand::SaveProject
+            | CellEditorCommand::CreateCheckpoint
             | CellEditorCommand::NewBlueprint
             | CellEditorCommand::NewUi
             | CellEditorCommand::NewScene
@@ -372,6 +379,7 @@ impl CellEditorCommandRegistry {
                 project.open_project(selection)
             }
             CellEditorCommand::SaveProject => project.save_project(),
+            CellEditorCommand::CreateCheckpoint => project.create_checkpoint(),
             CellEditorCommand::ImportProject => {
                 return CellEditorCommandExecution::NeedsProjectImport;
             }

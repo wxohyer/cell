@@ -15,7 +15,7 @@
 | 阶段 | 状态 | 当前证据与下一步 |
 | --- | --- | --- |
 | 0 基线与复现 | 基线完成，复现继续收敛 | E1 隔离项目回归已失败复现；E2 / E6 分别由相应阶段诊断，不预写根因。 |
-| 1 保存与连续提交 | 进行中 | Project 原子 SaveAll、Host 项目级路由、字段回执与失败呈现分别实施。 |
+| 1 保存与连续提交 | 保存已完成自动验证，字段修复进行中 | Project 原子 SaveAll、Host 项目级路由与检查点独立入口通过；Native / Web 总体验收仍待阶段 8。 |
 | 2 启动 / 命中 / AX | 待实施 | 当前只进行无用户作品写入的复现诊断。 |
 | 3 类型化属性 | 待实施 | 与 EUI 构造、领域校验、Inspector 一致映射。 |
 | 4 密码基础 | 待实施 | 真实输入与遮罩投影、语义保护。 |
@@ -38,4 +38,24 @@
 
 ## 提交与验收记录
 
-阶段提交完成后在此登记提交、验证、限制和未完成项。
+### 阶段 0 基线提交
+
+- `b96ef8a8`：文档：记录编辑能力与 AI 接入实施基线。
+
+### 阶段 1a：原子项目保存
+
+- 生产正式 SaveAll 冻结全部 dirty WorkingCopy，构造同一候选 / 正反 Diff，一次发布 Head。
+  权限、引用、依赖、关系与发布失败沿原 ProjectSession / Adapter / 恢复合同验证。
+- 项目菜单与 Cmd/Ctrl+S 复用该入口；增加独立“创建检查点”。无 dirty 时不推进版本或历史。
+- feature 项目保存直接从同一会话取 published revision / EditCursor，不依赖活动编辑器种类；
+  支持已关闭三域文档以及尚无新 accepted edit 的生产 dirty 副本。
+- 原阶段 0 失败用例转绿。实际三个领域 Adapter 的关闭文档、一次版本发布、保存并新 Controller 重开验证通过。
+- `cell_project` 默认全包 235 通过、1 ignored；feature 全包 247 通过、1 ignored。
+  初次 loopback bind 受环境 PermissionDenied 限制，单例另行运行已通过；结果分开记录。
+  新 SaveAll 回归 8 项通过，包括逐持久边界故障恢复、权限、批次关系、完整依赖 Diff 和 Undo/Redo 重开。
+- 应用保存专项默认 / feature 各 4 项通过；命令注册 8 项、菜单 3 项通过；
+  既有三域 feature SaveAll 回归 1 项通过。
+- Project 默认 / feature 及应用默认 wasm32 检查通过；修改文件 fmt、docs 与 diff 门禁收尾复核。
+- 日志：`/tmp/cell-project-save-all-{full,feature-full,loopback,wasm,feature-wasm}.log`、
+  `/tmp/cell-ai-stage1-{save,feature-save,command,menus,feature-mixed,wasm}.log`。
+- 这些结果证明自动与无窗口集成范围；当前没有宣称真实 Native / Web 操作或 MCP 接通通过。

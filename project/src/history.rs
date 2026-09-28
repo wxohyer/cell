@@ -36,6 +36,11 @@ mod import_prepare;
 mod import_staging;
 #[path = "relation_validation.rs"]
 mod relation_validation;
+#[path = "save_all.rs"]
+mod save_all;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "save_all_tests.rs"]
+mod save_all_tests;
 #[path = "session_edit.rs"]
 mod session_edit;
 #[cfg(feature = "memory-first-authoring")]
@@ -874,6 +879,12 @@ where
         if let Err(error) = self.authorize_change_set(&request.principal, &prepared.change, false) {
             return self.failure(request, error);
         }
+        // An empty Save All is a successful observation, not another publication or Undo item.
+        if matches!(request.command, ProjectCommand::SaveAll)
+            && prepared.change.operations().is_empty()
+        {
+            return self.validated(request);
+        }
         if matches!(request.command, ProjectCommand::ImportResourceGraph { .. })
             != prepared.import.is_some()
         {
@@ -1002,6 +1013,7 @@ where
         ids: &mut G,
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
         match &request.command {
+            ProjectCommand::SaveAll => self.prepare_save_all(request, ids),
             ProjectCommand::DuplicateAssets { assets, .. } => {
                 self.authorize(&request.principal, "project.resource.duplicate")?;
                 self.authorize(&request.principal, "project.resource.create")?;

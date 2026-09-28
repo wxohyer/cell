@@ -62,6 +62,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             return fail(self, error);
         }
         if self.published_state.is_none() {
+            // A reopened production session can already contain durable dirty WorkingCopies
+            // without any memory-only edits. Commit those through the regular atomic path;
+            // the unchanged edit cursor still identifies exactly what this save accepted.
+            if self.state.working_copies.values().any(|copy| copy.dirty) {
+                return ProjectSessionSaveResult {
+                    command: self.execute(request).await,
+                    saved_through: self.edit_cursor(),
+                };
+            }
             return ProjectSessionSaveResult {
                 command: self.validated(request),
                 saved_through: self.edit_cursor(),

@@ -96,6 +96,18 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
   处理更新、新增、删除与 dirty 冲突；成功只确认本事务发布的路径，其他外改保留告警。
 - 多文件 Import、Explorer 批量 Move/Copy 与 Checkpoint 均保持单一 ChangeSet/独立生命周期。
 
+`ProjectCommand::SaveAll` 将会话中的所有 dirty 作者 WorkingCopy（包括没有打开编辑页签的资源）
+作为一个完整候选，通过领域保存校验、引用读取授权和跨资源关系校验后一次发布 Head。
+普通 `prepare_command` / `apply_prepared` 可审阅并应用这一个冻结批次，不逐文档发布。
+某一资源校验、权限或发布失败不会提前接受其他资源的保存；未知发布结果沿用项目恢复门禁。
+整批只增加一个保存历史项：Undo 恢复保存前资源版本与 dirty 状态，保留已确认作者正文；
+Redo 恢复整批保存。没有 dirty 副本时返回 `Validated`、空 Diff，不推进 Revision 或历史。
+检查点仍是独立能力，不能代替保存作者副本。
+
+`memory-first-authoring` 的 `save_all_session_edits` 继续检查冻结的 published revision 与
+EditCursor，返回 `saved_through`。若会话仅含从生产模式重开的 dirty 副本而没有未发布会话编辑，
+该接口复用生产 SaveAll，编辑游标保持不变；有未发布会话编辑时不能绕过专用保存协议。
+
 Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session 不会被静默升级。
 `DesktopProjectStartup` 为正式编辑器与 Arena 统一解析启动环境：`CELL_PROJECT_PATH` 指定工程，
 `CELL_PROJECT_ACCESS=writable|read-only` 指定此次启动打开的访问模式，缺省为 `writable`。

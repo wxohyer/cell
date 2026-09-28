@@ -18,6 +18,8 @@ use crate::{
 };
 
 thread_local! {
+    static ATTRIBUTE_TEXT: ParsedTemplate = parsed("attribute-text", include_str!("../ui/inspector_attribute_text_row.eui.xml"));
+    static ATTRIBUTE_CHOICE: ParsedTemplate = parsed("attribute-choice", include_str!("../ui/inspector_attribute_choice_row.eui.xml"));
     static TEXT: ParsedTemplate = parsed("text", include_str!("../ui/inspector_text_row.eui.xml"));
     static PADDING: ParsedTemplate = parsed("padding", include_str!("../ui/inspector_padding_row.eui.xml"));
     static MARGIN_SUMMARY: ParsedTemplate = parsed("margin-summary", include_str!("../ui/inspector_margin_summary.eui.xml"));
@@ -77,6 +79,7 @@ pub struct UiInspectorRows {
     padding_group: WidgetId,
     slot_visible: WidgetId,
     padding_visible: WidgetId,
+    attribute_visible: WidgetId,
     current: Vec<FieldRowKey<Target>>,
     draft_leases: BTreeMap<FieldRowKey<Target>, UiInspectorLease>,
     submitted: BTreeMap<FieldRowKey<Target>, FieldSubmission>,
@@ -101,11 +104,13 @@ impl UiInspectorRows {
                 id("ui-inspector-slot-rows")?,
                 id("ui-inspector-padding-rows")?,
                 id("ui-inspector-margin-summary")?,
+                id("ui-inspector-attribute-rows")?,
             ),
             slot_group: id("ui-slot-group")?,
             padding_group: id("ui-padding-group")?,
             slot_visible: id("ui-slot-visible")?,
             padding_visible: id("ui-padding-visible")?,
+            attribute_visible: id("ui-attribute-visible")?,
             current: Vec::new(),
             draft_leases: BTreeMap::new(),
             submitted: BTreeMap::new(),
@@ -133,7 +138,7 @@ impl UiInspectorRows {
                 snapshot
                     .fields
                     .iter()
-                    .filter(|field| field.key != "slot.section")
+                    .filter(|field| field.key != "slot.section" && field.key != "attribute.section")
                     .map(|field| {
                         let targets = if snapshot.selected_nodes.is_empty() {
                             vec![snapshot.selected]
@@ -155,6 +160,12 @@ impl UiInspectorRows {
                 let mut factories = eui::WidgetFactoryRegistry::new();
                 eui_components::register_declarative_factories(&mut factories)?;
                 match key.variant.as_str() {
+                    "choice-v1" if key.field.starts_with("attribute.") => {
+                        ATTRIBUTE_CHOICE.with(|row| row.instantiate(&factories, &theme))
+                    }
+                    "text-v1" if key.field.starts_with("attribute.") => {
+                        ATTRIBUTE_TEXT.with(|row| row.instantiate(&factories, &theme))
+                    }
                     "boolean-v1" => BOOLEAN.with(|row| row.instantiate(&factories, &theme)),
                     "choice-v1" => CHOICE.with(|row| row.instantiate(&factories, &theme)),
                     "alignment-v1" => ALIGNMENT.with(|row| row.instantiate(&factories, &theme)),
@@ -183,6 +194,10 @@ impl UiInspectorRows {
         let heading = fields.iter().find(|field| field.key == "slot.section");
         for (id, visible) in [
             (self.slot_visible, heading.is_some()),
+            (
+                self.attribute_visible,
+                fields.iter().any(|field| field.attribute.is_some()),
+            ),
             (
                 self.padding_visible,
                 fields
@@ -224,12 +239,13 @@ impl UiInspectorRows {
                 });
         }
         if let Some((_, snapshot)) = snapshot {
-            for (key, spec) in self.current.iter().zip(
-                snapshot
-                    .fields
+            for (key, spec) in
+                self.current
                     .iter()
-                    .filter(|field| field.key != "slot.section"),
-            ) {
+                    .zip(snapshot.fields.iter().filter(|field| {
+                        field.key != "slot.section" && field.key != "attribute.section"
+                    }))
+            {
                 let row = self.rows.row(key).expect("reconciled UI Inspector field");
                 let editing = snapshot.editable
                     && spec.editor != UiInspectorEditorKind::ReadOnly
@@ -257,6 +273,40 @@ impl UiInspectorRows {
                                 .set_text(text);
                         });
                 }
+                if let Some(attribute) = &spec.attribute {
+                    let source = row.id("ui-row-source").expect("attribute source label");
+                    let reset = row.id("ui-row-reset").expect("attribute reset");
+                    let label = match attribute.source {
+                        crate::inspector_schema::UiInspectorValueSource::Default => "默认 / 主题",
+                        crate::inspector_schema::UiInspectorValueSource::CssLiteral => "来自 CSS",
+                        crate::inspector_schema::UiInspectorValueSource::CssToken => {
+                            "来自 CSS · 主题 token"
+                        }
+                        crate::inspector_schema::UiInspectorValueSource::Literal => "此控件自定义",
+                        crate::inspector_schema::UiInspectorValueSource::Token => {
+                            "此控件 · 主题 token"
+                        }
+                        crate::inspector_schema::UiInspectorValueSource::Mixed => "来源 / 值不同",
+                    };
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(source, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::Label>()
+                                .unwrap()
+                                .set_text(label)
+                        });
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(reset, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::Button>()
+                                .unwrap()
+                                .set_enabled(editing && attribute.resettable)
+                        });
+                }
                 match key.variant.as_str() {
                     "boolean-v1" => {
                         let id = row.id("ui-row-boolean").expect("boolean control");
@@ -274,7 +324,12 @@ impl UiInspectorRows {
                             if select.options().is_empty() {
                                 select.set_option_items(choices(spec));
                             }
-                            select.set_value(Some(&spec.value));
+                            select.style_mut().placeholder = if spec.mixed {
+                                "多个值".into()
+                            } else {
+                                spec.value.clone()
+                            };
+                            select.set_value(if spec.mixed { None } else { Some(&spec.value) });
                             select.set_enabled(editing);
                         });
                     }
@@ -382,12 +437,8 @@ impl UiInspectorRows {
                                     .as_any_mut()
                                     .downcast_mut::<eui::TextInput>()
                                     .unwrap();
-                                let display = if spec.value == "多个值" {
-                                    ""
-                                } else {
-                                    &spec.value
-                                };
-                                input.set_placeholder(if spec.value == "多个值" {
+                                let display = if spec.mixed { "" } else { &spec.value };
+                                input.set_placeholder(if spec.mixed {
                                     "多个值"
                                 } else if spec.key == "slot.item.margin" {
                                     "单值或左,上,右,下"
@@ -467,7 +518,7 @@ impl UiInspectorRows {
             .retain(|_, item| item.pending.is_some() || item.rejected.is_some());
         self.draft_leases.remove(&key);
         let value = pending.unwrap_or_else(|| {
-            if spec.value == "多个值" {
+            if spec.mixed {
                 String::new()
             } else {
                 spec.value.clone()
@@ -584,6 +635,24 @@ impl UiInspectorRows {
         let Some(spec) = snapshot.fields.iter().find(|field| field.key == key.field) else {
             return true;
         };
+        if action.kind == UiActionKind::Activated
+            && spec.attribute.is_some()
+            && self.rows.row(&key).and_then(|row| row.id("ui-row-reset")) == Some(action.source)
+        {
+            let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
+            match views.reset_inspector_attribute(frozen, &spec.key) {
+                Ok(true) => {
+                    let text = self.rows.row(&key).and_then(|row| row.id("ui-row-text"));
+                    if text.is_some() && ui.runtime().scene().focused_widget() == text {
+                        self.cancel_focused_draft(ui, views);
+                    }
+                    self.submitted.remove(&key);
+                    self.draft_leases.remove(&key);
+                }
+                _ => {}
+            }
+            return true;
+        }
         let value = match (&action.kind, &action.value) {
             (UiActionKind::Submitted, UiActionValue::Text(value)) if key.variant == "text-v1" => {
                 value.clone()
@@ -639,7 +708,32 @@ impl UiInspectorRows {
                 return true;
             }
             self.batch_submissions.insert(action.source, value.clone());
-            let unchanged = if spec.key == "widget.text" {
+            let touched = self.draft_leases.contains_key(&key);
+            let unchanged = if spec.attribute.as_ref().is_some_and(|attribute| {
+                !touched
+                    && (spec.mixed
+                        || attribute.source
+                            != crate::inspector_schema::UiInspectorValueSource::Literal
+                            && attribute.source
+                                != crate::inspector_schema::UiInspectorValueSource::Token)
+            }) {
+                true
+            } else if spec.attribute.as_ref().is_some_and(|attribute| {
+                touched
+                    && (attribute.source
+                        == crate::inspector_schema::UiInspectorValueSource::CssLiteral
+                        || attribute.source
+                            == crate::inspector_schema::UiInspectorValueSource::CssToken
+                        || attribute.source
+                            == crate::inspector_schema::UiInspectorValueSource::Default)
+            }) {
+                false
+            } else if spec.key == "widget.text"
+                || spec
+                    .attribute
+                    .as_ref()
+                    .is_some_and(|attribute| attribute.literal_text)
+            {
                 value == spec.value
             } else {
                 value.trim() == spec.value.trim()
@@ -699,13 +793,15 @@ impl UiInspectorRows {
                         });
                 }
             }
-            Ok(false) | Err(_) if action.kind == UiActionKind::Submitted => {
+            result @ (Ok(false) | Err(_)) if action.kind == UiActionKind::Submitted => {
                 let error = if snapshot.busy {
                     "项目正在处理前一笔修改；此字段尚未接受，请稍后重新确认".to_owned()
                 } else if !snapshot.editable {
                     "当前界面不可编辑；此字段尚未接受".to_owned()
                 } else if frozen.revision != snapshot.revision {
                     "编辑基线已变化；此字段尚未接受，请重新确认".to_owned()
+                } else if let Err(error) = result {
+                    format!("{error}；此字段尚未接受")
                 } else if spec.key == "slot.item.margin" {
                     "请输入一个数或左、上、右、下四个逗号分隔的数；原值未变".to_owned()
                 } else {
@@ -804,7 +900,9 @@ fn variant(field: &UiInspectorFieldSpec) -> &'static str {
         UiInspectorEditorKind::Boolean => "boolean-v1",
         UiInspectorEditorKind::Alignment => "alignment-v1",
         UiInspectorEditorKind::AnchorPreset => "anchor-v1",
-        UiInspectorEditorKind::DockRegion | UiInspectorEditorKind::Unit => "choice-v1",
+        UiInspectorEditorKind::Choice
+        | UiInspectorEditorKind::DockRegion
+        | UiInspectorEditorKind::Unit => "choice-v1",
         UiInspectorEditorKind::Toggle => "toggle-v1",
         UiInspectorEditorKind::ReadOnly | UiInspectorEditorKind::Heading => "label-v1",
         _ => "text-v1",
@@ -822,6 +920,13 @@ fn alignment_axis(key: &str) -> AlignmentAxis {
 }
 
 fn choices(field: &UiInspectorFieldSpec) -> Vec<eui::SelectOption> {
+    if let Some(attribute) = &field.attribute {
+        return attribute
+            .choices
+            .iter()
+            .map(|(value, label)| eui::SelectOption::new(value, label))
+            .collect();
+    }
     let values: &[&str] = match field.editor {
         UiInspectorEditorKind::Boolean => &["true", "false"],
         UiInspectorEditorKind::DockRegion => &["Top", "Bottom", "Left", "Right", "Center"],
@@ -1152,7 +1257,9 @@ mod tests {
                 key: "slot.item.width".into(),
                 label: "宽度".into(),
                 value: "120px".into(),
-                editor: UiInspectorEditorKind::Length
+                editor: UiInspectorEditorKind::Length,
+                attribute: None,
+                mixed: false,
             },
             "120"
         ));
@@ -1397,6 +1504,91 @@ mod tests {
         assert!(
             matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperty { value: cell_semantics::SemanticValue::Text(value), .. }] if value == "  ")
         );
+    }
+
+    #[test]
+    fn attribute_reset_routes_one_null_batch_and_reveals_css_without_changing_the_stylesheet() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let mut document = (*original).clone();
+        document.nodes.get_mut(&node).unwrap().tag = "Label".into();
+        document
+            .nodes
+            .get_mut(&node)
+            .unwrap()
+            .attributes
+            .insert("font-size".into(), "34".into());
+        document.stylesheet = "Label { font-size: 21; }".into();
+        views.set_document(Some(Arc::new(document.clone())), 10);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let input = control(&mut rows, "attribute.font-size", "ui-row-text");
+        let reset = control(&mut rows, "attribute.font-size", "ui-row-reset");
+        rows.begin_action_batch(&views);
+        assert!(rows.handle_action(
+            &UiAction::new(reset, UiActionKind::Activated),
+            &views,
+            &mut ui
+        ));
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, revision: 10 }] if edits.len() == 1 && edits[0].value == cell_semantics::SemanticValue::Null)
+        );
+        document
+            .nodes
+            .get_mut(&node)
+            .unwrap()
+            .attributes
+            .remove("font-size");
+        views.set_document(Some(Arc::new(document.clone())), 11);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(text(&ui, input), ("21".into(), None));
+        assert_eq!(document.stylesheet, "Label { font-size: 21; }");
+        assert!(
+            !ui.runtime()
+                .scene()
+                .with_widget(reset, |widget| widget.is_enabled())
+                .unwrap()
+        );
+        assert_eq!(
+            control(&mut rows, "attribute.font-size", "ui-row-text"),
+            input
+        );
+    }
+
+    #[test]
+    fn attribute_text_keeps_literal_spaces_and_default_blur_does_not_materialize_an_override() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let mut document = (*original).clone();
+        document.nodes.get_mut(&node).unwrap().tag = "TextInput".into();
+        document
+            .nodes
+            .get_mut(&node)
+            .unwrap()
+            .attributes
+            .insert("placeholder".into(), "多个值".into());
+        views.set_document(Some(Arc::new(document)), 10);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let placeholder = control(&mut rows, "attribute.placeholder", "ui-row-text");
+        assert_eq!(
+            text(&ui, placeholder).0,
+            "多个值",
+            "an authored literal is not mixed selection"
+        );
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, placeholder, "  多个值  ");
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("  多个值  ".into()))
+        );
+        let font = control(&mut rows, "attribute.font-size", "ui-row-text");
+        rows.begin_action_batch(&views);
+        rows.handle_action(
+            &UiAction::new(font, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("".into())),
+            &views,
+            &mut ui,
+        );
+        assert!(views.drain_actions().is_empty());
     }
 
     #[test]

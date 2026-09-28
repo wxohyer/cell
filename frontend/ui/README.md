@@ -69,3 +69,29 @@ the host-sized root or fixed viewing frame; a small fit may be below 10%. Explic
 zoom persists through subsequent layout and resize; only an explicit fit changes it.
 All these choices are per-document view state and do not enter author serialization,
 revision, save format or history.
+
+## 控件配置与外观
+
+Inspector 在原身份、父容器和 Slot 后提供默认折叠的“控件配置与外观”组。
+按真实注册能力及明确白名单开放 TextInput 占位文字、密码遮罩、禁用、只读、失焦提交和静态提示；
+Label 字号、有限字重、字体族、对齐及颜色；Button 类型、启用与常用状态样式；Frame 装饰、内容边距和阴影。
+外部尺寸、Anchor 与 Margin 仍在父 Slot。绑定、on-*、command 和业务校验入口不在本组。
+
+每行标出默认/主题、CSS、此控件字面值、主题 token 或混合来源。文字/token 编辑和有限枚举选择
+保留作者原始值；占位文字、静态提示的空格不被修剪。重置只删除该控件属性覆盖，重新使用作者
+stylesheet 与主题优先级，不修改共享 CSS。旧 readonly 在明确修改/重置时与 read-only 一起原子规范化。
+多选只显示共通能力；一次修改进入 `UiAuthorAction::SetProperties` 和正式 `ui.properties_set`，
+整批纯校验、一次事务/历史。无效候选不改作者；现有 Busy、冻结基线、错误保留和显式重新确认继续适用。
+
+Host Theme 透传内层 LayoutPreview，主题切换通过已有 style adapter 保留预览/Widget 身份和输入状态；
+必要的布局更新由原几何 generation 观察，不改变作者 revision。字体族使用已注册字体及 fallback；
+有限字重是 400/600，完整字体浏览、下载、系统自动填充与复杂 CJK 多权重回退另行规划。
+
+## 预览语义访问
+
+`observe_preview_automation` 只读观察当前成功预览，返回脱敏语义、来源与几何租约；
+`preview_canvas_transform` 返回外层画布 bounds、pan 和实际 zoom，供 Host 映射坐标。
+`perform_preview_automation` 要求预览模式、对应作者 revision 和真实 Host 焦点，
+通过内层 UiScene 标准语义路径执行；UiFrame 平台效果进入原平台队列。ScrollIntoView 保留当前焦点。
+基础 Label、Button、TextInput 提供原生 AX 代理，验证完整 source、预览/布局租约与裁剪边界；
+复杂浮层动作仍明确拒绝。密码输入不暴露 value/selection。运行输入不改变作者文档或 Undo 历史。

@@ -27,6 +27,7 @@ impl UiDocument {
         images: SharedImageAtlas,
     ) -> (WidgetRef, Self) {
         let views = UiAuthorViews::new();
+        views.set_theme(*theme).expect("validated Host theme");
         views.set_resources(font, images);
         let mut factories = WidgetFactoryRegistry::new();
         eui_components::register_declarative_factories(&mut factories)

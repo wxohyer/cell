@@ -17,11 +17,11 @@
 | 0 基线与复现 | 基线完成，复现继续收敛 | E1 隔离项目回归已失败复现；E2 / E6 分别由相应阶段诊断，不预写根因。 |
 | 1 保存与连续提交 | 已实现并通过自动验证 | 原子保存及字段确定结果反馈通过；Native Cmd+S 已核对，完整 Native / Web 总体验收仍待阶段 8。 |
 | 2 启动 / 命中 / AX | 代码与定向回归完成，最终平台复验中 | 首树同步缓存、资源与菜单条目、独立作者目标 lease 已接；Native / Web 最新包继续复核。 |
-| 3 类型化属性 | 领域批量命令完成，Inspector 整合中 | 同一基线原子属性批次通过；界面字段及保存重开验证继续。 |
+| 3 类型化属性 | 已实现并通过 GUI / 无窗口回归 | 按真实控件能力配置、多选批次、来源与重置，保存重开和 Diff 等价通过。 |
 | 4 密码基础 | EUI 基础完成，平台观察整合中 | grapheme 遮罩、输入、日志和语义保护通过；Native / Web 与预览代理继续验证。 |
-| 5 视觉字段 | EUI 基础完成，Inspector 整合中 | 实际样式能力、按钮类型、对齐与真实 400 / 600 字重通过。 |
+| 5 视觉字段 | 已实现并通过专项 | 常用视觉字段、CSS / token / 默认来源、重置、主题原位刷新与有限真实字重通过。 |
 | 6 AI 接入 | 正式查询与端点完成，Host 最后整合中 | 默认只读及显式写委派、原 prepared 与回执通过；实际 Native MCP 主路径已接通。 |
-| 7 预览观察与代理 | 待实施 | 来源、generation、坐标映射与基础动作。 |
+| 7 预览观察与代理 | 已实现并通过专项，最后运行验收中 | 完整来源 / 几何与原输入事务；Host 组合租约、密码保护、Native AX 代理通过。Web paste 红项继续定位。 |
 | 8 总验收 | 待实施 | 默认 / feature、Native / Web、真实 AI 连接与保存重开分别验证。 |
 
 ## 阶段 0 证据
@@ -178,3 +178,23 @@
   consumer bounds 证明不能将 NoFrame 直接归因零尺寸。最终正式 Canvas + Palette 回归定位
   render epoch 污染作者目标 lease；焦点 / 绘制不改变作者目标，作者 revision / busy 仍使旧目标失效。
   新鲜 Native NoFrame 和 Web 指针红证据由最新运行包复验关闭。
+
+### 阶段 3 / 5b 与 7a：前端配置、主题与嵌入预览
+
+- Inspector 控件配置 / 外观组默认折叠，放在原 Slot 之后；仅投影真正支持的字段，
+  多选显示共同能力；来源提示、字面值 / token、Null 重置统一走正式属性批次。
+- GUI AX 输入、键盘枚举、保存重开；多选一次事务 / 一次 Undo；GUI 与 headless SemanticDiff 等价；
+  聚焦文字时点击重置不补交旧 Draft，三项应用回归全部通过。E6 五项集成复验通过。
+- 主题透传保留预览 Widget 身份，重新显露 CSS / token / 默认来源；同一作者 Arc 不被改写。
+- 完整预览 source 层级 / role / 状态 / bounds / clip、opaque lease，以及基础语义操作进入原 EUI 事务；
+  IME / clipboard 效果交回原 Host 队列，运行输入不形成作者历史。
+- 密码正文 / 选区 / Debug 保护；敏感 edit_revision 不进入公开 hash，每个真实编辑输入事务和已接受
+  perform 使用与输入效果无关的临时 nonce。同值 / 异值密码不能借 lease 比较产生相等性旁路。
+- Native 基础代理对象绑定预览实例、来源、作者版本、外层变换与实际几何，
+  不把纯重新测量序号当对象身份；修复同次 owner FocusIn 使第一次 AX SetValue 失效。
+  MCP 观察仍保留严格完整 lease；真正缩放、重建和切文档使旧观察失效。
+- Palette 作者目标 generation 与渲染 epoch 分离；真实 Canvas + Palette 四项回归通过。
+- frontend 原全包 105 通过、1 ignored；本轮追加预览安全回归定向 8、Native 代理 4 项通过；
+  当前 frontend wasm、369 篇文档与 diff 检查通过。实际 CellEditor 预览 default / feature 各 4 项通过。
+- 上述共享 AuthorView 配置、预览入口与 Palette lease 按同一前端边界整体提交，保持接口可编译。
+  最终 Native AX / Web paste / 新包视觉继续阶段 8，不以这些自动回归冒充运行通过。

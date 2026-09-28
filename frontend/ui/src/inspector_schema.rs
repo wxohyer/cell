@@ -11,6 +11,7 @@ use ui_editor::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiInspectorEditorKind {
     Text,
+    Choice,
     Boolean,
     Number,
     Length,
@@ -25,11 +26,31 @@ pub enum UiInspectorEditorKind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum UiInspectorValueSource {
+    Default,
+    CssLiteral,
+    CssToken,
+    Literal,
+    Token,
+    Mixed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UiInspectorAttribute {
+    pub source: UiInspectorValueSource,
+    pub resettable: bool,
+    pub choices: Vec<(String, String)>,
+    pub literal_text: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UiInspectorFieldSpec {
     pub key: String,
     pub label: String,
     pub value: String,
     pub editor: UiInspectorEditorKind,
+    pub attribute: Option<UiInspectorAttribute>,
+    pub mixed: bool,
 }
 
 fn field(
@@ -43,6 +64,8 @@ fn field(
         label: label.into(),
         value: value.into(),
         editor,
+        attribute: None,
+        mixed: false,
     }
 }
 
@@ -51,6 +74,22 @@ pub fn project_inspector_fields(
     selected: Option<UiNodeId>,
     selected_nodes: &[UiNodeId],
     preset_keep_rect: bool,
+) -> Vec<UiInspectorFieldSpec> {
+    project_inspector_fields_with_registry(
+        document,
+        selected,
+        selected_nodes,
+        preset_keep_rect,
+        &eui::WidgetFactoryRegistry::new(),
+    )
+}
+
+pub fn project_inspector_fields_with_registry(
+    document: &LayoutDocument,
+    selected: Option<UiNodeId>,
+    selected_nodes: &[UiNodeId],
+    preset_keep_rect: bool,
+    registry: &eui::WidgetFactoryRegistry,
 ) -> Vec<UiInspectorFieldSpec> {
     use UiInspectorEditorKind as Editor;
     let Some(node) = selected.and_then(|id| document.nodes.get(&id)) else {
@@ -109,6 +148,12 @@ pub fn project_inspector_fields(
             ));
         }
     }
+    rows.extend(attribute_fields(
+        document,
+        node.id,
+        selected_nodes,
+        registry,
+    ));
     let Some(slot) = incoming(document, selected) else {
         return rows;
     };
@@ -168,7 +213,7 @@ pub fn project_inspector_fields(
                 "item.margin.bottom" => "下".into(),
                 _ => spec.label,
             },
-            spec.value,
+            spec.value.clone(),
             match spec.editor {
                 SlotFieldEditorKind::ReadOnly => Editor::ReadOnly,
                 SlotFieldEditorKind::Boolean => Editor::Boolean,
@@ -252,6 +297,11 @@ pub fn project_inspector_fields(
                 let field = rows.remove(index);
                 rows.insert(section + 1 + offset, field);
             }
+        }
+    }
+    for row in &mut rows {
+        if row.attribute.is_none() && row.key.starts_with("slot.") && row.value == "多个值" {
+            row.mixed = true;
         }
     }
     rows
@@ -444,4 +494,312 @@ mod tests {
         );
         assert!(rows.iter().any(|row| row.key == "slot.overlay.horizontal"));
     }
+}
+
+struct AttributeDefinition {
+    key: &'static str,
+    label: &'static str,
+    tags: &'static [&'static str],
+    choices: &'static [(&'static str, &'static str)],
+    default: &'static str,
+    text: bool,
+}
+
+fn attribute_definitions() -> Vec<AttributeDefinition> {
+    let mut definitions = vec![
+        AttributeDefinition {
+            key: "placeholder",
+            label: "占位文字",
+            tags: &["TextInput"],
+            choices: &[],
+            default: "",
+            text: true,
+        },
+        AttributeDefinition {
+            key: "password",
+            label: "密码遮罩",
+            tags: &["TextInput"],
+            choices: &[("false", "否"), ("true", "是")],
+            default: "false",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "disabled",
+            label: "禁用",
+            tags: &["TextInput"],
+            choices: &[("false", "否"), ("true", "是")],
+            default: "false",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "read-only",
+            label: "只读",
+            tags: &["TextInput"],
+            choices: &[("false", "否"), ("true", "是")],
+            default: "false",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "submit-on-blur",
+            label: "失焦提交",
+            tags: &["TextInput"],
+            choices: &[("false", "否"), ("true", "是")],
+            default: "false",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "error",
+            label: "静态提示",
+            tags: &["TextInput"],
+            choices: &[],
+            default: "",
+            text: true,
+        },
+        AttributeDefinition {
+            key: "enabled",
+            label: "启用",
+            tags: &["Button"],
+            choices: &[("false", "否"), ("true", "是")],
+            default: "true",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "type",
+            label: "按钮类型",
+            tags: &["Button"],
+            choices: &[("primary", "主要"), ("secondary", "次要"), ("text", "文本")],
+            default: "secondary",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "font-weight",
+            label: "字重",
+            tags: &["Label", "Button", "TextInput"],
+            choices: &[("400", "常规"), ("600", "半粗")],
+            default: "400",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "text-align",
+            label: "文本对齐",
+            tags: &["Label"],
+            choices: &[("left", "左"), ("center", "中"), ("right", "右")],
+            default: "left",
+            text: false,
+        },
+    ];
+    for (key, label, tags) in [
+        ("font-size", "字号", &["Label", "Button", "TextInput"][..]),
+        ("font-family", "字体族", &["Label"][..]),
+        ("color", "文字颜色", &["Label", "Button", "TextInput"][..]),
+        (
+            "background",
+            "背景",
+            &["Label", "Button", "TextInput", "Frame"][..],
+        ),
+        (
+            "border-color",
+            "边框颜色",
+            &["Label", "Button", "TextInput", "Frame"][..],
+        ),
+        (
+            "border-width",
+            "边框厚度",
+            &["Label", "Button", "TextInput", "Frame"][..],
+        ),
+        (
+            "corner-radius",
+            "圆角",
+            &["Button", "TextInput", "Frame"][..],
+        ),
+        (
+            "padding",
+            "内容边距",
+            &["Label", "Button", "TextInput", "Frame"][..],
+        ),
+        ("hover-background", "悬停背景", &["Button"][..]),
+        ("hover-color", "悬停文字", &["Button"][..]),
+        ("focus-background", "聚焦背景", &["Button"][..]),
+        ("pressed-background", "按下背景", &["Button"][..]),
+        ("focus-border-color", "聚焦边框", &["TextInput"][..]),
+        ("placeholder-color", "占位颜色", &["TextInput"][..]),
+        ("background-hover", "悬停背景", &["TextInput"][..]),
+        ("background-focus", "聚焦背景", &["TextInput"][..]),
+        ("background-disabled", "禁用背景", &["TextInput"][..]),
+        ("background-read-only", "只读背景", &["TextInput"][..]),
+        ("border-disabled", "禁用边框", &["TextInput"][..]),
+        ("text-disabled", "禁用文字", &["TextInput"][..]),
+        ("text-read-only", "只读文字", &["TextInput"][..]),
+        ("shadow-color", "阴影颜色", &["Frame"][..]),
+        ("shadow-offset", "阴影偏移", &["Frame"][..]),
+        ("shadow-blur", "阴影模糊", &["Frame"][..]),
+        ("shadow-spread", "阴影扩散", &["Frame"][..]),
+    ] {
+        definitions.push(AttributeDefinition {
+            key,
+            label,
+            tags,
+            choices: &[],
+            default: "",
+            text: false,
+        });
+    }
+    definitions
+}
+
+fn attribute_fields(
+    document: &LayoutDocument,
+    selected: UiNodeId,
+    selected_nodes: &[UiNodeId],
+    registry: &eui::WidgetFactoryRegistry,
+) -> Vec<UiInspectorFieldSpec> {
+    use UiInspectorValueSource as Source;
+    let targets = if selected_nodes.is_empty() {
+        vec![selected]
+    } else {
+        selected_nodes.to_vec()
+    };
+    let styles = eui::StyleSheet::parse(&document.stylesheet).ok();
+    let mut rows = Vec::new();
+    for definition in attribute_definitions() {
+        let mut values = Vec::new();
+        for id in &targets {
+            let Some(node) = document.nodes.get(id) else {
+                values.clear();
+                break;
+            };
+            let Some(descriptor) = registry.descriptor(&node.tag) else {
+                values.clear();
+                break;
+            };
+            let supported_styles = registry
+                .supported_style_fields(&node.tag)
+                .unwrap_or_default();
+            if !definition.tags.contains(&node.tag.as_str())
+                || (!descriptor
+                    .properties
+                    .iter()
+                    .any(|key| key == definition.key)
+                    && !supported_styles.iter().any(|key| key == definition.key))
+            {
+                values.clear();
+                break;
+            }
+            let own = node.attributes.get(definition.key).or_else(|| {
+                if definition.key == "read-only" {
+                    node.attributes.get("readonly")
+                } else {
+                    None
+                }
+            });
+            let css = if supported_styles.iter().any(|key| key == definition.key) {
+                styles
+                    .as_ref()
+                    .and_then(|sheet| {
+                        let mut attributes = node.attributes.clone();
+                        attributes.insert("id".into(), node.name.clone());
+                        sheet
+                            .resolve(&eui::UiElement {
+                                source_key: None,
+                                tag: node.tag.clone(),
+                                attributes,
+                                children: Vec::new(),
+                                text: node.text.clone(),
+                            })
+                            .ok()
+                    })
+                    .map(|style| style.source(definition.key))
+            } else {
+                None
+            };
+            let (value, source) = if let Some(value) = own {
+                (
+                    value.clone(),
+                    if matches!(
+                        eui::declarative::StyleSource::parse(value),
+                        eui::declarative::StyleSource::ThemeToken(_)
+                    ) && !definition.text
+                    {
+                        Source::Token
+                    } else {
+                        Source::Literal
+                    },
+                )
+            } else {
+                match css {
+                    Some(eui::declarative::StyleSource::Literal(value)) => {
+                        (value, Source::CssLiteral)
+                    }
+                    Some(eui::declarative::StyleSource::ThemeToken(key)) => {
+                        (format!("token({key})"), Source::CssToken)
+                    }
+                    _ => (definition.default.into(), Source::Default),
+                }
+            };
+            values.push((value, source, own.is_some()));
+        }
+        if values.len() != targets.len() {
+            continue;
+        }
+        let mixed = values.iter().any(|value| value.0 != values[0].0);
+        let sources_mixed = values
+            .iter()
+            .any(|value| value.1 != values[0].1 || value.2 != values[0].2);
+        let value = if mixed {
+            "多个值".into()
+        } else {
+            values[0].0.clone()
+        };
+        let source = if mixed || sources_mixed {
+            Source::Mixed
+        } else {
+            values[0].1.clone()
+        };
+        let mut row = field(
+            format!("attribute.{}", definition.key),
+            definition.label,
+            value,
+            if definition.choices.is_empty() {
+                UiInspectorEditorKind::Text
+            } else {
+                UiInspectorEditorKind::Choice
+            },
+        );
+        row.mixed = mixed;
+        row.attribute = Some(UiInspectorAttribute {
+            source,
+            resettable: values.iter().any(|value| value.2),
+            choices: definition
+                .choices
+                .iter()
+                .map(|(value, label)| ((*value).into(), (*label).into()))
+                .collect(),
+            literal_text: definition.text,
+        });
+        rows.push(row);
+    }
+    if !rows.is_empty() {
+        rows.insert(
+            0,
+            field(
+                "attribute.section",
+                "控件配置与外观",
+                "",
+                UiInspectorEditorKind::Heading,
+            ),
+        );
+    }
+    rows
+}
+
+pub fn attribute_is_supported(registry: &eui::WidgetFactoryRegistry, tag: &str, key: &str) -> bool {
+    attribute_definitions()
+        .into_iter()
+        .any(|definition| definition.key == key && definition.tags.contains(&tag))
+        && registry.descriptor(tag).is_some_and(|descriptor| {
+            descriptor.properties.iter().any(|value| value == key)
+                || registry
+                    .supported_style_fields(tag)
+                    .is_some_and(|fields| fields.iter().any(|value| value == key))
+        })
 }

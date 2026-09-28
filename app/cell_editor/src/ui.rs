@@ -960,6 +960,11 @@ impl CellEditor {
                 UiAuthorAction::Save { root, revision } if valid(root, revision) => {
                     self.project_controller.ui_save()
                 }
+                UiAuthorAction::SetProperties { edits, revision }
+                    if !edits.is_empty() && edits.iter().all(|edit| valid(edit.node, revision)) =>
+                {
+                    self.project_controller.ui_set_properties(edits)
+                }
                 UiAuthorAction::SetProperty {
                     node,
                     revision,

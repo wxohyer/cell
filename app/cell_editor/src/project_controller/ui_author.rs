@@ -590,6 +590,16 @@ impl ProjectController {
             BTreeMap::from([(name("ui.slot"), value)]),
         )
     }
+    pub fn ui_set_properties(
+        &mut self,
+        edits: Vec<ui_editor::author_commands::UiPropertyEdit>,
+    ) -> ProjectControllerOutcome {
+        self.ui_apply_plan(UiAuthorCommandPlan::properties_set(
+            self.active_ui_asset(),
+            edits,
+        ))
+    }
+
     pub fn ui_set_property(
         &mut self,
         property: &str,

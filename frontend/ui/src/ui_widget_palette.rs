@@ -399,7 +399,7 @@ impl PaletteRow {
             root: d.root,
             parent,
             revision: s.revision,
-            epoch: s.epoch,
+            epoch: s.author_target_generation(),
         })
     }
     fn activate(&self, lease: Lease) {
@@ -666,5 +666,97 @@ mod tests {
         assert!(
             matches!(views.drain_actions().as_slice(),[UiAuthorAction::Create{tag,..}] if tag=="Button")
         );
+    }
+
+    #[test]
+    fn card_lease_is_stable_through_render_epoch_but_not_author_target_changes() {
+        let views = fixture();
+        let mut row = PaletteRow::new("Button".into(), views.state.clone());
+        let lease = row.lease().unwrap();
+        let id = row.semantics_children()[0].id;
+        // A real nested preview frame uses this same collection path.
+        let mut frame = eui::UiFrame::default();
+        frame.mesh_changed = true;
+        views.state.borrow_mut().collect_platform(frame);
+        assert!(row.lease() == Some(lease));
+        assert_eq!(row.semantics_children()[0].id, id);
+        row.perform_semantics_action(id, &eui::SemanticsAction::Activate)
+            .unwrap();
+        assert_eq!(views.drain_actions().len(), 1);
+        let document = views.state.borrow().document.clone();
+        views.set_document(document, 5);
+        assert_ne!(row.semantics_children()[0].id, id);
+        assert!(
+            row.perform_semantics_action(id, &eui::SemanticsAction::Activate)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn actual_canvas_and_palette_keep_fresh_virtual_card_through_focus_and_mouse_gesture() {
+        let views = fixture();
+        let mut registry = WidgetFactoryRegistry::new();
+        views.register_factories(&mut registry).unwrap();
+        let mut built = eui::declarative::UiDocument::parse(
+            "<HBox><UiAuthorCanvas id=\"canvas\"/><UiAuthorPalette id=\"palette\"/></HBox>",
+        )
+        .unwrap()
+        .build(&eui::declarative::StyleSheet::default(), &registry)
+        .unwrap();
+        let canvas = built.id("canvas").unwrap();
+        let mut scene = eui::UiScene::from_boxed(built.take_root());
+        scene.set_root_slot_layout(true);
+        let mut runtime = eui::UiRuntime::new(scene);
+        let size = Vec2::new(900., 600.);
+        runtime.update(size);
+        fn find<'a>(node: &'a eui::SemanticsNode, label: &str) -> Option<&'a eui::SemanticsNode> {
+            if node.semantics.label.as_deref() == Some(label) {
+                return Some(node);
+            }
+            node.children.iter().find_map(|node| find(node, label))
+        }
+        let search = find(&runtime.scene().semantics_tree().unwrap(), "搜索组件…")
+            .unwrap()
+            .id;
+        for query in ["TextInput", "Label", "Button", ""] {
+            runtime.perform_semantics_action(eui::SemanticsActionRequest {
+                target: search,
+                action: eui::SemanticsAction::SetValue(query.into()),
+            });
+            runtime.update(size);
+            let label = if query == "TextInput" {
+                "TextInput · 文本输入"
+            } else if query == "Label" {
+                "Label · 文本标签"
+            } else {
+                "Button · 按钮"
+            };
+            let before = find(&runtime.scene().semantics_tree().unwrap(), label)
+                .unwrap()
+                .clone();
+            assert!(before.bounds.width() > 0. && before.bounds.height() > 0.);
+            runtime.focus_widget(canvas);
+            runtime.update(size);
+            runtime.focus_widget(search);
+            runtime.update(size);
+            let after = find(&runtime.scene().semantics_tree().unwrap(), label)
+                .unwrap()
+                .clone();
+            assert_eq!(before.id, after.id, "query={query}");
+            assert_eq!(before.owner, after.owner);
+            let p = (after.bounds.min + after.bounds.max) * 0.5;
+            runtime.pointer_moved(p);
+            runtime.pointer_pressed();
+            runtime.update(size);
+            runtime.pointer_released();
+            runtime.update(size);
+            assert!(
+                matches!(
+                    views.drain_actions().as_slice(),
+                    [UiAuthorAction::Create { revision: 4, .. }]
+                ),
+                "query={query}"
+            );
+        }
     }
 }

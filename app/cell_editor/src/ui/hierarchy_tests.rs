@@ -1151,3 +1151,6 @@ fn every_canvas_fills_its_viewport_and_floating_toolbar_input_does_not_reach_can
 
 #[path = "inspector_submission_tests.rs"]
 mod inspector_submission_tests;
+
+#[path = "inspector_attribute_tests.rs"]
+mod inspector_attribute_tests;

@@ -1,4 +1,6 @@
 //! Retained author preview built directly from IR. All geometry comes from EUI.
+pub mod automation;
+use automation::PreviewInput;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use eui::declarative::{BuildOutput, StyleSheet, WidgetFactoryRegistry};
 use eui::layout::{AnchorPanel, LayoutError, LayoutSupport, OverlayPanel};
@@ -17,6 +19,9 @@ pub struct PreviewGeneration {
     sequence: u64,
 }
 impl PreviewGeneration {
+    pub(crate) fn instance_id(self) -> UiNodeId {
+        self.epoch
+    }
     pub fn same_instance(self, other: Self) -> bool {
         self.epoch == other.epoch
     }
@@ -152,6 +157,8 @@ pub struct LayoutPreview {
     slot_widgets: BTreeMap<UiNodeId, WidgetId>,
     revision: u64,
     generation: PreviewGeneration,
+    /// Transient accepted automation actions, including no-ops; never author state.
+    automation_epoch: u64,
     geometry: Option<PreviewGeometry>,
     display_contexts: Vec<DisplayContext>,
     scratch_display_contexts: Vec<DisplayContext>,
@@ -182,12 +189,32 @@ impl LayoutPreview {
         font: eui::SharedFontAtlas,
         images: eui::SharedImageAtlas,
     ) -> Result<Self, LayoutError> {
+        Self::build_with_shared_resources_and_theme(
+            document,
+            revision,
+            registry,
+            budget,
+            font,
+            images,
+            eui::Theme::default(),
+        )
+    }
+
+    pub fn build_with_shared_resources_and_theme(
+        document: &LayoutDocument,
+        revision: u64,
+        registry: &WidgetFactoryRegistry,
+        budget: LayoutBudget,
+        font: eui::SharedFontAtlas,
+        images: eui::SharedImageAtlas,
+        theme: eui::Theme,
+    ) -> Result<Self, LayoutError> {
         let lowered = document.to_ir(registry, budget)?;
         let styles = StyleSheet::parse(&document.stylesheet)
             .map_err(|e| LayoutError::new("stylesheet", e.to_string()))?;
         let mut output = lowered
             .document
-            .build(&styles, registry)
+            .build_with_theme(&styles, registry, &theme)
             .map_err(|e| LayoutError::new("preview", e.to_string()))?;
         let widgets = lowered
             .sources
@@ -217,6 +244,9 @@ impl LayoutPreview {
             .flat_map(|parent| parent.children.iter().map(|link| (link.child, link.slot)))
             .collect();
         let mut scene = UiScene::from_boxed_with_shared_resources(output.take_root(), font, images);
+        scene
+            .set_theme(theme)
+            .map_err(|error| LayoutError::new("theme", error.to_string()))?;
         scene.set_root_slot_layout(true);
         let mut runtime_parents = BTreeMap::new();
         fn collect_parents(widget: &dyn eui::Widget, parents: &mut BTreeMap<WidgetId, WidgetId>) {
@@ -254,6 +284,7 @@ impl LayoutPreview {
                 epoch: SystemIdGenerator.generate(),
                 sequence: 0,
             },
+            automation_epoch: 0,
             geometry: None,
             display_contexts: Vec::new(),
             scratch_display_contexts: Vec::new(),
@@ -409,6 +440,45 @@ impl LayoutPreview {
         }
         Ok(())
     }
+    pub fn set_theme(&mut self, theme: eui::Theme) -> Result<(), LayoutError> {
+        let prepared = self
+            .output
+            .prepare_theme_update(&self.scene, &theme)
+            .map_err(|error| LayoutError::new("theme", error.to_string()))?;
+        self.scene
+            .set_theme(theme)
+            .map_err(|error| LayoutError::new("theme", error.to_string()))?;
+        self.output.apply_theme_update(&mut self.scene, prepared);
+        if let Some(viewport) = self.geometry.as_ref().map(|geometry| geometry.viewport) {
+            self.arrange(viewport)?;
+        }
+        Ok(())
+    }
+
+    /// Pure, redacted runtime observation; does not arrange or mutate the preview.
+    pub fn observe_automation(
+        &self,
+    ) -> Result<automation::PreviewAutomationObservation, LayoutError> {
+        automation::observe(self)
+    }
+    /// Host must validate project/asset/view identity and Preview mode first. The returned
+    /// frame is trusted Host output (including sensitive actions), never an external reply.
+    pub fn perform_automation(
+        &mut self,
+        target: &automation::PreviewAutomationTarget,
+        action: eui::SemanticsAction,
+    ) -> Result<UiFrame, LayoutError> {
+        automation::perform(self, target, action, None)
+    }
+    /// Uses the actual Host focus state in the same accessibility transaction; false rejects.
+    pub fn perform_automation_with_host_focus(
+        &mut self,
+        target: &automation::PreviewAutomationTarget,
+        action: eui::SemanticsAction,
+        host_window_focused: bool,
+    ) -> Result<UiFrame, LayoutError> {
+        automation::perform(self, target, action, Some(host_window_focused))
+    }
     pub fn scene(&self) -> &UiScene {
         &self.scene
     }
@@ -438,13 +508,13 @@ impl LayoutPreview {
         input: UiInput,
         event: eui::UiEventKind,
     ) -> Result<UiFrame, LayoutError> {
-        self.update_inner(viewport, input, Some(event))
+        self.update_inner(viewport, input, Some(PreviewInput::Event(event)))
     }
     fn update_inner(
         &mut self,
         viewport: Vec2,
         input: UiInput,
-        event: Option<eui::UiEventKind>,
+        event: Option<PreviewInput>,
     ) -> Result<UiFrame, LayoutError> {
         if !viewport.x.is_finite()
             || !viewport.y.is_finite()
@@ -456,9 +526,24 @@ impl LayoutPreview {
                 "requires finite nonnegative dimensions",
             ));
         }
+        // Count input transactions, not their effects: a protected same-value edit and
+        // a changed value must retire an old observation identically. Accessibility is
+        // counted once by perform_automation; idle layout/paint/ticks do not advance this.
+        if matches!(&event, Some(PreviewInput::Event(_)))
+            || (event.is_none() && input.text_edit.is_some())
+        {
+            self.automation_epoch = self.automation_epoch.checked_add(1).ok_or_else(|| {
+                LayoutError::new("preview.automation.unavailable", "input epoch exhausted")
+            })?;
+        }
         let previous = self.geometry.take();
         let frame = match event {
-            Some(event) => self.scene.update_with_event(viewport, input, event),
+            Some(PreviewInput::Event(event)) => {
+                self.scene.update_with_event(viewport, input, event)
+            }
+            Some(PreviewInput::Accessibility(action)) => self
+                .scene
+                .update_with_semantics_action(viewport, input, action),
             None => self.scene.update(viewport, input),
         };
         let viewport_changed = previous

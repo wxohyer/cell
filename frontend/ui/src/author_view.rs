@@ -1,11 +1,13 @@
 //! UI author projections. The controller exclusively owns document transactions.
+#[path = "author_view/preview_semantics.rs"]
+pub(super) mod preview_semantics;
 #[path = "ui_widget_palette.rs"]
 mod widget_palette;
 use widget_palette::UiWidgetPalette;
 
 use crate::author_preview::{LayoutPreview, PreviewGeneration};
 use crate::author_toolbar::{AuthorToolButton, AuthorToolbar};
-use crate::inspector_schema::{UiInspectorFieldSpec, project_inspector_fields};
+use crate::inspector_schema::{UiInspectorFieldSpec, project_inspector_fields_with_registry};
 use cell_icons::{IconRef, builtin};
 use editor_ui_shared::input_intent as editor_input;
 use eui::layout::LayoutSupport;
@@ -41,6 +43,10 @@ pub enum UiAuthorAction {
     },
     DeleteMany {
         nodes: Vec<UiNodeId>,
+        revision: u64,
+    },
+    SetProperties {
+        edits: Vec<ui_editor::author_commands::UiPropertyEdit>,
         revision: u64,
     },
     SetProperty {
@@ -179,6 +185,7 @@ fn key_action(s: &State, event: &UiEvent, action: UiAuthorKeyAction) -> bool {
 pub(super) struct State {
     document: Option<Arc<LayoutDocument>>,
     revision: u64,
+    author_target_generation: u64,
     selected: Option<UiNodeId>,
     selected_nodes: Vec<UiNodeId>,
     read_only: bool,
@@ -187,6 +194,8 @@ pub(super) struct State {
     mode: UiAuthorMode,
     preview: Option<LayoutPreview>,
     registry: WidgetFactoryRegistry,
+    theme: eui::Theme,
+    theme_signature: String,
     viewport: Vec2,
     canvas_size_mode: UiCanvasSizeMode,
     pan: Vec2,
@@ -203,6 +212,7 @@ pub(super) struct State {
     preview_pointer: Option<eui::PointerState>,
     preview_modifiers: eui::UiModifiers,
     preview_focused: bool,
+    preview_host_window_focused: bool,
     platform: eui::UiFrame,
     input_actions: UiAuthorInputActions,
     completions: Vec<eui::ClipboardCompletion>,
@@ -234,6 +244,9 @@ pub struct UiInspectorLease {
     pub geometry: Option<PreviewGeneration>,
 }
 impl State {
+    pub(super) fn author_target_generation(&self) -> u64 {
+        self.author_target_generation
+    }
     pub(super) fn toolbar_epoch(&self) -> u64 {
         self.epoch
     }
@@ -294,6 +307,7 @@ impl UiAuthorViews {
             state: Rc::new(RefCell::new(State {
                 document: None,
                 revision: 0,
+                author_target_generation: 0,
                 selected: None,
                 selected_nodes: vec![],
                 read_only: false,
@@ -302,6 +316,8 @@ impl UiAuthorViews {
                 mode: UiAuthorMode::Design,
                 preview: None,
                 registry,
+                theme: eui::Theme::default(),
+                theme_signature: format!("{:?}", eui::Theme::default()),
                 viewport: Vec2::new(800., 600.),
                 canvas_size_mode: UiCanvasSizeMode::Fullscreen,
                 pan: Vec2::ZERO,
@@ -318,6 +334,7 @@ impl UiAuthorViews {
                 preview_pointer: None,
                 preview_modifiers: eui::UiModifiers::default(),
                 preview_focused: false,
+                preview_host_window_focused: false,
                 platform: eui::UiFrame::default(),
                 input_actions: UiAuthorInputActions::default(),
                 completions: vec![],
@@ -435,11 +452,12 @@ impl UiAuthorViews {
             revision: s.revision,
             selected,
             selected_nodes: s.selected_nodes.clone(),
-            fields: project_inspector_fields(
+            fields: project_inspector_fields_with_registry(
                 document,
                 s.selected,
                 &s.selected_nodes,
                 s.preset_keep_rect,
+                &s.registry,
             ),
             geometry: s
                 .preview
@@ -470,11 +488,12 @@ impl UiAuthorViews {
             || s.read_only
             || s.busy
             || s.document.as_ref().is_none_or(|document| {
-                !project_inspector_fields(
+                !project_inspector_fields_with_registry(
                     document,
                     s.selected,
                     &s.selected_nodes,
                     s.preset_keep_rect,
+                    &s.registry,
                 )
                 .iter()
                 .any(|field| field.key == field_key)
@@ -523,6 +542,10 @@ impl UiAuthorViews {
                     value,
                 })
             }
+            key if key.starts_with("attribute.") => Some(UiAuthorAction::SetProperties {
+                edits: attribute_edits(&s, key, Some(value))?,
+                revision: s.revision,
+            }),
             key if key.starts_with("slot.") => {
                 let slot_key = key.strip_prefix("slot.").unwrap();
                 let doc = s.document.as_ref().ok_or("未打开 UI 文档")?;
@@ -552,6 +575,143 @@ impl UiAuthorViews {
             s.epoch = s.epoch.wrapping_add(1);
         }
         Ok(true)
+    }
+
+    pub fn reset_inspector_attribute(
+        &self,
+        lease: UiInspectorLease,
+        key: &str,
+    ) -> Result<bool, String> {
+        let mut state = self.state.borrow_mut();
+        if state.revision != lease.revision
+            || state.selected != Some(lease.selected)
+            || state.selected_nodes != lease.selected_nodes
+            || state.mode != UiAuthorMode::Design
+            || state.read_only
+            || state.busy
+        {
+            return Ok(false);
+        }
+        let edits = attribute_edits(&state, key, None)?;
+        let revision = state.revision;
+        state
+            .actions
+            .push(UiAuthorAction::SetProperties { edits, revision });
+        state.epoch = state.epoch.wrapping_add(1);
+        Ok(true)
+    }
+
+    pub fn set_theme(&self, theme: eui::Theme) -> Result<bool, String> {
+        let signature = format!("{theme:?}");
+        let mut state = self.state.borrow_mut();
+        if state.theme_signature == signature {
+            return Ok(false);
+        }
+        theme.validate().map_err(|error| error.to_string())?;
+        if let Some(preview) = &mut state.preview {
+            preview
+                .set_theme(theme)
+                .map_err(|error| error.to_string())?;
+        }
+        state.theme = theme;
+        state.theme_signature = signature;
+        state.epoch = state.epoch.wrapping_add(1);
+        Ok(true)
+    }
+
+    /// Observation of the real Host activation state; it never activates an OS window.
+    pub fn set_preview_host_window_focused(&self, focused: bool) {
+        let mut state = self.state.borrow_mut();
+        if state.preview_host_window_focused != focused {
+            state.preview_host_window_focused = focused;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+
+    pub fn observe_preview_automation(
+        &self,
+    ) -> Result<
+        crate::author_preview::automation::PreviewAutomationObservation,
+        eui::layout::LayoutError,
+    > {
+        let state = self.state.borrow();
+        if state.document.is_none() {
+            return Err(eui::layout::LayoutError::new(
+                "preview",
+                "no author document",
+            ));
+        }
+        if state.error.is_some() || state.host_error.is_some() {
+            return Err(eui::layout::LayoutError::new(
+                "preview",
+                "preview has errors",
+            ));
+        }
+        let preview = state
+            .preview
+            .as_ref()
+            .ok_or_else(|| eui::layout::LayoutError::new("preview", "preview unavailable"))?;
+        if !preview
+            .geometry()
+            .is_some_and(|geometry| geometry.document_revision == state.revision)
+        {
+            return Err(eui::layout::LayoutError::new(
+                "preview",
+                "preview revision unavailable",
+            ));
+        }
+        preview.observe_automation()
+    }
+
+    /// Canvas clip plus its local translation and absolute logical scale.
+    pub fn preview_canvas_transform(&self) -> (Rect, Vec2, f32) {
+        let state = self.state.borrow();
+        (state.canvas_bounds, state.pan, state.zoom)
+    }
+
+    pub fn perform_preview_automation(
+        &self,
+        target: &crate::author_preview::automation::PreviewAutomationTarget,
+        action: eui::SemanticsAction,
+        host_window_focused: bool,
+    ) -> Result<(), eui::layout::LayoutError> {
+        let mut state = self.state.borrow_mut();
+        if state.mode != UiAuthorMode::Preview || state.document.is_none() {
+            return Err(eui::layout::LayoutError::new(
+                "preview",
+                "requires Preview mode and an author document",
+            ));
+        }
+        if state.error.is_some() || state.host_error.is_some() {
+            return Err(eui::layout::LayoutError::new(
+                "preview",
+                "preview has errors",
+            ));
+        }
+        if !state
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.geometry())
+            .is_some_and(|geometry| geometry.document_revision == state.revision)
+        {
+            return Err(eui::layout::LayoutError::new(
+                "preview",
+                "preview revision unavailable",
+            ));
+        }
+        let transfers_focus = action != eui::SemanticsAction::ScrollIntoView;
+        let frame = state
+            .preview
+            .as_mut()
+            .ok_or_else(|| eui::layout::LayoutError::new("preview", "preview unavailable"))?
+            .perform_automation_with_host_focus(target, action, host_window_focused)?;
+        state.preview_host_window_focused = host_window_focused;
+        if transfers_focus {
+            state.preview_focused = true;
+        }
+        state.collect_platform(frame);
+        state.epoch = state.epoch.wrapping_add(1);
+        Ok(())
     }
 
     pub fn canvas_widget_id(&self, scene: &eui::UiScene) -> Option<WidgetId> {
@@ -865,6 +1025,7 @@ impl UiAuthorViews {
             .expect("validated font patch");
         s.document = Some(document);
         s.revision = receipt.after_revision;
+        s.author_target_generation = s.author_target_generation.wrapping_add(1);
         s.epoch = s.epoch.wrapping_add(1);
         true
     }
@@ -880,6 +1041,7 @@ impl UiAuthorViews {
         {
             return;
         }
+        s.author_target_generation = s.author_target_generation.wrapping_add(1);
         s.epoch = s.epoch.wrapping_add(1);
         s.preview = None;
         s.pan_inertia.cancel();
@@ -890,13 +1052,14 @@ impl UiAuthorViews {
         s.completions.clear();
         s.error = None;
         if let Some(doc) = &document {
-            match LayoutPreview::build_with_shared_resources(
+            match LayoutPreview::build_with_shared_resources_and_theme(
                 doc,
                 revision,
                 &s.registry,
                 LayoutBudget::default(),
                 s.font.clone(),
                 s.images.clone(),
+                s.theme,
             ) {
                 Ok(mut p) => {
                     if let Err(e) = p.arrange(s.viewport) {
@@ -941,13 +1104,14 @@ impl UiAuthorViews {
         s.completions.clear();
         s.epoch = s.epoch.wrapping_add(1);
         if let Some(doc) = s.document.clone() {
-            match LayoutPreview::build_with_shared_resources(
+            match LayoutPreview::build_with_shared_resources_and_theme(
                 &doc,
                 s.revision,
                 &s.registry,
                 LayoutBudget::default(),
                 s.font.clone(),
                 s.images.clone(),
+                s.theme,
             ) {
                 Ok(mut preview) => {
                     if let Err(error) = preview.arrange(s.viewport) {
@@ -971,6 +1135,7 @@ impl UiAuthorViews {
         nodes.dedup();
         let mut s = self.state.borrow_mut();
         if s.selected != primary || s.selected_nodes != nodes {
+            s.author_target_generation = s.author_target_generation.wrapping_add(1);
             s.selected = primary;
             s.selected_nodes = nodes;
             s.inspector_title_widget = None;
@@ -980,6 +1145,7 @@ impl UiAuthorViews {
     pub fn set_read_only(&self, value: bool) {
         let mut s = self.state.borrow_mut();
         if s.read_only != value {
+            s.author_target_generation = s.author_target_generation.wrapping_add(1);
             s.read_only = value;
             s.epoch = s.epoch.wrapping_add(1);
         }
@@ -987,6 +1153,7 @@ impl UiAuthorViews {
     pub fn set_busy(&self, value: bool) {
         let mut s = self.state.borrow_mut();
         if s.busy != value {
+            s.author_target_generation = s.author_target_generation.wrapping_add(1);
             s.busy = value;
             s.epoch = s.epoch.wrapping_add(1);
         }
@@ -1589,6 +1756,9 @@ impl AuthorView {
         let primary = id
             .filter(|id| nodes.contains(id))
             .or_else(|| nodes.first().copied());
+        if s.selected != primary || s.selected_nodes != nodes {
+            s.author_target_generation = s.author_target_generation.wrapping_add(1);
+        }
         s.selected = primary;
         s.selected_nodes = nodes.clone();
         s.actions
@@ -1822,10 +1992,16 @@ fn inspector_fields(s: &State) -> Vec<(String, String)> {
     let Some(document) = s.document.as_ref() else {
         return Vec::new();
     };
-    project_inspector_fields(document, s.selected, &s.selected_nodes, s.preset_keep_rect)
-        .into_iter()
-        .map(|field| (field.label, field.value))
-        .collect()
+    project_inspector_fields_with_registry(
+        document,
+        s.selected,
+        &s.selected_nodes,
+        s.preset_keep_rect,
+        &s.registry,
+    )
+    .into_iter()
+    .map(|field| (field.label, field.value))
+    .collect()
 }
 /// Lower only locally leased runtime geometry to explicit domain slots.
 fn lower_layout_tool(
@@ -1998,13 +2174,14 @@ fn lower_layout_tool(
     candidate
         .set_layouts(edits.clone(), &s.registry, LayoutBudget::default())
         .map_err(|error| error.to_string())?;
-    let mut preview = LayoutPreview::build_with_shared_resources(
+    let mut preview = LayoutPreview::build_with_shared_resources_and_theme(
         &candidate,
         s.revision,
         &s.registry,
         LayoutBudget::default(),
         s.font.clone(),
         s.images.clone(),
+        s.theme,
     )
     .map_err(|error| error.to_string())?;
     preview
@@ -2025,6 +2202,65 @@ fn lower_layout_tool(
     }
     Ok(edits)
 }
+fn attribute_edits(
+    state: &State,
+    field: &str,
+    value: Option<&str>,
+) -> Result<Vec<ui_editor::author_commands::UiPropertyEdit>, String> {
+    use ui_editor::author_commands::{MAX_PROPERTY_EDITS, UiPropertyEdit};
+    use ui_editor::{LayoutProperty, LayoutPropertyDelta, LayoutPropertyValue};
+    let key = field.strip_prefix("attribute.").ok_or("不是控件属性")?;
+    let document = state.document.as_ref().ok_or("未打开 UI 文档")?;
+    let targets = if state.selected_nodes.is_empty() {
+        vec![state.selected.ok_or("未选择控件")?]
+    } else {
+        state.selected_nodes.clone()
+    };
+    let mut candidate = (**document).clone();
+    let mut edits = Vec::new();
+    for target in targets {
+        let node = document.nodes.get(&target).ok_or("控件目标已失效")?;
+        if !crate::inspector_schema::attribute_is_supported(&state.registry, &node.tag, key) {
+            return Err("所选控件不共同支持此属性".into());
+        }
+        for (property, new_value) in std::iter::once((key, value.map(str::to_owned))).chain(
+            (key == "read-only" && node.attributes.contains_key("readonly"))
+                .then_some(("readonly", None)),
+        ) {
+            LayoutPropertyDelta::prepare(
+                &candidate,
+                target,
+                LayoutProperty::Attribute(property.into()),
+                LayoutPropertyValue::Attribute(new_value.clone()),
+            )
+            .map_err(|error| error.to_string())?
+            .apply(&mut candidate)
+            .map_err(|error| error.to_string())?;
+            edits.push(UiPropertyEdit {
+                node: target,
+                property: format!("attribute.{property}"),
+                value: new_value.map_or(
+                    cell_semantics::SemanticValue::Null,
+                    cell_semantics::SemanticValue::Text,
+                ),
+            });
+        }
+    }
+    if edits.len() > MAX_PROPERTY_EDITS {
+        return Err("本次属性修改超过 256 项预算".into());
+    }
+    let lowered = candidate
+        .to_ir(&state.registry, LayoutBudget::default())
+        .map_err(|error| error.to_string())?;
+    let styles =
+        eui::StyleSheet::parse(&candidate.stylesheet).map_err(|error| error.to_string())?;
+    lowered
+        .document
+        .build_with_theme(&styles, &state.registry, &state.theme)
+        .map_err(|error| error.to_string())?;
+    Ok(edits)
+}
+
 fn property_edit(key: &str, value: &str) -> Option<(String, cell_semantics::SemanticValue)> {
     use cell_semantics::SemanticValue;
     Some(match key {
@@ -2116,6 +2352,15 @@ impl Widget for AuthorView {
         }
     }
 
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        if let Err(error) = (UiAuthorViews {
+            state: self.state.clone(),
+        })
+        .set_theme(*theme)
+        {
+            self.state.borrow_mut().error = Some(error);
+        }
+    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -2190,6 +2435,10 @@ impl Widget for AuthorView {
         }
     }
     fn semantics_children(&self) -> Vec<eui::SemanticsNode> {
+        if matches!(self.kind, Kind::Canvas) {
+            return preview_semantics::children(self);
+        }
+
         if self.palette_controls.is_some() {
             return Vec::new();
         }
@@ -2290,6 +2539,10 @@ impl Widget for AuthorView {
         target: WidgetId,
         action: &eui::SemanticsAction,
     ) -> Option<eui::WidgetUpdate> {
+        if matches!(self.kind, Kind::Canvas) {
+            return preview_semantics::perform(self, target, action);
+        }
+
         if !matches!(
             action,
             eui::SemanticsAction::Focus | eui::SemanticsAction::Activate
@@ -3031,13 +3284,14 @@ impl AuthorView {
                         }
                     }
                     if self.transient.is_none() {
-                        self.transient = LayoutPreview::build_with_shared_resources(
+                        self.transient = LayoutPreview::build_with_shared_resources_and_theme(
                             &draft,
                             s.revision,
                             &s.registry,
                             LayoutBudget::default(),
                             s.font.clone(),
                             s.images.clone(),
+                            s.theme,
                         )
                         .ok()
                         .and_then(|mut p| p.arrange(s.viewport).ok().map(|_| p));
@@ -3329,6 +3583,48 @@ mod tests {
                     .to_owned()
             })
             .unwrap()
+    }
+    #[test]
+    fn preview_automation_wrappers_reject_failed_or_stale_preview_and_scroll_preserves_focus() {
+        use crate::author_preview::automation::PreviewAutomationTarget;
+        let (views, _, node) = text_preview_fixture();
+        let observation = views.observe_preview_automation().unwrap();
+        let inner = observation
+            .nodes
+            .iter()
+            .find(|item| item.source == node)
+            .unwrap();
+        let target = PreviewAutomationTarget {
+            generation: observation.generation,
+            source: node,
+            target: inner.target,
+        };
+        views.state.borrow_mut().preview_focused = false;
+        views
+            .perform_preview_automation(&target, eui::SemanticsAction::ScrollIntoView, true)
+            .unwrap();
+        assert!(!views.state.borrow().preview_focused);
+        assert!(views.drain_actions().is_empty());
+        views.state.borrow_mut().error = Some("failed rebuild".into());
+        assert!(views.observe_preview_automation().is_err());
+        assert!(
+            views
+                .perform_preview_automation(&target, eui::SemanticsAction::Focus, true)
+                .is_err()
+        );
+        views.state.borrow_mut().error = None;
+        views.state.borrow_mut().host_error = Some("host failed".into());
+        assert!(views.observe_preview_automation().is_err());
+        views.state.borrow_mut().host_error = None;
+        views.state.borrow_mut().revision += 1;
+        assert!(views.observe_preview_automation().is_err());
+        assert!(
+            views
+                .perform_preview_automation(&target, eui::SemanticsAction::Focus, true)
+                .is_err()
+        );
+        assert_eq!(preview_text(&views, node), "original");
+        assert!(views.drain_actions().is_empty());
     }
     fn preview_command(
         views: &UiAuthorViews,
@@ -4018,6 +4314,204 @@ mod tests {
             assert!(views.drain_actions().is_empty());
             assert_eq!(views.state.borrow().revision, 7);
         }
+    }
+
+    fn inspector_lease(views: &UiAuthorViews) -> UiInspectorLease {
+        let snapshot = views.inspector_snapshot().unwrap();
+        UiInspectorLease {
+            revision: snapshot.revision,
+            selected: snapshot.selected,
+            selected_nodes: snapshot.selected_nodes,
+            geometry: snapshot.geometry,
+        }
+    }
+
+    #[test]
+    fn typed_input_attributes_preserve_whitespace_and_canonicalize_legacy_readonly_atomically() {
+        let (views, _, node) = canvas_fixture();
+        let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+        document.nodes.get_mut(&node).unwrap().tag = "TextInput".into();
+        document
+            .nodes
+            .get_mut(&node)
+            .unwrap()
+            .attributes
+            .insert("readonly".into(), "true".into());
+        let original = Arc::new(document);
+        views.set_document(Some(original.clone()), 10);
+        views.set_selection(Some(node));
+        assert!(
+            views
+                .submit_inspector_field(inspector_lease(&views), "attribute.read-only", "false")
+                .unwrap()
+        );
+        let actions = views.drain_actions();
+        let [
+            UiAuthorAction::SetProperties {
+                edits,
+                revision: 10,
+            },
+        ] = actions.as_slice()
+        else {
+            panic!("one batch expected")
+        };
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0].property, "attribute.read-only");
+        assert_eq!(edits[1].property, "attribute.readonly");
+        assert_eq!(edits[1].value, cell_semantics::SemanticValue::Null);
+        assert!(
+            views
+                .submit_inspector_field(
+                    inspector_lease(&views),
+                    "attribute.placeholder",
+                    "  多个值  "
+                )
+                .unwrap()
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("  多个值  ".into()))
+        );
+        assert!(
+            !views
+                .submit_inspector_field(inspector_lease(&views), "attribute.bind", "secret")
+                .unwrap()
+        );
+        assert!(Arc::ptr_eq(
+            &original,
+            views.state.borrow().document.as_ref().unwrap()
+        ));
+        assert_eq!(views.state.borrow().revision, 10);
+    }
+
+    #[test]
+    fn common_multi_selection_attribute_is_one_batch_and_invalid_candidate_is_not_enqueued() {
+        let (views, _, first) = canvas_fixture();
+        let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+        document.nodes.get_mut(&first).unwrap().tag = "Label".into();
+        document
+            .nodes
+            .get_mut(&first)
+            .unwrap()
+            .attributes
+            .insert("font-size".into(), "12".into());
+        let mut other = ui_editor::layout_document::UiLayoutNode::new("Button");
+        let second = other.id;
+        other.attributes.insert("font-size".into(), "20".into());
+        let slot = *document.layout(first).unwrap();
+        document
+            .nodes
+            .get_mut(&document.root)
+            .unwrap()
+            .children
+            .push(ui_editor::layout_document::ChildLink {
+                child: second,
+                slot,
+            });
+        document.nodes.insert(second, other);
+        let original = Arc::new(document);
+        views.set_document(Some(original.clone()), 20);
+        views.set_selections(Some(first), vec![first, second]);
+        let fields = views.inspector_snapshot().unwrap().fields;
+        assert!(
+            fields
+                .iter()
+                .find(|field| field.key == "attribute.font-size")
+                .unwrap()
+                .mixed
+        );
+        assert!(!fields.iter().any(|field| field.key == "attribute.type"));
+        assert!(
+            views
+                .submit_inspector_field(inspector_lease(&views), "attribute.font-size", "30")
+                .unwrap()
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [UiAuthorAction::SetProperties { edits, revision: 20 }] if edits.len() == 2 && edits.iter().all(|edit| edit.property == "attribute.font-size"))
+        );
+        assert!(
+            views
+                .submit_inspector_field(inspector_lease(&views), "attribute.font-size", "-2")
+                .is_err()
+        );
+        assert!(views.drain_actions().is_empty());
+        assert!(Arc::ptr_eq(
+            &original,
+            views.state.borrow().document.as_ref().unwrap()
+        ));
+    }
+
+    #[test]
+    fn reset_reveals_css_source_and_theme_update_retains_preview_identity_and_author_revision() {
+        let (views, _, node) = canvas_fixture();
+        let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+        document.nodes.get_mut(&node).unwrap().tag = "Label".into();
+        document.nodes.get_mut(&node).unwrap().text = "Theme".into();
+        document
+            .nodes
+            .get_mut(&node)
+            .unwrap()
+            .attributes
+            .insert("font-size".into(), "34".into());
+        document.stylesheet = "Label { font-size: 21; color: token(color.text); }".into();
+        views.set_document(Some(Arc::new(document.clone())), 30);
+        views.set_selection(Some(node));
+        assert!(
+            views
+                .reset_inspector_attribute(inspector_lease(&views), "attribute.font-size")
+                .unwrap()
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Null)
+        );
+        document
+            .nodes
+            .get_mut(&node)
+            .unwrap()
+            .attributes
+            .remove("font-size");
+        let original = Arc::new(document);
+        views.set_document(Some(original.clone()), 31);
+        views.set_selection(Some(node));
+        let field = views
+            .inspector_snapshot()
+            .unwrap()
+            .fields
+            .into_iter()
+            .find(|field| field.key == "attribute.font-size")
+            .unwrap();
+        assert_eq!(field.value, "21");
+        assert_eq!(
+            field.attribute.unwrap().source,
+            crate::inspector_schema::UiInspectorValueSource::CssLiteral
+        );
+        let (widget, generation) = {
+            let state = views.state.borrow();
+            let geometry = state.preview.as_ref().unwrap().geometry().unwrap();
+            (geometry.nodes[&node].widget, geometry.generation)
+        };
+        assert!(views.set_theme(eui::Theme::light()).unwrap());
+        let state = views.state.borrow();
+        let preview = state.preview.as_ref().unwrap();
+        assert_eq!(preview.geometry().unwrap().nodes[&node].widget, widget);
+        assert!(
+            preview
+                .geometry()
+                .unwrap()
+                .generation
+                .same_instance(generation)
+        );
+        preview
+            .scene()
+            .with_widget(widget, |widget| {
+                let label = widget.as_any().downcast_ref::<eui::Label>().unwrap();
+                assert_eq!(label.style().font_size, 21.);
+                assert_eq!(label.style().text_color, eui::Theme::light().palette.text);
+            })
+            .unwrap();
+        assert_eq!(state.revision, 31);
+        assert!(Arc::ptr_eq(&original, state.document.as_ref().unwrap()));
+        drop(state);
+        assert!(views.drain_actions().is_empty());
     }
 
     #[test]

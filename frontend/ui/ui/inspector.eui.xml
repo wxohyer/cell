@@ -22,6 +22,13 @@
           </CollapseItem>
         </Collapse>
       </Visibility>
+      <Visibility id="ui-attribute-visible" state="collapsed" slot-cross-align="stretch">
+        <Collapse id="ui-attribute-group" class="ui-inspector-group" bordered="false">
+          <CollapseItem key="attributes" label="控件配置与外观" expanded="false">
+            <VBox id="ui-inspector-attribute-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+          </CollapseItem>
+        </Collapse>
+      </Visibility>
     </VBox>
   </ScrollView>
 </AnchorPanel></Tab>

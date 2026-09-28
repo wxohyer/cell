@@ -437,6 +437,22 @@ impl WidgetFactoryRegistry {
             .map(|entry| entry.descriptor.clone())
     }
 
+    /// Actual in-place style fields accepted by this tag's owner, without
+    /// constructing a widget. Built-ins use the same allowlist as validation;
+    /// custom factories supply their own descriptor contract.
+    pub fn supported_style_fields(&self, tag: &str) -> Option<Vec<String>> {
+        self.registrations.get(tag).map(|entry| {
+            if entry.descriptor.builtin {
+                styles::supported_fields(tag)
+                    .iter()
+                    .map(|field| (*field).to_owned())
+                    .collect()
+            } else {
+                entry.descriptor.style_properties.clone()
+            }
+        })
+    }
+
     /// Returns every registered descriptor in deterministic tag order.
     pub fn descriptors(&self) -> Vec<WidgetDescriptor> {
         let mut descriptors = self
@@ -741,7 +757,7 @@ impl WidgetFactoryRegistry {
             Some(Text),
             Some(button_binding()),
             build_button,
-            &["text", "enabled", "bind", "on-click", "icon-ref"],
+            &["text", "enabled", "type", "bind", "on-click", "icon-ref"],
             &[Activated],
             NoChildren
         );
@@ -925,6 +941,8 @@ impl WidgetFactoryRegistry {
                 "step",
                 "disabled",
                 "read-only",
+                "readonly",
+                "error",
                 "bind"
             ],
             &[ValueChanged, Submitted],
@@ -935,7 +953,17 @@ impl WidgetFactoryRegistry {
             Some(Text),
             Some(text_input_binding()),
             build_text_input,
-            &["text", "placeholder", "disabled", "read-only", "bind"],
+            &[
+                "text",
+                "placeholder",
+                "disabled",
+                "read-only",
+                "readonly",
+                "password",
+                "submit-on-blur",
+                "error",
+                "bind"
+            ],
             &[ValueChanged, Submitted],
             NoChildren
         );
@@ -1438,10 +1466,14 @@ fn builtin_descriptor(
         default_binding,
         binding_properties: default_binding.into_iter().collect(),
         properties: properties.iter().map(|value| (*value).to_owned()).collect(),
-        style_properties: COMMON_STYLE
-            .iter()
-            .map(|value| (*value).to_owned())
-            .collect(),
+        style_properties: (if matches!(tag, "Label" | "Button" | "TextInput" | "Frame") {
+            styles::supported_fields(tag)
+        } else {
+            COMMON_STYLE
+        })
+        .iter()
+        .map(|value| (*value).to_owned())
+        .collect(),
         actions: actions.to_vec(),
         child_policy,
         builtin: true,

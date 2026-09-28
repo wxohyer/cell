@@ -736,6 +736,8 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<Button, DeclarativeError> {
         let visual_properties = [
+            "font-weight",
+            "type",
             "background",
             "color",
             "border-color",
@@ -751,8 +753,9 @@ impl Builder<'_> {
             "border-width",
         ];
         let mut button = if has_any_property(element, style, &visual_properties) {
-            let mut target = ButtonStyle::default();
-            apply_button_style(element, style, &mut target)?;
+            let kind = styles::button_kind(element, style)?;
+            let mut target = ButtonStyle::from_theme_kind(&Theme::default(), kind);
+            styles::apply_author_button_style(element, style, &mut target)?;
             Button::new(element_text(element)).with_style(target)
         } else {
             Button::new(element_text(element))
@@ -839,6 +842,8 @@ impl Builder<'_> {
                 "padding",
                 "font-size",
                 "font-family",
+                "font-weight",
+                "text-align",
                 "min-width",
                 "min-height",
             ],
@@ -1468,7 +1473,7 @@ impl Builder<'_> {
         if bool_attribute(element, "disabled")?.unwrap_or(false) {
             input.set_enabled(false);
         }
-        if bool_attribute(element, "readonly")?.unwrap_or(false) {
+        if read_only_attribute(element)?.unwrap_or(false) {
             input.set_read_only(true);
         }
         if let Some(error) = element.attribute("error") {
@@ -1534,9 +1539,10 @@ impl Builder<'_> {
         if bool_attribute(element, "disabled")?.unwrap_or(false) {
             input.set_enabled(false);
         }
-        if bool_attribute(element, "readonly")?.unwrap_or(false) {
+        if read_only_attribute(element)?.unwrap_or(false) {
             input.set_read_only(true);
         }
+        input.set_password(bool_attribute(element, "password")?.unwrap_or(false));
         input.set_submit_on_blur(bool_attribute(element, "submit-on-blur")?.unwrap_or(false));
         if let Some(error) = element.attribute("error") {
             input.set_error(error);
@@ -2733,5 +2739,191 @@ impl Builder<'_> {
             styles::apply_switch_style(element, style, control.style_mut())?;
         }
         Ok(control)
+    }
+}
+
+fn read_only_attribute(element: &UiElement) -> Result<Option<bool>, DeclarativeError> {
+    let canonical = bool_attribute(element, "read-only")?;
+    let alias = bool_attribute(element, "readonly")?;
+    if canonical.is_some() && alias.is_some() && canonical != alias {
+        return Err(build_error(
+            element,
+            "conflicting read-only and readonly attributes",
+        ));
+    }
+    Ok(canonical.or(alias))
+}
+
+#[cfg(test)]
+mod author_parameter_tests {
+    use super::*;
+
+    fn build(source: &str) -> Result<BuildOutput, DeclarativeError> {
+        UiDocument::parse(source)?.build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+    }
+
+    #[test]
+    fn read_only_aliases_agree_and_password_is_real() {
+        for spelling in ["read-only", "readonly"] {
+            let mut output = build(&format!(
+                "<TextInput {spelling}=\"true\" password=\"true\" submit-on-blur=\"true\"/>"
+            ))
+            .unwrap();
+            let root = output.take_root();
+            let input = root.as_any().downcast_ref::<TextInput>().unwrap();
+            assert!(input.is_read_only() && input.is_password());
+        }
+        assert!(build("<TextInput read-only=\"true\" readonly=\"false\"/>").is_err());
+        assert!(build("<InputNumber read-only=\"true\" readonly=\"false\"/>").is_err());
+        assert!(build("<TextInput password=\"maybe\"/>").is_err());
+    }
+
+    #[test]
+    fn author_visual_fields_apply_and_reject_fake_values() {
+        let mut output =
+            build(r#"<Label text="login" text-align="center" font-weight="600"/>"#).unwrap();
+        let root = output.take_root();
+        let label = root.as_any().downcast_ref::<Label>().unwrap();
+        assert_eq!(label.style().font_weight, crate::FontWeight::SEMIBOLD);
+        assert_eq!(
+            label.style().text_align,
+            crate::widgets::HorizontalAlignment::Center
+        );
+        for kind in ["primary", "secondary", "text"] {
+            let mut output = build(&format!(
+                "<Button type=\"{kind}\" font-weight=\"semibold\"/>"
+            ))
+            .unwrap();
+            let root = output.take_root();
+            let button = root.as_any().downcast_ref::<Button>().unwrap();
+            assert_eq!(button.style().font_weight, crate::FontWeight::SEMIBOLD);
+            if kind == "primary" {
+                assert_eq!(
+                    button.style().normal.background,
+                    Theme::default().palette.accent
+                );
+            }
+            if kind == "text" {
+                assert!(button.style().normal.border_color.is_none());
+            }
+        }
+        assert!(build("<Button type=\"fake\"/>").is_err());
+        assert!(build("<Label text-align=\"justify\"/>").is_err());
+        assert!(build("<Label font-weight=\"900\"/>").is_err());
+        let mut output = build(r##"<TextInput disabled="true" background="#ff0000" background-disabled="#112233" text-disabled="#445566" font-weight="600"/>"##).unwrap();
+        let root = output.take_root();
+        let input = root.as_any().downcast_ref::<TextInput>().unwrap();
+        assert!(!input.is_enabled());
+        assert_eq!(
+            input.style().background_disabled,
+            Color32::from_rgb(0x11, 0x22, 0x33)
+        );
+        assert_eq!(input.style().font_weight, crate::FontWeight::SEMIBOLD);
+    }
+    #[test]
+    fn button_variant_updates_and_inheritance_keep_identity_and_theme() {
+        let mut output =
+            build(r#"<Button id="login" text="login" type="primary" font-weight="600"/>"#).unwrap();
+        let id = output.id("login").unwrap();
+        let mut root = Panel::new();
+        let mut holder = SizeBox::new();
+        holder.set_child(output.take_root());
+        root.push(holder);
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(300., 100.), Default::default());
+        output
+            .update_style_field(&mut scene, id, "type", StyleSource::Literal("text".into()))
+            .unwrap();
+        assert_eq!(
+            scene.with_widget(id, |w| w
+                .as_any()
+                .downcast_ref::<Button>()
+                .unwrap()
+                .style()
+                .kind),
+            Some(crate::widgets::ButtonKind::Text)
+        );
+        output
+            .update_style_field(&mut scene, id, "type", StyleSource::Inherited)
+            .unwrap();
+        assert_eq!(
+            scene.with_widget(id, |w| w
+                .as_any()
+                .downcast_ref::<Button>()
+                .unwrap()
+                .style()
+                .kind),
+            Some(crate::widgets::ButtonKind::Secondary)
+        );
+        output
+            .update_style_field(&mut scene, id, "font-weight", StyleSource::Inherited)
+            .unwrap();
+        assert_eq!(
+            scene.with_widget(id, |w| w
+                .as_any()
+                .downcast_ref::<Button>()
+                .unwrap()
+                .style()
+                .font_weight),
+            Some(crate::FontWeight::REGULAR)
+        );
+        output
+            .update_style_field(
+                &mut scene,
+                id,
+                "type",
+                StyleSource::Literal("primary".into()),
+            )
+            .unwrap();
+        let theme = Theme::light();
+        let patches = output.prepare_theme_styles(&scene, &theme).unwrap();
+        output.apply_theme_styles(&mut scene, patches);
+        assert_eq!(
+            scene.with_widget(id, |w| w
+                .as_any()
+                .downcast_ref::<Button>()
+                .unwrap()
+                .style()
+                .normal
+                .background),
+            Some(theme.palette.accent)
+        );
+    }
+    #[test]
+    fn numeric_author_fields_share_finite_and_range_validation() {
+        for tag in ["Label", "Button", "TextInput"] {
+            for value in ["NaN", "inf", "-1", "0"] {
+                assert!(
+                    build(&format!("<{tag} font-size=\"{value}\"/>")).is_err(),
+                    "{tag} {value}"
+                );
+            }
+            for property in ["border-width", "corner-radius", "padding"] {
+                // Label has no corner-radius property and does not advertise one.
+                if tag == "Label" && property == "corner-radius" {
+                    continue;
+                }
+                assert!(
+                    build(&format!("<{tag} {property}=\"-1\"/>")).is_err(),
+                    "{tag} {property}"
+                );
+            }
+        }
+        assert!(build("<Frame border-width=\"-1\"><Label/></Frame>").is_err());
+        assert!(build("<Frame padding=\"NaN\"><Label/></Frame>").is_err());
+    }
+    #[test]
+    fn supported_style_query_reports_actual_owner_contract() {
+        let registry = WidgetFactoryRegistry::new();
+        let label = registry.supported_style_fields("Label").unwrap();
+        assert!(label.contains(&"text-align".into()) && label.contains(&"font-weight".into()));
+        let button = registry.supported_style_fields("Button").unwrap();
+        assert!(button.contains(&"type".into()));
+        assert!(!button.contains(&"font-family".into()));
+        assert_eq!(
+            registry.descriptor("Button").unwrap().style_properties,
+            button
+        );
+        assert!(registry.supported_style_fields("Unknown").is_none());
     }
 }

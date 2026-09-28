@@ -11,7 +11,7 @@ use super::{
     visual::lerp_color,
     widget::{
         EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInvalidation,
-        WidgetSemantics, WidgetUpdate, estimate_text_size,
+        WidgetSemantics, WidgetUpdate, estimate_text_size_with_options,
     },
 };
 use crate::{
@@ -213,7 +213,12 @@ impl Button {
     }
 
     fn measure_label(&self) -> Vec2 {
-        estimate_text_size(&self.label, self.style.font_size)
+        estimate_text_size_with_options(
+            &self.label,
+            self.style.font_size,
+            &crate::FontRequest::default().with_weight(self.style.font_weight),
+            crate::TextLayoutOptions::default(),
+        )
     }
 
     fn set_layout_rect(&mut self, rect: Rect, text_area_size: Vec2) {
@@ -339,12 +344,13 @@ impl Widget for Button {
         if let Some(icon) = &self.icon {
             renderer.draw_icon(icon, self.icon_bounds, visual.text_color);
         }
-        renderer.draw_text(
+        renderer.draw_text_with_request_and_options(
             self.text_origin,
             &self.label,
             visual.text_color,
             self.style.font_size,
-            None,
+            crate::TextLayoutOptions::default(),
+            &crate::FontRequest::default().with_weight(self.style.font_weight),
         );
     }
 
@@ -373,7 +379,7 @@ impl Widget for Button {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.apply_resolved_style(ButtonStyle::from_theme(theme));
+            self.apply_resolved_style(ButtonStyle::from_theme_kind(theme, self.style.kind));
         }
     }
 
@@ -421,6 +427,15 @@ impl ButtonVisual {
     }
 }
 
+/// Semantic button treatment; explicit color declarations can override its theme baseline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonKind {
+    Primary,
+    #[default]
+    Secondary,
+    Text,
+}
+
 /// 按钮整体样式，包括不同状态的视觉参数
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ButtonStyle {
@@ -432,12 +447,52 @@ pub struct ButtonStyle {
     pub border_width: f32,
     pub padding: Vec2,
     pub font_size: f32,
+    pub font_weight: crate::FontWeight,
+    pub kind: ButtonKind,
     pub min_size: Vec2,
     pub corner_radii: CornerRadii,
     pub shadow: Option<Shadow>,
 }
 
 impl ButtonStyle {
+    pub fn from_theme_kind(theme: &Theme, kind: ButtonKind) -> Self {
+        let mut style = Self::from_theme(theme);
+        style.kind = kind;
+        match kind {
+            ButtonKind::Secondary => {}
+            ButtonKind::Primary => {
+                for state in [
+                    &mut style.normal,
+                    &mut style.hover,
+                    &mut style.focus,
+                    &mut style.pressed,
+                ] {
+                    state.background = theme.palette.accent;
+                    state.text_color = Color32::white();
+                    state.border_color = Some(theme.palette.accent);
+                }
+                style.hover.background = lerp_color(theme.palette.accent, Color32::white(), 0.12);
+                style.focus.background = style.hover.background;
+                style.pressed.background = lerp_color(theme.palette.accent, Color32::black(), 0.14);
+            }
+            ButtonKind::Text => {
+                for state in [
+                    &mut style.normal,
+                    &mut style.hover,
+                    &mut style.focus,
+                    &mut style.pressed,
+                    &mut style.disabled,
+                ] {
+                    state.border_color = None;
+                }
+                style.normal.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+                style.disabled.background = style.normal.background;
+                style.normal.text_color = theme.palette.accent;
+            }
+        }
+        style
+    }
+
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         let metrics = theme.metrics;
@@ -450,6 +505,8 @@ impl ButtonStyle {
             border_width: 1.0,
             padding: Vec2::new(12.0, 6.0),
             font_size: 15.0,
+            font_weight: crate::FontWeight::REGULAR,
+            kind: ButtonKind::Secondary,
             min_size: Vec2::new(72.0, metrics.control_height),
             corner_radii: CornerRadii::same(metrics.corner_radius),
             shadow: None,
@@ -519,6 +576,7 @@ impl ButtonStyle {
         self.border_width == other.border_width
             && self.padding == other.padding
             && self.font_size == other.font_size
+            && self.font_weight == other.font_weight
             && self.min_size == other.min_size
             && self.corner_radii == other.corner_radii
     }

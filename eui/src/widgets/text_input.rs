@@ -4,7 +4,7 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::sync::Arc;
-use unicode_segmentation::GraphemeCursor;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use uuid::Uuid;
 
 use super::{
@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// 单行文本输入控件，支持基础的插入、删除和光标移动。
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct TextInput {
     id: WidgetId,
     text: String,
@@ -42,6 +42,7 @@ pub struct TextInput {
     hovered: bool,
     enabled: bool,
     read_only: bool,
+    password: bool,
     submit_on_blur: bool,
     error: Option<String>,
     multiline: bool,
@@ -60,6 +61,7 @@ pub struct TextInput {
 struct EditingGeometry {
     text: String,
     font_size: f32,
+    font_weight: crate::FontWeight,
     field: Rect,
     padding: Vec2,
     multiline: bool,
@@ -101,6 +103,7 @@ impl TextInput {
             hovered: false,
             enabled: true,
             read_only: false,
+            password: false,
             submit_on_blur: false,
             error: None,
             multiline: false,
@@ -195,6 +198,51 @@ impl TextInput {
                 self.pointer_selecting = false;
             }
             self.dirty = true;
+        }
+    }
+
+    /// Password mode masks one bullet per extended grapheme cluster. The real
+    /// buffer remains available only to the trusted application/binding owner.
+    pub fn is_password(&self) -> bool {
+        self.password
+    }
+
+    pub fn set_password(&mut self, password: bool) {
+        if self.password != password {
+            self.password = password;
+            self.edit_revision = self.edit_revision.wrapping_add(1);
+            self.editing_geometry.borrow_mut().take();
+            self.text_scroll.set(Vec2::ZERO);
+            self.dirty = true;
+        }
+    }
+
+    fn display_text(&self, text: &str) -> String {
+        if self.password {
+            "•".repeat(text.graphemes(true).count())
+        } else {
+            text.to_owned()
+        }
+    }
+
+    fn display_byte(&self, text: &str, byte: usize) -> usize {
+        if self.password {
+            text[..clamp_grapheme_index(text, byte)]
+                .graphemes(true)
+                .count()
+                * '•'.len_utf8()
+        } else {
+            byte
+        }
+    }
+
+    fn source_byte(&self, text: &str, byte: usize) -> usize {
+        if self.password {
+            text.grapheme_indices(true)
+                .nth(byte / '•'.len_utf8())
+                .map_or(text.len(), |(i, _)| i)
+        } else {
+            byte
         }
     }
 
@@ -414,7 +462,7 @@ impl TextInput {
             if edit.select_all {
                 self.select_all();
             }
-            if edit.copy || edit.cut {
+            if (edit.copy || edit.cut) && !self.password {
                 event.clipboard_text = self
                     .selection_range()
                     .map(|selection| self.text[selection].to_owned());
@@ -528,18 +576,28 @@ impl TextInput {
         }
         if edit.move_up + edit.move_down > 0 && self.multiline {
             let (geometry, _) = self.geometry();
-            let x = *self
-                .preferred_column
-                .get_or_insert_with(|| geometry.caret(self.cursor).min.x);
-            self.cursor = geometry.vertical(
-                self.cursor,
-                edit.move_down as isize - edit.move_up as isize,
-                x,
+            let caret_x = geometry
+                .caret(self.display_byte(&self.text, self.cursor))
+                .min
+                .x;
+            let x = *self.preferred_column.get_or_insert(caret_x);
+            self.cursor = self.source_byte(
+                &self.text,
+                geometry.vertical(
+                    self.display_byte(&self.text, self.cursor),
+                    edit.move_down as isize - edit.move_up as isize,
+                    x,
+                ),
             );
         }
         if edit.move_to_start || edit.move_to_end {
             self.cursor = if self.multiline {
-                self.geometry().0.line_edge(self.cursor, edit.move_to_end)
+                self.source_byte(
+                    &self.text,
+                    self.geometry()
+                        .0
+                        .line_edge(self.display_byte(&self.text, self.cursor), edit.move_to_end),
+                )
             } else if edit.move_to_end {
                 self.text.len()
             } else {
@@ -555,8 +613,9 @@ impl TextInput {
 
     fn geometry(&self) -> (Arc<crate::font::TextGeometry>, Vec2) {
         if let Some(cache) = self.editing_geometry.borrow().as_ref()
-            && cache.text == self.text
+            && cache.text == self.display_text(&self.text)
             && cache.font_size == self.style.font_size
+            && cache.font_weight == self.style.font_weight
             && cache.field == self.field_bounds
             && cache.padding == self.style.padding
             && cache.multiline == self.multiline
@@ -567,10 +626,11 @@ impl TextInput {
             );
         }
         let width = (self.field_bounds.width() - self.style.padding.x * 2.0).max(1.0);
-        let layout = super::widget::editing_text_layout(
-            &self.text,
+        let layout = super::widget::editing_text_layout_with_request(
+            &self.display_text(&self.text),
             self.style.font_size,
             self.multiline.then_some(width),
+            &crate::FontRequest::default().with_weight(self.style.font_weight),
         );
         let origin = self.text_origin(&layout);
         self.cache_geometry(&layout, origin);
@@ -581,8 +641,9 @@ impl TextInput {
     }
     fn cache_geometry(&self, layout: &crate::font::TextLayout, origin: Vec2) {
         *self.editing_geometry.borrow_mut() = Some(EditingGeometry {
-            text: self.text.clone(),
+            text: self.display_text(&self.text),
             font_size: self.style.font_size,
+            font_weight: self.style.font_weight,
             field: self.field_bounds,
             padding: self.style.padding,
             multiline: self.multiline,
@@ -592,7 +653,7 @@ impl TextInput {
     }
     fn cursor_from_pointer(&self, position: Vec2) -> usize {
         let (geometry, origin) = self.geometry();
-        geometry.hit_test(position - origin)
+        self.source_byte(&self.text, geometry.hit_test(position - origin))
     }
     fn text_origin(&self, base: &crate::font::TextLayout) -> Vec2 {
         let padding = self.style.padding;
@@ -616,11 +677,12 @@ impl TextInput {
         text: &str,
         max_width: f32,
     ) -> crate::font::TextLayout {
-        let base = renderer.layout_text(
+        let base = renderer.layout_text_with_request(
             text,
             self.style.font_size,
             Vec2::ZERO,
             self.multiline.then_some(max_width),
+            &crate::FontRequest::default().with_weight(self.style.font_weight),
         );
         let origin = self.text_origin(&base);
         crate::font::translate_text_layout(&base, origin)
@@ -730,10 +792,16 @@ impl Widget for TextInput {
     fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
         Some(crate::ClipboardSnapshot {
             edit_revision: self.edit_revision,
-            selected_text: self
-                .selection_range()
-                .map(|range| self.text[range].to_owned()),
-            can_cut: self.enabled && !self.read_only && self.selection_range().is_some(),
+            selected_text: (!self.password)
+                .then(|| {
+                    self.selection_range()
+                        .map(|range| self.text[range].to_owned())
+                })
+                .flatten(),
+            can_cut: self.enabled
+                && !self.read_only
+                && !self.password
+                && self.selection_range().is_some(),
             can_paste: self.enabled && !self.read_only,
         })
     }
@@ -746,6 +814,7 @@ impl Widget for TextInput {
             return None;
         }
         let changed = match edit.operation {
+            crate::ClipboardOperation::Cut if self.password => return None,
             crate::ClipboardOperation::Cut => {
                 self.preedit.clear();
                 self.delete_selection()
@@ -770,7 +839,8 @@ impl Widget for TextInput {
             Some(
                 WidgetUpdate::default().with_action(
                     UiAction::new(self.id, UiActionKind::ValueChanged)
-                        .with_value(UiActionValue::Text(self.text.clone())),
+                        .with_value(UiActionValue::Text(self.text.clone()))
+                        .with_sensitive(self.password),
                 ),
             )
         } else {
@@ -801,10 +871,12 @@ impl Widget for TextInput {
                     crate::SemanticsActionKind::SetTextSelection,
                 ]
             },
-            text_selection: Some((self.selection_anchor.unwrap_or(self.cursor), self.cursor)),
+            text_selection: (!self.password)
+                .then_some((self.selection_anchor.unwrap_or(self.cursor), self.cursor)),
             label: self.placeholder.clone(),
             description: self.error.clone(),
-            value: Some(self.text.clone()),
+            value: (!self.password).then(|| self.text.clone()),
+            sensitive: self.password,
             read_only: self.read_only,
             ..WidgetSemantics::default()
         }
@@ -859,7 +931,8 @@ impl Widget for TextInput {
         if event.changed {
             output.actions.push(
                 UiAction::new(self.id, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Text(self.text.clone())),
+                    .with_value(UiActionValue::Text(self.text.clone()))
+                    .with_sensitive(self.password),
             );
         }
         if event.submitted
@@ -872,7 +945,8 @@ impl Widget for TextInput {
         {
             output.actions.push(
                 UiAction::new(self.id, UiActionKind::Submitted)
-                    .with_value(UiActionValue::Text(self.text.clone())),
+                    .with_value(UiActionValue::Text(self.text.clone()))
+                    .with_sensitive(self.password),
             );
         }
         output
@@ -904,10 +978,11 @@ impl Widget for TextInput {
             && let Some(width) = input.known_outer_size[0]
         {
             let content_width = (width - self.style.padding.x * 2.0).max(1.0);
-            let text = super::widget::editing_text_layout(
-                &self.text,
+            let text = super::widget::editing_text_layout_with_request(
+                &self.display_text(&self.text),
                 self.style.font_size,
                 Some(content_width),
+                &crate::FontRequest::default().with_weight(self.style.font_weight),
             );
             let field_height =
                 (text.bounds.height() + self.style.padding.y * 2.0).max(self.style.min_size.y);
@@ -1034,13 +1109,16 @@ impl Widget for TextInput {
             text.insert_str(self.cursor, &self.preedit);
             text
         });
-        let visual_text = composition.as_deref().unwrap_or(&self.text);
+        let source_text = composition.as_deref().unwrap_or(&self.text);
+        let display = self.display_text(source_text);
+        let visual_text = display.as_str();
         let base_layout = self.layout_text_at_field(renderer, visual_text, available_width);
         let caret_byte = self.cursor
             + self
                 .preedit_cursor
                 .map(|(_, end)| clamp_grapheme_index(&self.preedit, end))
                 .unwrap_or(self.preedit.len());
+        let caret_byte = self.display_byte(source_text, caret_byte);
         let clip = Rect::from_min_max(
             self.field_bounds.min + padding,
             self.field_bounds.max - padding,
@@ -1101,11 +1179,14 @@ impl Widget for TextInput {
                 && let Some(selection) = self.selection_range()
             {
                 let visual_byte = |byte| {
-                    if byte > self.cursor {
-                        byte + self.preedit.len()
-                    } else {
-                        byte
-                    }
+                    self.display_byte(
+                        source_text,
+                        if byte > self.cursor {
+                            byte + self.preedit.len()
+                        } else {
+                            byte
+                        },
+                    )
                 };
                 for rect in layout
                     .geometry
@@ -1123,10 +1204,10 @@ impl Widget for TextInput {
                 .draw_text_layout(&layout, text_color)
                 .expect("same renderer layout");
             if !self.preedit.is_empty() {
-                for rect in layout
-                    .geometry
-                    .selection(self.cursor, self.cursor + self.preedit.len())
-                {
+                for rect in layout.geometry.selection(
+                    self.display_byte(source_text, self.cursor),
+                    self.display_byte(source_text, self.cursor + self.preedit.len()),
+                ) {
                     let rect = translate(rect);
                     renderer.draw_rect(
                         Rect::from_min_max(Vec2::new(rect.min.x, rect.max.y - 1.0), rect.max),
@@ -1211,10 +1292,36 @@ impl Widget for TextInput {
     }
 }
 
+impl std::fmt::Debug for TextInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextInput")
+            .field("id", &self.id)
+            .field("password", &self.password)
+            .field(
+                "text",
+                &if self.password {
+                    "<redacted>"
+                } else {
+                    &self.text
+                },
+            )
+            .field(
+                "preedit",
+                &if self.password {
+                    "<redacted>"
+                } else {
+                    &self.preedit
+                },
+            )
+            .finish_non_exhaustive()
+    }
+}
+
 /// 文本输入控件的外观配置，包括字体、背景与光标样式。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextInputStyle {
     pub font_size: f32,
+    pub font_weight: crate::FontWeight,
     pub padding: Vec2,
     pub min_size: Vec2,
     pub background: Color32,
@@ -1248,6 +1355,7 @@ impl TextInputStyle {
         let palette = theme.palette;
         Self {
             font_size: 14.0,
+            font_weight: crate::FontWeight::REGULAR,
             padding: Vec2::new(10.0, 6.0),
             min_size: Vec2::new(220.0, theme.metrics.control_height),
             background: palette.field,
@@ -1316,6 +1424,7 @@ impl TextInput {
 impl TextInputStyle {
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.font_size == other.font_size
+            && self.font_weight == other.font_weight
             && self.padding == other.padding
             && self.min_size == other.min_size
             && self.border_width == other.border_width
@@ -1698,5 +1807,155 @@ mod tests {
         let mut explicit = TextInput::with_style(custom);
         explicit.apply_theme(&Theme::light());
         assert_eq!(explicit.style().background, custom.background);
+    }
+}
+
+#[cfg(test)]
+mod password_tests {
+    use super::*;
+    use crate::FontAtlas;
+
+    #[test]
+    fn password_unicode_editing_masks_geometry_and_protects_observers() {
+        let mut input = TextInput::new();
+        input.set_password(true);
+        let secret = "W中e\u{301}👩‍💻";
+        input.set_text(secret);
+        input.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(80., 36.)));
+        assert_eq!(input.display_text(input.text()), "••••");
+        for (index, (source, _)) in secret.grapheme_indices(true).enumerate() {
+            assert_eq!(input.display_byte(secret, source), index * 3);
+            assert_eq!(input.source_byte(secret, index * 3), source);
+        }
+        input.select_all();
+        let snapshot = input.clipboard_snapshot().unwrap();
+        assert!(snapshot.selected_text.is_none());
+        assert!(!snapshot.can_cut);
+        assert!(snapshot.can_paste);
+        let semantics = input.semantics();
+        assert!(semantics.sensitive);
+        assert!(semantics.value.is_none() && semantics.text_selection.is_none());
+        assert!(!format!("{input:?}").contains(secret));
+        let output = input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    copy: true,
+                    cut: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.,
+            MotionTheme::default(),
+        );
+        assert!(output.clipboard_intents.is_empty());
+        assert_eq!(input.text(), secret);
+        let mut atlas = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut atlas, None);
+        input.render(&mut renderer);
+        let cache = input.editing_geometry.borrow();
+        assert_eq!(cache.as_ref().unwrap().text, "••••");
+        assert!(input.text_scroll.get().x >= 0.);
+        assert!(input.caret_rect().is_some());
+        drop(cache);
+        input.set_cursor(secret.len());
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                backspace: 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(input.text(), "W中e\u{301}");
+    }
+
+    #[test]
+    fn password_ime_is_masked_and_trusted_actions_are_sensitive() {
+        let mut input = TextInput::new();
+        input.set_password(true);
+        input.set_text("密");
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                preedit: Some("拼音".into()),
+                preedit_cursor: Some((0, 6)),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(input.text(), "密");
+        assert!(!format!("{input:?}").contains("拼音"));
+        let output = input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    insert: Some("碼".into()),
+                    submit: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.,
+            MotionTheme::default(),
+        );
+        assert_eq!(input.text(), "密碼");
+        assert!(output.actions.len() >= 2);
+        for action in &output.actions {
+            assert!(action.sensitive);
+            assert_eq!(action.value, UiActionValue::Text("密碼".into()));
+            assert!(!format!("{action:?}").contains("密碼"));
+        }
+    }
+
+    #[test]
+    fn password_hit_testing_uses_masks_instead_of_secret_glyph_widths() {
+        let mut narrow = TextInput::new();
+        let mut wide = TextInput::new();
+        for input in [&mut narrow, &mut wide] {
+            input.set_password(true);
+            input.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(80., 36.)));
+        }
+        narrow.set_text("iii");
+        wide.set_text("WWW");
+        let (left, _) = narrow.geometry();
+        let (right, _) = wide.geometry();
+        for index in 0..=3 {
+            assert_eq!(left.caret(index * 3), right.caret(index * 3));
+        }
+    }
+    #[test]
+    fn password_paste_preserves_unicode_and_stale_or_cut_edits_are_rejected() {
+        let mut input = TextInput::new();
+        input.set_password(true);
+        input.set_text("old");
+        input.select_all();
+        let target = crate::ClipboardTarget {
+            widget: input.id(),
+            edit_revision: input.edit_revision,
+            focus_generation: 0,
+        };
+        let edit = crate::ClipboardEdit {
+            target,
+            operation: crate::ClipboardOperation::Paste,
+            text: Some("密👩‍💻".into()),
+        };
+        let update = input.apply_clipboard_edit(&edit).unwrap();
+        assert_eq!(input.text(), "密👩‍💻");
+        assert!(update.actions.iter().all(|action| action.sensitive));
+        assert!(input.apply_clipboard_edit(&edit).is_none());
+        input.select_all();
+        let cut = crate::ClipboardEdit {
+            target: crate::ClipboardTarget {
+                widget: input.id(),
+                edit_revision: input.edit_revision,
+                focus_generation: 0,
+            },
+            operation: crate::ClipboardOperation::Cut,
+            text: None,
+        };
+        assert!(input.apply_clipboard_edit(&cut).is_none());
+        assert_eq!(input.text(), "密👩‍💻");
     }
 }

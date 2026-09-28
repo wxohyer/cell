@@ -621,6 +621,7 @@ fn console_input_style(
 ) -> TextInputStyle {
     TextInputStyle {
         font_size: 11.0,
+        font_weight: eui::FontWeight::REGULAR,
         padding: Vec2::new(10.0, 5.0),
         min_size,
         background,

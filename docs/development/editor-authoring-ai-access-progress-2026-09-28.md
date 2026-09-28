@@ -18,8 +18,8 @@
 | 1 保存与连续提交 | 已实现并通过自动验证 | 原子保存及字段确定结果反馈通过；Native Cmd+S 已核对，完整 Native / Web 总体验收仍待阶段 8。 |
 | 2 启动 / 命中 / AX | 开发包完成，命中 / AX 实施中 | 可重复原子更新和 VS Code 入口已接；首次 AX、过滤及条目语义继续核对。 |
 | 3 类型化属性 | 领域批量命令完成，Inspector 整合中 | 同一基线原子属性批次通过；界面字段及保存重开验证继续。 |
-| 4 密码基础 | 待实施 | 真实输入与遮罩投影、语义保护。 |
-| 5 视觉字段 | 待实施 | 常用样式、覆盖 / 重置、有限真实字重。 |
+| 4 密码基础 | EUI 基础完成，平台观察整合中 | grapheme 遮罩、输入、日志和语义保护通过；Native / Web 与预览代理继续验证。 |
+| 5 视觉字段 | EUI 基础完成，Inspector 整合中 | 实际样式能力、按钮类型、对齐与真实 400 / 600 字重通过。 |
 | 6 AI 接入 | 待实施 | 同一会话的本机端点、授权查询、准备 / 应用、回执、CLI / MCP。 |
 | 7 预览观察与代理 | 待实施 | 来源、generation、坐标映射与基础动作。 |
 | 8 总验收 | 待实施 | 默认 / feature、Native / Web、真实 AI 连接与保存重开分别验证。 |
@@ -106,3 +106,15 @@
 - `ui_editor` 全包 81 项通过（65 单元 + 16 集成），含身份、预算、末项失败整批回滚、
   无窗口属性保存 / 新会话重开；wasm library 编译通过。
 - 日志 `/tmp/cell-ui-properties-{full,wasm}.log`。
+
+### 阶段 4 / 5a：密码与可编辑外观基础
+
+- TextInput 密码模式保留可信编辑缓冲，绘制、IME、命中、选择与滚动采用 grapheme 遮罩映射。
+  复制 / 剪切不导出密码；WidgetSemantics 无真实 value / selection，UiAction / TextInput Debug 脱敏。
+- 统一 `read-only` / `readonly`，冲突明确拒绝；Label 对齐、Button 主题类型与 TextInput 状态颜色接通。
+- Label / Button / TextInput 使用完整 FontRequest 测量及绘制真实 regular / semibold face；
+  颜色 / CSS / token 保留现有准备与应用机制，实际 supported_style_fields 清单供 Inspector 使用。
+- 共享数值校验拒绝非有限数、非正字号和负边框 / 圆角 / 内边距，保留合法负位置 / 外边距。
+- `eui --lib` 557 通过、1 ignored；受影响 `cell_editor` / `eui_components --all-targets` 检查及 wasm 通过。
+- 日志 `/tmp/eui-author-foundations-{delivery,callers,wasm-final}.log`。
+- Native IME、AX 与 Web 输入属于后续实际运行门禁；系统自动填充、完整字体管理和多权重 CJK 后置。

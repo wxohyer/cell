@@ -1492,12 +1492,33 @@ fn bool_attribute(element: &UiElement, name: &str) -> Result<Option<bool>, Decla
 }
 
 fn parse_number(value: &str, element: &UiElement, name: &str) -> Result<f32, DeclarativeError> {
-    value
+    let parsed = value
         .trim()
         .trim_end_matches("px")
         .trim()
         .parse::<f32>()
-        .map_err(|_| build_error(element, format!("'{name}' must be a number, got '{value}'")))
+        .map_err(|_| {
+            build_error(
+                element,
+                format!("'{name}' must be a finite number, got '{value}'"),
+            )
+        })?;
+    if !parsed.is_finite() {
+        return Err(build_error(
+            element,
+            format!("'{name}' must be a finite number"),
+        ));
+    }
+    if name == "font-size" && parsed <= 0.0 {
+        return Err(build_error(element, "font-size must be greater than zero"));
+    }
+    if matches!(name, "border-width" | "corner-radius" | "padding") && parsed < 0.0 {
+        return Err(build_error(
+            element,
+            format!("'{name}' must not be negative"),
+        ));
+    }
+    Ok(parsed)
 }
 
 fn parse_vector(value: &str, element: &UiElement, name: &str) -> Result<Vec2, DeclarativeError> {

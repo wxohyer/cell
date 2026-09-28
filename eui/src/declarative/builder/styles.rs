@@ -66,12 +66,32 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_label_style(&element("Label"), style, target),
             Label::declarative_style_owned,
         )),
-        "Button" => Some(WidgetStyleAdapter::typed_with_setter(
-            Button::style,
-            Button::set_declarative_style,
-            |_, theme| ButtonStyle::from_theme(theme),
-            |style, target| apply_button_style(&element("Button"), style, target),
-            Button::declarative_style_owned,
+        "Button" => Some(WidgetStyleAdapter::stateful(
+            |widget, style, theme, previous| {
+                let button = widget
+                    .as_any()
+                    .downcast_ref::<Button>()
+                    .ok_or_else(|| build_error(&element("Button"), "style target mismatch"))?;
+                let previous =
+                    previous.and_then(|value| value.downcast_ref::<(ButtonStyle, bool)>());
+                let owned = previous.is_some_and(|(value, owned)| {
+                    *owned || button.declarative_style_owned() || button.style() != value
+                });
+                let mut prepared =
+                    ButtonStyle::from_theme_kind(theme, button_kind(&element("Button"), style)?);
+                apply_author_button_style(&element("Button"), style, &mut prepared)?;
+                if owned {
+                    prepared = *button.style();
+                }
+                Ok(PreparedWidgetStyle::new(move |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<Button>()
+                        .expect("validated Button")
+                        .set_declarative_style(prepared);
+                })
+                .with_state((prepared, owned)))
+            },
         )),
         "TextInput" => Some(WidgetStyleAdapter::typed_with_setter(
             TextInput::style,
@@ -359,11 +379,70 @@ pub(super) fn apply_breadcrumb_style(
     Ok(())
 }
 
+fn font_weight(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<Option<crate::FontWeight>, DeclarativeError> {
+    property(element, style, "font-weight")
+        .map(|value| match value {
+            "regular" | "normal" | "400" => Ok(crate::FontWeight::REGULAR),
+            "semibold" | "600" => Ok(crate::FontWeight::SEMIBOLD),
+            _ => Err(build_error(
+                element,
+                "font-weight supports regular/400 or semibold/600",
+            )),
+        })
+        .transpose()
+}
+
+pub(super) fn button_kind(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<crate::widgets::ButtonKind, DeclarativeError> {
+    match property(element, style, "type").unwrap_or("secondary") {
+        "primary" => Ok(crate::widgets::ButtonKind::Primary),
+        "secondary" | "default" => Ok(crate::widgets::ButtonKind::Secondary),
+        "text" => Ok(crate::widgets::ButtonKind::Text),
+        _ => Err(build_error(
+            element,
+            "Button type supports primary, secondary or text",
+        )),
+    }
+}
+
+pub(super) fn apply_author_button_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut ButtonStyle,
+) -> Result<(), DeclarativeError> {
+    target.kind = button_kind(element, style)?;
+    if let Some(weight) = font_weight(element, style)? {
+        target.font_weight = weight;
+    }
+    apply_button_style(element, style, target)
+}
+
 pub(super) fn apply_label_style(
     element: &UiElement,
     style: &ResolvedStyle,
     target: &mut LabelStyle,
 ) -> Result<(), DeclarativeError> {
+    if let Some(weight) = font_weight(element, style)? {
+        target.font_weight = weight;
+    }
+    if let Some(value) = property(element, style, "text-align") {
+        target.text_align = match value {
+            "left" => crate::widgets::HorizontalAlignment::Left,
+            "center" => crate::widgets::HorizontalAlignment::Center,
+            "right" => crate::widgets::HorizontalAlignment::Right,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "text-align supports left, center or right",
+                ));
+            }
+        };
+    }
     if let Some(Some(value)) = color(element, style, "color")? {
         target.text_color = value;
     }
@@ -403,6 +482,9 @@ pub(super) fn apply_text_input_style(
     style: &ResolvedStyle,
     target: &mut TextInputStyle,
 ) -> Result<(), DeclarativeError> {
+    if let Some(weight) = font_weight(element, style)? {
+        target.font_weight = weight;
+    }
     if let Some(value) = size(element, style)? {
         target.min_size = value;
     }
@@ -444,6 +526,19 @@ pub(super) fn apply_text_input_style(
     }
     if let Some(value) = number(element, style, "corner-radius")? {
         target.corner_radii = CornerRadii::same(value);
+    }
+    for (name, destination) in [
+        ("background-disabled", &mut target.background_disabled),
+        ("background-read-only", &mut target.background_read_only),
+        ("background-hover", &mut target.background_hover),
+        ("background-focus", &mut target.background_focus),
+        ("border-disabled", &mut target.border_disabled),
+        ("text-disabled", &mut target.text_disabled),
+        ("text-read-only", &mut target.text_read_only),
+    ] {
+        if let Some(value) = color(element, style, name)?.flatten() {
+            *destination = value;
+        }
     }
     Ok(())
 }
@@ -1765,6 +1860,8 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "border-width",
             "color",
             "font-family",
+            "font-weight",
+            "text-align",
             "font-size",
             "min-height",
             "min-width",
@@ -1777,6 +1874,8 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "color",
             "corner-radius",
             "focus-background",
+            "font-weight",
+            "type",
             "font-size",
             "height",
             "hover-background",
@@ -1786,6 +1885,14 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "width",
         ],
         "TextInput" => &[
+            "font-weight",
+            "background-disabled",
+            "background-read-only",
+            "background-hover",
+            "background-focus",
+            "border-disabled",
+            "text-disabled",
+            "text-read-only",
             "background",
             "border-color",
             "border-width",

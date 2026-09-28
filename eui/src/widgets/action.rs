@@ -148,11 +148,13 @@ pub enum UiPropertyValue {
     ReadOnly(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct UiAction {
     pub source: WidgetId,
     pub kind: UiActionKind,
     pub value: UiActionValue,
+    /// Trusted business code can read `value`; diagnostics and external observers must redact it.
+    pub sensitive: bool,
 }
 
 impl UiAction {
@@ -161,11 +163,32 @@ impl UiAction {
             source,
             kind,
             value: UiActionValue::None,
+            sensitive: false,
         }
+    }
+
+    pub fn with_sensitive(mut self, sensitive: bool) -> Self {
+        self.sensitive = sensitive;
+        self
     }
 
     pub fn with_value(mut self, value: UiActionValue) -> Self {
         self.value = value;
         self
+    }
+}
+
+impl std::fmt::Debug for UiAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("UiAction");
+        debug
+            .field("source", &self.source)
+            .field("kind", &self.kind);
+        if self.sensitive {
+            debug.field("value", &"<redacted>");
+        } else {
+            debug.field("value", &self.value);
+        }
+        debug.field("sensitive", &self.sensitive).finish()
     }
 }

@@ -128,6 +128,7 @@ cargo run --locked -p ui_showcase
 - [内核验证基线](docs/verification.md)
 - [主题、样式优先级与运行时切换](docs/theme.md)
 - [字体注册、匹配与 fallback](docs/fonts.md)
+- [密码输入与可编辑外观参数](docs/password-and-author-fields.md)
 - [图标包、规格与资源维护](../icons/README.md)
 - [图标资源注册与准备 ADR](../docs/adr/0025-icon-resources.md)
 - [复合控件参考](docs/components.md)

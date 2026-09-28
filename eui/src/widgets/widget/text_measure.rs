@@ -104,20 +104,39 @@ fn measure(
 }
 
 /// Full layout for editing outside a render callback, using the scene font context.
-pub(crate) fn editing_text_layout(
+pub(crate) fn editing_text_layout_with_request(
     text: &str,
     font_size: f32,
     max_width: Option<f32>,
+    request: &FontRequest,
 ) -> crate::font::TextLayout {
     if let Some(shared) = ACTIVE_FONT_ATLAS.with(|active| active.borrow().clone())
         && let Ok(mut atlas) = shared.try_borrow_mut()
     {
-        return atlas.layout_text(text, font_size, Vec2::ZERO, max_width);
+        return atlas.layout_text_with_request_and_options(
+            text,
+            font_size,
+            Vec2::ZERO,
+            TextLayoutOptions {
+                max_width,
+                ..Default::default()
+            },
+            request,
+        );
     }
     static ATLAS: OnceLock<Mutex<FontAtlas>> = OnceLock::new();
     ATLAS
         .get_or_init(|| Mutex::new(FontAtlas::default()))
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .layout_text(text, font_size, Vec2::ZERO, max_width)
+        .layout_text_with_request_and_options(
+            text,
+            font_size,
+            Vec2::ZERO,
+            TextLayoutOptions {
+                max_width,
+                ..Default::default()
+            },
+            request,
+        )
 }

@@ -910,6 +910,26 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    pub fn layout_text_with_request(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        request: &FontRequest,
+    ) -> TextLayout {
+        self.font.layout_text_with_request_and_options(
+            text,
+            font_size,
+            origin,
+            TextLayoutOptions {
+                max_width,
+                ..Default::default()
+            },
+            request,
+        )
+    }
+
     pub fn draw_text_with_request(
         &mut self,
         origin: Vec2,
@@ -919,12 +939,7 @@ impl<'a> Renderer<'a> {
         max_width: Option<f32>,
         request: &FontRequest,
     ) -> TextLayout {
-        let layout = match &request.families {
-            Some(families) => {
-                self.layout_text_with_families(text, font_size, origin, max_width, families.clone())
-            }
-            None => self.layout_text_with_role(text, font_size, origin, max_width, request.role),
-        };
+        let layout = self.layout_text_with_request(text, font_size, origin, max_width, request);
         self.draw_text_layout(&layout, color)
             .expect("layout created by this renderer");
         layout
@@ -1858,5 +1873,27 @@ mod tests {
             Err(TranslatedMeshError::Atlas(StaleMeshError::ImageAtlas))
         );
         assert_eq!(renderer.into_mesh().vertices.len(), 4);
+    }
+    #[test]
+    fn full_font_request_selects_distinct_real_weight_glyphs() {
+        let mut atlas = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut atlas, None);
+        let regular = renderer.draw_text_with_request(
+            Vec2::ZERO,
+            "Login",
+            Color32::white(),
+            20.,
+            None,
+            &FontRequest::default().with_weight(crate::FontWeight::REGULAR),
+        );
+        let semibold = renderer.draw_text_with_request(
+            Vec2::ZERO,
+            "Login",
+            Color32::white(),
+            20.,
+            None,
+            &FontRequest::default().with_weight(crate::FontWeight::SEMIBOLD),
+        );
+        assert_ne!(regular.glyphs[0].uv_min, semibold.glyphs[0].uv_min);
     }
 }

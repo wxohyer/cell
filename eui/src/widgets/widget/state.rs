@@ -108,6 +108,8 @@ pub struct WidgetSemantics {
     pub checked: Option<CheckedState>,
     pub selected: Option<bool>,
     pub expanded: Option<bool>,
+    /// Protected editable content. Value and selection must not be exposed to observers.
+    pub sensitive: bool,
     pub read_only: bool,
     pub required: bool,
     pub actions: Vec<crate::SemanticsActionKind>,

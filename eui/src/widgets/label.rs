@@ -7,7 +7,7 @@ use super::widget::{
     SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size_with_options,
 };
 use crate::{
-    font::{FontFamilyList, FontRequest, FontRole, TextLayoutOptions},
+    font::{FontFamilyList, FontRequest, FontRole, FontWeight, TextLayoutOptions},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
@@ -123,7 +123,30 @@ impl Label {
 
     fn update_text_origin(&mut self) {
         let padding = self.style.padding;
-        let new_origin = Vec2::new(self.bounds.min.x + padding.x, self.bounds.min.y + padding.y);
+        let text_width = estimate_text_size_with_options(
+            &self.text,
+            self.style.font_size,
+            &FontRequest {
+                families: self.style.font_families.clone(),
+                weight: self.style.font_weight,
+                ..FontRequest::role(self.style.font_role)
+            },
+            TextLayoutOptions {
+                line_height: self.style.line_height,
+                ..Default::default()
+            },
+        )
+        .x;
+        let spare = (self.bounds.width() - padding.x * 2.0 - text_width).max(0.0);
+        let offset = match self.style.text_align {
+            crate::widgets::HorizontalAlignment::Left => 0.0,
+            crate::widgets::HorizontalAlignment::Center => spare * 0.5,
+            crate::widgets::HorizontalAlignment::Right => spare,
+        };
+        let new_origin = Vec2::new(
+            self.bounds.min.x + padding.x + offset,
+            self.bounds.min.y + padding.y,
+        );
         if self.text_origin != new_origin {
             self.text_origin = new_origin;
             self.dirty = true;
@@ -186,6 +209,7 @@ impl Widget for Label {
             self.style.font_size,
             &FontRequest {
                 families: self.style.font_families.clone(),
+                weight: self.style.font_weight,
                 ..FontRequest::role(self.style.font_role)
             },
             TextLayoutOptions {
@@ -242,6 +266,7 @@ impl Widget for Label {
 
         let request = FontRequest {
             families: self.style.font_families.clone(),
+            weight: self.style.font_weight,
             ..FontRequest::role(self.style.font_role)
         };
         renderer.draw_text_with_request_and_options(
@@ -290,6 +315,8 @@ pub struct LabelStyle {
     pub border_width: f32,
     pub padding: Vec2,
     pub font_size: f32,
+    pub font_weight: FontWeight,
+    pub text_align: crate::widgets::HorizontalAlignment,
     pub line_height: f32,
     pub font_role: FontRole,
     pub font_families: Option<FontFamilyList>,
@@ -305,6 +332,8 @@ impl Default for LabelStyle {
             border_width: 1.0,
             padding: Vec2::new(6.0, 3.0),
             font_size: 14.0,
+            font_weight: FontWeight::REGULAR,
+            text_align: crate::widgets::HorizontalAlignment::Left,
             line_height: 1.571_428_5,
             font_role: FontRole::Ui,
             font_families: None,
@@ -322,6 +351,8 @@ impl LabelStyle {
             border_width: 1.0,
             padding: Vec2::new(6.0, 3.0),
             font_size: theme.typography.text.font_size,
+            font_weight: FontWeight::REGULAR,
+            text_align: crate::widgets::HorizontalAlignment::Left,
             line_height: theme.typography.text.line_height,
             font_role: theme.typography.body,
             font_families: None,
@@ -351,6 +382,8 @@ impl LabelStyle {
         self.border_width == other.border_width
             && self.padding == other.padding
             && self.font_size == other.font_size
+            && self.font_weight == other.font_weight
+            && self.text_align == other.text_align
             && self.line_height == other.line_height
             && self.font_role == other.font_role
             && self.font_families == other.font_families
@@ -418,5 +451,22 @@ mod tests {
         let mut custom = Label::with_style("custom", custom_style);
         custom.apply_theme(&light);
         assert_eq!(custom.style().text_color, Color32::from_rgb(255, 0, 255));
+    }
+    #[test]
+    fn horizontal_text_alignment_uses_real_font_metrics_inside_padded_slot() {
+        let mut label = Label::new("Login");
+        let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::new(300., 40.));
+        label.arrange_in_slot(bounds);
+        let left = label.text_origin.x;
+        label.style_mut().text_align = crate::widgets::HorizontalAlignment::Right;
+        label.arrange_in_slot(bounds);
+        let right = label.text_origin.x;
+        label.style_mut().text_align = crate::widgets::HorizontalAlignment::Center;
+        label.arrange_in_slot(bounds);
+        assert!((label.text_origin.x - (left + right) * 0.5).abs() < 0.001);
+        assert!(right > left);
+        label.style_mut().font_weight = FontWeight::SEMIBOLD;
+        label.arrange_in_slot(bounds);
+        assert!(label.invalidation() != crate::WidgetInvalidation::Clean);
     }
 }

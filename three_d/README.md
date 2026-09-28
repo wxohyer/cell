@@ -2,6 +2,7 @@
 
 `cell_3d` 拥有平台无关的三维作者数据与纯校验。当前已从 `scene_editor` 提取
 `document`：Scene/Prefab、Entity/Component/Instance 稳定 ID、层级、Transform、组件和资产引用。
+层级组织示例、重要组件与源码入口见[3D 场景层级、组件与代码导读](../docs/architecture/scene-hierarchy-and-components.md)。
 已有 Scene/Prefab v1 的 JSON、ID 前缀和 Prefab 根派生规则保持不变。
 显式采用的[稳定材质绑定 v2](docs/material-bindings-v2.md)提供完整目标身份、纯校验与无损迁移；
 默认仍为 v1，持久升级由 Project epoch 5 屏障保护，静态投影解析稳定绑定，正式编辑入口由 scene_editor / Cell Editor 提供。

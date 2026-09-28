@@ -59,6 +59,8 @@ cargo check --locked -p scene_editor --target wasm32-unknown-unknown
 ```
 
 架构见[轻量 Scene、Prefab 与 3D 资源文档系统](../../docs/architecture/scene-document-system.md)。
+当前层级组织、组件支持范围和正式应用代码入口见
+[3D 场景层级、组件与代码导读](../../docs/architecture/scene-hierarchy-and-components.md)。
 
 授权查询和审阅后应用使用[项目领域发现端口](../../docs/architecture/project-domain-discovery.md)，
 查询读取当前草稿，领域适配器不建立独立历史。

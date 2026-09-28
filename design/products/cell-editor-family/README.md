@@ -24,6 +24,12 @@
 
 ## 视觉稿
 
+### TitleBar 主工具栏
+
+[TitleBar 编辑器主工具栏 v1](screens/titlebar-editor-toolbar-v1.md)：三种中槽组织方向，覆盖文档目标标识、
+运行控制与窄窗口菜单。状态为待选择提案，详细行为与分阶段实施见
+[设计与实施规划](../../../docs/architecture/editor-titlebar-toolbar.md)。
+
 ### Web Splash
 
 [![Cell Editor Web Splash：万象星海 v7](screens/web-splash-cosmic-ark-v7.png)](screens/web-splash-cosmic-ark-v7.png)

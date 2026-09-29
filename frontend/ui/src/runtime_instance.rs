@@ -21,7 +21,7 @@ pub enum RuntimeInputGate {
     Paused,
     Closing,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RuntimeInputLease {
     instance: UiNodeId,
     generation: u64,
@@ -189,6 +189,7 @@ pub struct RuntimeUiInstance {
     retired_composition: bool,
     paint_revision: u64,
     replaying: bool,
+    automation_epoch: u64,
 }
 impl RuntimeUiInstance {
     pub fn build(
@@ -270,6 +271,7 @@ impl RuntimeUiInstance {
             retired_composition: false,
             paint_revision: 0,
             replaying: false,
+            automation_epoch: 0,
         })
     }
     fn live(&self) -> Result<(), LayoutError> {
@@ -710,8 +712,18 @@ impl RuntimeUiInstance {
     pub fn update_with_lease(
         &mut self,
         size: Vec2,
+        input: UiInput,
+        event: Option<UiEventKind>,
+        lease: RuntimeInputLease,
+    ) -> Result<RuntimeUiFrame, LayoutError> {
+        self.update_input(size, input, event, None, lease)
+    }
+    fn update_input(
+        &mut self,
+        size: Vec2,
         mut input: UiInput,
         event: Option<UiEventKind>,
+        semantic: Option<eui::SemanticsActionRequest>,
         lease: RuntimeInputLease,
     ) -> Result<RuntimeUiFrame, LayoutError> {
         self.live()?;
@@ -820,8 +832,20 @@ impl RuntimeUiInstance {
                 ..Default::default()
             };
         }
+        if accepts_input && (semantic.is_some() || event.is_some() || input.text_edit.is_some()) {
+            self.automation_epoch = self.automation_epoch.checked_add(1).ok_or_else(|| {
+                error(
+                    "runtime.automation.epoch",
+                    "input observation epoch exhausted",
+                )
+            })?;
+        }
         let mut frame = if accepts_input {
-            if let Some(event) = event {
+            if let Some(request) = semantic {
+                self.built
+                    .scene
+                    .update_with_semantics_action(size, input, request)
+            } else if let Some(event) = event {
                 self.built.scene.update_with_event(size, input, event)
             } else {
                 self.built.scene.update(size, input)
@@ -968,3 +992,10 @@ impl RuntimeUiInstance {
 
 #[cfg(test)]
 mod tests;
+
+#[path = "runtime_instance/automation.rs"]
+mod automation;
+pub use automation::{
+    RuntimeUiAutomationAction, RuntimeUiAutomationActionKind, RuntimeUiAutomationNode,
+    RuntimeUiAutomationObservation, RuntimeUiAutomationTarget,
+};

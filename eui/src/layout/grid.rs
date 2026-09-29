@@ -838,7 +838,7 @@ pub(crate) mod slot_geometry {
 mod slot_tests {
     use super::*;
     use crate::layout::{Align, LayoutLength, UniformGridPanel};
-    use crate::{Button, Checkbox};
+    use crate::{Button, RadioButton};
 
     struct Probe {
         id: WidgetId,
@@ -983,7 +983,7 @@ mod slot_tests {
                 legacy.horizontal = Align::Stretch;
                 assert!(
                     unknown
-                        .add_child_with_slot(Checkbox::new("legacy"), 0, 1, legacy)
+                        .add_child_with_slot(RadioButton::new("legacy"), 0, 1, legacy)
                         .is_err()
                 );
                 let mut stretch_grid = <$grid>::new();

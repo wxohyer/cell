@@ -295,6 +295,15 @@ pub async fn prepare_scene(
     key: FrozenAssetKey,
     context: OperationContext,
 ) -> Result<PreparedSceneRuntimeInput, String> {
+    prepare_scene_with_cache(input, session, key, context, None).await
+}
+pub async fn prepare_scene_with_cache(
+    input: &FrozenRunInput,
+    session: &dyn ProjectSessionQueryPort,
+    key: FrozenAssetKey,
+    context: OperationContext,
+    cache: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
+) -> Result<PreparedSceneRuntimeInput, String> {
     let reader = FrozenSceneReader::new(input, session, key).map_err(|e| e.to_string())?;
     let mut plan = scene_editor::SceneLoadPlan::describe_with_reader(
         &reader,
@@ -304,7 +313,7 @@ pub async fn prepare_scene(
         Default::default(),
         context.clone(),
         cell_3d::display::ResourceDemand::FULL,
-        None,
+        cache,
     )
     .await
     .map_err(|e| e.to_string())?;

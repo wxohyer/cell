@@ -63,7 +63,11 @@ impl ProjectSessionQueryPort for Port<'_> {
         })
     }
 }
-fn graph(def: &mut BlueprintDefinition, ids: &mut SequenceIdGenerator, name: &str) -> GraphId {
+pub(super) fn graph(
+    def: &mut BlueprintDefinition,
+    ids: &mut SequenceIdGenerator,
+    name: &str,
+) -> GraphId {
     let id = ids.generate();
     def.graphs.push(GraphDefinition {
         id,
@@ -72,7 +76,7 @@ fn graph(def: &mut BlueprintDefinition, ids: &mut SequenceIdGenerator, name: &st
     });
     id
 }
-fn node(
+pub(super) fn node(
     def: &mut BlueprintDefinition,
     ids: &mut SequenceIdGenerator,
     g: GraphId,
@@ -110,7 +114,7 @@ fn node(
     }
     id
 }
-fn edge(
+pub(super) fn edge(
     def: &mut BlueprintDefinition,
     g: GraphId,
     from: NodeId,
@@ -139,7 +143,7 @@ fn edge(
         to_pin: pin(to, input),
     });
 }
-fn bind(
+pub(super) fn bind(
     def: &mut BlueprintDefinition,
     ids: &mut SequenceIdGenerator,
     name: &str,
@@ -153,7 +157,7 @@ fn bind(
     });
     id
 }
-fn handler(
+pub(super) fn handler(
     def: &mut BlueprintDefinition,
     ids: &mut SequenceIdGenerator,
     event_name: &str,
@@ -177,7 +181,7 @@ fn handler(
     });
     (g, entry)
 }
-fn host_node(
+pub(super) fn host_node(
     def: &mut BlueprintDefinition,
     ids: &mut SequenceIdGenerator,
     g: GraphId,
@@ -764,12 +768,24 @@ fn tiny_model() -> (ModelAsset, Vec<u8>) {
     };
     (model, bytes)
 }
-struct Fixture {
-    session: Session,
-    prepared: Arc<PreparedRunInput>,
+pub(super) struct Fixture {
+    pub(super) session: Session,
+    pub(super) prepared: Arc<PreparedRunInput>,
     panel: Panel,
 }
 async fn fixture() -> Fixture {
+    fixture_with_mutator(None).await
+}
+pub(super) async fn fixture_with_mutator(
+    mutate: Option<
+        fn(
+            &mut SceneDocument,
+            &mut ui_editor::layout_document::LayoutDocument,
+            &mut SequenceIdGenerator,
+            db::AssetId,
+        ),
+    >,
+) -> Fixture {
     let mut ids = SequenceIdGenerator::new(77_800_000);
     let project = ids.generate();
     let principal = PrincipalContext::new(ids.generate());
@@ -781,7 +797,7 @@ async fn fixture() -> Fixture {
         ids.generate(),
     );
     let engine = engine(&mut ids, prefab_id, model_id, clip_id);
-    let panel = panel(&mut ids, project, prefab_id, &engine);
+    let mut panel = panel(&mut ids, project, prefab_id, &engine);
     let scene = lesson(
         &mut ids, project, scene_id, prefab_id, &engine, panel_id, &panel,
     );
@@ -1039,6 +1055,48 @@ async fn fixture() -> Fixture {
     };
     let result = session.execute(&request).await;
     assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+    if let Some(mutate) = mutate {
+        // The original formal fixture is valid before introducing a navigation
+        // cycle. Save the target Scene normally, then author the UI relation.
+        let save = session
+            .execute(&ProjectCommandRequest {
+                command_id: ids.generate(),
+                expected_revision: session.revision(),
+                principal: principal.clone(),
+                label: "Save navigation target Scene".into(),
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::CommitWorkingCopy {
+                    asset: scene_id,
+                    message: "Navigation Scene saved baseline".into(),
+                },
+            })
+            .await;
+        assert_eq!(
+            save.status,
+            ProjectCommandStatus::Applied,
+            "save Scene: {save:?}"
+        );
+        let mut requested_scene = scene.clone();
+        let mut requested_ui = panel.doc.clone();
+        mutate(&mut requested_scene, &mut requested_ui, &mut ids, scene_id);
+        assert_eq!(
+            requested_scene, scene,
+            "navigation fixture does not replace Scene author body"
+        );
+        assert!(
+            requested_ui
+                .behavior
+                .as_ref()
+                .unwrap()
+                .slot
+                .resources
+                .values()
+                .any(|resource| resource.asset == scene_id)
+        );
+        author_navigation(&mut session, &principal, panel_id, scene_id).await;
+        panel.doc = read_ui(&session, panel_id);
+    }
     for (asset, copy) in &session.state().working_copies {
         let key = FrozenAssetKey {
             asset: *asset,
@@ -1049,6 +1107,7 @@ async fn fixture() -> Fixture {
             frozen.fingerprint = db::BlobId::for_bytes(&copy.bytes);
             frozen.author_revision = Some(copy.revision);
             frozen.dirty = copy.dirty;
+            frozen.saved_revision = session.state().catalog.assets[asset].current_revision;
         }
     }
     let frozen = Arc::new(FrozenRunInput {
@@ -1092,7 +1151,281 @@ async fn fixture() -> Fixture {
         panel,
     }
 }
-fn settle(run: &mut ApplicationRun, host: &mut ApplicationRuntimeHost) {
+fn read_ui(session: &Session, asset: db::AssetId) -> ui_editor::layout_document::LayoutDocument {
+    ui_editor::UiProjectAdapter::behavior_authoring()
+        .decode_layout(&session.state().working_copies[&asset].bytes)
+        .unwrap()
+}
+async fn semantic(
+    session: &mut Session,
+    principal: &PrincipalContext,
+    asset: db::AssetId,
+    target: cell_semantics::SemanticRef,
+    operation: &str,
+    arguments: BTreeMap<cell_semantics::SemanticName, cell_semantics::SemanticValue>,
+) {
+    let result = session
+        .execute(&ProjectCommandRequest {
+            command_id: cell_id::SystemIdGenerator.generate(),
+            expected_revision: session.revision(),
+            principal: principal.clone(),
+            label: format!("Author navigation: {operation}"),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::ApplySemanticAction {
+                asset,
+                request: cell_semantics::SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target,
+                    operation: operation.parse().unwrap(),
+                    arguments,
+                    expected_revision: Some(session.state().working_copies[&asset].revision),
+                    dry_run: false,
+                },
+            },
+        })
+        .await;
+    assert_eq!(
+        result.status,
+        ProjectCommandStatus::Applied,
+        "{operation}: {result:?}"
+    );
+}
+async fn graph_edit(
+    session: &mut Session,
+    principal: &PrincipalContext,
+    asset: db::AssetId,
+    graph: GraphId,
+    kind: BlueprintEditKind,
+) {
+    let ui = read_ui(session, asset);
+    let def = &ui.behavior.as_ref().unwrap().definition;
+    let editor =
+        BlueprintEditor::from_graph_data(&def.graphs.iter().find(|g| g.id == graph).unwrap().data)
+            .unwrap();
+    let plan = author_commands::BlueprintAuthorPlan::from_kind_for_graph(
+        asset,
+        GraphTarget::Definition {
+            definition: def.id,
+            graph,
+        },
+        &editor,
+        kind,
+    )
+    .unwrap()
+    .unwrap();
+    semantic(
+        session,
+        principal,
+        asset,
+        plan.target,
+        plan.operation,
+        plan.arguments,
+    )
+    .await;
+}
+async fn author_navigation(
+    session: &mut Session,
+    principal: &PrincipalContext,
+    asset: db::AssetId,
+    scene: db::AssetId,
+) {
+    use cell_semantics::SemanticValue as V;
+    let name = |s: &str| s.parse().unwrap();
+    let ui = read_ui(session, asset);
+    let def = &ui.behavior.as_ref().unwrap().definition;
+    let play = def
+        .bindings
+        .iter()
+        .find(|binding| binding.name == "Play")
+        .unwrap()
+        .id;
+    let handler = def
+        .handlers
+        .iter()
+        .find(|handler| handler.target == Some(play))
+        .unwrap();
+    let graph = handler.graph;
+    let entry = handler.entry;
+    let definition = def.id;
+    let calls: Vec<_> = def
+        .graphs
+        .iter()
+        .find(|g| g.id == graph)
+        .unwrap()
+        .data
+        .nodes
+        .iter()
+        .filter(|node| node.template == NodeTemplate::PublicCall)
+        .map(|node| node.id)
+        .collect();
+    for node in calls {
+        graph_edit(
+            session,
+            principal,
+            asset,
+            graph,
+            BlueprintEditKind::Delete { node },
+        )
+        .await;
+    }
+    semantic(
+        session,
+        principal,
+        asset,
+        behavior::definition_ref(asset.into_raw(), definition),
+        "behavior.binding_create",
+        BTreeMap::from([
+            (name("behavior.kind"), V::Text("resource".into())),
+            (name("behavior.name"), V::Text("NavigationScene".into())),
+        ]),
+    )
+    .await;
+    let ui = read_ui(session, asset);
+    let binding = ui
+        .behavior
+        .as_ref()
+        .unwrap()
+        .definition
+        .bindings
+        .iter()
+        .find(|b| b.name == "NavigationScene")
+        .unwrap()
+        .id;
+    semantic(
+        session,
+        principal,
+        asset,
+        behavior::member_ref(asset.into_raw(), definition, "bindings", binding),
+        "behavior.resource_bind",
+        BTreeMap::from([(
+            name("behavior.resource"),
+            V::Object(BTreeMap::from([
+                (name("behavior.asset"), V::Text(scene.to_string())),
+                (name("behavior.expected_kind"), V::Text("scene".into())),
+            ])),
+        )]),
+    )
+    .await;
+    let mut created = Vec::new();
+    for template in [NodeTemplate::GetBinding, NodeTemplate::HostTask] {
+        let previous: Vec<_> = read_ui(session, asset)
+            .behavior
+            .unwrap()
+            .definition
+            .graphs
+            .iter()
+            .find(|g| g.id == graph)
+            .unwrap()
+            .data
+            .nodes
+            .iter()
+            .map(|n| n.id)
+            .collect();
+        graph_edit(
+            session,
+            principal,
+            asset,
+            graph,
+            BlueprintEditKind::Create {
+                template,
+                position: math::Vec2::ZERO,
+            },
+        )
+        .await;
+        let ui = read_ui(session, asset);
+        let g = ui
+            .behavior
+            .as_ref()
+            .unwrap()
+            .definition
+            .graphs
+            .iter()
+            .find(|g| g.id == graph)
+            .unwrap();
+        let node = g
+            .data
+            .nodes
+            .iter()
+            .find(|n| !previous.contains(&n.id))
+            .unwrap()
+            .id;
+        let (property, value) = if template == NodeTemplate::GetBinding {
+            (
+                "blueprint.symbol",
+                V::Reference(Box::new(behavior::member_ref(
+                    asset.into_raw(),
+                    definition,
+                    "bindings",
+                    binding,
+                ))),
+            )
+        } else {
+            (
+                "blueprint.host_signature",
+                V::Object(BTreeMap::from([
+                    (
+                        name("blueprint.host_operation"),
+                        V::Text("scene.replace".into()),
+                    ),
+                    (name("blueprint.host_version"), V::Integer(1)),
+                ])),
+            )
+        };
+        graph_edit(
+            session,
+            principal,
+            asset,
+            graph,
+            BlueprintEditKind::SetProperty {
+                node,
+                name: property.into(),
+                value,
+            },
+        )
+        .await;
+        created.push(node);
+    }
+    for (from, out, to, input) in [
+        (entry, "then", created[1], "exec"),
+        (created[0], "out", created[1], "resource"),
+    ] {
+        let ui = read_ui(session, asset);
+        let g = &ui
+            .behavior
+            .as_ref()
+            .unwrap()
+            .definition
+            .graphs
+            .iter()
+            .find(|g| g.id == graph)
+            .unwrap()
+            .data;
+        let pin = |id, key: &str| {
+            let node = g.nodes.iter().find(|n| n.id == id).unwrap();
+            (0..node.pin_count())
+                .find(|i| node.pin(*i).unwrap().id.as_ref() == key)
+                .map(|i| node.pins[i])
+                .unwrap_or_else(|| panic!("missing {key} in {:?}", node.template))
+        };
+        let from_pin = pin(from, out);
+        let to_pin = pin(to, input);
+        graph_edit(
+            session,
+            principal,
+            asset,
+            graph,
+            BlueprintEditKind::Connect {
+                from_node: from,
+                from_pin,
+                to_node: to,
+                to_pin,
+            },
+        )
+        .await;
+    }
+}
+pub(super) fn settle(run: &mut ApplicationRun, host: &mut ApplicationRuntimeHost) {
     for _ in 0..32 {
         run.tick(Duration::ZERO, host).unwrap();
         host.pump(run.session_mut()).unwrap();

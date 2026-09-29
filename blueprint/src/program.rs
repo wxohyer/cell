@@ -693,7 +693,71 @@ pub struct HostTaskRequest {
     pub arguments: HostValues,
 }
 /// The runtime owns model state and checks handle liveness and scope. VM never reads Widgets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuntimeMessageChannel {
+    Screen,
+    Console,
+}
+#[derive(Clone, PartialEq)]
+pub struct RuntimeMessage {
+    pub scope: InvocationScope,
+    pub call: EffectCallId,
+    pub source: SourceLocation,
+    pub channel: RuntimeMessageChannel,
+    pub text: String,
+    pub color: [f32; 4],
+    pub duration: Duration,
+    pub key: Option<String>,
+}
+impl std::fmt::Debug for RuntimeMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeMessage")
+            .field("scope", &self.scope)
+            .field("call", &self.call)
+            .field("source", &self.source)
+            .field("channel", &self.channel)
+            .field("text", &"<redacted>")
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .field("duration", &self.duration)
+            .field("color", &self.color)
+            .finish()
+    }
+}
+impl RuntimeMessage {
+    /// Payload accounting excludes fixed-size protocol fields.
+    pub fn byte_len(&self) -> usize {
+        self.text
+            .len()
+            .saturating_add(self.key.as_ref().map_or(0, String::len))
+            .saturating_add(self.call.node.len())
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        self.scope.validate()?;
+        if self.call.invocation != self.scope.invocation {
+            return Err("runtime message source/scope mismatch".into());
+        }
+        if self.text.len() > 1024 * 1024
+            || self.key.as_ref().is_some_and(|k| k.len() > 1024 * 1024)
+            || self.call.node.len() > 1024
+            || self.color.iter().any(|v| !v.is_finite())
+        {
+            return Err("runtime message value/metadata budget exceeded".into());
+        }
+        Ok(())
+    }
+}
 pub trait Host {
+    /// Receives one effect's complete bounded message batch atomically. Text is
+    /// intended for the actual UI/console sink; generic observations redact it.
+    fn publish_messages(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _messages: Vec<RuntimeMessage>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     /// A command queued a structural host change. The scheduler must service
     /// that boundary before any subsequent node or invocation can run.
     fn get_public_property(
@@ -725,6 +789,9 @@ pub trait Host {
     ) -> Result<(), String> {
         Err("public signal dispatcher unavailable".into())
     }
+    /// Transient preflight input for a service dispatch. This is cumulative
+    /// charged invocation data, not a measurement of physical heap usage.
+    fn invocation_retained_bytes(&mut self, _scope: &InvocationScope, _bytes: usize) {}
     fn safe_point_required(&self) -> bool {
         false
     }
@@ -835,6 +902,7 @@ pub fn builtin_operation_specs() -> Vec<HostOperationSpec> {
                     vec![resource(), param("scene", ValueType::Handle, None)],
                     vec![param("instance", ValueType::Handle, None)],
                 ),
+                SceneDestroyPrefab => (vec![param("target", ValueType::Handle, None)], vec![]),
                 AnimatorGetPhase => (
                     vec![animator()],
                     vec![

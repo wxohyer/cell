@@ -30,6 +30,7 @@ pub enum SwitchEvent {
 pub struct Switch {
     id: WidgetId,
     bounds: Rect,
+    control_bounds: Rect,
     knob_bounds: Rect,
     style: SwitchStyle,
     checked: bool,
@@ -62,6 +63,7 @@ impl Switch {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            control_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             knob_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             style,
             checked: false,
@@ -116,11 +118,28 @@ impl Switch {
         &mut self.style
     }
 
+    fn update_control_bounds(&mut self) {
+        let size = Vec2::new(
+            self.style.size.x.min(self.bounds.width()).max(0.),
+            self.style.size.y.min(self.bounds.height()).max(0.),
+        );
+        let origin = self.bounds.min + Vec2::new(0., (self.bounds.height() - size.y).max(0.) * 0.5);
+        self.control_bounds = Rect::from_min_max(origin, origin + size);
+        self.update_knob_bounds();
+        self.layout_dirty = false;
+    }
+
     fn update_knob_bounds(&mut self) {
         let padding = self.style.padding;
         let track = Rect::from_min_max(
-            Vec2::new(self.bounds.min.x + padding.x, self.bounds.min.y + padding.y),
-            Vec2::new(self.bounds.max.x - padding.x, self.bounds.max.y - padding.y),
+            Vec2::new(
+                self.control_bounds.min.x + padding.x,
+                self.control_bounds.min.y + padding.y,
+            ),
+            Vec2::new(
+                self.control_bounds.max.x - padding.x,
+                self.control_bounds.max.y - padding.y,
+            ),
         );
         let knob_diameter = self
             .style
@@ -217,6 +236,7 @@ impl Widget for Switch {
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::Switch,
+            actions: vec![crate::SemanticsActionKind::Activate],
             checked: Some(if self.checked {
                 CheckedState::True
             } else {
@@ -251,6 +271,17 @@ impl Widget for Switch {
         self.style.size
     }
 
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        self.update_control_bounds();
+    }
+
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let size = Vec2::new(
             self.style.size.x.min(max_size.x),
@@ -261,7 +292,7 @@ impl Widget for Switch {
             self.bounds = new_bounds;
             self.dirty = true;
         }
-        self.update_knob_bounds();
+        self.update_control_bounds();
         self.layout_dirty = false;
     }
 
@@ -273,8 +304,8 @@ impl Widget for Switch {
         if self.interaction_motion.focus() > 0.0 {
             let outset = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
             let focus_bounds = Rect::from_min_max(
-                self.bounds.min - Vec2::splat(outset),
-                self.bounds.max + Vec2::splat(outset),
+                self.control_bounds.min - Vec2::splat(outset),
+                self.control_bounds.max + Vec2::splat(outset),
             );
             let focus_alpha =
                 (self.style.focus_ring_color.a() as f32 * self.interaction_motion.focus()) as u8;
@@ -290,7 +321,7 @@ impl Widget for Switch {
         }
         let track_color = self.track_color();
         renderer.draw_rounded_rect_aa(
-            self.bounds,
+            self.control_bounds,
             self.style.corner_radii,
             Some(track_color),
             self.style
@@ -494,5 +525,21 @@ mod tests {
         assert_eq!(switch.style().background_on, Theme::light().palette.accent);
         assert_eq!(switch.style().size, Vec2::new(38.0, 22.0));
         assert_eq!(switch.style().knob_size, 16.0);
+    }
+    #[test]
+    fn switch_slot_keeps_exact_bounds_and_natural_track_knob_geometry() {
+        let mut w = Switch::new();
+        let size = w.style.size;
+        w.layout(Vec2::ZERO, Vec2::new(600., 200.));
+        assert_eq!(w.bounds().size(), size);
+        assert_eq!(w.control_bounds, w.bounds);
+        let rect = Rect::from_min_max(Vec2::new(100., 200.), Vec2::new(320., 256.));
+        w.arrange_in_slot(rect);
+        assert_eq!(w.bounds(), rect);
+        assert_eq!(w.control_bounds.size(), size);
+        assert_eq!(w.control_bounds.min.x, rect.min.x);
+        assert!(w.knob_bounds.min.x >= w.control_bounds.min.x);
+        assert!(w.knob_bounds.max.x <= w.control_bounds.max.x);
+        assert_eq!(w.layout_support(), crate::layout::LayoutSupport::Slot);
     }
 }

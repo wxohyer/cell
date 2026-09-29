@@ -14,11 +14,17 @@ pub(crate) enum ToolbarOwner {
         project: db::ProjectId,
         asset: db::AssetId,
         graph: Option<blueprint_editor::GraphTarget>,
+        graph_trial: Option<u64>,
         ui_surface: Option<ui_editor_frontend::author_view::UiAuthorSurface>,
         spatial_surface: Option<crate::spatial_author_document::SceneAuthorSurface>,
         kind: EditorKind,
         root: WidgetId,
         group: Option<String>,
+    },
+    ApplicationRun {
+        project: db::ProjectId,
+        asset: db::AssetId,
+        sequence: u64,
     },
     SceneRun {
         project: db::ProjectId,
@@ -50,6 +56,9 @@ pub(crate) enum PrimaryAction {
     SpatialLayout,
     SpatialLogic,
     SpatialEnsure,
+    ApplicationPause,
+    ApplicationResume,
+    ApplicationStop,
     SceneRun,
     ScenePause,
     SceneStop,
@@ -1332,6 +1341,7 @@ mod tests {
         ToolbarModel {
             owner: ToolbarOwner::Document {
                 graph: None,
+                graph_trial: None,
                 ui_surface: None,
                 spatial_surface: None,
                 project: db::ProjectId::from_bytes([1; 16]).unwrap(),

@@ -1,0 +1,248 @@
+//! Public author property contracts from the same registered EUI allowlists as validation.
+use crate::layout_document::bypass_attribute;
+use eui::WidgetFactoryRegistry;
+use serde_json::{Value, json};
+fn contract(key: &str, style: bool) -> Value {
+    let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","reset_minimum_schema":3,"operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
+    let choices = match key {
+        "font-weight" => Some(vec!["regular", "semibold"]),
+        "text-align" => Some(vec!["left", "center", "right"]),
+        "type" => Some(vec!["primary", "secondary", "text"]),
+        _ => None,
+    };
+    if let Some(values) = choices {
+        v["literal_type"] = json!("Enum");
+        v["allowed"] = json!(values);
+    } else if matches!(
+        key,
+        "enabled"
+            | "disabled"
+            | "password"
+            | "read-only"
+            | "readonly"
+            | "submit-on-blur"
+            | "checked"
+            | "autoplay"
+            | "loop"
+    ) {
+        v["literal_type"] = json!("Boolean");
+        v["allowed"] = json!(["true", "false"]);
+    } else if key == "font-size" {
+        v["literal_type"] = json!("FiniteNumber");
+        v["unit"] = json!("logical_pixels");
+        v["minimum_exclusive"] = json!(0);
+        v["example"] = json!("18");
+    } else if key.contains("color")
+        || matches!(
+            key,
+            "background"
+                | "hover-background"
+                | "focus-background"
+                | "pressed-background"
+                | "background-hover"
+                | "background-focus"
+                | "background-disabled"
+                | "background-read-only"
+                | "border-disabled"
+                | "text-disabled"
+                | "text-read-only"
+        )
+    {
+        v["literal_type"] = json!("Color");
+        v["example"] = json!("#225588");
+        v["syntax"] = json!(
+            "EUI color literal or declared token; transparent/none supported only by owning style field"
+        );
+    } else if matches!(
+        key,
+        "border-width"
+            | "corner-radius"
+            | "padding"
+            | "spacing"
+            | "gap"
+            | "shadow-blur"
+            | "row-spacing"
+            | "column-spacing"
+    ) {
+        v["literal_type"] = json!("NonnegativeLength");
+        v["unit"] = json!("logical_pixels");
+        v["minimum"] = json!(0);
+        v["example"] = json!("8");
+        v["components"] =
+            json!("scalar; owning widget may additionally accept a vector/radii literal");
+    } else if matches!(key, "value" | "min" | "max" | "step") {
+        v["literal_type"] = json!("WidgetDeclaredValue");
+        v["unit"] = json!("widget_value");
+        v["range"] = json!(
+            "finite numeric for numeric widgets; configured min/max/step normalization applies"
+        );
+    } else {
+        v["literal_type"] = json!("Text");
+    }
+    v
+}
+pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value {
+    let Some(descriptor) = registry.descriptor(tag) else {
+        return json!({"role":tag,"supported":false});
+    };
+    let styles = registry.supported_style_fields(tag).unwrap_or_default();
+    let mut fields = std::collections::BTreeMap::new();
+    for key in descriptor.properties.iter().chain(styles.iter()) {
+        if bypass_attribute(key)
+            || key == "bind"
+            || key.starts_with("bind-")
+            || key.starts_with("on-")
+            || key == "command"
+        {
+            continue;
+        }
+        fields.insert(key.clone(), contract(key, styles.contains(key)));
+    }
+    json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"author_fields":[{"field":"name","wire_type":"Text"},{"field":"text","wire_type":"Text"},{"field":"visible","wire_type":"Bool"}],"attributes":fields.into_values().collect::<Vec<_>>(),"layout":{"operation":"ui.layout_set","field":"ui.slot","wire_type":"Object","discovery":"ui.slot + typed Slot contracts; x/y/width/height/margin are not arbitrary attributes"},"reserved":{"attribute.style":"Unsupported: use discovered attribute.<key> for individual styles; arbitrary inline CSS is not an author property","attribute.id":"Use typed name; persistent node identity is immutable","stylesheet":"No property_set stylesheet operation is published; ui.stylesheet is a read-only source projection"}})
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn catalog_exposes_real_label_font_color_and_container_spacing_without_reserved_style() {
+        let r = WidgetFactoryRegistry::new();
+        let label = allowed_properties(&r, "Label");
+        let a = label["attributes"].as_array().unwrap();
+        for key in [
+            "attribute.font-size",
+            "attribute.color",
+            "attribute.background",
+        ] {
+            assert!(a.iter().any(|v| v["field"] == key));
+        }
+        assert!(
+            a.iter()
+                .find(|v| v["field"] == "attribute.font-size")
+                .unwrap()["minimum_exclusive"]
+                == 0
+        );
+        assert!(!a.iter().any(|v| matches!(
+            v["field"].as_str(),
+            Some("attribute.style" | "attribute.width" | "attribute.bind")
+        )));
+        let container = allowed_properties(&r, "VBox");
+        assert!(
+            container["attributes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["field"] == "attribute.spacing")
+        );
+    }
+}
+
+#[cfg(test)]
+mod author_tests {
+    use crate::{
+        UiProjectAdapter,
+        layout_document::{LayoutDocument, UiLayoutNode},
+    };
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use cell_project::{ProjectDomainAdapter, ProjectErrorCode};
+    use cell_semantics::{SemanticActionRequest, SemanticValue};
+    fn request(
+        asset: db::AssetId,
+        node: crate::UiNodeId,
+        revision: u64,
+        key: &str,
+        value: SemanticValue,
+    ) -> SemanticActionRequest {
+        SemanticActionRequest {
+            request_id: SystemIdGenerator.generate(),
+            target: crate::project_adapter::widget_ref(asset, node),
+            operation: "ui.property_set".parse().unwrap(),
+            expected_revision: Some(revision),
+            dry_run: false,
+            arguments: [
+                (
+                    "ui.property_name".parse().unwrap(),
+                    SemanticValue::Text(key.into()),
+                ),
+                ("ui.property_value".parse().unwrap(), value),
+            ]
+            .into(),
+        }
+    }
+    #[test]
+    fn discovered_styles_are_real_atomic_author_edits_and_reserved_inline_style_is_unsupported() {
+        let a = UiProjectAdapter::behavior_authoring();
+        let asset = SystemIdGenerator.generate();
+        let doc = LayoutDocument::new_behavior_document(
+            "Discovered author styles",
+            UiLayoutNode::new("Label"),
+        );
+        let original = a.encode_layout(&doc).unwrap();
+        let query = a.query_snapshot(asset, &original, 0).unwrap();
+        let cap = &query
+            .nodes
+            .iter()
+            .find(|n| n.reference == crate::project_adapter::widget_ref(asset, doc.root))
+            .unwrap()
+            .properties[&"ui.allowed_properties".parse().unwrap()];
+        assert!(!cap.mutable);
+        let mut bytes = original.clone();
+        let mut revision = 0;
+        for (key, value) in [
+            ("attribute.font-size", "18"),
+            ("attribute.color", "#225588"),
+            ("attribute.background", "#eeeeee"),
+            ("attribute.padding", "8"),
+        ] {
+            let result = a
+                .apply_action(
+                    asset,
+                    &bytes,
+                    revision,
+                    &request(
+                        asset,
+                        doc.root,
+                        revision,
+                        key,
+                        SemanticValue::Text(value.into()),
+                    ),
+                )
+                .unwrap();
+            assert!(!result.diff.changes.is_empty());
+            bytes = result.bytes;
+            revision += 1;
+        }
+        let saved = a.decode_layout(&bytes).unwrap();
+        assert_eq!(saved.nodes[&doc.root].attributes["font-size"], "18");
+        assert_eq!(a.encode_layout(&saved).unwrap(), bytes);
+        let reserved = a
+            .apply_action(
+                asset,
+                &bytes,
+                revision,
+                &request(
+                    asset,
+                    doc.root,
+                    revision,
+                    "attribute.style",
+                    SemanticValue::Text("font-size:1px".into()),
+                ),
+            )
+            .unwrap_err();
+        assert_eq!(reserved.code, ProjectErrorCode::Unsupported);
+        assert_eq!(a.encode_layout(&saved).unwrap(), bytes);
+        let bad = a.apply_action(
+            asset,
+            &bytes,
+            revision,
+            &request(
+                asset,
+                doc.root,
+                revision,
+                "attribute.font-size",
+                SemanticValue::Text("0".into()),
+            ),
+        );
+        assert!(bad.is_err());
+        assert_eq!(a.encode_layout(&saved).unwrap(), bytes);
+    }
+}

@@ -351,3 +351,74 @@ pub fn merge_relation_checks(
         ProjectDomainRelationCheck::Complete
     }
 }
+
+/// Project supplies the real project identity at the authorized query boundary.
+/// Query decoration is excluded from persistent Diff and never mutates declarations.
+pub fn enrich_public_interface_query(
+    snapshot: &mut cell_semantics::SemanticSnapshot,
+    project: CellId,
+    asset: CellId,
+    definition: &BlueprintDefinition,
+) {
+    use cell_semantics::{SemanticProperty, SemanticValue};
+    let readonly = |value| SemanticProperty {
+        value,
+        mutable: false,
+        sensitive: false,
+    };
+    for export in &definition.interfaces {
+        let reference = crate::behavior::member_ref(asset, definition.id, "interfaces", export.id);
+        let Some(node) = snapshot.nodes.iter_mut().find(|n| n.reference == reference) else {
+            continue;
+        };
+        let qualified = QualifiedInterface {
+            project,
+            owner_asset: asset,
+            definition: definition.id,
+            export: export.id,
+        };
+        match public_interface_signature(definition, qualified) {
+            Ok(signature) => {
+                node.properties.insert(
+                    name("behavior.public_state"),
+                    readonly(SemanticValue::Text("ready".into())),
+                );
+                node.properties.insert(
+                    name("behavior.public_signature"),
+                    readonly(signature_value(&signature)),
+                );
+                node.properties.insert(
+                    name("behavior.public_reason"),
+                    readonly(SemanticValue::Null),
+                );
+                if signature.kind == InterfaceKind::Property {
+                    node.properties.insert(
+                        name("behavior.public_mode"),
+                        readonly(SemanticValue::Text(
+                            if signature.inputs.is_empty() {
+                                "read_only"
+                            } else {
+                                "read_write"
+                            }
+                            .into(),
+                        )),
+                    );
+                }
+            }
+            Err(reason) => {
+                node.properties.insert(
+                    name("behavior.public_state"),
+                    readonly(SemanticValue::Text("not_ready".into())),
+                );
+                node.properties.insert(
+                    name("behavior.public_signature"),
+                    readonly(SemanticValue::Null),
+                );
+                node.properties.insert(
+                    name("behavior.public_reason"),
+                    readonly(SemanticValue::Text(reason.to_string())),
+                );
+            }
+        }
+    }
+}

@@ -228,7 +228,11 @@ impl SceneSnapshotReadPort for ProjectSceneReadPort<'_> {
         self.check_generation(project, revision)?;
         let records = self.port.current_catalog()?;
         if records.project_id != project {
-            return Err(invalid("projection catalog project mismatch"));
+            return Err(Error::new(
+                Code::InvalidTarget,
+                "read scene projection",
+                "projection catalog project mismatch",
+            ));
         }
         let catalog = SceneProjectionCatalog::from_project_records(records)?;
         self.check_generation(project, revision)?;

@@ -20,6 +20,7 @@ pub enum HostOperation {
     SceneSetTransform,
     SceneSetActive,
     SceneInstantiatePrefab,
+    SceneDestroyPrefab,
     AnimatorPlay,
     AnimatorGetPhase,
     AnimatorPause,
@@ -55,7 +56,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::UiCreate,
         Self::UiMount,
         Self::UiClose,
@@ -73,6 +74,7 @@ impl HostOperation {
         Self::SceneSetTransform,
         Self::SceneSetActive,
         Self::SceneInstantiatePrefab,
+        Self::SceneDestroyPrefab,
         Self::AnimatorPlay,
         Self::AnimatorGetPhase,
         Self::AnimatorPause,
@@ -102,6 +104,7 @@ impl HostOperation {
             Self::SceneSetTransform => "scene.set_transform",
             Self::SceneSetActive => "scene.set_active",
             Self::SceneInstantiatePrefab => "scene.instantiate_prefab",
+            Self::SceneDestroyPrefab => "scene.destroy_prefab",
             Self::AnimatorPlay => "animator.play",
             Self::AnimatorGetPhase => "animator.get_phase",
             Self::AnimatorPause => "animator.pause",

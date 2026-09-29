@@ -158,3 +158,16 @@ IME direct commit 明确拒绝；未分类的直接 Text 保持普通键入含�
 密码 TextInput 的值改变/提交事件保留旧作者端口，但能力明确标为
 `runtime_supported=false`，Inspector 禁用该入口并显示安全宿主未接通。
 这不更改已有处理器格式，也不使密码值进入蓝图。
+
+Runtime UI automation observes a bounded source hierarchy with actual retained
+layout/clip geometry and runtime model values. Its opaque observation generation
+includes instance, focus/input leases and sanitized state. User intents are
+`Focus`, `Activate`, `SetText`, `Submit`, `Toggle` and typed `SetValue`; availability
+is queried per actual widget. They use the same UiScene semantics/text commit
+input and event collector as GUI input. Silent host setters remain separate and
+emit no user events. Accepted automation retires older IME/clipboard input; stale
+observations, hidden/disabled widgets and paused/closed instances are rejected.
+Protected TextInput observations omit values and selection/length information;
+this public capability supports only Focus/Submit for protected fields. Secret
+input automation needs a separate future `SECURE_UI_HOST` capability. No runtime
+frame, user-input text or author writer is exposed by the automation wire.

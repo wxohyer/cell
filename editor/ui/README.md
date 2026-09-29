@@ -177,3 +177,13 @@ M3 动态 Pin、Handle/Resource 与函数/任务定义正文要求 epoch 9。局
 事件能力另含 `behavior.runtime_supported` 与 `behavior.runtime_note`。密码 TextInput 的
 值改变/提交仍保留作者 String 输入端口与已有处理器身份，可正常存读；当前安全宿主未接通，
 运行桥不向 VM 传递保护值，GUI 创建入口禁用并说明。普通文字/按钮事件继续可运行。
+
+Author widget queries include readonly `ui.allowed_properties`, derived from the
+same registered widget/style allowlists as validation. It publishes canonical
+`attribute.<key>` fields, wire and literal types, ranges, units, examples and reset
+requirements. Colors, font size, backgrounds, padding and spacing use these
+individual fields through `ui.property_set` / atomic `ui.properties_set`.
+`attribute.style` is reserved and returns Unsupported; placement/identity use
+typed fields and `ui.layout_set`. `ui.stylesheet` is a readonly source projection,
+not an advertised property-set stylesheet operation. Observation catalogs are
+never stored as author properties.

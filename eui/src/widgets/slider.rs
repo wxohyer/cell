@@ -204,8 +204,12 @@ impl Slider {
             ((pointer_pos.x - track.min.x) / track_width).clamp(0.0, 1.0)
         };
         let new_value = self.value_from_normalized(t);
-        if (new_value - self.value).abs() > f32::EPSILON {
-            self.value = new_value;
+        self.accept_user_value(new_value)
+    }
+    fn accept_user_value(&mut self, value: f32) -> bool {
+        let value = self.normalize_value(value);
+        if (value - self.value).abs() > f32::EPSILON {
+            self.value = value;
             self.dirty = true;
             true
         } else {
@@ -301,9 +305,34 @@ impl Widget for Slider {
         self.enabled
     }
 
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id || !self.enabled {
+            return None;
+        }
+        let crate::SemanticsAction::SetValue(text) = action else {
+            return None;
+        };
+        let value = text.parse::<f64>().ok().filter(|v| v.is_finite())?;
+        let value = value.clamp(f64::from(self.min), f64::from(self.max)) as f32;
+        let changed = self.accept_user_value(value);
+        Some(if changed {
+            WidgetUpdate::default().with_action(
+                UiAction::new(self.id, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Number(f64::from(self.value))),
+            )
+        } else {
+            WidgetUpdate::default()
+        })
+    }
+
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::Slider,
+            actions: vec![crate::SemanticsActionKind::SetValue],
             value: Some(self.value.to_string()),
             ..WidgetSemantics::default()
         }

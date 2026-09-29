@@ -12,6 +12,28 @@
 `src/ui/tests.rs` 与同目录的专题测试文件中。测试入口不进入生产调用链。
 本轮收尾状态见[审查修复计划](../../docs/development/cell-editor-review-remediation-2026-09-27.md)。
 
+## 项目入口与运行目标
+
+“文件 → 项目设置”从当前 ProjectSession 查询主入口和可选的 Blueprint、UI、Scene 资源。
+候选列表通过授权分页端口获取，入口类型由资源类型推导；选择是视图 Draft，点击“应用”才提交
+带原始 ProjectRevision 的 `SetEntrypoint`。取消保留项目状态，版本变化要求刷新；其它资源的
+已确认未保存状态保持原样。查询预算、只读模式、会话换代和迟到结果均在正式端口边界处理。
+加载按入口、授权资产分页、入口版本复核分阶段推进；临时 Busy 只重试当前读取阶段，
+保留原会话与版本，并在预算耗尽时保留刷新入口。
+
+运行菜单分别提供：
+
+- **运行项目**：查询当前 main，冻结入口和完整授权依赖闭包。
+- **预览当前资源**：UI 使用布局交互预览，Scene 使用独立且互斥的场景预演，Prefab 显示定义预览。
+- **试跑当前图**：保留完整所属资产、Definition、Graph 和作者版本，进入同一个 ApplicationRun；
+  零参数事件入口可试跑，函数和需要调用参数的入口给出明确反馈。
+
+Layout／Logic 控制作者表面，Design／Preview 控制 UI 布局表面的交互方式。
+运行工作区的标题栏显示冻结资源目标，并提供暂停、继续、终止；按钮按运行序号退休旧来源。
+作者页签切换或作者版本变化保留当前冻结运行，新的运行再读取当前作者状态。
+相关入口为 `ui/project_settings.rs`、`ui/run_targets.rs`、`ui/titlebar.rs` 与
+`project_controller/entrypoints.rs`；运行冻结和实际 Host 仍由 `ui/application_run.rs` 组合。
+
 ## Scene / Prefab 作者表面
 
 Scene 与 Prefab 标签页由 App 组合内容表面和所属资源的 Logic 表面。

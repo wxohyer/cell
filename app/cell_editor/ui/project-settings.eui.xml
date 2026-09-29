@@ -1,0 +1,14 @@
+<SizeBox width="540" height="320" padding="0">
+  <VBox padding="20" spacing="12">
+    <Label text="项目设置"/>
+    <Label text="主入口"/>
+    <Select id="main-choice"/>
+    <Label id="main-kind" text="正在读取…"/>
+    <Label id="main-status" text="运行项目将从主入口启动；使用已确认的编辑。"/>
+    <HBox spacing="8">
+      <Button id="main-apply" text="应用" on-click="main-apply"/>
+      <Button id="main-refresh" text="刷新" on-click="main-refresh"/>
+      <Button id="main-cancel" text="取消" on-click="main-cancel"/>
+    </HBox>
+  </VBox>
+</SizeBox>

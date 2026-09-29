@@ -188,6 +188,7 @@ enum Fault {
     CancelAfterApply,
     RejectApply,
     RejectApplyAndCleanup,
+    TransportAfterApply,
 }
 
 /// Only the named fault is synthetic; begin/stage/seal/prepare/apply use the real project.
@@ -407,6 +408,14 @@ impl ProjectSessionCommandPort for Probe<'_> {
                 });
             }
             let result = self.session.apply_prepared(plan).await?;
+            if matches!(self.fault, Fault::TransportAfterApply) {
+                assert_eq!(result.status, ProjectCommandStatus::Applied);
+                return Err(Error::new(
+                    Code::Transport,
+                    "apply import",
+                    "injected lost applied receipt",
+                ));
+            }
             if matches!(self.fault, Fault::CancelAfterApply) {
                 assert_eq!(result.status, ProjectCommandStatus::Applied);
                 self.cancel_token();
@@ -913,5 +922,247 @@ fn rejected_apply_cleans_staging_and_cleanup_failure_preserves_both_errors() {
             .await
             .unwrap();
         probe.assert_run_cancelled().await;
+    });
+}
+
+async fn prepare_only(
+    probe: &Probe<'_>,
+    ids: &mut SequenceIdGenerator,
+) -> scene_editor::PreparedGltfImport {
+    let mut resolver = TriangleSource {
+        bytes: Arc::from(Vec::<u8>::new()),
+        calls: 0,
+        missing: true,
+    };
+    scene_editor::prepare_gltf_source_auto_into(
+        probe,
+        probe.manifest().project_id,
+        probe.session.revision(),
+        &triangle_glb(),
+        "prepared.glb",
+        &mut resolver,
+        ids,
+        OperationContext::default(),
+        ProjectEntryRef::Project {
+            id: probe.manifest().project_id,
+        },
+        scene_editor::GltfImportProfile::Standard,
+    )
+    .await
+    .unwrap()
+}
+
+#[test]
+fn prepare_auto_import_is_reviewable_and_cancel_preserves_head_history_and_author() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let probe = Probe::new(&f.session, Fault::None);
+        let prepared = prepare_only(&probe, &mut f.ids).await;
+        assert_eq!(prepared.prefab(), probe.expected_prefab.get().unwrap());
+        assert!(!prepared.preview().changes.is_empty());
+        assert_eq!(probe.apply_calls.get(), 0);
+        probe.assert_unpublished();
+        let (command, cleanup, prefab) = prepared.into_parts();
+        assert_eq!(cleanup.output_budget_bytes(), 128 * 1024 * 1024);
+        assert!(!probe.session.current_catalog().assets.contains_key(&prefab));
+        cleanup.cancel(&probe).await.unwrap();
+        probe.assert_run_cancelled().await;
+        // A cancelled lease cannot be published by retaining its reviewed command.
+        let result = probe.apply_prepared(command).await.unwrap();
+        assert_ne!(result.status, ProjectCommandStatus::Applied);
+        probe.assert_unpublished();
+    });
+}
+
+#[test]
+fn prepare_auto_import_then_formal_apply_publishes_once_and_reopens() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let probe = Probe::new(&f.session, Fault::None);
+        let prepared = prepare_only(&probe, &mut f.ids).await;
+        let (command, cleanup, prefab) = prepared.into_parts();
+        probe.assert_unpublished();
+        let result = probe.apply_prepared(command).await.unwrap();
+        assert_eq!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(probe.apply_calls.get(), 1);
+        assert_eq!(probe.cancel_calls.get(), 0);
+        assert_eq!(
+            f.session.history_state().undo_len,
+            probe.before.1.undo_len + 1
+        );
+        let before = content(&f.session, prefab).await;
+        drop(cleanup); // Applied receipt retires the lease without cancellation.
+        drop(probe);
+        let root = f._temp.path().join("GlbImport.cell");
+        drop(f.session);
+        let reopened = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        assert_eq!(content(&reopened, prefab).await, before);
+    });
+}
+
+#[test]
+fn unknown_import_apply_never_cancels_a_real_published_result_or_retries() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let probe = Probe::new(&f.session, Fault::TransportAfterApply);
+        let error = import(
+            &probe,
+            &triangle_glb(),
+            &mut f.ids,
+            OperationContext::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(error, GltfImportError::Session(ref error) if error.code() == Code::Transport)
+        );
+        assert_eq!(probe.apply_calls.get(), 1);
+        assert_eq!(probe.cancel_calls.get(), 0);
+        let prefab = probe.expected_prefab.get().unwrap();
+        assert!(f.session.current_catalog().assets.contains_key(&prefab));
+        assert_eq!(
+            f.session.history_state().undo_len,
+            probe.before.1.undo_len + 1
+        );
+        assert!(!content(&f.session, prefab).await.is_empty());
+    });
+}
+
+#[test]
+fn teaching_four_stroke_glb_formally_prepares_applies_and_reopens_real_animation_prefab() {
+    pollster::block_on(async {
+        const SOURCE: &[u8] =
+            include_bytes!("../../../app/cell_editor/fixtures/four-stroke-engine.glb");
+        let mut f = Fixture::new().await;
+        let probe = Probe::new(&f.session, Fault::None);
+        let mut resolver = TriangleSource {
+            bytes: Arc::from(Vec::<u8>::new()),
+            calls: 0,
+            missing: true,
+        };
+        let prepared = scene_editor::prepare_gltf_source_auto_into(
+            &probe,
+            f.session.manifest().project_id,
+            f.session.revision(),
+            SOURCE,
+            "four-stroke-engine.glb",
+            &mut resolver,
+            &mut f.ids,
+            OperationContext::default(),
+            ProjectEntryRef::Project {
+                id: f.session.manifest().project_id,
+            },
+            scene_editor::GltfImportProfile::Standard,
+        )
+        .await
+        .unwrap();
+        probe.assert_unpublished();
+        assert_eq!(probe.apply_calls.get(), 0);
+        let (command, cleanup, prefab_id) = prepared.into_parts();
+        let result = probe.apply_prepared(command).await.unwrap();
+        assert_eq!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(probe.apply_calls.get(), 1);
+        assert_eq!(probe.cancel_calls.get(), 0);
+        let catalog = f.session.current_catalog();
+        let model_id = catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Model)
+            .unwrap()
+            .id;
+        let animation_id = catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Animation)
+            .unwrap()
+            .id;
+        let model_bytes = content(&f.session, model_id).await;
+        let animation_bytes = content(&f.session, animation_id).await;
+        let prefab_bytes = content(&f.session, prefab_id).await;
+        let cell_3d::asset::AssetData::Model(model) =
+            cell_3d::asset::AssetDocument::decode(&model_bytes)
+                .unwrap()
+                .data
+        else {
+            panic!("actual Model resource required");
+        };
+        let cell_3d::asset::AssetData::Animation(animation) =
+            cell_3d::asset::AssetDocument::decode(&animation_bytes)
+                .unwrap()
+                .data
+        else {
+            panic!("actual Animation resource required");
+        };
+        model.validate().unwrap();
+        animation.validate().unwrap();
+        assert!(model.nodes.len() >= 10);
+        assert_eq!(animation.clip.name, "Cycle_720");
+        assert_eq!(animation.clip.duration, 8.);
+        assert!(
+            animation.clip.tracks.len() >= 4,
+            "multiple moving parts must survive canonical conversion"
+        );
+        for track in &animation.clip.tracks {
+            assert!(
+                model.nodes.iter().any(|node| node.id == track.node),
+                "clip targets must belong to the imported Model"
+            );
+            for channel in [&track.translation, &track.rotation, &track.scale]
+                .into_iter()
+                .flatten()
+            {
+                assert_eq!(channel.times.len(), 129);
+                assert_eq!(channel.times.first(), Some(&0.));
+                assert_eq!(channel.times.last(), Some(&8.));
+            }
+        }
+        let prefab = PrefabProjectAdapter::new().decode(&prefab_bytes).unwrap();
+        let animator = prefab
+            .scene
+            .components
+            .values()
+            .find(|component| {
+                matches!(&component.kind,
+            SceneComponentKind::Animator { clips, .. } if clips.contains(&animation_id))
+            })
+            .unwrap();
+        let renderers: Vec<_> = prefab
+            .scene
+            .components
+            .values()
+            .filter(|component| {
+                matches!(component.kind,
+            SceneComponentKind::MeshRenderer { model, .. } if model == model_id)
+            })
+            .collect();
+        assert_eq!(
+            renderers.len(),
+            1,
+            "Animator must address the real unique Model renderer"
+        );
+        let mut ancestor = Some(renderers[0].entity);
+        while let Some(entity) = ancestor {
+            if entity == animator.entity {
+                break;
+            }
+            ancestor = prefab.scene.entities[&entity].parent;
+        }
+        assert_eq!(ancestor, Some(animator.entity));
+        assert_eq!(
+            f.session.history_state().undo_len,
+            probe.before.1.undo_len + 1
+        );
+        drop(cleanup);
+        drop(probe);
+        let root = f._temp.path().join("GlbImport.cell");
+        drop(f.session);
+        let reopened = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        assert_eq!(content(&reopened, prefab_id).await, prefab_bytes);
+        assert_eq!(content(&reopened, model_id).await, model_bytes);
+        assert_eq!(content(&reopened, animation_id).await, animation_bytes);
     });
 }

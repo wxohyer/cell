@@ -114,24 +114,83 @@ impl CellEditor {
     pub(super) fn sync_blueprint_runtime(&mut self, delta: f64) {
         self.blueprint_run
             .synchronize_target(self.blueprint_target());
-        let bounds = self
-            .editor_area_visible()
-            .then(|| self.blueprint_views.canvas_geometry())
-            .flatten()
-            .map(|g| g.bounds);
+        let (runtime_scope, runtime_bounds) = self
+            .application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .map(|live| {
+                (
+                    Some(live.run.observe().run),
+                    (live.surface_visible && live.authorized).then_some(live.bounds),
+                )
+            })
+            .unwrap_or((None, None));
+        let bounds = if runtime_scope.is_some() {
+            runtime_bounds
+        } else {
+            self.editor_area_visible()
+                .then(|| self.blueprint_views.canvas_geometry())
+                .flatten()
+                .map(|g| g.bounds)
+        };
         if let Some(id) = self.declarative.output().id("blueprint-messages") {
             self.declarative
                 .runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |w| {
-                    w.as_any_mut()
+                    let messages = w
+                        .as_any_mut()
                         .downcast_mut::<crate::blueprint_messages::BlueprintMessages>()
-                        .unwrap()
-                        .viewport = bounds;
+                        .unwrap();
+                    messages.set_runtime_scope(runtime_scope);
+                    messages.viewport = bounds;
                 });
         }
         self.blueprint_run.tick(delta);
         let messages = self.blueprint_run.take_screen_messages();
+        let runtime_messages = self
+            .application_run_ui
+            .shared
+            .borrow_mut()
+            .as_mut()
+            .filter(|live| live.authorized)
+            .map(|live| live.host.take_messages())
+            .unwrap_or_default();
+        if !runtime_messages.is_empty() {
+            if let Some(id) = self.declarative.output().id("blueprint-messages") {
+                self.declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(id, |widget| {
+                        let host = &mut widget
+                            .as_any_mut()
+                            .downcast_mut::<crate::blueprint_messages::BlueprintMessages>()
+                            .unwrap()
+                            .message;
+                        for message in runtime_messages {
+                            if message.channel == ::blueprint::RuntimeMessageChannel::Console {
+                                log::info!("[{}] {}", message.scope.owner.owner, message.text);
+                                continue;
+                            }
+                            if runtime_bounds.is_none() {
+                                continue;
+                            }
+                            let c = message
+                                .color
+                                .map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
+                            let mut config =
+                                eui::MessageConfig::new(message.text, eui::MessageKind::Info)
+                                    .with_duration(message.duration.as_secs_f32().min(86_400.))
+                                    .with_text_color(math::Color32::from_rgba_unmultiplied(
+                                        c[0], c[1], c[2], c[3],
+                                    ));
+                            config.key = message.key;
+                            host.open(config);
+                        }
+                    });
+            }
+        }
         // print_to_log is already respected by the runtime's normal console output.
         let _ = self.blueprint_run.take_console_messages();
         if !messages.is_empty() {
@@ -195,25 +254,13 @@ impl CellEditor {
                 }
             }
             "blueprint-stop" => {
-                self.blueprint_run.stop();
+                if let Err(error) = self.stop_current_graph_trial() {
+                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                }
             }
             "blueprint-run" => {
-                if !self.project_controller.has_pending_operation() {
-                    if let Some(snapshot) = self.project_controller.blueprint_snapshot() {
-                        let target = BlueprintRunTarget {
-                            graph: snapshot.graph,
-                            project: snapshot.project,
-                            asset: snapshot.asset,
-                            project_revision: snapshot.project_revision,
-                            document_revision: snapshot.document_revision,
-                        };
-                        let document = snapshot.document.clone();
-                        if let Err(error) = self.blueprint_run.start(target, &document) {
-                            self.with_workbench_mut(|workbench| {
-                                workbench.chrome_mut().status_left = error;
-                            });
-                        }
-                    }
+                if let Err(error) = self.try_current_graph() {
+                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
                 }
             }
             _ => return,

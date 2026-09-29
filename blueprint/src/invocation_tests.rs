@@ -10,13 +10,56 @@ struct FakeHost {
     commands: usize,
     queries: usize,
     tasks: usize,
+    retained_receipts: Vec<(InvocationScope, usize)>,
     cancelled: usize,
+    messages: Vec<RuntimeMessage>,
+    reject_messages: bool,
     specs: Vec<HostOperationSpec>,
     calls: Vec<EffectCallId>,
     safe_point: bool,
     boundary_after_command: bool,
 }
 impl Host for FakeHost {
+    fn publish_messages(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        messages: Vec<RuntimeMessage>,
+    ) -> Result<(), String> {
+        assert!(
+            messages
+                .iter()
+                .all(|m| m.scope == *scope && m.call == *call)
+        );
+        assert_eq!(self.retained_receipts.last().map(|v| v.0), Some(*scope));
+        if self.reject_messages {
+            return Err("runtime message host budget exhausted".into());
+        }
+        self.messages.extend(messages);
+        Ok(())
+    }
+
+    fn invocation_retained_bytes(&mut self, scope: &InvocationScope, bytes: usize) {
+        self.retained_receipts.push((*scope, bytes));
+    }
+    fn begin_public_call(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        _: blueprint_definition::ImportId,
+        _: RuntimeHandle,
+        _: NamedValues,
+    ) -> Result<HostTaskHandle, String> {
+        assert_eq!(self.retained_receipts.last().map(|v| v.0), Some(*scope));
+        self.tasks += 1;
+        self.calls.push(call.clone());
+        Ok(HostTaskHandle {
+            instance: scope.instance,
+            task: cell_id::SystemIdGenerator.generate(),
+            generation: 1,
+        })
+    }
+
     fn safe_point_required(&self) -> bool {
         self.safe_point
     }
@@ -85,6 +128,7 @@ impl Host for FakeHost {
         _: HostOperation,
         _: HostValues,
     ) -> Result<HostTaskHandle, String> {
+        assert_eq!(self.retained_receipts.last().map(|v| v.0), Some(*scope));
         self.tasks += 1;
         self.calls.push(call.clone());
         Ok(HostTaskHandle {
@@ -1178,4 +1222,372 @@ fn structural_host_command_yields_after_receipt_and_waits_without_replaying_effe
     assert_eq!(host.commands, 2);
     assert_eq!(host.calls[0].node, "first");
     assert_eq!(host.calls[1].node, "second");
+}
+
+#[test]
+fn public_service_receives_current_charged_bytes_before_dispatch() {
+    use blueprint_definition::{
+        ImportId, InterfaceKind, PublicInterfaceSignature, QualifiedInterface,
+    };
+    let import: ImportId = cell_id::SystemIdGenerator.generate();
+    let mut g = Graph::new();
+    g.add_node(Node::new("entry", NodeKind::BeginPlay));
+    g.add_node(Node::new("self", NodeKind::SelfValue));
+    g.add_node(Node::new(
+        "service",
+        NodeKind::PublicCall {
+            import,
+            inputs: [("target".into(), ValueType::Handle)].into(),
+            outputs: BTreeMap::new(),
+        },
+    ));
+    g.connect("self", "out", "service", "target").unwrap();
+    g.connect_execution("entry", "then", "service").unwrap();
+    let (mut p, key) = program(g, "entry", vec![]);
+    let signature = PublicInterfaceSignature {
+        qualified: QualifiedInterface {
+            project: p.owner.project,
+            owner_asset: cell_id::SystemIdGenerator.next_raw(),
+            definition: cell_id::SystemIdGenerator.generate(),
+            export: cell_id::SystemIdGenerator.generate(),
+        },
+        kind: InterfaceKind::Command,
+        inputs: vec![],
+        outputs: vec![],
+    };
+    p.imports.insert(
+        import,
+        CompiledInterfaceImport {
+            resource: FrozenResourceRef {
+                project: p.owner.project,
+                resource: signature.qualified.owner_asset,
+                kind: ResourceKind::Blueprint,
+                version: ResourceVersion::Author {
+                    project_revision: 1,
+                    document_revision: 0,
+                    fingerprint: [1; 32],
+                },
+            },
+            signature,
+        },
+    );
+    let scope = scope();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope,
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = FakeHost::default();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 32),
+        InvocationState::Suspended(Suspension::HostTask { .. })
+    ));
+    assert_eq!(host.tasks, 1);
+    assert_eq!(host.retained_receipts, vec![(scope, vm.retained_bytes())]);
+    assert!(vm.retained_bytes() > 0);
+}
+
+fn runtime_print_graph() -> Graph {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("entry", NodeKind::BeginPlay));
+    graph.add_node(Node::new("print", NodeKind::PrintString));
+    for (pin, value) in [
+        ("in", Value::Str("synthetic runtime output".into())),
+        ("print_to_screen", Value::Bool(true)),
+        ("print_to_log", Value::Bool(true)),
+        ("text_color", Value::Color([0.2, 0.3, 0.4, 1.])),
+        ("duration", Value::Float(3.)),
+        ("key", Value::Name("status".into())),
+    ] {
+        let id = format!("print_{pin}");
+        constant(&mut graph, &id, value);
+        graph.connect(&id, "out", "print", pin).unwrap();
+    }
+    graph.connect_execution("entry", "then", "print").unwrap();
+    graph
+}
+#[test]
+fn runtime_print_messages_deliver_before_wait_with_original_fields_and_never_repeat_on_resume() {
+    let mut graph = runtime_print_graph();
+    constant(&mut graph, "duration", Value::Float(0.5));
+    graph.add_node(Node::new("wait", NodeKind::Delay));
+    graph
+        .connect("duration", "out", "wait", "duration")
+        .unwrap();
+    graph.connect_execution("print", "then", "wait").unwrap();
+    let (mut p, key) = program(graph, "entry", vec![]);
+    let graph_id = *p.graphs.keys().next().unwrap();
+    let source = SourceLocation {
+        owner: p.owner,
+        graph: graph_id,
+        node: Some(cell_id::SystemIdGenerator.generate()),
+        pin: None,
+        port: None,
+    };
+    p.sources
+        .nodes
+        .insert((graph_id, "print".into()), source.clone());
+    let scope = scope();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope,
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = FakeHost::default();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 32),
+        InvocationState::Suspended(Suspension::Delay(_))
+    ));
+    assert_eq!(host.messages.len(), 2);
+    let screen = host
+        .messages
+        .iter()
+        .find(|m| m.channel == RuntimeMessageChannel::Screen)
+        .unwrap();
+    assert_eq!(screen.text, "synthetic runtime output");
+    assert_eq!(screen.color, [0.2, 0.3, 0.4, 1.]);
+    assert_eq!(screen.duration, std::time::Duration::from_secs(3));
+    assert_eq!(screen.key.as_deref(), Some("status"));
+    assert_eq!(screen.source, source);
+    assert_eq!(screen.scope, scope);
+    assert!(!format!("{screen:?}").contains("synthetic runtime output"));
+    vm.resume(ResumePayload::DelayElapsed).unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 32),
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.messages.len(), 2);
+}
+#[test]
+fn runtime_print_data_is_reused_twice_without_republishing_and_host_rejection_has_source() {
+    let mut graph = runtime_print_graph();
+    graph.add_node(Node::new("append", NodeKind::Append));
+    graph.connect("print", "out", "append", "a").unwrap();
+    graph.connect("print", "out", "append", "b").unwrap();
+    let variable = cell_id::SystemIdGenerator.generate();
+    graph.add_node(Node::new(
+        "out",
+        NodeKind::SetVariable {
+            variable,
+            ty: ValueType::Str,
+        },
+    ));
+    graph.connect("append", "out", "out", "value").unwrap();
+    graph.connect_execution("print", "then", "out").unwrap();
+    let port = cell_id::SystemIdGenerator.generate();
+    let (mut p, key) = program(
+        graph,
+        "entry",
+        vec![EntryPort {
+            id: port,
+            name: "result".into(),
+            ty: ValueType::Str,
+        }],
+    );
+    p.variables
+        .insert(variable, (ValueType::Str, Value::Str(String::new())));
+    let graph_id = *p.graphs.keys().next().unwrap();
+    let source = SourceLocation {
+        owner: p.owner,
+        graph: graph_id,
+        node: Some(cell_id::SystemIdGenerator.generate()),
+        pin: None,
+        port: None,
+    };
+    p.sources
+        .nodes
+        .insert((graph_id, "print".into()), source.clone());
+    let p = Arc::new(p);
+    let mut host = FakeHost::default();
+    let mut vm = ProgramInvocation::new(
+        p.clone(),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        complete(&mut vm, &mut host, 32),
+        InvocationState::Completed(
+            [(
+                port,
+                Value::Str("synthetic runtime outputsynthetic runtime output".into())
+            )]
+            .into()
+        )
+    );
+    assert_eq!(host.messages.len(), 2);
+    let mut rejected = FakeHost {
+        reject_messages: true,
+        ..Default::default()
+    };
+    let mut vm = ProgramInvocation::new(
+        p,
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert!(
+        matches!(complete(&mut vm,&mut rejected,32),InvocationState::Faulted(message) if message.contains("budget"))
+    );
+    assert!(rejected.messages.is_empty());
+    assert_eq!(vm.source_location(), Some(source));
+}
+
+#[test]
+fn runtime_print_survives_local_function_frame_return_and_structural_safe_point() {
+    let export = cell_id::SystemIdGenerator.generate();
+    let mut parent = Graph::new();
+    parent.add_node(Node::new("entry", NodeKind::BeginPlay));
+    parent.add_node(Node::new(
+        "call",
+        NodeKind::CallFunction {
+            export,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::new(),
+        },
+    ));
+    parent.add_node(Node::new(
+        "boundary",
+        NodeKind::HostCommand {
+            operation: HostOperation::RuntimeLog,
+            inputs: BTreeMap::new(),
+            outputs: [
+                ("left".into(), ValueType::Int),
+                ("right".into(), ValueType::Int),
+            ]
+            .into(),
+        },
+    ));
+    parent.connect_execution("entry", "then", "call").unwrap();
+    parent
+        .connect_execution("call", "then", "boundary")
+        .unwrap();
+    let (mut p, key) = program(parent, "entry", vec![]);
+    let mut child = runtime_print_graph();
+    child.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: BTreeMap::new(),
+        },
+    ));
+    child.connect_execution("print", "then", "return").unwrap();
+    let child_id = cell_id::SystemIdGenerator.generate();
+    p.graphs.insert(child_id, Arc::new(child));
+    p.entries.insert(
+        EntryKey::Function(export),
+        CompiledEntry {
+            graph: child_id,
+            node: "entry".into(),
+            inputs: vec![],
+            outputs: vec![],
+        },
+    );
+    let spec = double_spec(HostOperation::RuntimeLog);
+    p.required_specs.push(spec.clone());
+    let mut host = FakeHost {
+        specs: vec![spec],
+        boundary_after_command: true,
+        ..Default::default()
+    };
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    for _ in 0..128 {
+        vm.step(&mut host, 8);
+        if host.safe_point {
+            break;
+        }
+    }
+    assert!(host.safe_point);
+    assert_eq!(host.messages.len(), 2);
+    assert!(host.messages.iter().all(|m| m.source.graph == child_id));
+    assert_eq!(vm.state(), &InvocationState::Yielded);
+    host.safe_point = false;
+    assert!(matches!(
+        complete(&mut vm, &mut host, 32),
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.messages.len(), 2);
+}
+
+#[test]
+fn runtime_message_record_budget_stops_repeated_print_without_partial_batch() {
+    let mut graph = runtime_print_graph();
+    graph.add_node(Node::new("yield", NodeKind::Yield));
+    graph.connect_execution("print", "then", "yield").unwrap();
+    graph.connect_execution("yield", "then", "print").unwrap();
+    let (p, key) = program(graph, "entry", vec![]);
+    let mut host = FakeHost::default();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert!(
+        matches!(complete(&mut vm,&mut host,32),InvocationState::Faulted(message) if message.contains("message count budget"))
+    );
+    assert_eq!(host.messages.len(), 4096);
+    assert_eq!(
+        host.messages
+            .iter()
+            .filter(|m| m.channel == RuntimeMessageChannel::Screen)
+            .count(),
+        2048
+    );
+    assert_eq!(
+        host.messages
+            .iter()
+            .filter(|m| m.channel == RuntimeMessageChannel::Console)
+            .count(),
+        2048
+    );
+}
+#[test]
+fn runtime_console_log_delivers_prefix_and_returns_data_without_stdout_path() {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("entry", NodeKind::BeginPlay));
+    constant(&mut graph, "value", Value::Int(7));
+    graph.add_node(Node::new(
+        "log",
+        NodeKind::ConsoleLog {
+            prefix: Some("Value: ".into()),
+        },
+    ));
+    graph.connect("value", "out", "log", "in").unwrap();
+    graph.connect_execution("entry", "then", "log").unwrap();
+    let (p, key) = program(graph, "entry", vec![]);
+    let mut host = FakeHost::default();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 32),
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.messages.len(), 1);
+    assert_eq!(host.messages[0].channel, RuntimeMessageChannel::Console);
+    assert_eq!(host.messages[0].text, "Value: 7");
 }

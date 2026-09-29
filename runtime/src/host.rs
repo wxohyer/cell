@@ -1,6 +1,35 @@
 use blueprint::*;
 /// Platform adapters have no author-write API. Static mounting happens before Ready.
 pub trait HostDispatcher {
+    /// One effect's validated complete batch. The concrete application owns its
+    /// bounded display store; generic observations must not disclose text.
+    fn publish_messages(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _messages: Vec<RuntimeMessage>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// Lifetime policy is declared before begin_task effects. Application must be
+    /// a real ready ancestor; default behavior remains invocation-scoped.
+    fn task_lifetime(
+        &self,
+        _scope: &InvocationScope,
+        _operation: HostOperation,
+    ) -> crate::HostTaskLifetime {
+        crate::HostTaskLifetime::Invocation
+    }
+    fn cancel_task_with_disposition(
+        &mut self,
+        scope: &InvocationScope,
+        ticket: HostTaskHandle,
+        disposition: crate::CancelDisposition,
+    ) {
+        if disposition == crate::CancelDisposition::CancelWork {
+            self.cancel_task(scope, ticket);
+        }
+    }
     /// A queued lifecycle effect must be installed outside the VM borrow before continuation.
     fn safe_point_required(&self) -> bool {
         false

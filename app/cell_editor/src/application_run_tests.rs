@@ -169,6 +169,7 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
             RunEntryKind::Blueprint => "blueprint.ready",
             RunEntryKind::Ui => "ui.mount",
             RunEntryKind::Scene => "scene.ready",
+            RunEntryKind::Prefab => "prefab.ready",
         }
         .into(),
     });
@@ -239,6 +240,17 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
                 slot: BehaviorSlot::default(),
             });
             (AssetKind::Scene, adapter.encode(&doc).unwrap())
+        }
+        RunEntryKind::Prefab => {
+            let adapter = scene_editor::PrefabProjectAdapter::new_behavior();
+            let mut doc = adapter
+                .decode(&adapter.create_document(asset).unwrap())
+                .unwrap();
+            doc.scene.behavior = Some(EmbeddedBehavior {
+                definition,
+                slot: BehaviorSlot::default(),
+            });
+            (AssetKind::Prefab, adapter.encode(&doc).unwrap())
         }
     };
     let key = FrozenAssetKey {

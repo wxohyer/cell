@@ -501,6 +501,25 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             .retain(|operation| operation.action.operation.as_str() != "behavior.remove");
         Ok(schema)
     }
+    fn query_snapshot_with_project(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let mut snapshot = self.query_snapshot(asset, bytes, revision)?;
+        if document_schema(bytes)? == 3 {
+            let document = crate::decode_definition(bytes)?;
+            crate::public_interface::enrich_public_interface_query(
+                &mut snapshot,
+                project.into_raw(),
+                asset.into_raw(),
+                &document.behavior.definition,
+            );
+        }
+        Ok(snapshot)
+    }
     fn query_snapshot(
         &self,
         asset: AssetId,

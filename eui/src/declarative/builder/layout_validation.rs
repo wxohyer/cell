@@ -776,7 +776,7 @@ mod tests {
     #[test]
     fn legacy_minimum_and_linear_main_axis_conflicts_are_rejected() {
         let legacy = check(
-            r#"<AnchorPanel><Checkbox slot-min-width="200"/></AnchorPanel>"#,
+            r#"<AnchorPanel><RadioButton slot-min-width="200"/></AnchorPanel>"#,
             "",
         );
         assert!(!legacy.is_valid());

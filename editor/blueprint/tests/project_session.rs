@@ -2134,3 +2134,264 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
         );
     });
 }
+
+#[test]
+fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_repair_and_query_trusted_signature()
+ {
+    use blueprint_editor::{behavior::member_ref, public_interface::parse_signature_value};
+    pollster::block_on(async {
+        let mut f = Fixture::configured_mode(true, true, true).await;
+        f.execute(ProjectCommand::MigrateDomains { assets: vec![] })
+            .await;
+        f.execute(ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Project {
+                id: f.session.state().catalog.project_id,
+            },
+            name: "Properties.blueprint".into(),
+            kind: AssetKind::Blueprint,
+        })
+        .await;
+        f.asset = *f.session.state().catalog.assets.keys().next().unwrap();
+        let query = cell_project::ProjectDomainQuery::new(f.asset);
+        let adapter = BlueprintProjectAdapter::public_interface_authoring();
+        let view = f.session.query_domain(&f.principal, &query).await.unwrap();
+        let root = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.reference.kind.as_str() == "blueprint.definition")
+            .unwrap()
+            .reference
+            .clone();
+        let schema = view
+            .schema
+            .operations
+            .iter()
+            .find(|op| op.action.operation.as_str() == "behavior.interface_create")
+            .unwrap();
+        assert!(
+            schema
+                .action
+                .parameters
+                .iter()
+                .find(|p| p.name.as_str() == "behavior.mode")
+                .unwrap()
+                .schema
+                .allowed
+                .contains(&SemanticValue::Text("read_only".into()))
+        );
+        assert!(
+            schema
+                .action
+                .description
+                .as_ref()
+                .unwrap()
+                .contains("Query behavior.public_signature")
+        );
+        let create = f.semantic_request(
+            root.clone(),
+            "behavior.variable_create",
+            [
+                (name("behavior.name"), SemanticValue::Text("angle".into())),
+                (name("behavior.type"), SemanticValue::Text("number".into())),
+            ]
+            .into(),
+            0,
+        );
+        f.execute(create).await;
+        let doc = adapter
+            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let variable = doc.behavior.definition.variables[0].id;
+        let variable_ref = member_ref(
+            f.asset.into_raw(),
+            doc.behavior.definition.id,
+            "variables",
+            variable,
+        );
+        let create = f.semantic_request(
+            root.clone(),
+            "behavior.interface_create",
+            [
+                (name("behavior.name"), SemanticValue::Text("Angle".into())),
+                (
+                    name("behavior.kind"),
+                    SemanticValue::Text("property".into()),
+                ),
+                (
+                    name("behavior.variable"),
+                    SemanticValue::Reference(Box::new(variable_ref.clone())),
+                ),
+            ]
+            .into(),
+            1,
+        );
+        let history = f.session.history_state().undo_len;
+        f.execute(create).await;
+        assert_eq!(f.session.history_state().undo_len, history + 1);
+        let doc = adapter
+            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let export = &doc.behavior.definition.interfaces[0];
+        assert_eq!(export.inputs.len(), 1);
+        assert_eq!(export.outputs.len(), 1);
+        assert_ne!(export.inputs[0].id, export.outputs[0].id);
+        let ids = (export.inputs[0].id, export.outputs[0].id);
+        let bytes = f.session.state().working_copies[&f.asset].bytes.clone();
+        let view = f.session.query_domain(&f.principal, &query).await.unwrap();
+        let node = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| {
+                n.reference
+                    == member_ref(
+                        f.asset.into_raw(),
+                        doc.behavior.definition.id,
+                        "interfaces",
+                        export.id,
+                    )
+            })
+            .unwrap();
+        let property = &node.properties[&name("behavior.public_signature")];
+        assert!(!property.mutable);
+        let signature = parse_signature_value(&property.value).unwrap();
+        assert_eq!(
+            signature.qualified.project,
+            f.session.state().catalog.project_id.into_raw()
+        );
+        assert_eq!(signature.qualified.owner_asset, f.asset.into_raw());
+        assert_eq!(signature.outputs[0].id, ids.1);
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].bytes,
+            bytes,
+            "query does not persist decoration"
+        );
+        let create = f.semantic_request(
+            root,
+            "behavior.interface_create",
+            [
+                (
+                    name("behavior.name"),
+                    SemanticValue::Text("Incomplete".into()),
+                ),
+                (
+                    name("behavior.kind"),
+                    SemanticValue::Text("property".into()),
+                ),
+                (
+                    name("behavior.variable"),
+                    SemanticValue::Reference(Box::new(variable_ref)),
+                ),
+                (name("behavior.inputs"), SemanticValue::List(vec![])),
+                (name("behavior.outputs"), SemanticValue::List(vec![])),
+            ]
+            .into(),
+            2,
+        );
+        f.execute(create).await;
+        let doc = adapter
+            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let incomplete = doc
+            .behavior
+            .definition
+            .interfaces
+            .iter()
+            .find(|e| e.name == "Incomplete")
+            .unwrap();
+        let reference = member_ref(
+            f.asset.into_raw(),
+            doc.behavior.definition.id,
+            "interfaces",
+            incomplete.id,
+        );
+        assert!(incomplete.outputs.is_empty());
+        let view = f.session.query_domain(&f.principal, &query).await.unwrap();
+        let node = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.reference == reference)
+            .unwrap();
+        assert_eq!(
+            node.properties[&name("behavior.public_state")].value,
+            SemanticValue::Text("not_ready".into())
+        );
+        assert!(
+            matches!(&node.properties[&name("behavior.public_reason")].value,SemanticValue::Text(reason) if reason.contains("exactly one typed output"))
+        );
+        let rename = f.semantic_request(
+            reference.clone(),
+            "behavior.interface_set",
+            [(
+                name("behavior.name"),
+                SemanticValue::Text("Repair explicitly".into()),
+            )]
+            .into(),
+            3,
+        );
+        f.execute(rename).await;
+        assert!(
+            adapter
+                .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+                .unwrap()
+                .behavior
+                .definition
+                .interfaces
+                .iter()
+                .find(|e| e.id == incomplete.id)
+                .unwrap()
+                .outputs
+                .is_empty()
+        );
+        let repair = f.semantic_request(
+            reference.clone(),
+            "behavior.interface_set",
+            [(
+                name("behavior.mode"),
+                SemanticValue::Text("read_only".into()),
+            )]
+            .into(),
+            4,
+        );
+        f.execute(repair).await;
+        let view = f.session.query_domain(&f.principal, &query).await.unwrap();
+        let node = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.reference == reference)
+            .unwrap();
+        let readonly =
+            parse_signature_value(&node.properties[&name("behavior.public_signature")].value)
+                .unwrap();
+        assert!(readonly.inputs.is_empty());
+        assert_eq!(readonly.outputs.len(), 1);
+        let body = f.session.state().working_copies[&f.asset].bytes.clone();
+        f.execute(ProjectCommand::SaveAll).await;
+        let asset = f.asset;
+        let mut reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(9_999_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened.register_domain_adapter(Arc::new(adapter)).unwrap();
+        assert_eq!(reopened.state().working_copies[&asset].bytes, body);
+        let view = reopened.query_domain(&f.principal, &query).await.unwrap();
+        let node = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.reference == reference)
+            .unwrap();
+        assert_eq!(
+            parse_signature_value(&node.properties[&name("behavior.public_signature")].value)
+                .unwrap(),
+            readonly
+        );
+    });
+}

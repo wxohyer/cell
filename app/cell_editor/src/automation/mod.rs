@@ -2,10 +2,19 @@
 //! GUI composition calls `pump` at a safe point; socket threads never operate on Widgets.
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod engine;
+pub mod import_protocol;
+pub mod lifecycle_protocol;
 pub mod mcp;
+pub use lifecycle_protocol::ProjectIntent;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod native;
 pub mod protocol;
+pub mod runtime_protocol;
+pub mod runtime_schema;
+pub use runtime_protocol::{
+    RuntimeAccess, RuntimeInstanceRef, RuntimeIntent, RuntimeObjectRef, RuntimeOwnerRef,
+    RuntimeUiAction, RuntimeUiScalar,
+};
 pub mod schema;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub use engine::{Automation, CompletedProjectResult, HostContext};

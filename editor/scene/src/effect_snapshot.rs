@@ -73,8 +73,17 @@ impl SceneResourceSnapshot {
         &self,
         projection: &SceneProjection,
     ) -> Result<Vec<SceneEffectInstance>, Error> {
+        self.effect_instances_for_runtime_projection(projection, &Default::default())
+    }
+    /// Runtime destruction removes outputs that belong to or depend on a retired
+    /// instance. Author bindings remain present and strict default queries are unchanged.
+    pub fn effect_instances_for_runtime_projection(
+        &self,
+        projection: &SceneProjection,
+        retired: &std::collections::BTreeSet<PrefabInstanceId>,
+    ) -> Result<Vec<SceneEffectInstance>, Error> {
         let mut result = vec![];
-        self.append_effects(&self.scene, None, projection, &mut result)?;
+        self.append_effects(&self.scene, None, projection, retired, &mut result)?;
         for component in self.scene.components.values() {
             if let SceneComponentKind::PrefabInstance {
                 prefab, instance, ..
@@ -85,10 +94,14 @@ impl SceneResourceSnapshot {
                     .prefabs
                     .get(&prefab)
                     .ok_or_else(|| invalid("missing Effect Prefab definition"))?;
+                if retired.contains(&instance) {
+                    continue;
+                }
                 self.append_effects(
                     &definition.document.scene,
                     Some(instance),
                     projection,
+                    retired,
                     &mut result,
                 )?;
             }
@@ -148,6 +161,7 @@ impl SceneResourceSnapshot {
         scene: &SceneDocument,
         instance: Option<PrefabInstanceId>,
         projection: &SceneProjection,
+        retired: &std::collections::BTreeSet<PrefabInstanceId>,
         out: &mut Vec<SceneEffectInstance>,
     ) -> Result<(), Error> {
         let standalone_prefab = instance.is_none()
@@ -159,6 +173,12 @@ impl SceneResourceSnapshot {
             let SceneComponentKind::Effect(binding) = &c.kind else {
                 continue;
             };
+            let is_retired = |target: &EffectTarget| matches!(target,EffectTarget::Scene {instance_path,..} if instance_path.first().is_some_and(|i|retired.contains(i)));
+            if binding.anchors.values().any(|a| is_retired(&a.target))
+                || matches!(&binding.clock,EffectClockBinding::Animator {target} if is_retired(target))
+            {
+                continue;
+            }
             let (entity, component) = match instance {
                 Some(instance) => (
                     ProjectedEntityId::Prefab {

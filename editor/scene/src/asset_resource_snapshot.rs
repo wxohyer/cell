@@ -125,10 +125,13 @@ impl AssetResourceSnapshot {
         loader.check()?;
         check_generation(port, project, revision)?;
         let catalog = port.catalog(project, revision)?;
-        catalog.validate_at(project, revision)?;
         if catalog.project_id != project {
-            return Err(error(Code::InvalidTarget, "Catalog project mismatch"));
+            return Err(error(
+                Code::InvalidTarget,
+                "resource catalog belongs to another project",
+            ));
         }
+        catalog.validate_at(project, revision)?;
         check_generation(port, project, revision)?;
         let mut pending = Pending::new(&catalog, limits.max_resources);
         pending.push(

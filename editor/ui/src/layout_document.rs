@@ -1267,7 +1267,7 @@ fn layout_bypass(key: &str) -> bool {
                 | "bottom"
         )
 }
-fn bypass_attribute(key: &str) -> bool {
+pub(crate) fn bypass_attribute(key: &str) -> bool {
     layout_bypass(key)
         || matches!(
             key.trim().to_ascii_lowercase().as_str(),

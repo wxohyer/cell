@@ -40,3 +40,10 @@ namespace remapping and parent composition belong to the application Host.
 Nested Prefab definitions remain unsupported. GPU submission and cameras stay
 outside this module; `sample_epoch` includes paused pose/control changes and
 resident-resource updates so a renderer can invalidate a cached frame.
+
+`RuntimeSceneState::retire_prefab` adds a permanent instance-prefix tombstone in
+one sampled candidate. Internal projected entities, geometry, lights, Gaussian
+outputs, FX and Animator clocks are retired. Effects elsewhere that depend on
+that prefix stop output as well. Other instances retain their identities/phases;
+old targets cannot be reactivated. Frozen author components and `local_to_entity`
+remain unchanged.

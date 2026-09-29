@@ -43,6 +43,7 @@ impl SceneEffects {
         &mut self,
         snapshot: &SceneResourceSnapshot,
         projection: Option<&SceneProjection>,
+        retired: &BTreeSet<PrefabInstanceId>,
     ) -> Result<(), String> {
         let key = (
             snapshot.project,
@@ -51,7 +52,7 @@ impl SceneEffects {
             snapshot.author_revision,
         );
         let instances = if let Some(projection) = projection {
-            snapshot.effect_instances_for_projection(projection)
+            snapshot.effect_instances_for_runtime_projection(projection, retired)
         } else {
             snapshot.effect_instances()
         }
@@ -169,7 +170,13 @@ impl SceneEffects {
         } else {
             snapshot.projection.clone()
         };
-        self.sync(snapshot, runtime.map(|_| &projection))?;
+        self.sync(
+            snapshot,
+            runtime.map(|_| &projection),
+            &runtime
+                .map(|(o, _)| o.retired_prefabs.clone())
+                .unwrap_or_default(),
+        )?;
         apply_draft(&mut projection, draft)?;
         let mut animators = BTreeMap::new();
         let mut configs = Vec::new();
@@ -267,6 +274,9 @@ impl SceneEffects {
             );
         }
         let mut warnings = Vec::new();
+        if runtime.is_some_and(|(o, _)| !o.retired_prefabs.is_empty()) {
+            warnings.push("已销毁Prefab的组件及特效依赖已停止输出".into());
+        }
         let mut frames = Vec::new();
         let mut particles = 0;
         let mut bounds = projection.bounds;

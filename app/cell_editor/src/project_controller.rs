@@ -1,6 +1,7 @@
 mod automation_port;
 mod browser_port;
 mod entrypoints;
+mod lifecycle;
 mod project_save;
 mod read_tasks;
 mod resource_packages;
@@ -92,6 +93,7 @@ pub struct ProjectController {
     session: Option<ProjectSessionHandle>,
     session_binding_generation: u64,
     external_command_pending: bool,
+    lifecycle: lifecycle::LifecycleControllerState,
     provider: Option<ProjectStoreProviderHandle>,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
     #[cfg(feature = "memory-authoring-test")]
@@ -257,6 +259,10 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    LifecycleCompleted {
+        sequence: u64,
+        event: Box<ProjectTaskEvent>,
+    },
     PackageExported(Result<cell_project::ResourcePackageExport, ProjectSessionPortError>),
     PackageImportCompleted {
         migration: cell_project::ProjectCommandResult,
@@ -343,6 +349,12 @@ enum ProjectTaskFailure {
 }
 
 impl ProjectController {
+    pub(crate) fn application_resource_cache(
+        &self,
+    ) -> Arc<editor_resources::resource_cache::ResourceCache> {
+        self.resource_cache.clone()
+    }
+
     pub fn new() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -359,6 +371,7 @@ impl ProjectController {
                 session: None,
                 session_binding_generation: 0,
                 external_command_pending: false,
+                lifecycle: Default::default(),
                 provider: Some(provider),
                 tasks: ProjectTaskHost::new(),
                 #[cfg(feature = "memory-authoring-test")]
@@ -403,6 +416,7 @@ impl ProjectController {
                 session: None,
                 session_binding_generation: 0,
                 external_command_pending: false,
+                lifecycle: Default::default(),
                 provider: None,
                 tasks: ProjectTaskHost::new(),
                 #[cfg(feature = "memory-authoring-test")]
@@ -3127,6 +3141,23 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            ProjectTaskEvent::LifecycleCompleted { sequence, event } => {
+                if self.lifecycle.active != Some(sequence) {
+                    return controller_error(
+                        ProjectControllerErrorCode::Internal,
+                        "项目生命周期回执已退役，未替换当前会话",
+                    );
+                }
+                let result = self.apply_task_event(*event);
+                if self.lifecycle.active == Some(sequence) {
+                    self.complete_automation_lifecycle(
+                        sequence,
+                        result.error_code,
+                        result.status.clone(),
+                    );
+                }
+                result
+            }
             ProjectTaskEvent::PackageExported(result) => match result {
                 Ok(export) => {
                     self.package_export = Some(export.bytes);
@@ -3742,6 +3773,9 @@ impl ProjectController {
                 (message, ProjectControllerErrorCode::Internal)
             }
         };
+        if let Some(sequence) = self.lifecycle.active {
+            self.complete_automation_lifecycle(sequence, Some(error_code), message.clone());
+        }
         let conflict = matches!(
             error_code,
             ProjectControllerErrorCode::Session(

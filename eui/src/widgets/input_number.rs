@@ -891,9 +891,42 @@ impl Widget for InputNumber {
         self.enabled
     }
 
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id || !self.enabled || self.read_only {
+            return None;
+        }
+        let crate::SemanticsAction::SetValue(text) = action else {
+            return None;
+        };
+        let value = text.parse::<f64>().ok().filter(|v| v.is_finite())?;
+        Some(self.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    select_all: true,
+                    insert: Some(value.to_string()),
+                    submit: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.,
+            MotionTheme::default(),
+        ))
+    }
+
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::SpinButton,
+            actions: if self.read_only {
+                vec![]
+            } else {
+                vec![crate::SemanticsActionKind::SetValue]
+            },
             description: self.error.clone(),
             value: Some(self.value.to_string()),
             read_only: self.read_only,

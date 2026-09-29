@@ -490,3 +490,128 @@ fn public_sync_signature_rejects_transitive_yield_and_structural_host_boundary()
     d.graphs[1].data.nodes = vec![structural];
     assert!(public_interface_signature(&d, q).is_err());
 }
+
+#[test]
+fn destroy_prefab_typed_spec_is_discoverable_compiles_and_requires_epoch_ten() {
+    let mut ids = SequenceIdGenerator::new(9_600_000);
+    let owner = SourceOwner {
+        project: ids.next_raw(),
+        resource: ids.next_raw(),
+        definition: ids.generate(),
+    };
+    let graph = ids.generate();
+    let mut d = BlueprintDefinition::new(owner.definition);
+    let begin = NodeData::new(ids.generate(), NodeTemplate::BeginPlay, [0., 0.]);
+    let self_node = NodeData::new(ids.generate(), NodeTemplate::OwnerValue, [10., 0.]);
+    let node = NodeData::new(ids.generate(), NodeTemplate::HostCommand, [20., 0.]);
+    let node_id = node.id;
+    d.graphs.push(GraphDefinition {
+        id: graph,
+        name: "Destroy child".into(),
+        data: GraphData {
+            nodes: vec![begin.clone(), self_node.clone(), node],
+            connections: vec![],
+        },
+    });
+    let specs = blueprint::builtin_operation_specs();
+    let spec = specs
+        .iter()
+        .find(|s| s.operation == HostOperation::SceneDestroyPrefab)
+        .unwrap();
+    assert_eq!(spec.kind, blueprint::HostOperationKind::Command);
+    assert_eq!(spec.inputs.len(), 1);
+    assert_eq!(spec.inputs[0].name, "target");
+    assert_eq!(spec.inputs[0].ty, blueprint::ValueType::Handle);
+    assert_eq!(spec.inputs[0].object_kind, None);
+    assert!(spec.outputs.is_empty());
+    assert_eq!(
+        "scene.destroy_prefab".parse::<HostOperation>().unwrap(),
+        HostOperation::SceneDestroyPrefab
+    );
+    author_signature::configure_node(
+        &mut d,
+        graph,
+        node_id,
+        NodeProperty::HostCall(HostCallProperty {
+            operation: Some(HostOperation::SceneDestroyPrefab),
+            version: 1,
+        }),
+        &specs,
+    )
+    .unwrap();
+    let n = &d.graphs[0].data.nodes[2];
+    let exec = n.pins[0];
+    let target = n.pins[1];
+    d.graphs[0].data.connections = vec![
+        ConnectionData {
+            from_node: begin.id,
+            from_pin: begin.pins[0],
+            to_node: node_id,
+            to_pin: exec,
+        },
+        ConnectionData {
+            from_node: self_node.id,
+            from_pin: self_node.pins[0],
+            to_node: node_id,
+            to_pin: target,
+        },
+    ];
+    let program = compile_program(CompileProgramInput {
+        owner,
+        definition: &d,
+        initial_values: &BTreeMap::new(),
+        bindings: &BTreeMap::new(),
+        host_specs: &specs,
+        module: CompileModuleKind::Blueprint { main_graph: graph },
+    })
+    .unwrap();
+    assert!(program.required_specs.contains(spec));
+    assert_eq!(required_behavior_epoch(&d), 10);
+    let export = ids.generate();
+    d.interfaces.push(InterfaceDeclaration {
+        id: export,
+        name: "Destroy".into(),
+        kind: InterfaceKind::Command,
+        inputs: vec![],
+        outputs: vec![],
+        graph: Some(graph),
+        variable: None,
+        event: None,
+    });
+    assert!(
+        public_interface_signature(
+            &d,
+            QualifiedInterface {
+                project: owner.project,
+                owner_asset: owner.resource,
+                definition: owner.definition,
+                export
+            }
+        )
+        .is_err(),
+        "structural close cannot be public synchronous callee"
+    );
+    let doc = StandaloneBlueprintDocument {
+        schema_version: 3,
+        behavior: EmbeddedBehavior::<cell_project::ProjectDomainAssetReference, NoLocalTarget> {
+            definition: d,
+            slot: BehaviorSlot::default(),
+        },
+        main_graph: graph,
+        legacy_view: None,
+    };
+    let bytes = encode_definition(&doc).unwrap();
+    use cell_project::ProjectDomainAdapter;
+    assert_eq!(
+        BlueprintProjectAdapter::definition_authoring()
+            .minimum_document_epoch(&bytes)
+            .unwrap(),
+        10
+    );
+    let inventory = behavior::host_operation_inventory(&specs).unwrap();
+    assert!(
+        serde_json::to_string(&inventory)
+            .unwrap()
+            .contains("scene.destroy_prefab")
+    );
+}

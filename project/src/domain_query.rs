@@ -327,7 +327,12 @@ pub(crate) async fn query<S: AsyncStorage>(
         || crate::external_plan::authorize(state, principal, "project.domain.edit", Some(asset.id))
             .is_err();
     let schema = adapter.operation_schema()?;
-    let mut snapshot = adapter.query_snapshot(asset.id, &bytes, document_revision)?;
+    let mut snapshot = adapter.query_snapshot_with_project(
+        state.catalog.project_id,
+        asset.id,
+        &bytes,
+        document_revision,
+    )?;
     if snapshot.nodes.len() > 100_000 {
         return Err(budget());
     }

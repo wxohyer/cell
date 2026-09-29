@@ -25,6 +25,9 @@ pub enum CellEditorCommand {
     ImportProject,
     ImportGlb,
     SaveProject,
+    ProjectSettings,
+    PreviewCurrentResource,
+    TryCurrentGraph,
     RunProject,
     PauseProject,
     ResumeProject,
@@ -62,6 +65,9 @@ impl CellEditorCommand {
             Self::ImportProject => "file.import-project",
             Self::ImportGlb => "file.import-glb",
             Self::SaveProject => "file.save-project",
+            Self::ProjectSettings => "file.project-settings",
+            Self::PreviewCurrentResource => "run.preview-resource",
+            Self::TryCurrentGraph => "run.try-graph",
             Self::RunProject => "run.project",
             Self::PauseProject => "run.pause",
             Self::ResumeProject => "run.resume",
@@ -99,10 +105,13 @@ impl CellEditorCommand {
             Self::ImportProject => "导入项目…",
             Self::ImportGlb => "导入 GLB…",
             Self::SaveProject => "保存项目",
+            Self::ProjectSettings => "项目设置…",
+            Self::PreviewCurrentResource => "预览当前资源",
+            Self::TryCurrentGraph => "试跑当前图",
             Self::RunProject => "运行项目",
-            Self::PauseProject => "暂停项目运行",
-            Self::ResumeProject => "继续项目运行",
-            Self::StopProject => "终止项目运行",
+            Self::PauseProject => "暂停运行",
+            Self::ResumeProject => "继续运行",
+            Self::StopProject => "终止运行",
             Self::CreateCheckpoint => "创建检查点",
             Self::SetMainEntrypoint => "将选中资源设为主入口",
             Self::ClearMainEntrypoint => "清空项目主入口",
@@ -144,7 +153,10 @@ impl CellEditorCommand {
             Self::Paste => Some("CmdOrCtrl+V"),
             Self::Duplicate => Some("CmdOrCtrl+D"),
             Self::SelectAll => Some("CmdOrCtrl+A"),
-            Self::RunProject
+            Self::ProjectSettings
+            | Self::PreviewCurrentResource
+            | Self::TryCurrentGraph
+            | Self::RunProject
             | Self::PauseProject
             | Self::ResumeProject
             | Self::StopProject
@@ -183,7 +195,10 @@ impl CellEditorCommand {
             Self::Duplicate => Some("Ctrl+D"),
             Self::Rename => Some("F2"),
             Self::SelectAll => Some("Ctrl+A"),
-            Self::RunProject
+            Self::ProjectSettings
+            | Self::PreviewCurrentResource
+            | Self::TryCurrentGraph
+            | Self::RunProject
             | Self::PauseProject
             | Self::ResumeProject
             | Self::StopProject
@@ -210,6 +225,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::ImportProject,
     CellEditorCommand::ImportGlb,
     CellEditorCommand::SaveProject,
+    CellEditorCommand::ProjectSettings,
     CellEditorCommand::CreateCheckpoint,
     CellEditorCommand::SetMainEntrypoint,
     CellEditorCommand::ClearMainEntrypoint,
@@ -235,6 +251,8 @@ pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
 
 pub const RUN_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::RunProject,
+    CellEditorCommand::PreviewCurrentResource,
+    CellEditorCommand::TryCurrentGraph,
     CellEditorCommand::PauseProject,
     CellEditorCommand::ResumeProject,
     CellEditorCommand::StopProject,
@@ -298,6 +316,7 @@ pub enum CellEditorCommandExecution {
     NeedsImageSelection,
     NeedsGaussianSelection,
     NeedsProjectImport,
+    NeedsProjectSettings,
     NeedsGlbSelection,
     OpenHierarchy(EditorKind),
     ApplicationRuntime(CellEditorCommand),
@@ -369,6 +388,12 @@ impl CellEditorCommandRegistry {
         project: &ProjectController,
     ) -> bool {
         match command {
+            CellEditorCommand::ProjectSettings => {
+                project.has_open_project() && !project.has_pending_operation()
+            }
+            CellEditorCommand::PreviewCurrentResource | CellEditorCommand::TryCurrentGraph => {
+                project.active_document().is_some()
+            }
             CellEditorCommand::RunProject
             | CellEditorCommand::PauseProject
             | CellEditorCommand::ResumeProject
@@ -421,6 +446,12 @@ impl CellEditorCommandRegistry {
         project: &mut ProjectController,
     ) -> CellEditorCommandExecution {
         let outcome = match command {
+            CellEditorCommand::ProjectSettings => {
+                return CellEditorCommandExecution::NeedsProjectSettings;
+            }
+            CellEditorCommand::PreviewCurrentResource | CellEditorCommand::TryCurrentGraph => {
+                return CellEditorCommandExecution::ApplicationRuntime(command);
+            }
             CellEditorCommand::RunProject
             | CellEditorCommand::PauseProject
             | CellEditorCommand::ResumeProject

@@ -72,7 +72,7 @@ pub fn tools() -> Value {
         ),
         tool(
             "capabilities.discover",
-            "Discover the authorized domain schema and snapshot using a bounded ProjectDomainQuery.",
+            "Discover the authorized domain schema and snapshot using a bounded ProjectDomainQuery. For UI author properties, inspect each ui.widget node properties[ui.allowed_properties]: formal roles, allowed attribute field names, wire/literal types, units, ranges, null reset and typed layout operations. Never guess CSS/source keys or use reserved style strings.",
             json!({"query":domain_query}),
             &["query"],
             true
@@ -197,6 +197,21 @@ pub fn tools() -> Value {
             true
         )
     ]);
+    for (name, description, input) in super::import_protocol::inputs() {
+        let mut entry = tool(name, description, json!({}), &[], false);
+        entry["inputSchema"] = input;
+        tools.as_array_mut().unwrap().push(entry);
+    }
+    for (name, description, input) in super::lifecycle_protocol::inputs() {
+        let mut entry = tool(name, description, json!({}), &[], false);
+        entry["inputSchema"] = input;
+        tools.as_array_mut().unwrap().push(entry);
+    }
+    for (name, description, input, readonly) in super::runtime_schema::inputs() {
+        let mut entry = tool(name, description, json!({}), &[], readonly);
+        entry["inputSchema"] = input;
+        tools.as_array_mut().unwrap().push(entry);
+    }
     tools
         .as_array_mut()
         .unwrap()
@@ -256,6 +271,21 @@ fn call(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
             &instance,
             operation,
             args["timeout_ms"].as_u64().unwrap_or(30000),
+        );
+    }
+    if name.starts_with("resource.import3d.") {
+        return request(&instance, super::import_protocol::tool_request(name, args)?);
+    }
+    if matches!(name, "project.create" | "project.open") {
+        return request(
+            &instance,
+            super::lifecycle_protocol::tool_request(name, args)?,
+        );
+    }
+    if name.starts_with("run.") {
+        return request(
+            &instance,
+            super::runtime_protocol::tool_request(name, args)?,
         );
     }
     let method = match name {
@@ -453,7 +483,10 @@ mod tests {
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[0]["error"]["code"], -32000);
         assert_eq!(messages[1]["result"]["protocolVersion"], MCP_VERSION);
-        assert_eq!(messages[2]["result"]["tools"].as_array().unwrap().len(), 22);
+        // Compare the actual JSON wire representation (finite f32 bounds may round in JSON parsing).
+        let expected: Value =
+            serde_json::from_slice(&serde_json::to_vec(&tools()).unwrap()).unwrap();
+        assert_eq!(messages[2]["result"]["tools"], expected);
         assert_eq!(messages[3]["error"]["code"], -32700);
     }
     #[test]

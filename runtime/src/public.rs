@@ -323,7 +323,7 @@ impl RunSession {
             [&lease.signature.qualified.export]
             .clone())
     }
-    fn public_value(&self, value: &Value) -> RuntimeResult<()> {
+    pub(crate) fn public_value(&self, value: &Value) -> RuntimeResult<()> {
         if let Value::Handle(handle) = value {
             if !matches!(handle, RuntimeHandle::Owner(_) | RuntimeHandle::Instance(_)) {
                 return Err(invalid(
@@ -409,7 +409,11 @@ impl RunSession {
             .saturating_add(RECEIPT_RESERVE + std::mem::size_of::<HostTaskHandle>())
             .saturating_add(crate::events::values_bytes(&values)?);
         if self.public.tickets.len() >= self.limits.tasks
-            || self.live_bytes().saturating_add(overhead) > self.limits.live_bytes
+            || self
+                .live_bytes()
+                .saturating_add(self.inflight_bytes(&scope))
+                .saturating_add(overhead)
+                > self.limits.live_bytes
         {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::Budget,
@@ -444,19 +448,7 @@ impl RunSession {
             return Ok(ticket);
         }
         let missing_caller = usize::from(!self.scheduler.tasks.contains_key(&scope.task));
-        if self
-            .scheduler
-            .tasks
-            .len()
-            .saturating_add(
-                self.public
-                    .requests
-                    .values()
-                    .filter(|request| !matches!(request.work, PublicWork::Vm))
-                    .count(),
-            )
-            .saturating_add(1 + missing_caller)
-            > self.limits.tasks
+        if self.total_task_count().saturating_add(1 + missing_caller) > self.limits.tasks
             || self.scheduler.ready_count() >= self.limits.ready_items
         {
             return Err(RuntimeError::new(
@@ -516,6 +508,7 @@ impl RunSession {
                 .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
                 if self
                     .live_bytes()
+                    .saturating_add(self.inflight_bytes(&scope))
                     .saturating_add(overhead)
                     .saturating_add(vm.retained_bytes())
                     > self.limits.live_bytes

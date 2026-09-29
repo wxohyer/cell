@@ -503,7 +503,7 @@ mod tests {
 
     #[test]
     fn legacy_auto_anchor_uses_intrinsic_size_when_parent_is_narrower() {
-        let checkbox = crate::Checkbox::new("Legacy checkbox with a long label");
+        let checkbox = crate::RadioButton::new("Legacy radio with a long label");
         let preferred = checkbox.preferred_size();
         let mut panel = AnchorPanel::new();
         panel
@@ -531,7 +531,7 @@ mod tests {
     fn legacy_limits_are_rejected_and_previous_slot_is_preserved() {
         let mut panel = AnchorPanel::new();
         let id = panel
-            .push(crate::Checkbox::new("Legacy"), AnchorSlot::default())
+            .push(crate::RadioButton::new("Legacy"), AnchorSlot::default())
             .unwrap();
         let mut slot = AnchorSlot::default();
         slot.item.limits.min.x = 200.0;
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(panel.slot(id), Some(&AnchorSlot::default()));
         slot.item.limits.min.x = 0.0;
         slot.item.limits.max[0] = Some(10.0);
-        assert!(panel.push(crate::Checkbox::new("Legacy"), slot).is_err());
+        assert!(panel.push(crate::RadioButton::new("Legacy"), slot).is_err());
     }
 
     #[test]

@@ -190,3 +190,15 @@ Definition/Export/Port；跨项目而目标不在闭包内明确拒绝。普通�
 
 验证包括 `tests/public_interface.rs` 和 `tests/project_session.rs` 的正式 dirty-author 导入、恶意签名拒绝、
 完整历史与 SaveAll 重开；Runtime 的双实例调度与 EngineControl 实际运行由应用集成验收覆盖。
+
+### 公共 Property 的规范端口与查询
+
+新建 Property 已绑定类型化变量且完全省略 inputs/outputs 参数时，服务器默认 read_write，
+一次事务分配两个不同的稳定 value PortId；`behavior.mode=read_only` 只生成输出。
+显式端口（包括显式空 List）保留原样；已保存的不完整接口不会由加载、查询或普通改名自动补全。
+`behavior.interface_set` 明确给出 mode 可修复空端口接口；已有显式端口需明确编辑，不被 mode 覆盖。
+
+正式 Project 查询以真实 ProjectId 调用 `query_snapshot_with_project`，接口节点返回只读
+`behavior.public_signature`（完整 qualified 身份和稳定 typed ports），或 `behavior.public_state=not_ready`
+与 `behavior.public_reason`。客户端可直接把已审阅签名用作 import/refresh 候选，仍由关系校验验证来源。
+Query decoration 不进入持久 Diff、不产生作品历史；旧无 Project 上下文的 adapter API 不伪造项目身份。

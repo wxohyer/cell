@@ -15,8 +15,9 @@ use std::{
 
 fn external_node_command(app: &CellEditor) -> (ProjectCommand, cell_project::ProjectRevision) {
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
-    let plan = BlueprintAuthorPlan::from_kind(
+    let plan = BlueprintAuthorPlan::from_kind_for_graph(
         snapshot.asset,
+        snapshot.graph,
         &snapshot.document,
         BlueprintEditKind::Create {
             template: NodeTemplate::Float,
@@ -25,6 +26,12 @@ fn external_node_command(app: &CellEditor) -> (ProjectCommand, cell_project::Pro
     )
     .unwrap()
     .unwrap();
+    assert_eq!(plan.graph, snapshot.graph);
+    assert_eq!(
+        plan.target,
+        blueprint_editor::graph_semantic_ref(snapshot.asset.into_raw(), snapshot.graph),
+        "external author command must retain the observed owner/Definition/Graph identity"
+    );
     let command = ProjectCommand::ApplySemanticAction {
         asset: snapshot.asset,
         request: SemanticActionRequest {
@@ -441,4 +448,71 @@ fn host_close_gate_waits_for_formal_and_external_mutating_work() {
     );
     app.project_controller.set_external_command_pending(false);
     assert!(app.can_close_host_window());
+}
+
+#[test]
+fn external_author_plan_preserves_current_definition_graph_and_legacy_alias_still_rejects() {
+    let (_temporary, app, _asset) = fixture();
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    assert!(
+        matches!(
+            snapshot.graph,
+            blueprint_editor::GraphTarget::Definition { .. }
+        ),
+        "formal fixture must exercise modern graph identity"
+    );
+    let old = BlueprintAuthorPlan::from_kind(
+        snapshot.asset,
+        &snapshot.document,
+        BlueprintEditKind::Create {
+            template: NodeTemplate::Float,
+            position: Vec2::new(80., 100.),
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_ne!(old.graph, snapshot.graph);
+    let session = app.project_controller.automation_session().unwrap();
+    let before_catalog = session.current_catalog().unwrap();
+    let before_history = session.history_state().unwrap();
+    let stale = ProjectCommand::ApplySemanticAction {
+        asset: snapshot.asset,
+        request: SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            target: old.target,
+            operation: old.operation.parse().unwrap(),
+            arguments: old.arguments,
+            expected_revision: Some(snapshot.document_revision),
+            dry_run: false,
+        },
+    };
+    let error = pollster::block_on(session.prepare_command(
+        stale,
+        "拒绝旧图别名".into(),
+        snapshot.project_revision,
+    ))
+    .err()
+    .expect("legacy graph alias must be rejected");
+    assert_eq!(
+        error.code(),
+        cell_project::ProjectSessionErrorCode::InvalidRequest
+    );
+    assert!(
+        error.to_string().contains("stale") || error.to_string().contains("legacy"),
+        "{error}"
+    );
+    assert_eq!(session.current_catalog().unwrap(), before_catalog);
+    assert_eq!(session.history_state().unwrap(), before_history);
+    let (command, revision) = external_node_command(&app);
+    assert_eq!(revision, snapshot.project_revision);
+    let prepared =
+        pollster::block_on(session.prepare_command(command, "完整图身份预备".into(), revision))
+            .unwrap();
+    drop(prepared);
+    assert_eq!(session.current_catalog().unwrap(), before_catalog);
+    assert_eq!(
+        session.history_state().unwrap(),
+        before_history,
+        "neither rejected alias nor valid prepare may author a change"
+    );
 }

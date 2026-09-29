@@ -6,8 +6,16 @@ pub struct BlueprintMessages {
     pub message: Message,
     pub viewport: Option<Rect>,
     global: bool,
+    runtime_scope: Option<blueprint::RunId>,
 }
 impl BlueprintMessages {
+    /// Presentation lease only. A different run never inherits previous screen output.
+    pub fn set_runtime_scope(&mut self, scope: Option<blueprint::RunId>) {
+        if self.runtime_scope != scope {
+            self.message.destroy(None);
+            self.runtime_scope = scope;
+        }
+    }
     pub fn register(
         registry: &mut eui::WidgetFactoryRegistry,
     ) -> Result<(), eui::DeclarativeError> {
@@ -19,6 +27,7 @@ impl BlueprintMessages {
                 message,
                 viewport: None,
                 global: false,
+                runtime_scope: None,
             }))
         })?;
         registry.register("ProjectImportMessages", |_, _| {
@@ -29,6 +38,7 @@ impl BlueprintMessages {
                 message,
                 viewport: None,
                 global: true,
+                runtime_scope: None,
             }))
         })?;
         registry.register_layout_descriptor(
@@ -125,5 +135,31 @@ impl Widget for BlueprintMessages {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    use cell_id::IdGeneratorExt;
+    #[test]
+    fn runtime_scope_replacement_and_stop_clear_previous_screen_messages() {
+        let first = cell_id::SystemIdGenerator.generate::<blueprint::RunId>();
+        let second = cell_id::SystemIdGenerator.generate::<blueprint::RunId>();
+        let mut view = BlueprintMessages {
+            message: Message::new(),
+            viewport: None,
+            global: false,
+            runtime_scope: None,
+        };
+        view.set_runtime_scope(Some(first));
+        view.message.info("first");
+        view.set_runtime_scope(Some(first));
+        assert_eq!(view.message.items().len(), 1);
+        view.set_runtime_scope(Some(second));
+        assert!(view.message.is_empty());
+        view.message.info("second");
+        view.set_runtime_scope(None);
+        assert!(view.message.is_empty());
     }
 }

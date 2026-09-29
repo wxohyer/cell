@@ -1912,7 +1912,7 @@ mod tests {
             panel
                 .set_item_with_slot(
                     DockRegion::Top,
-                    DockItem::new(crate::Checkbox::new("legacy"), DockSize::Pixels(60.0)),
+                    DockItem::new(crate::RadioButton::new("legacy"), DockSize::Pixels(60.0)),
                     half_slot()
                 )
                 .is_err()

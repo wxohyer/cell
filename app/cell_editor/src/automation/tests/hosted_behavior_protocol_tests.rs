@@ -8,6 +8,7 @@ fn context(session: &ProjectSessionHandle) -> HostContext<'_> {
         session_generation: 0,
         state: json!({}),
         busy: false,
+        runtime_access: None,
         authorize: &|_, _| true,
     }
 }

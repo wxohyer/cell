@@ -22,6 +22,8 @@ pub(crate) struct ApplicationRuntimeHost {
     ui: RuntimeUiHost,
     pub(crate) scene_host: RuntimeSceneHost,
     owners: BTreeMap<OwnerHandle, (OwnerKind, Option<OwnerHandle>)>,
+    messages: std::collections::VecDeque<RuntimeMessage>,
+    message_bytes: usize,
 }
 impl Deref for ApplicationRuntimeHost {
     type Target = RuntimeUiHost;
@@ -47,10 +49,16 @@ impl ApplicationRuntimeHost {
             ui,
             scene_host,
             owners: BTreeMap::new(),
+            messages: Default::default(),
+            message_bytes: 0,
         })
     }
     pub(crate) fn pending_len(&self) -> usize {
         self.ui.pending_len() + self.scene_host.pending_len()
+    }
+    pub(crate) fn take_messages(&mut self) -> Vec<RuntimeMessage> {
+        self.message_bytes = 0;
+        self.messages.drain(..).collect()
     }
     pub(crate) fn synchronize_gate(
         &mut self,
@@ -169,18 +177,16 @@ impl ApplicationRuntimeHost {
         }
         self.synchronize_ui_owners()?;
         for plan in self.scene_host.take_install_plans(session) {
-            // An earlier Replace in this drained batch can retire the next
-            // caller. Recheck immediately before admitting a new candidate.
-            if plan.context.cancellation.is_cancelled()
-                || session
-                    .validate_handle(RuntimeHandle::Instance(plan.scope.instance))
-                    .is_err()
+            if self
+                .scene_host
+                .validate_install_plan(session, &plan)
+                .is_err()
             {
-                plan.context.cancellation.cancel();
                 continue;
             }
             if let Some(error) = &plan.error {
-                let _ = session.complete_host_task(plan.ticket, Err(error.clone()));
+                let _ =
+                    self.complete_scene_task(session, plan.kind, plan.ticket, Err(error.clone()));
                 continue;
             }
             let old = self.scene_host.active_scene();
@@ -196,8 +202,12 @@ impl ApplicationRuntimeHost {
                     .ok_or("应用 Owner 缺失")?,
             };
             if plan.kind == TaskKind::Load && old.is_some() {
-                let _ =
-                    session.complete_host_task(plan.ticket, Err("已有场景，请使用 Replace".into()));
+                let _ = self.complete_scene_task(
+                    session,
+                    plan.kind,
+                    plan.ticket,
+                    Err("已有场景，请使用 Replace".into()),
+                );
                 continue;
             }
             let kind = if matches!(plan.kind, TaskKind::Instantiate(_)) {
@@ -208,7 +218,12 @@ impl ApplicationRuntimeHost {
             let owner = match session.create_owner(kind, Some(parent)) {
                 Ok(owner) => owner,
                 Err(error) => {
-                    let _ = session.complete_host_task(plan.ticket, Err(error.to_string()));
+                    let _ = self.complete_scene_task(
+                        session,
+                        plan.kind,
+                        plan.ticket,
+                        Err(error.to_string()),
+                    );
                     continue;
                 }
             };
@@ -238,15 +253,37 @@ impl ApplicationRuntimeHost {
                             session.close_owner(old, self).map_err(|e| e.to_string())?;
                         }
                     }
-                    let _ = session.complete_host_task(plan.ticket, Ok(values));
+                    let _ = self.complete_scene_task(session, plan.kind, plan.ticket, Ok(values));
                 }
                 Err(error) => {
                     let _ = session.destroy_owner(owner, self);
-                    let _ = session.complete_host_task(plan.ticket, Err(error));
+                    let _ = self.complete_scene_task(session, plan.kind, plan.ticket, Err(error));
                 }
             }
         }
+        for plan in self.scene_host.take_prefab_close_plans(session) {
+            session
+                .close_owner(plan.target, self)
+                .map_err(|e| e.to_string())?;
+        }
         Ok(())
+    }
+    fn complete_scene_task(
+        &mut self,
+        session: &mut RunSession,
+        kind: TaskKind,
+        ticket: HostTaskHandle,
+        result: Result<HostValues, String>,
+    ) -> Result<(), String> {
+        match kind {
+            TaskKind::Load | TaskKind::Replace => session
+                .complete_service_task(ticket, result)
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            TaskKind::Instantiate(_) => session
+                .complete_host_task(ticket, result)
+                .map_err(|e| e.to_string()),
+        }
     }
 }
 impl ApplicationHost for ApplicationRuntimeHost {
@@ -330,6 +367,53 @@ impl ApplicationHost for ApplicationRuntimeHost {
     }
 }
 impl HostDispatcher for ApplicationRuntimeHost {
+    fn publish_messages(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        messages: Vec<RuntimeMessage>,
+    ) -> Result<(), String> {
+        let bytes = messages
+            .iter()
+            .try_fold(0usize, |n, m| n.checked_add(m.byte_len()))
+            .ok_or("运行消息容量溢出")?;
+        if self
+            .messages
+            .len()
+            .checked_add(messages.len())
+            .is_none_or(|n| n > 256)
+            || self
+                .message_bytes
+                .checked_add(bytes)
+                .is_none_or(|n| n > 1024 * 1024)
+            || messages
+                .iter()
+                .any(|m| &m.scope != scope || &m.call != call || m.validate().is_err())
+        {
+            return Err("运行消息超出显示预算或来源不匹配".into());
+        }
+        self.message_bytes += bytes;
+        self.messages.extend(messages);
+        Ok(())
+    }
+    fn task_lifetime(
+        &self,
+        scope: &InvocationScope,
+        operation: HostOperation,
+    ) -> cell_runtime::HostTaskLifetime {
+        self.scene_host.task_lifetime(scope, operation)
+    }
+    fn cancel_task_with_disposition(
+        &mut self,
+        scope: &InvocationScope,
+        ticket: HostTaskHandle,
+        disposition: cell_runtime::CancelDisposition,
+    ) {
+        self.ui
+            .cancel_task_with_disposition(scope, ticket, disposition);
+        self.scene_host
+            .cancel_task_with_disposition(scope, ticket, disposition);
+    }
     fn safe_point_required(&self) -> bool {
         self.ui.safe_point_required() || self.scene_host.safe_point_required()
     }
@@ -409,6 +493,9 @@ impl HostDispatcher for ApplicationRuntimeHost {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "application_runtime_navigation_tests.rs"]
+mod navigation_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "application_runtime_host_tests.rs"]
 mod tests;

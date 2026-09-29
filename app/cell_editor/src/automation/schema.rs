@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 fn reference(name: &str) -> Value {
     json!({"$ref":format!("#/$defs/{name}")})
 }
-fn object(properties: Value, required: &[&str]) -> Value {
+pub(super) fn object(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
 }
 fn tagged(
@@ -31,7 +31,7 @@ fn nullable(value: Value) -> Value {
 fn vector(item: Value, len: usize) -> Value {
     json!({"type":"array","items":item,"minItems":len,"maxItems":len})
 }
-fn typed_id<T: TypedCellId>() -> Value {
+pub(super) fn typed_id<T: TypedCellId>() -> Value {
     json!({"type":"string","pattern":format!("^{}:[0-9a-fA-F]{{8}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{12}}$",T::PREFIX),"not":{"const":format!("{}:00000000-0000-0000-0000-000000000000",T::PREFIX)},"description":format!("Canonical non-nil {}:<UUID>; retain exact type prefix, UUID version is not restricted.",T::PREFIX)})
 }
 fn scalar(kind: &str, value: Value) -> Value {
@@ -422,6 +422,9 @@ fn program_inventory() -> Value {
 pub fn bundle() -> Value {
     let limits = blueprint_editor::DefinitionLimits::default();
     let mut bundle = json!({"$defs":defs(),"supported_prepare_commands":prepare_tags(),"semantic_schema_version":cell_semantics::SEMANTIC_SCHEMA_VERSION,"asset_query_schema_version":cell_project::ASSET_QUERY_SCHEMA_VERSION,"slot_argument_definition":"SlotValueStoredSlot","typed_id_prefixes":{"project":db::ProjectId::PREFIX,"asset":db::AssetId::PREFIX,"asset_revision":db::AssetRevisionId::PREFIX,"ui_node":ui_editor::UiNodeId::PREFIX,"blueprint_node":blueprint_editor::BlueprintNodeId::PREFIX,"blueprint_pin":blueprint_editor::BlueprintPinId::PREFIX,"blueprint_definition":blueprint_editor::DefinitionId::PREFIX,"blueprint_graph":blueprint_editor::GraphId::PREFIX,"blueprint_binding":blueprint_editor::BindingId::PREFIX,"blueprint_variable":blueprint_editor::VariableId::PREFIX,"blueprint_event":blueprint_editor::EventId::PREFIX,"blueprint_export":blueprint_editor::ExportId::PREFIX,"blueprint_port":blueprint_editor::PortId::PREFIX,"blueprint_handler":blueprint_editor::HandlerId::PREFIX,"semantic_request":cell_semantics::SemanticRequestId::PREFIX,"semantic_session":cell_semantics::SemanticSessionId::PREFIX,"checkpoint":db::ProjectCheckpointId::PREFIX},"author_semantic_request":{"expected_revision":"required exact document revision, not null","dry_run":false},"slot_rules":{"units":"pixels use logical pixels; percent/fraction/anchor/pivot values are normalized 0..1","margin_order":["left","top","right","bottom"],"array_limits":"min/max are width,height pairs; null means no maximum","cross_fields":"max >= min; stretched anchor min < max and corresponding item length Auto; Dock Center uses pixels 0, min 0, max null, resizable false; Slot kind must match parent child policy"},"behavior_argument_definitions":{"behavior.value":"BehaviorAuthorValueArgument","behavior.inputs":"BehaviorPortArguments","behavior.outputs":"BehaviorPortArguments","behavior.resource":"BehaviorResourceArgument"},"behavior_budget":{"graphs":limits.graphs,"nodes":limits.nodes,"connections":limits.connections,"text_bytes":limits.text_bytes,"declarations":limits.declarations,"ports":limits.ports},"validation":"Wire shapes do not replace domain validation, authorization, policy, revision or layout compatibility."});
+    bundle["import3d"] = json!({"tools":super::import_protocol::inputs().into_iter().map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
+    bundle["project_lifecycle"] = json!({"tools":super::lifecycle_protocol::inputs().into_iter().map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
+    bundle["runtime"] = super::runtime_schema::bundle();
     bundle["blueprint_program"] = program_inventory();
     bundle["behavior_operation_schema"] =
         serde_json::to_value(blueprint_editor::behavior::behavior_operation_schema())

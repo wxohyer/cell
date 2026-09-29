@@ -826,8 +826,17 @@ fn interface_parameters(required: bool) -> Vec<SemanticParameter> {
         .into_iter()
         .map(|kind| SemanticValue::Text(kind.into()))
         .collect();
+    let mut mode = text_parameter("behavior.mode", false);
+    mode.schema.allowed = [
+        SemanticValue::Text("read_only".into()),
+        SemanticValue::Text("read_write".into()),
+    ]
+    .into();
+    mode.description=Some("Property only. read_only generates one value output; read_write generates distinct value input/output of the bound variable type. New create defaults read_write only when a real variable is linked and neither inputs nor outputs argument was supplied. Explicit interface_set mode repairs an empty Property; it never overwrites explicit ports.".into());
+    kind.description=Some("Property: link behavior.variable, exactly one output and optional matching input; mode can generate canonical fresh PortIds. Command: graph, optional input, no public output. Function: graph, optional input/output and matching Return. Event: link behavior.event; inputs match declared parameters, outputs empty. Task: authorable but cross-owner public ABI unsupported in M6. Public M6 arity at most one each. Read behavior.public_signature or behavior.public_reason from Project query; never guess PortIds.".into());
     let mut result = vec![
         text_parameter("behavior.name", required),
+        mode,
         kind,
         ports_parameter("behavior.inputs"),
         ports_parameter("behavior.outputs"),
@@ -1004,7 +1013,7 @@ pub fn behavior_operation_schema() -> ProjectDomainSchema {
         if operation == "behavior.binding_create" { parameters.iter_mut().find(|p| p.name.as_str() == "behavior.kind").unwrap().schema.allowed = [SemanticValue::Text("resource".into()), SemanticValue::Text("local_target".into())].into(); }
         cell_project::ProjectDomainOperation {
         target_kinds: [name(kind)].into(), action: SemanticActionDescriptor {
-            operation: name(operation), label: operation.into(), description: Some(if operation == "behavior.event_handler_ensure" { "Exactly one of behavior.host_event Text or behavior.event complete declared Event Reference is required. Host-event targets are validated by actual host capabilities; custom event references forbid behavior.target. Ensures one handler atomically; existing matching handler retains identity.".into() } else { "Atomic owner-document behavior edit; frozen author revision required. Host capabilities verified by domain. No implicit migration or runtime writes.".into() }), parameters,
+            operation: name(operation), label: operation.into(), description: Some(if operation == "behavior.event_handler_ensure" { "Exactly one of behavior.host_event Text or behavior.event complete declared Event Reference is required. Host-event targets are validated by actual host capabilities; custom event references forbid behavior.target. Ensures one handler atomically; existing matching handler retains identity.".into() } else if operation == "behavior.interface_create" || operation == "behavior.interface_set" { "Property example: kind=property, variable=<complete VariableRef>, mode=read_write; omit both ports to let the server assign stable value input/output. read_only has one output only. interface_set with an explicit mode completes an existing empty Property in one transaction; explicit ports are never silently rewritten. Query behavior.public_signature (full Project/OwnerAsset/Definition/Export/Port identity) or behavior.public_reason before import. Command/Event/Function shape rules are in behavior.kind description. Function outputs need a matching Return; M6 public ports each <=1. Incomplete interfaces remain saveable, query reports NotReady.".into() } else { "Atomic owner-document behavior edit; frozen author revision required. Host capabilities verified by domain. No implicit migration or runtime writes.".into() }), parameters,
             permission: Some(name("project.domain.edit")), risk: ActionRisk::Reversible, reversible: true,
         }
     }}));
@@ -1780,6 +1789,48 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                         Ok(graph)
                     })
                     .transpose()?;
+            }
+            let mode = optional_text(request, "behavior.mode")?;
+            let explicit_ports = request.arguments.contains_key(&name("behavior.inputs"))
+                || request.arguments.contains_key(&name("behavior.outputs"));
+            let new_implicit = request.operation.as_str() == "behavior.interface_create"
+                && export.kind == InterfaceKind::Property
+                && export.variable.is_some()
+                && !explicit_ports;
+            if mode.is_some() || new_implicit {
+                if export.kind != InterfaceKind::Property {
+                    return Err(failure("behavior.mode is only valid for Property"));
+                }
+                if explicit_ports {
+                    return Err(failure("choose behavior.mode or explicit ports, not both"));
+                }
+                if !export.inputs.is_empty() || !export.outputs.is_empty() {
+                    return Err(failure(
+                        "behavior.mode only completes empty Property ports; existing explicit ports require explicit edits",
+                    ));
+                }
+                let variable = behavior
+                    .definition
+                    .variables
+                    .iter()
+                    .find(|v| Some(v.id) == export.variable)
+                    .ok_or_else(|| failure("Property mode requires a bound typed variable"))?;
+                let ty = blueprint_definition::variable_type(&behavior.definition, variable)
+                    .map_err(definition_error)?;
+                match mode.unwrap_or("read_write") {
+                    "read_only" => {}
+                    "read_write" => export.inputs.push(PortDeclaration {
+                        id: SystemIdGenerator.generate(),
+                        name: "value".into(),
+                        data_type: ty,
+                    }),
+                    _ => return Err(failure("mode must be read_only or read_write")),
+                }
+                export.outputs.push(PortDeclaration {
+                    id: SystemIdGenerator.generate(),
+                    name: "value".into(),
+                    data_type: ty,
+                });
             }
             behavior
                 .definition

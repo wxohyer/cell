@@ -50,9 +50,10 @@ pub use fragment::{
 
 mod glb_import;
 pub use glb_import::{
-    GltfImportError, GltfImportProfile, ImportedScenePrefab, MAX_GLTF_INPUT_BYTES,
-    MAX_SELF_CONTAINED_GLB_BYTES, import_animated_gltf_source, import_gltf_source,
-    import_gltf_source_auto_into, import_gltf_source_into, import_self_contained_glb,
+    GltfImportCleanup, GltfImportError, GltfImportProfile, ImportedScenePrefab,
+    MAX_GLTF_INPUT_BYTES, MAX_SELF_CONTAINED_GLB_BYTES, PreparedGltfImport,
+    import_animated_gltf_source, import_gltf_source, import_gltf_source_auto_into,
+    import_gltf_source_into, import_self_contained_glb, prepare_gltf_source_auto_into,
 };
 
 mod effect_adapter;

@@ -191,6 +191,18 @@ pub trait ProjectDomainAdapter: Send + Sync {
             "domain projection is not implemented",
         ))
     }
+    /// Query-only enrichment with the actual project identity. The default
+    /// preserves legacy domain projections and never fabricates a project for
+    /// source interfaces or adds query metadata to the persistent document.
+    fn query_snapshot_with_project(
+        &self,
+        _project: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
+        self.query_snapshot(asset, bytes, revision)
+    }
     fn referenced_assets(
         &self,
         _bytes: &[u8],

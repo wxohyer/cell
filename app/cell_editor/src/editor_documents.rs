@@ -2104,6 +2104,48 @@ impl EditorDocuments {
         Ok(encoded)
     }
 
+    /// Runtime tabs carry no author record. Restore the actual surviving Grid owner
+    /// through the same Controller activation path used by normal tab selection.
+    pub(crate) fn restore_author_after_runtime(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+    ) -> Option<ProjectControllerOutcome> {
+        let project = controller.current_project_id()?;
+        let next = ui
+            .runtime()
+            .scene()
+            .with_widget(self.tabs, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>()?;
+                grid.active_view_key().map(str::to_owned)
+            })
+            .flatten()?;
+        let record = self.records.get(&next)?;
+        if controller.has_pending_operation() {
+            // Stop must not replace an in-flight author's view lease. Restore its
+            // existing tab until the definite result is consumed.
+            let current = self.active.clone()?;
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut(self.tabs, |widget| {
+                    let grid = widget
+                        .as_any_mut()
+                        .downcast_mut::<WorkbenchViewGrid>()
+                        .unwrap();
+                    if let Some(group) = grid
+                        .snapshot()
+                        .groups
+                        .iter()
+                        .find(|group| group.view_order.contains(&current))
+                    {
+                        grid.set_active_view(&group.key, &current);
+                    }
+                });
+            return None;
+        }
+        Some(controller.open_document(project, record.asset))
+    }
+
     pub fn action(
         &mut self,
         ui: &mut DeclarativeUi,

@@ -3,6 +3,10 @@ mod application_run;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/application_run_tests.rs"]
 mod application_run_tests;
+#[path = "ui/automation_lifecycle.rs"]
+mod automation_lifecycle;
+#[path = "ui/automation_runtime.rs"]
+mod automation_runtime;
 #[path = "ui/basic_edit.rs"]
 mod basic_edit;
 #[path = "ui/blueprint.rs"]
@@ -20,6 +24,10 @@ mod hierarchy;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/hierarchy_tests.rs"]
 mod hierarchy_tests;
+#[path = "ui/project_settings.rs"]
+mod project_settings;
+#[path = "ui/run_targets.rs"]
+mod run_targets;
 #[path = "ui/scene_logic.rs"]
 mod scene_logic;
 #[path = "ui/scene_run.rs"]
@@ -97,6 +105,7 @@ struct CellEditorIds {
     editor_focus_target: WidgetId,
     title_menu: WidgetId,
     project_modal: WidgetId,
+    project_settings_modal: WidgetId,
     project_name_input: WidgetId,
     project_list: WidgetId,
     project_dialog_cancel: WidgetId,
@@ -125,6 +134,7 @@ struct EditorInputState {
 }
 
 pub struct CellEditor {
+    automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     automation: Option<crate::automation::Automation>,
     declarative: DeclarativeUi,
@@ -143,6 +153,7 @@ pub struct CellEditor {
     scene_ui: crate::scene_ui::SceneUi,
     scene_run: scene_run::SceneRunUi,
     application_run_ui: crate::application_run_control::ApplicationRunUi,
+    project_settings: project_settings::ProjectSettingsUi,
     editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
     structure_editor: Option<crate::editor_registry::EditorKind>,
@@ -191,6 +202,9 @@ impl CellEditor {
         let mut mounted_rows = self.scene_ui.inspector_outputs_mut();
         mounted_rows.extend(self.blueprint_inspector_rows.outputs_mut());
         mounted_rows.extend(self.ui_inspector_rows.outputs_mut());
+        if let Some(output) = self.project_settings.template_output_mut() {
+            mounted_rows.push(output);
+        }
         self.editor_documents
             .set_theme(&mut self.declarative, theme, &mut mounted_rows)?;
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
@@ -406,9 +420,11 @@ impl CellEditor {
             ids,
             platform,
             project_controller,
+            automation_lifecycle: Default::default(),
             scene_ui,
             scene_run: Default::default(),
             application_run_ui: Default::default(),
+            project_settings: Default::default(),
             editor_titlebar: None,
             editor_documents,
             structure_editor: None,
@@ -2063,6 +2079,13 @@ impl CellEditor {
         let Some(command) = self.commands.resolve(id) else {
             return false;
         };
+        if let Some(result) = self.handle_explicit_run_command(command) {
+            let status = result
+                .err()
+                .unwrap_or_else(|| self.application_run_ui.status.clone());
+            self.with_workbench_mut(|w| w.chrome_mut().status_left = status);
+            return true;
+        }
         if matches!(
             command,
             CellEditorCommand::RunProject
@@ -2105,6 +2128,12 @@ impl CellEditor {
         let mut execution =
             self.commands
                 .execute(command, context.clone(), &mut self.project_controller);
+        if execution == CellEditorCommandExecution::NeedsProjectSettings {
+            if let Err(error) = self.open_project_settings() {
+                self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+            }
+            return true;
+        }
         if execution == CellEditorCommandExecution::NeedsProjectImport {
             #[cfg(target_arch = "wasm32")]
             match self.project_import_picker.pick() {
@@ -2204,6 +2233,9 @@ impl CellEditor {
         command: CellEditorCommand,
         context: &CellEditorCommandContext,
     ) -> bool {
+        if let Some(enabled) = self.explicit_run_command_enabled(command) {
+            return enabled;
+        }
         #[cfg(target_arch = "wasm32")]
         if self.project_import_picker.is_pending() {
             return false;
@@ -2628,6 +2660,10 @@ impl CellEditor {
 
 impl EuiApplication for CellEditor {
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.project_settings.set_completion_waker(wake.clone());
+        self.application_run_ui
+            .scene_tasks
+            .set_completion_waker(Some(wake.clone()));
         self.application_run_ui
             .tasks
             .set_completion_waker(Some(wake.clone()));
@@ -2767,6 +2803,7 @@ impl EuiApplication for CellEditor {
             return self.scene_run.needs_frame() || self.project_controller.needs_background_poll();
         }
         self.application_run_ui.needs_frame()
+            || self.project_settings.needs_frame()
             || self.blueprint_run.is_running()
             || self.editor_documents.scene_animation_playing()
             || self.basic_edits.needs_frame()
@@ -2872,6 +2909,7 @@ impl EuiApplication for CellEditor {
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
         self.application_run_ui.gate = self.current_live_gate();
+        self.poll_project_settings();
         let focused = input
             .window_focused()
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
@@ -3348,6 +3386,10 @@ impl EuiApplication for CellEditor {
         }
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if self.handle_project_settings_action(action) {
+                changed = true;
+                continue;
+            }
             if self.apply_application_viewport_action(action) {
                 changed = true;
                 continue;
@@ -3829,6 +3871,7 @@ impl CellEditorIds {
             editor_focus_target: id("editor-document-grid")?,
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
+            project_settings_modal: id("project-settings-modal")?,
             project_name_input: id("project-name-input")?,
             project_list: id("project-list")?,
             project_dialog_cancel: id("project-dialog-cancel")?,
@@ -3849,6 +3892,6 @@ mod document_tabs_tests;
 #[path = "ui/scene_drop_tests.rs"]
 mod scene_drop_tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/tests.rs"]
 mod tests;

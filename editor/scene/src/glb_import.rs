@@ -6,9 +6,10 @@ use cell_3d_tools::{DependencyRequest, ImportError, ImportFuture, ImportOptions,
 use cell_id::{IdGenerator, IdGeneratorExt};
 use cell_project::{
     ImportBudget, ImportCandidateGraph, ImportRun, ProjectChange, ProjectCommand,
-    ProjectCommandResult, ProjectCommandStatus, ProjectEntryKind, ProjectEntryRef,
-    ProjectPreparedCommand, ProjectRevision, ProjectSessionCommandPort, ProjectSessionErrorCode,
-    ProjectSessionFuture, ProjectSessionPort, ProjectSessionPortError, SealedImport, StagedBlob,
+    ProjectCommandPreview, ProjectCommandResult, ProjectCommandStatus, ProjectEntryKind,
+    ProjectEntryRef, ProjectPreparedCommand, ProjectRevision, ProjectSessionCommandPort,
+    ProjectSessionErrorCode, ProjectSessionFuture, ProjectSessionPort, ProjectSessionPortError,
+    SealedImport, StagedBlob,
 };
 use cell_semantics::SemanticRequestId;
 use cell_storage::{OperationContext, StorageError};
@@ -46,6 +47,65 @@ pub struct ImportedScenePrefab {
     pub prefab: AssetId,
     /// A successful publication which the host must consume even after a late cancellation.
     pub applied: ProjectCommandResult,
+}
+
+/// A sealed reviewable Project command and the exact staging lease which produced it.
+/// This contains no project writer, native source path or retained source bytes.
+/// Dropping it does not publish or implicitly cancel an unknown write result.
+pub struct PreparedGltfImport {
+    command: ProjectPreparedCommand,
+    cleanup: GltfImportCleanup,
+    prefab: AssetId,
+}
+impl fmt::Debug for PreparedGltfImport {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PreparedGltfImport")
+            .field("command_id", &self.command.preview().command_id)
+            .field("prefab", &self.prefab)
+            .field("cleanup", &self.cleanup)
+            .finish()
+    }
+}
+impl PreparedGltfImport {
+    pub fn preview(&self) -> &ProjectCommandPreview {
+        self.command.preview()
+    }
+    pub fn prefab(&self) -> AssetId {
+        self.prefab
+    }
+    /// The Host moves the command into its existing prepared-plan registry, and
+    /// keeps cleanup until apply is definitely Applied/rejected or the plan expires.
+    pub fn into_parts(self) -> (ProjectPreparedCommand, GltfImportCleanup, AssetId) {
+        (self.command, self.cleanup, self.prefab)
+    }
+}
+/// Exact ImportRun ownership for explicit cancellation/TTL cleanup. There is no
+/// Drop side effect: after an unknown apply, retain this lease until recovery.
+pub struct GltfImportCleanup {
+    job: StaticGltfImport,
+    output_budget: u64,
+}
+impl fmt::Debug for GltfImportCleanup {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("GltfImportCleanup")
+            .field("output_budget", &self.output_budget)
+            .finish_non_exhaustive()
+    }
+}
+impl GltfImportCleanup {
+    pub fn output_budget_bytes(&self) -> u64 {
+        self.output_budget
+    }
+    /// Safe before apply, or after a definite rejected result. An Unknown result
+    /// must first be reconciled through the same Project operation receipt.
+    pub async fn cancel<P: ProjectSessionCommandPort + ?Sized>(
+        &self,
+        port: &P,
+    ) -> Result<(), ImportError> {
+        self.job.cancel(port).await
+    }
 }
 
 #[derive(Debug)]
@@ -221,8 +281,39 @@ pub async fn import_gltf_source_auto_into<G: IdGenerator, R: SourceResolver>(
     destination: ProjectEntryRef,
     profile: GltfImportProfile,
 ) -> Result<ImportedScenePrefab, GltfImportError> {
-    let animated = declares_node_animation(bytes);
-    import_gltf_inner(
+    let prepared = prepare_gltf_source_auto_into(
+        port,
+        project,
+        revision,
+        bytes,
+        source_name,
+        resolver,
+        ids,
+        context,
+        destination,
+        profile,
+    )
+    .await?;
+    apply_gltf_prepared(port, prepared).await
+}
+
+/// Prepare the exact same automatic static/animated import as the interactive
+/// entry, without publishing assets or advancing author history. Native/Web source
+/// resolution stays in the caller's bounded SourceResolver capability.
+#[allow(clippy::too_many_arguments)]
+pub async fn prepare_gltf_source_auto_into<G: IdGenerator, R: SourceResolver>(
+    port: &dyn ProjectSessionPort,
+    project: ProjectId,
+    revision: ProjectRevision,
+    bytes: &[u8],
+    source_name: &str,
+    resolver: &mut R,
+    ids: &mut G,
+    context: OperationContext,
+    destination: ProjectEntryRef,
+    profile: GltfImportProfile,
+) -> Result<PreparedGltfImport, GltfImportError> {
+    prepare_gltf_inner(
         port,
         project,
         revision,
@@ -232,7 +323,7 @@ pub async fn import_gltf_source_auto_into<G: IdGenerator, R: SourceResolver>(
         MAX_GLTF_INPUT_BYTES,
         ids,
         context,
-        animated,
+        declares_node_animation(bytes),
         destination,
         profile,
     )
@@ -334,6 +425,39 @@ async fn import_gltf_inner<G: IdGenerator, R: SourceResolver>(
     destination: ProjectEntryRef,
     profile: GltfImportProfile,
 ) -> Result<ImportedScenePrefab, GltfImportError> {
+    let prepared = prepare_gltf_inner(
+        port,
+        project,
+        revision,
+        bytes,
+        source_name,
+        resolver,
+        input_budget,
+        ids,
+        context,
+        animated,
+        destination,
+        profile,
+    )
+    .await?;
+    apply_gltf_prepared(port, prepared).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn prepare_gltf_inner<G: IdGenerator, R: SourceResolver>(
+    port: &dyn ProjectSessionPort,
+    project: ProjectId,
+    revision: ProjectRevision,
+    bytes: &[u8],
+    source_name: &str,
+    resolver: &mut R,
+    input_budget: u64,
+    ids: &mut G,
+    context: OperationContext,
+    animated: bool,
+    destination: ProjectEntryRef,
+    profile: GltfImportProfile,
+) -> Result<PreparedGltfImport, GltfImportError> {
     check_context(&context, 0)?;
     check_project(port, project, revision)?;
     validate_input(bytes, source_name, false)?;
@@ -371,15 +495,33 @@ async fn import_gltf_inner<G: IdGenerator, R: SourceResolver>(
     if let Err(error) = check_context(&context, 0) {
         return Err(cancel_failed(&job, &prefixed, error).await);
     }
-    match port.apply_prepared(prepared).await {
+    Ok(PreparedGltfImport {
+        command: prepared,
+        prefab,
+        cleanup: GltfImportCleanup {
+            job,
+            output_budget: profile.cumulative_bytes(),
+        },
+    })
+}
+
+async fn apply_gltf_prepared(
+    port: &dyn ProjectSessionPort,
+    prepared: PreparedGltfImport,
+) -> Result<ImportedScenePrefab, GltfImportError> {
+    let (command, cleanup, prefab) = prepared.into_parts();
+    match port.apply_prepared(command).await {
         Ok(applied) if applied.status == ProjectCommandStatus::Applied => {
             // A late token must never hide an already-published project change.
             Ok(ImportedScenePrefab { prefab, applied })
         }
         Ok(result) => {
-            Err(cancel_failed(&job, &prefixed, GltfImportError::NotApplied(result)).await)
+            Err(cancel_failed(&cleanup.job, port, GltfImportError::NotApplied(result)).await)
         }
-        Err(error) => Err(cancel_failed(&job, &prefixed, error.into()).await),
+        // A transport/provider failure is not proof that publication failed.
+        // Keep staging conservatively; never cancel an already-published or
+        // unknown result, and never replay the consumed prepared command.
+        Err(error) => Err(error.into()),
     }
 }
 

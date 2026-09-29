@@ -1482,6 +1482,48 @@ fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
         .unwrap();
     let ai = scene.entities[&a].prefab_source.as_ref().unwrap().instance;
     let bi = scene.entities[&b].prefab_source.as_ref().unwrap().instance;
+    let mut external = f.snapshot.resources.prefabs[&prefab.asset]
+        .document
+        .scene
+        .components
+        .values()
+        .find_map(|c| match &c.kind {
+            SceneComponentKind::Effect(e) => Some(e.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let to_instance = |t: &mut EffectTarget| {
+        let EffectTarget::PrefabLocal {
+            entity,
+            component,
+            model_node,
+        } = t.clone()
+        else {
+            panic!()
+        };
+        *t = EffectTarget::Scene {
+            scene: f.snapshot.scene_asset,
+            entity,
+            component,
+            instance_path: vec![ai],
+            model_node,
+        };
+    };
+    for anchor in external.anchors.values_mut() {
+        to_instance(&mut anchor.target)
+    }
+    if let EffectClockBinding::Animator { target } = &mut external.clock {
+        to_instance(target)
+    }
+    for mapping in &mut external.clip_phase_maps {
+        to_instance(&mut mapping.target)
+    }
+    let watcher = scene
+        .create_entity(&mut ids, None, "External FX depending on A")
+        .unwrap();
+    scene
+        .add_component(&mut ids, watcher, SceneComponentKind::Effect(external))
+        .unwrap();
     f.snapshot.scene = scene;
     f.snapshot.current_versions.insert(prefab.asset, prefab);
     f.snapshot.projection = project_static_scene(
@@ -1538,6 +1580,25 @@ fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
     assert_eq!(run.projection().draws.len(), 1);
     assert_eq!(run.effect_inputs().len(), 1);
     assert!((run.effect_inputs()[0].frame.particles[0].position[0] - bx).abs() < 1e-9);
+    let old_epoch = run.sample_epoch();
+    assert!(run.retire_prefab(ai).unwrap());
+    assert!(run.sample_epoch() > old_epoch);
+    assert!(!run.retire_prefab(ai).unwrap());
+    assert!(
+        !run.projection()
+            .entities
+            .iter()
+            .any(|e| matches!(e.id,ProjectedEntityId::Prefab {instance,..} if instance==ai))
+    );
+    assert!(run.get_transform(ae).is_err());
+    assert!(run.set_active(ae, true).is_err());
+    assert!(run.animator(aa).is_none());
+    assert_eq!(run.projection().draws.len(), 1);
+    assert_eq!(run.effect_inputs().len(), 1);
+    run.animator_play(ba, f.clip.unwrap(), 1.).unwrap();
+    run.advance(0.5).unwrap();
+    assert_eq!(run.animator(ba).unwrap().sample().seconds, 2.);
+    assert_eq!(run.effect_inputs().len(), 1);
     assert_eq!(source.scene, before);
     let SceneComponentKind::PrefabInstance {
         local_to_entity, ..

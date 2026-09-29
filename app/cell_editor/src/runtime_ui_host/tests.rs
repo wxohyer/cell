@@ -1761,3 +1761,6 @@ fn runtime_ui_host_focus_intents_are_owned_coalesced_and_retire_on_layout_theme_
         run.stop(&mut host);
     });
 }
+
+#[path = "automation_tests.rs"]
+mod automation_tests;

@@ -18,6 +18,10 @@ pub use public::PublicEndpointLease;
 mod close;
 pub use close::CloseReport;
 
+mod service;
+pub use service::{CancelDisposition, HostTaskLifetime, ServiceCompletion, ServiceWaitObservation};
+mod observation;
+pub use observation::{OwnerObservation, PublicInterfaceObservation};
 mod host;
 mod session;
 pub use host::{HostDispatcher, NullHost};

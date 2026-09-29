@@ -12,12 +12,14 @@ use cell_3d::{
     projection::{ProjectedComponentId, ProjectedEntityId, ResourceVersion},
 };
 use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
-use cell_runtime::{HostDispatcher, OwnerKind, RunSession, RunState};
+use cell_runtime::{
+    CancelDisposition, HostDispatcher, HostTaskLifetime, OwnerKind, RunSession, RunState,
+};
 use cell_storage::OperationContext;
 use scene_editor_frontend::runtime_overrides::RuntimeSceneState;
 use scene_editor_frontend::scene_execution::{SceneRenderSnapshot, SceneRenderSource, SceneRunId};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fmt,
     sync::Arc,
 };
@@ -149,8 +151,14 @@ enum StagedOwner {
         prefix: Option<PrefabInstanceId>,
     },
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RuntimePrefabClosePlan {
+    pub target: OwnerHandle,
+}
 pub(crate) struct RuntimeInstallPlan {
     pub sequence: u64,
+    /// Work belongs to this live owner; scope is only the original return address.
+    pub service_owner: OwnerHandle,
     pub scope: InvocationScope,
     pub ticket: HostTaskHandle,
     pub key: FrozenAssetKey,
@@ -160,6 +168,7 @@ pub(crate) struct RuntimeInstallPlan {
 }
 struct Pending {
     sequence: u64,
+    service_owner: OwnerHandle,
     scope: InvocationScope,
     ticket: HostTaskHandle,
     key: FrozenAssetKey,
@@ -175,6 +184,7 @@ pub(crate) struct RuntimeSceneHost {
     records: BTreeMap<OwnerHandle, SceneRecord>,
     active: Option<OwnerHandle>,
     pending: VecDeque<Pending>,
+    closing_prefabs: VecDeque<RuntimePrefabClosePlan>,
     next_sequence: u64,
     paused: bool,
     candidate: bool,
@@ -194,6 +204,7 @@ impl RuntimeSceneHost {
             records: BTreeMap::new(),
             active: None,
             pending: VecDeque::new(),
+            closing_prefabs: VecDeque::new(),
             next_sequence: 0,
             paused: false,
             candidate: false,
@@ -289,8 +300,38 @@ impl RuntimeSceneHost {
         {
             return Err(RuntimeSceneHostError::NotReady);
         }
+        self.check_source_budget(&prepared)?;
         self.prepared.insert(prepared.key, Arc::new(prepared));
         Ok(())
+    }
+    fn check_source_budget(&self, candidate: &PreparedSceneRuntimeInput) -> Result<()> {
+        let mut budget = SourceAllocationBudget::default();
+        for source in self
+            .input
+            .scenes
+            .values()
+            .chain(self.prepared.values())
+            .chain(self.records.values().map(|record| &record.prepared))
+        {
+            budget.source(&source.source)?;
+        }
+        budget.source(&candidate.source)?;
+        Ok(())
+    }
+    /// External renderer pins retain their own Arc; pruning cannot invalidate
+    /// an in-flight submission or a previously borrowed immutable source.
+    fn prune_prepared(&mut self) {
+        let retained: BTreeSet<_> = self
+            .records
+            .values()
+            .map(|record| record.prepared.key)
+            .chain(self.pending.iter().map(|pending| pending.key))
+            .chain(self.staged.values().map(|stage| match stage {
+                StagedOwner::Static { plan, .. } => plan.key,
+                StagedOwner::Dynamic { key, .. } => *key,
+            }))
+            .collect();
+        self.prepared.retain(|key, _| retained.contains(key));
     }
     pub(crate) fn active_scene(&self) -> Option<OwnerHandle> {
         self.active
@@ -399,8 +440,94 @@ impl RuntimeSceneHost {
         self.render_epoch = self.render_epoch.wrapping_add(1);
         Ok(())
     }
+    fn application_owner(&self, mut owner: OwnerHandle) -> Result<OwnerHandle> {
+        // Bounded ancestry also rejects an accidental owner cycle.
+        for _ in 0..=self.owners.len() {
+            let meta = self
+                .owners
+                .get(&owner)
+                .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+            if meta.kind == OwnerKind::Application {
+                return Ok(owner);
+            }
+            owner = meta.parent.ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        }
+        Err(RuntimeSceneHostError::InvalidHandle)
+    }
+    fn install_service_live(
+        &self,
+        session: &RunSession,
+        kind: TaskKind,
+        ticket: HostTaskHandle,
+        owner: OwnerHandle,
+    ) -> Result<()> {
+        match kind {
+            TaskKind::Load | TaskKind::Replace => {
+                let observation = session.service_wait(ticket).map_err(runtime)?;
+                if observation.application != owner {
+                    return Err(RuntimeSceneHostError::InvalidHandle);
+                }
+                session
+                    .validate_handle(RuntimeHandle::Owner(owner))
+                    .map_err(runtime)?;
+            }
+            TaskKind::Instantiate(_) => {
+                session
+                    .validate_handle(RuntimeHandle::Instance(ticket.instance))
+                    .map_err(runtime)?;
+            }
+        }
+        Ok(())
+    }
+    fn prefab_target(&self, scope: &InvocationScope, value: &Value) -> Result<OwnerHandle> {
+        let owner = match value {
+            Value::Handle(RuntimeHandle::Owner(owner)) => *owner,
+            Value::Handle(RuntimeHandle::Instance(instance)) => self
+                .records
+                .iter()
+                .find(|(_, record)| record.instance == Some(*instance))
+                .map(|(owner, _)| *owner)
+                .ok_or(RuntimeSceneHostError::InvalidHandle)?,
+            _ => return Err(RuntimeSceneHostError::InvalidHandle),
+        };
+        let meta = self
+            .owners
+            .get(&owner)
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        if owner.run != scope.run
+            || meta.kind != OwnerKind::Prefab
+            || (owner != scope.owner && meta.parent != Some(scope.owner))
+            || self
+                .records
+                .get(&owner)
+                .is_none_or(|record| !record.mounted)
+        {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        Ok(owner)
+    }
+    pub(crate) fn take_prefab_close_plans(
+        &mut self,
+        session: &RunSession,
+    ) -> Vec<RuntimePrefabClosePlan> {
+        if session.observe().state != RunState::Running {
+            return Vec::new();
+        }
+        self.closing_prefabs
+            .drain(..)
+            .filter(|plan| {
+                session
+                    .validate_handle(RuntimeHandle::Owner(plan.target))
+                    .is_ok()
+            })
+            .collect()
+    }
     pub(crate) fn pending_len(&self) -> usize {
         self.pending.len()
+    }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn defer_snapshot_for_test(&mut self, key: FrozenAssetKey) {
+        self.prepared.remove(&key);
     }
     pub(crate) fn diagnostics(&self) -> impl Iterator<Item = &str> {
         self.diagnostics.iter().map(String::as_str)
@@ -726,19 +853,26 @@ impl RuntimeSceneHost {
         let mut result = Vec::new();
         let mut waiting = VecDeque::new();
         while let Some(pending) = self.pending.pop_front() {
-            if pending.context.cancellation.is_cancelled()
-                || session
-                    .validate_handle(RuntimeHandle::Instance(pending.scope.instance))
-                    .is_err()
+            if self
+                .install_service_live(session, pending.kind, pending.ticket, pending.service_owner)
+                .is_err()
             {
                 pending.context.cancellation.cancel();
                 continue;
             }
-            if let Some(error) = pending.failed {
+            let terminal_error = pending.failed.clone().or_else(|| {
+                pending
+                    .context
+                    .cancellation
+                    .is_cancelled()
+                    .then(|| "navigation preparation cancelled".to_string())
+            });
+            if let Some(error) = terminal_error {
                 let _ = session;
                 self.diagnose(error.clone());
                 result.push(RuntimeInstallPlan {
                     sequence: pending.sequence,
+                    service_owner: pending.service_owner,
                     scope: pending.scope,
                     ticket: pending.ticket,
                     key: pending.key,
@@ -751,6 +885,7 @@ impl RuntimeSceneHost {
             if self.prepared.contains_key(&pending.key) {
                 result.push(RuntimeInstallPlan {
                     sequence: pending.sequence,
+                    service_owner: pending.service_owner,
                     scope: pending.scope,
                     ticket: pending.ticket,
                     key: pending.key,
@@ -764,6 +899,18 @@ impl RuntimeSceneHost {
         }
         self.pending = waiting;
         result
+    }
+    pub(crate) fn validate_install_plan(
+        &self,
+        session: &RunSession,
+        plan: &RuntimeInstallPlan,
+    ) -> Result<()> {
+        if session.observe().state != RunState::Running
+            || (plan.context.cancellation.is_cancelled() && plan.error.is_none())
+        {
+            return Err(RuntimeSceneHostError::Paused);
+        }
+        self.install_service_live(session, plan.kind, plan.ticket, plan.service_owner)
     }
     pub(crate) fn stage_runtime_owner(
         &mut self,
@@ -1026,7 +1173,7 @@ impl ApplicationHost for RuntimeSceneHost {
 }
 impl HostDispatcher for RuntimeSceneHost {
     fn safe_point_required(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.is_empty() || !self.closing_prefabs.is_empty()
     }
     fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
         matches!(
@@ -1034,6 +1181,7 @@ impl HostDispatcher for RuntimeSceneHost {
             HostOperation::SceneLoad
                 | HostOperation::SceneReplace
                 | HostOperation::SceneInstantiatePrefab
+                | HostOperation::SceneDestroyPrefab
                 | HostOperation::SceneGetTransform
                 | HostOperation::SceneGetPrefabInstance
                 | HostOperation::SceneSetTransform
@@ -1083,16 +1231,38 @@ impl HostDispatcher for RuntimeSceneHost {
         if record.mounted || record.objects.len() != record.targets.len() {
             return Err(RuntimeSceneHostError::InvalidHandle.to_string());
         }
-        if meta.kind == OwnerKind::Scene && self.active.is_some() && !self.candidate {
+        let render_root = meta.kind == OwnerKind::Scene
+            || (meta.kind == OwnerKind::Prefab
+                && self.input.trial_graph.is_some()
+                && record.key == self.input.frozen.root
+                && meta.parent.is_some_and(|parent| {
+                    self.owners
+                        .get(&parent)
+                        .is_some_and(|owner| owner.kind == OwnerKind::Application)
+                }));
+        if render_root && self.active.is_some() && !self.candidate {
             return Err("SceneHost.SceneAlreadyMounted".into());
         }
         record.mounted = true;
-        if meta.kind == OwnerKind::Scene && !self.candidate {
+        if render_root && !self.candidate {
             self.active = Some(owner)
         }
         self.refresh_projection().map_err(|error| error.to_string())
     }
     fn retire_owner(&mut self, owner: OwnerHandle) {
+        if let Some(record) = self.records.get(&owner) {
+            if record.state.is_none() {
+                if let Some(prefix) = record.prefix {
+                    let model = record.model_owner;
+                    if let Err(error) =
+                        self.mutate_state(model, |state| state.retire_prefab(prefix))
+                    {
+                        self.diagnose(error.to_string());
+                    }
+                }
+            }
+        }
+        self.closing_prefabs.retain(|plan| plan.target != owner);
         self.records.remove(&owner);
         self.merged.remove(&owner);
         self.effect_ids
@@ -1106,13 +1276,14 @@ impl HostDispatcher for RuntimeSceneHost {
             self.diagnose(error.to_string());
         }
         self.pending.retain(|pending| {
-            let remove = pending.scope.owner == owner
+            let remove = pending.service_owner == owner
                 || matches!(pending.kind,TaskKind::Instantiate(parent) if parent==owner);
             if remove {
                 pending.context.cancellation.cancel();
             }
             !remove
         });
+        self.prune_prepared();
     }
     fn query(
         &mut self,
@@ -1234,6 +1405,19 @@ impl HostDispatcher for RuntimeSceneHost {
             if operation == HostOperation::RuntimeLog {
                 self.caller(scope)?;
                 self.diagnose(format!("{:?}", args["value"]));
+                return Ok(BTreeMap::new());
+            }
+            if operation == HostOperation::SceneDestroyPrefab {
+                self.caller(scope)?;
+                let target = self.prefab_target(scope, &args["target"])?;
+                if !self
+                    .closing_prefabs
+                    .iter()
+                    .any(|plan| plan.target == target)
+                {
+                    self.closing_prefabs
+                        .push_back(RuntimePrefabClosePlan { target });
+                }
                 return Ok(BTreeMap::new());
             }
             let kind = if matches!(
@@ -1359,8 +1543,13 @@ impl HostDispatcher for RuntimeSceneHost {
                 task: SystemIdGenerator.generate(),
                 generation: 1,
             };
+            let service_owner = match kind {
+                TaskKind::Load | TaskKind::Replace => self.application_owner(scope.owner)?,
+                TaskKind::Instantiate(_) => scope.owner,
+            };
             self.pending.push_back(Pending {
                 sequence: self.next_sequence,
+                service_owner,
                 scope: *scope,
                 ticket,
                 key,
@@ -1373,9 +1562,30 @@ impl HostDispatcher for RuntimeSceneHost {
         })()
         .map_err(|error| error.to_string())
     }
-    fn cancel_task(&mut self, _: &InvocationScope, ticket: HostTaskHandle) {
+    fn task_lifetime(&self, scope: &InvocationScope, operation: HostOperation) -> HostTaskLifetime {
+        if matches!(
+            operation,
+            HostOperation::SceneLoad | HostOperation::SceneReplace
+        ) {
+            if let Ok(owner) = self.application_owner(scope.owner) {
+                return HostTaskLifetime::Application(owner);
+            }
+        }
+        HostTaskLifetime::Invocation
+    }
+    fn cancel_task_with_disposition(
+        &mut self,
+        scope: &InvocationScope,
+        ticket: HostTaskHandle,
+        disposition: CancelDisposition,
+    ) {
+        if disposition == CancelDisposition::CancelWork {
+            self.cancel_task(scope, ticket);
+        }
+    }
+    fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
         self.pending.retain(|pending| {
-            if pending.ticket == ticket {
+            if pending.ticket == ticket && pending.scope == *scope {
                 pending.context.cancellation.cancel();
                 false
             } else {
@@ -1702,4 +1912,158 @@ fn allocate_effect_identity(
     *next = next.checked_add(1).ok_or(RuntimeSceneHostError::Budget)?;
     ids.insert((owner, local), *next);
     Ok(*next)
+}
+
+/// Addresses identify genuine allocation sharing. Equal hashes in independent
+/// allocations are charged independently, including decoded CPU payloads.
+#[derive(Default)]
+struct SourceAllocationBudget {
+    sources: BTreeSet<usize>,
+    allocations: BTreeSet<usize>,
+    bytes: u64,
+}
+impl SourceAllocationBudget {
+    const MAX_BYTES: u64 = 512 * 1024 * 1024;
+    const MAX_SOURCES: usize = 256;
+    fn charge(&mut self, bytes: u64) -> Result<()> {
+        self.bytes = self
+            .bytes
+            .checked_add(bytes)
+            .ok_or(RuntimeSceneHostError::Budget)?;
+        if self.bytes > Self::MAX_BYTES {
+            return Err(RuntimeSceneHostError::Budget);
+        }
+        Ok(())
+    }
+    fn allocation(&mut self, address: usize, bytes: u64) -> Result<()> {
+        if self.allocations.insert(address) {
+            self.charge(bytes)?;
+        }
+        Ok(())
+    }
+    fn descriptor<T: serde::Serialize>(&mut self, address: usize, value: &T) -> Result<()> {
+        // Conservative allowance for descriptor strings, maps, and vectors,
+        // separate from exact raw and sealed decoded payload lengths.
+        let len = serde_json::to_vec(value).map_err(preparation)?.len() as u64;
+        let bytes = len
+            .checked_mul(4)
+            .and_then(|n| n.checked_add(std::mem::size_of::<T>() as u64))
+            .ok_or(RuntimeSceneHostError::Budget)?;
+        self.allocation(address, bytes)
+    }
+    fn vector<T>(&mut self, value: &Vec<T>) -> Result<()> {
+        if value.capacity() == 0 {
+            return Ok(());
+        }
+        let bytes = (value.capacity() as u64)
+            .checked_mul(std::mem::size_of::<T>() as u64)
+            .ok_or(RuntimeSceneHostError::Budget)?;
+        self.allocation(value.as_ptr() as usize, bytes)
+    }
+    fn source(&mut self, source: &Arc<scene_editor::SceneResourceSnapshot>) -> Result<()> {
+        if !self.sources.insert(Arc::as_ptr(source) as usize) {
+            return Ok(());
+        }
+        if self.sources.len() > Self::MAX_SOURCES {
+            return Err(RuntimeSceneHostError::Budget);
+        }
+        self.descriptor(Arc::as_ptr(source) as usize, &source.scene)?;
+        let slots = [
+            source.resources.prefabs.len(),
+            source.resources.models.len(),
+            source.resources.gaussians.len(),
+            source.effects.len(),
+            source.effect_models.len(),
+            source.materials.len(),
+            source.textures.len(),
+            source.animations.len(),
+            source.gaussians.len(),
+            source.blocks.len(),
+            source.current_versions.len(),
+            source.readiness.len(),
+            source
+                .provenance
+                .as_ref()
+                .map_or(0, |proof| proof.resources.len()),
+        ]
+        .into_iter()
+        .try_fold(0u64, |sum, count| sum.checked_add(count as u64))
+        .ok_or(RuntimeSceneHostError::Budget)?;
+        self.charge(
+            slots
+                .checked_mul(256)
+                .and_then(|n| {
+                    n.checked_add(std::mem::size_of::<scene_editor::SceneResourceSnapshot>() as u64)
+                })
+                .ok_or(RuntimeSceneHostError::Budget)?,
+        )?;
+        self.vector(&source.projection.entities)?;
+        self.vector(&source.projection.draws)?;
+        self.vector(&source.projection.gaussians)?;
+        self.vector(&source.projection.lights)?;
+        for entity in &source.projection.entities {
+            if entity.name.capacity() > 0 {
+                self.allocation(entity.name.as_ptr() as usize, entity.name.capacity() as u64)?;
+            }
+        }
+        for draw in &source.projection.draws {
+            if let Some(palette) = &draw.skin_palette {
+                self.vector(palette)?;
+            }
+        }
+        for bytes in source.blocks.values() {
+            self.allocation(bytes.as_ptr() as usize, bytes.len() as u64)?;
+        }
+        for value in source.resources.prefabs.values() {
+            self.descriptor(Arc::as_ptr(value) as usize, &value.document)?;
+        }
+        for value in source.resources.models.values() {
+            self.descriptor(Arc::as_ptr(value) as usize, &value.document)?;
+            for primitive in value
+                .document
+                .meshes
+                .iter()
+                .flat_map(|mesh| &mesh.primitives)
+            {
+                let key = cell_3d::projection::PrimitiveKey {
+                    model: value.version,
+                    primitive: primitive.id.clone(),
+                };
+                if let Some(decoded) = source.prepared.primitive(&key, &value.document) {
+                    self.allocation(Arc::as_ptr(&decoded) as usize, decoded.retained_bytes())?;
+                }
+            }
+        }
+        for (version, value) in &source.effect_models {
+            self.descriptor(Arc::as_ptr(value) as usize, value.as_ref())?;
+            for primitive in value.meshes.iter().flat_map(|mesh| &mesh.primitives) {
+                let key = cell_3d::projection::PrimitiveKey {
+                    model: *version,
+                    primitive: primitive.id.clone(),
+                };
+                if let Some(decoded) = source.prepared.primitive(&key, value) {
+                    self.allocation(Arc::as_ptr(&decoded) as usize, decoded.retained_bytes())?;
+                }
+            }
+        }
+        for value in source.effects.values() {
+            self.descriptor(Arc::as_ptr(value) as usize, value.as_ref())?;
+        }
+        for value in source.materials.values() {
+            self.descriptor(Arc::as_ptr(value) as usize, value.as_ref())?;
+        }
+        for (version, value) in &source.textures {
+            self.descriptor(Arc::as_ptr(value) as usize, value.as_ref())?;
+            if let Some(decoded) = source.prepared.mips(*version, value) {
+                self.allocation(Arc::as_ptr(&decoded) as usize, decoded.retained_bytes())?;
+            }
+        }
+        for value in source.animations.values() {
+            self.descriptor(Arc::as_ptr(value) as usize, value.as_ref())?;
+        }
+        for value in source.gaussians.values() {
+            self.allocation(Arc::as_ptr(value) as usize, value.retained_bytes())?;
+        }
+        Ok(())
+    }
 }

@@ -48,6 +48,43 @@ impl CellEditor {
         }
     }
     pub(super) fn start_application_run(&mut self) -> Result<(), String> {
+        self.start_application_target(None)
+    }
+    pub(super) fn start_application_graph(
+        &mut self,
+        graph: crate::blueprint_actions::BlueprintEditContext,
+    ) -> Result<(), String> {
+        if self.project_controller.blueprint_edit_context() != Some(graph) {
+            return Err("图试跑来源已过期".into());
+        }
+        self.start_application_target(Some(graph))
+    }
+    pub(super) fn application_graph_target(
+        &self,
+    ) -> Option<(crate::blueprint_actions::BlueprintEditContext, u64)> {
+        if let Some(preparing) = &self.application_run_ui.preparing {
+            return preparing.graph.map(|graph| (graph, preparing.sequence));
+        }
+        let shared = self.application_run_ui.shared.borrow();
+        let live = shared.as_ref()?;
+        if !matches!(
+            live.run.observe().state,
+            RunState::Running | RunState::Paused
+        ) {
+            return None;
+        }
+        live.host
+            .frozen_input()
+            .trial_graph
+            .map(|graph| (graph, self.application_run_ui.next_sequence))
+    }
+    fn start_application_target(
+        &mut self,
+        graph: Option<crate::blueprint_actions::BlueprintEditContext>,
+    ) -> Result<(), String> {
+        if self.project_settings.is_open() {
+            return Err("请先完成或取消项目设置，再运行".into());
+        }
         match self.author_start_gate() {
             AuthorStartGate::Ready => {}
             AuthorStartGate::DraftActive => return Err("请先确认或取消当前编辑，再运行项目".into()),
@@ -81,28 +118,73 @@ impl CellEditor {
             project,
             session_generation: generation,
             token,
+            graph,
         });
+        self.application_run_ui.automation_start_outcome = None;
         let specs = ::blueprint::builtin_operation_specs();
+        let cache = self.project_controller.application_resource_cache();
         let result = self.application_run_ui.tasks.dispatch(move || async move {
             let result = async {
-                let input = crate::run_input::resolve_main(
-                    session.as_ref(),
-                    revision,
-                    crate::run_input::RunReadPolicy::ConfirmedAuthor,
-                    Default::default(),
-                    context.clone(),
-                )
-                .await
-                .map_err(|error| error.to_string())?;
+                // Only immutable reads may retry Busy. Every attempt retains the original
+                // project revision, author cursor and cancellation lease.
+                let cursor = read_run_cursor(session.as_ref(), &context).await?;
+                let mut attempts = 0u8;
+                let input = loop {
+                    context.check(0).map_err(|error| error.to_string())?;
+                    if read_run_cursor(session.as_ref(), &context).await? != cursor {
+                        return Err("运行准备期间作者游标已变化".into());
+                    }
+                    let result = if let Some(graph) = graph {
+                        crate::run_input::resolve_asset(
+                            session.as_ref(),
+                            graph.asset,
+                            revision,
+                            crate::run_input::RunReadPolicy::ConfirmedAuthor,
+                            Default::default(),
+                            context.clone(),
+                        )
+                        .await
+                    } else {
+                        crate::run_input::resolve_main(
+                            session.as_ref(),
+                            revision,
+                            crate::run_input::RunReadPolicy::ConfirmedAuthor,
+                            Default::default(),
+                            context.clone(),
+                        )
+                        .await
+                    };
+                    match result {
+                        Ok(input) if input.author_cursor == cursor => break input,
+                        Ok(_) => return Err("运行准备期间作者游标已变化".into()),
+                        Err(error)
+                            if error.code() == cell_project::ProjectSessionErrorCode::Busy
+                                && attempts < 8 =>
+                        {
+                            attempts += 1;
+                            crate::project_controller::yield_scene_batch().await;
+                        }
+                        Err(error) => return Err(error.to_string()),
+                    }
+                };
                 context.check(0).map_err(|error| error.to_string())?;
-                let mut prepared = crate::run_compile::prepare_run(Arc::new(input), &specs)?;
-                if prepared.entry == crate::run_compile::RunEntryKind::Scene {
+                let mut prepared = if let Some(graph) = graph {
+                    crate::run_compile::prepare_graph_trial(Arc::new(input), &specs, graph)?
+                } else {
+                    crate::run_compile::prepare_run(Arc::new(input), &specs)?
+                };
+                if matches!(
+                    prepared.entry,
+                    crate::run_compile::RunEntryKind::Scene
+                        | crate::run_compile::RunEntryKind::Prefab
+                ) {
                     let key = prepared.frozen.root;
-                    let scene = crate::frozen_scene_input::prepare_scene(
+                    let scene = crate::frozen_scene_input::prepare_scene_with_cache(
                         &prepared.frozen,
                         session.as_ref(),
                         key,
                         context.clone(),
+                        Some(cache),
                     )
                     .await?;
                     prepared.scenes.insert(key, Arc::new(scene));
@@ -115,9 +197,16 @@ impl CellEditor {
         });
         if let Err(error) = result {
             self.application_run_ui.preparing = None;
+            self.application_run_ui.automation_start_outcome =
+                Some((sequence, Err(error.to_string())));
             return Err(error.to_string());
         }
-        self.application_run_ui.status = "正在冻结主入口与依赖…".into();
+        self.application_run_ui.status = if graph.is_some() {
+            "正在冻结当前图与依赖…"
+        } else {
+            "正在冻结主入口与依赖…"
+        }
+        .into();
         Ok(())
     }
     pub(super) fn pause_application_run(&mut self) -> Result<(), String> {
@@ -147,6 +236,8 @@ impl CellEditor {
         }
         if let Some(preparing) = self.application_run_ui.preparing.take() {
             preparing.token.cancel();
+            self.application_run_ui.automation_start_outcome =
+                Some((preparing.sequence, Err("运行准备已取消".into())));
         }
         if let Some(mut live) = self.application_run_ui.shared.borrow_mut().take() {
             live.run.stop(&mut live.host);
@@ -168,6 +259,12 @@ impl CellEditor {
                     }
                 },
             );
+            if let Some(outcome) = self
+                .editor_documents
+                .restore_author_after_runtime(&mut self.declarative, &mut self.project_controller)
+            {
+                self.apply_project_outcome(outcome);
+            }
         }
     }
     pub(super) fn update_application_run(&mut self, delta: f32) {
@@ -221,14 +318,25 @@ impl CellEditor {
                         if !valid {
                             self.application_run_ui.status =
                                 "准备期间作者版本或会话已变化，请重新运行".into();
+                            self.application_run_ui.automation_start_outcome = Some((
+                                preparing.sequence,
+                                Err(self.application_run_ui.status.clone()),
+                            ));
                         } else if let Err(error) =
                             self.install_application_run(input, preparing.session_generation)
                         {
                             self.application_run_ui.status = format!("项目运行准备失败：{error}");
+                            self.application_run_ui.automation_start_outcome =
+                                Some((preparing.sequence, Err(error)));
+                        } else {
+                            self.application_run_ui.automation_start_outcome =
+                                Some((preparing.sequence, Ok(())));
                         }
                     }
                     Err(error) => {
-                        self.application_run_ui.status = format!("项目运行准备失败：{error}")
+                        self.application_run_ui.status = format!("项目运行准备失败：{error}");
+                        self.application_run_ui.automation_start_outcome =
+                            Some((preparing.sequence, Err(error)));
                     }
                 }
             }
@@ -366,14 +474,16 @@ impl CellEditor {
                 let sequence = request.sequence;
                 let result = if let Ok((session, _, _)) = &source {
                     let session = session.clone();
+                    let cache = self.project_controller.application_resource_cache();
                     self.application_run_ui
                         .scene_tasks
                         .dispatch(move || async move {
-                            let result = crate::frozen_scene_input::prepare_scene(
+                            let result = crate::frozen_scene_input::prepare_scene_with_cache(
                                 &input.frozen,
                                 session.as_ref(),
                                 request.key,
                                 request.context,
+                                Some(cache),
                             )
                             .await;
                             (run, sequence, result)
@@ -438,7 +548,25 @@ impl CellEditor {
             host.set_region_size(region, Vec2::new(bounds.width(), bounds.height()))
                 .map_err(|error| error.to_string())?;
         }
+        let caption = if input.trial_graph.is_some() {
+            "图试跑"
+        } else {
+            "项目运行"
+        };
         let mut run = crate::application_run::ApplicationRun::start(input, &mut host)?;
+        if let Some(message) = self.declarative.output().id("blueprint-messages") {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(message, |widget| {
+                    if let Some(host) = widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::blueprint_messages::BlueprintMessages>(
+                    ) {
+                        host.message.destroy(None);
+                    }
+                });
+        }
         let surface = crate::application_run_surface::ApplicationRunSurface::new(
             self.application_run_ui.shared.clone(),
         );
@@ -462,8 +590,7 @@ impl CellEditor {
                 grid.close_view(RUN_VIEW);
                 let inserted = grid.add_view(
                     &group,
-                    eui_components::WorkbenchView::new(RUN_VIEW, "项目运行", surface)
-                        .closable(false),
+                    eui_components::WorkbenchView::new(RUN_VIEW, caption, surface).closable(false),
                 );
                 if inserted {
                     grid.set_active_view(&group, RUN_VIEW);
@@ -697,4 +824,25 @@ impl CellEditor {
                 .as_ref()
                 .is_some_and(|live| live.surface_visible)
     }
+}
+
+/// A transient writer lock is retryable only for this bounded immutable read.
+/// The caller retains the original ProjectRevision and compares the first cursor.
+async fn read_run_cursor(
+    session: &dyn cell_project::ProjectSessionPort,
+    context: &cell_storage::OperationContext,
+) -> Result<Option<cell_project::ProjectEditCursor>, String> {
+    for attempt in 0..=8 {
+        context.check(0).map_err(|error| error.to_string())?;
+        match session.author_cursor() {
+            Ok(cursor) => return Ok(cursor),
+            Err(error)
+                if error.code() == cell_project::ProjectSessionErrorCode::Busy && attempt < 8 =>
+            {
+                crate::project_controller::yield_scene_batch().await;
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    unreachable!("bounded cursor read always returns on its final attempt")
 }

@@ -123,9 +123,14 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "ui.property_set",
                 target,
-                "Set name/text/visible/x/y/width/height or attribute.<key>; value type must match.",
+                "Set typed name/text/visible, or registered attribute.<key> listed in each widget query property ui.allowed_properties (types, parsed ranges, logical-pixel units and examples). Schema 3/4 placement uses ui.layout_set; arbitrary attribute.style, identity and layout bypass attributes are Unsupported.",
                 vec![
-                    p("ui.property_name", Some(Text), true, "Author property key"),
+                    p(
+                        "ui.property_name",
+                        Some(Text),
+                        true,
+                        "Typed author key; discover ui.allowed_properties on the target widget before selecting attribute.<key>",
+                    ),
                     p(
                         "ui.property_value",
                         None,

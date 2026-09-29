@@ -41,6 +41,14 @@ dirty／从未保存资源不会冒充 Published。描述和载荷继续校验�
 `import_gltf_source` 通过 Host 的有界 `SourceResolver` 接入 glTF/GLB 来源包，复用同一原子发布与取消路径。
 `import_gltf_source_into` 接受经项目会话验证的目标 `ProjectEntryRef`，在指定文件夹下建立独立的 `import-<id>` 来源目录，并把 Model、Material、Texture、Prefab 和来源记录放入其中；原入口继续使用项目根目录。
 Cell Editor 使用 `import_gltf_source_auto_into`：来源声明节点动画时选用已有的动画导入配置，将 TRS 片段与静态资源一同发布；未声明动画时保留静态配置。来源预检不放宽导入器的格式和预算校验，morph 动画仍明确拒绝。
+`prepare_gltf_source_auto_into` 复用该入口的同一来源预检、静态/动画探测、目录前缀和预算，
+返回只含 `ProjectPreparedCommand`、唯一 Prefab ID 与暂存清理所有权的 `PreparedGltfImport`，
+不会发布资产或推进作者历史。Host 用 `into_parts` 把命令交给既有审阅/应用注册表，并保留
+`GltfImportCleanup`；标准配置的输出预留为 128 MiB，来源读取仍经有界 `SourceResolver`。
+TTL 或明确取消通过 `cleanup.cancel(port)` 清理相同 ImportRun；Applied 结果只释放句柄，
+未知应用结果保留句柄并按既有 Project 回执恢复，不能清理后盲目重试。直接导入入口同样
+不把 provider/transport 错误当作未发布证明；只有明确非 Applied 结果自动清理。
+
 这两者由正式 Cell Editor 与独立 Scene Workbench 组合，文件对话框和视口仍属于应用。
 材质资源编辑 Action 尚未提供。
 基础作者编辑支持有预算的不可变子树片段、同项目跨 Scene 粘贴、完整子树副本和原子批量删除；

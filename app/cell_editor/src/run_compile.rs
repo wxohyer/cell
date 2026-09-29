@@ -13,6 +13,8 @@ pub enum RunEntryKind {
     Blueprint,
     Ui,
     Scene,
+    /// Standalone Prefab is an explicit graph trial target, never a project main.
+    Prefab,
 }
 pub struct PreparedRunInput {
     pub frozen: Arc<FrozenRunInput>,
@@ -23,6 +25,7 @@ pub struct PreparedRunInput {
     /// Prepared runtime sources from the same frozen closure. Payload reads are
     /// performed by the composition root after compilation, never by the VM.
     pub scenes: BTreeMap<FrozenAssetKey, Arc<crate::frozen_scene_input::PreparedSceneRuntimeInput>>,
+    pub trial_graph: Option<crate::blueprint_actions::BlueprintEditContext>,
 }
 fn resource_kind(kind: &AssetKind) -> Result<ResourceKind, String> {
     Ok(match kind {
@@ -251,10 +254,82 @@ pub fn prepare_run(
     input: Arc<FrozenRunInput>,
     specs: &[HostOperationSpec],
 ) -> Result<PreparedRunInput, String> {
+    prepare_run_internal(input, specs, false)
+}
+pub fn prepare_graph_trial(
+    input: Arc<FrozenRunInput>,
+    specs: &[HostOperationSpec],
+    context: crate::blueprint_actions::BlueprintEditContext,
+) -> Result<PreparedRunInput, String> {
+    if input.project != context.project
+        || input.root.asset != context.asset
+        || input.project_revision != context.project_revision
+        || input
+            .assets
+            .get(&input.root)
+            .and_then(|asset| asset.author_revision)
+            != Some(context.document_revision)
+    {
+        return Err("图试跑来源版本已变化".into());
+    }
+    let mut prepared = prepare_run_internal(input, specs, true)?;
+    let program = prepared
+        .programs
+        .get(&prepared.frozen.root)
+        .ok_or("当前图没有行为程序")?;
+    let graph = match context.graph {
+        blueprint_editor::GraphTarget::LegacyMain => {
+            if prepared.entry != RunEntryKind::Blueprint {
+                return Err("旧图只能在独立 Blueprint 试跑".into());
+            }
+            let entry = program
+                .startup
+                .first()
+                .and_then(|key| program.entries.get(key))
+                .ok_or("旧图没有启动入口")?;
+            entry.graph
+        }
+        blueprint_editor::GraphTarget::Definition { definition, graph } => {
+            if program.owner.definition != definition {
+                return Err("图试跑 Definition 来源不匹配".into());
+            }
+            graph
+        }
+    };
+    let entries = program
+        .entries
+        .iter()
+        .filter_map(|(key, entry)| {
+            (entry.graph == graph
+                && matches!(key, blueprint::EntryKey::Handler(_))
+                && entry.inputs.is_empty())
+            .then_some(*key)
+        })
+        .collect::<Vec<_>>();
+    if entries.len() != 1 {
+        return Err("请选择恰好一个零参数事件入口的图；函数、任务与有参数事件不能独立试跑".into());
+    }
+    let mut program = program.as_ref().clone();
+    program.startup = entries;
+    // Trial dispatches the selected entry once. Mount/Ready and later host events
+    // must not trigger its handler again or execute other author graphs.
+    program.handlers.clear();
+    prepared
+        .programs
+        .insert(prepared.frozen.root, Arc::new(program));
+    prepared.trial_graph = Some(context);
+    Ok(prepared)
+}
+fn prepare_run_internal(
+    input: Arc<FrozenRunInput>,
+    specs: &[HostOperationSpec],
+    allow_prefab: bool,
+) -> Result<PreparedRunInput, String> {
     let root = input.assets.get(&input.root).ok_or("冻结入口缺失")?;
     let entry = match root.kind {
         AssetKind::Blueprint => RunEntryKind::Blueprint,
         AssetKind::Scene => RunEntryKind::Scene,
+        AssetKind::Prefab if allow_prefab => RunEntryKind::Prefab,
         AssetKind::Custom(ref name) if name == "ui" => RunEntryKind::Ui,
         _ => return Err("运行入口类型不支持".into()),
     };
@@ -399,6 +474,7 @@ pub fn prepare_run(
         resources,
         compiler_fingerprint,
         scenes: BTreeMap::new(),
+        trial_graph: None,
     })
 }
 

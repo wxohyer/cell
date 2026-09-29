@@ -230,6 +230,12 @@ pub(super) fn snapshot(
             property("ui.tag", SemanticValue::Text(node.tag.clone())),
             property("ui.visible", SemanticValue::Bool(node.visible)),
             readonly_property(
+                "ui.allowed_properties",
+                json_semantic(crate::property_discovery::allowed_properties(
+                    &registry, &node.tag,
+                ))?,
+            ),
+            readonly_property(
                 "ui.behavior_events",
                 crate::behavior::event_capabilities(document, Some(node.id)),
             ),
@@ -264,7 +270,7 @@ pub(super) fn snapshot(
                     "ui.document_title",
                     SemanticValue::Text(document.title.clone()),
                 ),
-                property(
+                readonly_property(
                     "ui.stylesheet",
                     SemanticValue::Text(document.stylesheet.clone()),
                 ),
@@ -770,6 +776,13 @@ fn apply_property(
         .map_err(adapter_error)?,
         key if key.starts_with("attribute.") => {
             let attribute = key.strip_prefix("attribute.").expect("checked prefix");
+            if crate::layout_document::bypass_attribute(attribute) {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "reserved UI attribute: use discovered typed name/text/visible or ui.layout_set; attribute.style is unsupported, use ui.allowed_properties individual style fields",
+                ));
+            }
+
             let value = if value == &SemanticValue::Null {
                 None
             } else {

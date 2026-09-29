@@ -135,6 +135,7 @@ impl RunSession {
                             };
                             vm.step(&mut bridge, remaining.min(u32::MAX as usize) as u32)
                         };
+                        self.inflight_allocation = None;
                         report.steps += u64::from(step.steps_consumed.max(1));
                         allocated = allocated.saturating_add(vm.retained_bytes());
                         let state = step.state;

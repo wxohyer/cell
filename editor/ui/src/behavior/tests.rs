@@ -48,6 +48,7 @@ fn fixture() -> (crate::UiProjectAdapter, AssetId, LayoutDocument, UiNodeId) {
                 default: AuthorValue::String("hello".into()),
             }],
             events: vec![],
+            imports: vec![],
             interfaces: vec![InterfaceDeclaration {
                 id: ids.generate(),
                 name: "greeting".into(),

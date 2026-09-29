@@ -683,3 +683,6 @@ fn blurred_runtime_motion_receives_frame_delta_and_finishes_without_edit_events(
         .unwrap();
     assert!(frame.events.is_empty());
 }
+
+#[path = "automation_tests.rs"]
+mod automation_tests;

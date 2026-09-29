@@ -307,6 +307,29 @@ impl RuntimeSceneState {
             Ok(*a != old)
         })
     }
+    /// Permanently retire one authored static instance from this runtime owner.
+    /// The frozen source and author local_to_entity map are never changed.
+    pub fn retire_prefab(&mut self, instance: PrefabInstanceId) -> Result<bool, String> {
+        if self.overrides.retired_prefabs.contains(&instance) {
+            return Ok(false);
+        }
+        if !self.source.scene.components.values().any(
+            |c| matches!(c.kind,SceneComponentKind::PrefabInstance {instance:i,..} if i==instance),
+        ) {
+            return Err("运行Prefab实例不属于场景".into());
+        }
+        self.transaction(|candidate| {
+            candidate.overrides.retired_prefabs.insert(instance);
+            let entity=|id:&ProjectedEntityId| !matches!(id,ProjectedEntityId::Prefab {instance:i,..} if *i==instance);
+            let component=|id:&ProjectedComponentId| !matches!(id,ProjectedComponentId::Prefab {instance:i,..} if *i==instance);
+            candidate.local.retain(|id,_|entity(id));
+            candidate.overrides.transforms.retain(|id,_|entity(id));
+            candidate.overrides.active.retain(|id,_|entity(id));
+            candidate.animators.retain(|id,_|component(id));
+            candidate.animator_entities.retain(|id,_|component(id));
+            Ok(true)
+        })
+    }
     pub fn advance(&mut self, elapsed: f64) -> Result<bool, String> {
         if !elapsed.is_finite() || elapsed < 0. {
             return Err("运行时间必须为非负有限数".into());
@@ -509,6 +532,7 @@ fn animator_validation_projection(
         .projection
         .entities
         .iter()
+        .filter(|e| !matches!(e.id,ProjectedEntityId::Prefab {instance,..} if current.retired_prefabs.contains(&instance)))
         .map(|e| (e.id, e.parent))
         .collect();
     if !parents.contains_key(&root) {

@@ -430,12 +430,26 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     assert_eq!(revision(&fixture.app), before + 1);
     assert_eq!(resource_paths(&fixture.app), paths);
     let placed = snapshot.scene.clone();
+    let placed_history = fixture.app.project_controller.history_state_for_test();
     assert_capture_released(&mut fixture.app);
+    // Orbit may schedule a disposable Scene read. A real GUI Undo stays disabled until
+    // that read drains; waiting must not add any author revision or history record.
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+    assert_eq!(
+        fixture.app.project_controller.history_state_for_test(),
+        placed_history
+    );
+    assert!(fixture.app.project_controller.can_undo());
     let undone = fixture
         .app
         .project_controller
         .handle("project", ProjectExplorerAction::Undo);
     settle(&mut fixture.app, Some(undone));
+    let undone_history = fixture.app.project_controller.history_state_for_test();
+    assert_eq!(undone_history.undo_len + 1, placed_history.undo_len);
+    assert_eq!(undone_history.redo_len, placed_history.redo_len + 1);
+
     assert!(
         fixture
             .app

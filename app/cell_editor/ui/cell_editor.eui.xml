@@ -10,6 +10,7 @@
               <MenuItem key="file.open-project" icon-ref="cell/navigation/folder-open" label="打开项目" extra="Ctrl+O"/>
               <MenuItem key="file.import-project" icon-ref="cell/navigation/folder-open" label="导入项目…"/>
               <MenuItem key="file.save-project" icon-ref="cell/actions/save" label="保存项目" extra="Ctrl+S"/>
+              <MenuItem key="file.project-settings" label="项目设置…" icon-ref="cell/editor/settings"/>
               <MenuItem key="file.create-checkpoint" icon-ref="cell/actions/save" label="创建检查点"/>
               <MenuItem key="file.set-main-entrypoint" label="将选中资源设为主入口"/>
               <MenuItem key="file.clear-main-entrypoint" label="清空项目主入口"/>
@@ -37,9 +38,11 @@
             </SubMenu>
             <SubMenu key="menu.run" label="运行">
               <MenuItem key="run.project" label="运行项目" icon-ref="cell/actions/play"/>
-              <MenuItem key="run.pause" label="暂停项目运行" icon-ref="cell/actions/pause"/>
-              <MenuItem key="run.resume" label="继续项目运行" icon-ref="cell/actions/play"/>
-              <MenuItem key="run.stop" label="终止项目运行" icon-ref="cell/actions/stop"/>
+              <MenuItem key="run.preview-resource" label="预览当前资源" icon-ref="cell/actions/play"/>
+              <MenuItem key="run.try-graph" label="试跑当前图" icon-ref="cell/actions/play"/>
+              <MenuItem key="run.pause" label="暂停运行" icon-ref="cell/actions/pause"/>
+              <MenuItem key="run.resume" label="继续运行" icon-ref="cell/actions/play"/>
+              <MenuItem key="run.stop" label="终止运行" icon-ref="cell/actions/stop"/>
             </SubMenu>
             <SubMenu key="menu.view" label="视图">
               <MenuItem key="view.scene-hierarchy" icon-ref="cell/editor/scene-hierarchy" label="场景层级"/>
@@ -129,6 +132,7 @@
         </Frame>
       </SizeBox>
     </Modal>
+    <Modal id="project-settings-modal" open="false" dismiss-on-background="true" dismiss-on-escape="true"><Label text="项目设置"/></Modal>
     <Modal id="effect-binding-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true"><Label text="特效绑定"/></Modal>
     <BlueprintMessages id="blueprint-messages"/>
     <ProjectImportMessages id="project-import-messages"/>

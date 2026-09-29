@@ -1,0 +1,364 @@
+//! Strict public runtime identities. No private object string or unchecked UUID selector.
+use super::BridgeError;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum RuntimeUiScalar {
+    Boolean(bool),
+    Integer(i64),
+    Number(f64),
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RuntimeUiAction {
+    Focus,
+    Activate,
+    Submit,
+    Toggle,
+    SetText { value: String },
+    SetValue { value: RuntimeUiScalar },
+}
+impl std::fmt::Debug for RuntimeUiAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Focus => "Focus",
+            Self::Activate => "Activate",
+            Self::Submit => "Submit",
+            Self::Toggle => "Toggle",
+            Self::SetText { .. } => "SetText([redacted])",
+            Self::SetValue { .. } => "SetValue([redacted])",
+        })
+    }
+}
+impl RuntimeUiAction {
+    pub fn validate(&self) -> Result<(), BridgeError> {
+        if matches!(self,Self::SetValue{value:RuntimeUiScalar::Integer(value)} if value.unsigned_abs()>9_007_199_254_740_991)
+        {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "UI integer must be exactly representable as a numeric UI value",
+            ));
+        }
+
+        if matches!(self,Self::SetText{value} if value.len()>16384) {
+            return Err(BridgeError::new(
+                "budget_exceeded",
+                "runtime input exceeds 16 KiB",
+            ));
+        }
+        if matches!(self,Self::SetValue{value:RuntimeUiScalar::Number(value)} if !value.is_finite())
+        {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "runtime numeric input must be finite",
+            ));
+        }
+        Ok(())
+    }
+}
+cell_id::define_id!(pub struct RuntimeObjectId("bpruntimeobject"));
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeOwnerRef {
+    pub run: blueprint::RunId,
+    pub owner: blueprint::OwnerId,
+    pub generation: u64,
+}
+impl From<blueprint::OwnerHandle> for RuntimeOwnerRef {
+    fn from(value: blueprint::OwnerHandle) -> Self {
+        Self {
+            run: value.run,
+            owner: value.owner,
+            generation: value.generation,
+        }
+    }
+}
+impl From<RuntimeOwnerRef> for blueprint::OwnerHandle {
+    fn from(value: RuntimeOwnerRef) -> Self {
+        Self {
+            run: value.run,
+            owner: value.owner,
+            generation: value.generation,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeInstanceRef {
+    pub owner: RuntimeOwnerRef,
+    pub instance: blueprint::BehaviorInstanceId,
+    pub generation: u64,
+}
+impl From<blueprint::InstanceHandle> for RuntimeInstanceRef {
+    fn from(value: blueprint::InstanceHandle) -> Self {
+        Self {
+            owner: value.owner.into(),
+            instance: value.instance,
+            generation: value.generation,
+        }
+    }
+}
+impl From<RuntimeInstanceRef> for blueprint::InstanceHandle {
+    fn from(value: RuntimeInstanceRef) -> Self {
+        Self {
+            owner: value.owner.into(),
+            instance: value.instance,
+            generation: value.generation,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeObjectKind {
+    UiWidget,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeObjectRef {
+    pub owner: RuntimeOwnerRef,
+    pub kind: RuntimeObjectKind,
+    pub object: RuntimeObjectId,
+    pub generation: u64,
+}
+impl RuntimeObjectRef {
+    pub fn from_ui(value: blueprint::RuntimeObjectHandle) -> Result<Self, BridgeError> {
+        if value.kind != blueprint::ObjectKind::UiWidget {
+            return Err(BridgeError::new(
+                "invalid_handle",
+                "object is not a UI widget",
+            ));
+        }
+        Ok(Self {
+            owner: value.owner.into(),
+            kind: RuntimeObjectKind::UiWidget,
+            object: RuntimeObjectId::from_raw(value.object),
+            generation: value.generation,
+        })
+    }
+    pub fn handle(self) -> blueprint::RuntimeObjectHandle {
+        blueprint::RuntimeObjectHandle {
+            owner: self.owner.into(),
+            kind: blueprint::ObjectKind::UiWidget,
+            object: self.object.into_raw(),
+            generation: self.generation,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RuntimeIntent {
+    CancelStart {
+        sequence: u64,
+    },
+    Start {
+        expected_revision: cell_project::ProjectRevision,
+    },
+    Pause {
+        run: blueprint::RunId,
+    },
+    Resume {
+        run: blueprint::RunId,
+    },
+    Stop {
+        run: blueprint::RunId,
+    },
+    Observe {
+        #[serde(deserialize_with = "required_optional_run")]
+        run: Option<blueprint::RunId>,
+    },
+    UiObserve {
+        owner: RuntimeOwnerRef,
+    },
+    UiPerform {
+        owner: RuntimeOwnerRef,
+        expected_generation: String,
+        target: RuntimeObjectRef,
+        action: RuntimeUiAction,
+    },
+    Interfaces {
+        instance: RuntimeInstanceRef,
+    },
+}
+fn required_optional_run<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<blueprint::RunId>, D::Error> {
+    Option::<blueprint::RunId>::deserialize(deserializer)
+}
+impl RuntimeIntent {
+    pub fn operation(&self) -> &'static str {
+        match self {
+            Self::CancelStart { .. } => "run.cancel_start",
+            Self::Start { .. } => "run.start",
+            Self::Pause { .. } => "run.pause",
+            Self::Resume { .. } => "run.resume",
+            Self::Stop { .. } => "run.stop",
+            Self::Observe { .. } => "run.observe",
+            Self::UiObserve { .. } => "run.ui.observe",
+            Self::UiPerform { .. } => "run.ui.perform",
+            Self::Interfaces { .. } => "run.interfaces",
+        }
+    }
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Observe { .. } | Self::UiObserve { .. } | Self::Interfaces { .. }
+        )
+    }
+    pub fn run(&self) -> Option<blueprint::RunId> {
+        match self {
+            Self::CancelStart { .. } | Self::Start { .. } => None,
+            Self::Pause { run } | Self::Resume { run } | Self::Stop { run } => Some(*run),
+            Self::Observe { run } => *run,
+            Self::UiObserve { owner } | Self::UiPerform { owner, .. } => Some(owner.run),
+            Self::Interfaces { instance } => Some(instance.owner.run),
+        }
+    }
+    pub fn validate(&self) -> Result<(), BridgeError> {
+        let invalid_generation = match self {
+            Self::UiObserve { owner } => owner.generation == 0,
+            Self::UiPerform { owner, target, .. } => {
+                owner.generation == 0 || target.owner.generation == 0 || target.generation == 0
+            }
+            Self::Interfaces { instance } => {
+                instance.owner.generation == 0 || instance.generation == 0
+            }
+            _ => false,
+        };
+        if invalid_generation {
+            return Err(BridgeError::new(
+                "invalid_handle",
+                "runtime handle generation must be positive",
+            ));
+        }
+
+        if matches!(self, Self::CancelStart { sequence: 0 }) {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "preparation sequence must be positive",
+            ));
+        }
+
+        if let Self::UiPerform {
+            owner,
+            expected_generation,
+            target,
+            action,
+        } = self
+        {
+            if owner != &target.owner {
+                return Err(BridgeError::new(
+                    "invalid_handle",
+                    "target owner differs from the exact requested owner",
+                ));
+            }
+            if expected_generation.is_empty() || expected_generation.len() > 1024 {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "observation generation must contain 1..1024 bytes",
+                ));
+            }
+            action.validate()?;
+        }
+        Ok(())
+    }
+}
+/// Trusted Host metadata for authorization preflight; never returned as author content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeAccess {
+    pub run: blueprint::RunId,
+    pub assets: Vec<db::AssetId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    #[test]
+    fn exact_typed_handles_round_trip_and_reject_raw_uuid_or_foreign_owner() {
+        let owner = RuntimeOwnerRef {
+            run: SystemIdGenerator.generate(),
+            owner: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        let target = RuntimeObjectRef {
+            owner,
+            kind: RuntimeObjectKind::UiWidget,
+            object: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        let intent = RuntimeIntent::UiPerform {
+            owner,
+            target,
+            expected_generation: "opaque-instance:layout:focus".into(),
+            action: RuntimeUiAction::SetText {
+                value: "sensitive-test-only".into(),
+            },
+        };
+        let mut wire = serde_json::to_value(&intent).unwrap();
+        assert!(!format!("{intent:?}").contains("sensitive-test-only"));
+        serde_json::from_value::<RuntimeIntent>(wire.clone())
+            .unwrap()
+            .validate()
+            .unwrap();
+        wire["target"]["object"] = serde_json::json!(target.object.as_raw().to_string());
+        assert!(serde_json::from_value::<RuntimeIntent>(wire).is_err());
+        let mut bad = target;
+        bad.owner.generation += 1;
+        assert!(
+            RuntimeIntent::UiPerform {
+                owner,
+                target: bad,
+                expected_generation: "lease".into(),
+                action: RuntimeUiAction::Activate
+            }
+            .validate()
+            .is_err()
+        );
+    }
+    #[test]
+    fn no_private_variable_or_arbitrary_host_rpc_is_public() {
+        for tag in ["variables", "set_variable", "host_call", "ui_set_text"] {
+            assert!(
+                serde_json::from_value::<RuntimeIntent>(serde_json::json!({"intent":tag})).is_err()
+            );
+        }
+    }
+}
+
+/// Shared CLI/MCP decoder. Baselines and identities are never filled from current Host state.
+pub fn tool_request(name: &str, args: serde_json::Value) -> Result<super::Request, BridgeError> {
+    if !super::runtime_schema::inputs()
+        .iter()
+        .any(|(tool, ..)| *tool == name)
+    {
+        return Err(BridgeError::unsupported("unknown runtime tool"));
+    }
+    let mut object = args.as_object().cloned().ok_or_else(|| {
+        BridgeError::new("invalid_request", "runtime arguments must be an object")
+    })?;
+    if object.contains_key("intent") {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "intent is selected by the declared tool",
+        ));
+    }
+    object.insert(
+        "intent".into(),
+        serde_json::json!(name.strip_prefix("run.").unwrap().replace('.', "_")),
+    );
+    let intent: RuntimeIntent =
+        serde_json::from_value(serde_json::Value::Object(object)).map_err(|_e| {
+            BridgeError::new(
+                "invalid_request",
+                "runtime arguments do not match the declared strict schema",
+            )
+        })?;
+    intent.validate()?;
+    Ok(super::Request::Runtime { intent })
+}

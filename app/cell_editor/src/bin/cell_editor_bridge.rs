@@ -29,7 +29,7 @@ fn run() -> Result<(), BridgeError> {
     }
     if command == "help" || command == "--help" {
         println!(
-            "cell_editor_bridge [--instance ID] instances|attach|state|discover|catalog|query|prepare|apply|operation|ack|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nWrites return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
+            "cell_editor_bridge [--instance ID] instances|attach|state|discover|catalog|query|prepare|apply|operation|ack|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|import3d-prepare|import3d-cancel|project-create|project-open|run-start|run-cancel-start|run-pause|run-resume|run-stop|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nWrites return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
         );
         return Ok(());
     }
@@ -73,41 +73,73 @@ fn run() -> Result<(), BridgeError> {
                 return exit_if_failed(&result);
             }
             if command != "request" {
-                let method = match command.as_str() {
-                    "discover" => "discover",
-                    "catalog" => "catalog",
-                    "query" => "query",
-                    "prepare" => "prepare",
-                    "apply" => "apply",
-                    "operation" => "operation",
-                    "ack" => "operation_ack",
-                    "entrypoint" => "entrypoint",
-                    "saveall" => "save_all",
-                    "save" => "save_document",
-                    "undo" | "redo" => "history",
-                    "view" => "view",
-                    "observe" => "preview_observe",
-                    "perform" => "preview_perform",
-                    _ => {
-                        return Err(BridgeError::new(
-                            "invalid_request",
-                            "unknown command; run --help",
-                        ));
+                if matches!(command.as_str(), "import3d-prepare" | "import3d-cancel") {
+                    value = serde_json::to_value(automation::import_protocol::tool_request(
+                        &format!("resource.{}", command.replace('-', ".")),
+                        value,
+                    )?)
+                    .map_err(|_| {
+                        BridgeError::new("invalid_request", "import serialization failed")
+                    })?;
+                } else if matches!(command.as_str(), "project-create" | "project-open") {
+                    value = serde_json::to_value(automation::lifecycle_protocol::tool_request(
+                        &command.replace('-', "."),
+                        value,
+                    )?)
+                    .map_err(|_| {
+                        BridgeError::new("invalid_request", "lifecycle serialization failed")
+                    })?;
+                } else if command.starts_with("run-") {
+                    let name = automation::runtime_schema::inputs()
+                        .into_iter()
+                        .find(|(name, ..)| name.replace(['.', '_'], "-") == command)
+                        .map(|(name, ..)| name)
+                        .ok_or_else(|| BridgeError::unsupported("unknown runtime command"))?;
+                    value = serde_json::to_value(automation::runtime_protocol::tool_request(
+                        &name, value,
+                    )?)
+                    .map_err(|e| BridgeError::new("invalid_request", e.to_string()))?;
+                } else {
+                    let method = match command.as_str() {
+                        "discover" => "discover",
+                        "catalog" => "catalog",
+                        "query" => "query",
+                        "prepare" => "prepare",
+                        "apply" => "apply",
+                        "operation" => "operation",
+                        "ack" => "operation_ack",
+                        "entrypoint" => "entrypoint",
+                        "saveall" => "save_all",
+                        "save" => "save_document",
+                        "undo" | "redo" => "history",
+                        "view" => "view",
+                        "observe" => "preview_observe",
+                        "perform" => "preview_perform",
+                        _ => {
+                            return Err(BridgeError::new(
+                                "invalid_request",
+                                "unknown command; run --help",
+                            ));
+                        }
+                    };
+                    let object = value.as_object_mut().ok_or_else(|| {
+                        BridgeError::new("invalid_request", "JSON object required")
+                    })?;
+                    object.insert("method".into(), json!(method));
+                    if command == "undo" || command == "redo" {
+                        object.insert("redo".into(), json!(command == "redo"));
                     }
-                };
-                let object = value
-                    .as_object_mut()
-                    .ok_or_else(|| BridgeError::new("invalid_request", "JSON object required"))?;
-                object.insert("method".into(), json!(method));
-                if command == "undo" || command == "redo" {
-                    object.insert("redo".into(), json!(command == "redo"));
-                }
-                if command == "observe" {
-                    object.entry("expected_generation").or_insert(Value::Null);
+                    if command == "observe" {
+                        object.entry("expected_generation").or_insert(Value::Null);
+                    }
                 }
             }
-            serde_json::from_value(value)
-                .map_err(|e| BridgeError::new("invalid_request", e.to_string()))?
+            serde_json::from_value(value).map_err(|_| {
+                BridgeError::new(
+                    "invalid_request",
+                    "request does not match the declared protocol schema",
+                )
+            })?
         }
     };
     match automation::request(&instance, request) {

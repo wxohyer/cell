@@ -79,6 +79,7 @@ impl Frame {
         _return_to: Option<NodeId>,
     ) -> Result<Self, String> {
         let mut context = ExecutionContext::new();
+        context.route_runtime_messages = true;
         context.budget = budget;
         if args
             .keys()
@@ -168,6 +169,7 @@ pub struct ProgramInvocation {
     suspended_host_outputs: Option<Vec<HostParameter>>,
     last_source: Option<SourceLocation>,
     synchronous: bool,
+    emitted_messages: usize,
 }
 impl ProgramInvocation {
     pub fn new(
@@ -231,6 +233,7 @@ impl ProgramInvocation {
             suspended_host_outputs: None,
             last_source: None,
             synchronous: false,
+            emitted_messages: 0,
         })
     }
     /// Lifecycle segments forbid explicit yielding, waits and task calls. The
@@ -642,6 +645,7 @@ impl ProgramInvocation {
         let mut values = HostValues::new();
         let mut next = "then";
         let mut changed = false;
+        let mut output_precharged = false;
         match &node.kind {
             NodeKind::BeginPlay => {}
             NodeKind::Branch => {
@@ -734,6 +738,7 @@ impl ProgramInvocation {
                         );
                     }
                 }
+                host.invocation_retained_bytes(&self.scope, self.retained_bytes());
                 let ticket = host.begin_public_call(&self.scope, &call, *import, target, args)?;
                 if ticket.instance != self.scope.instance {
                     return Err("public call returned a foreign caller ticket".into());
@@ -805,6 +810,7 @@ impl ProgramInvocation {
                     if self.frames[index].function {
                         return Err("function cannot suspend on HostTask".into());
                     }
+                    host.invocation_retained_bytes(&self.scope, self.retained_bytes());
                     let ticket = host.begin_task(&self.scope, &call, *operation, args)?;
                     if ticket.instance != self.scope.instance {
                         return Err("host task returned a foreign generation or owner".into());
@@ -1012,6 +1018,59 @@ impl ProgramInvocation {
                     &mut frame.context,
                     evaluation.inputs.clone(),
                 )?;
+                let screens = std::mem::take(&mut frame.context.screen_messages);
+                let consoles = std::mem::take(&mut frame.context.console_messages);
+                let source = self.last_source.clone().unwrap_or(SourceLocation {
+                    owner: self.program.owner,
+                    graph: frame.graph_id,
+                    node: None,
+                    pin: None,
+                    port: None,
+                });
+                let mut messages = Vec::with_capacity(screens.len() + consoles.len());
+                for message in screens {
+                    messages.push(RuntimeMessage {
+                        scope: self.scope,
+                        call: call.clone(),
+                        source: source.clone(),
+                        channel: RuntimeMessageChannel::Screen,
+                        text: message.text,
+                        color: message.color,
+                        duration: message.duration,
+                        key: message.key,
+                    });
+                }
+                for text in consoles {
+                    messages.push(RuntimeMessage {
+                        scope: self.scope,
+                        call: call.clone(),
+                        source: source.clone(),
+                        channel: RuntimeMessageChannel::Console,
+                        text,
+                        color: [1.; 4],
+                        duration: std::time::Duration::ZERO,
+                        key: None,
+                    });
+                }
+                if !messages.is_empty() {
+                    if messages.len() > 2
+                        || self.emitted_messages.saturating_add(messages.len()) > 4096
+                    {
+                        return Err("runtime message count budget exhausted".into());
+                    }
+                    for message in &messages {
+                        message.validate()?;
+                    }
+                    // Reserve the returned data before publishing a visible effect.
+                    validate_value(&value, self.limits.value_bytes)?;
+                    self.budget
+                        .retain(value_bytes(&value).saturating_add(node.id.len()))?;
+                    output_precharged = true;
+                    host.invocation_retained_bytes(&self.scope, self.retained_bytes());
+                    let count = messages.len();
+                    host.publish_messages(&self.scope, &call, messages)?;
+                    self.emitted_messages += count;
+                }
                 let pin = node
                     .outputs
                     .first()
@@ -1022,8 +1081,10 @@ impl ProgramInvocation {
         }
         for value in values.values() {
             validate_value(value, self.limits.value_bytes)?;
-            self.budget
-                .retain(value_bytes(value).saturating_add(node.id.len()))?;
+            if !output_precharged {
+                self.budget
+                    .retain(value_bytes(value).saturating_add(node.id.len()))?;
+            }
         }
         if changed {
             self.invalidate();

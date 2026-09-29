@@ -51,6 +51,7 @@ fn fixture() -> (
     });
     let resource = frozen_reference(&frozen, asset, None).unwrap();
     let input = Arc::new(PreparedRunInput {
+        trial_graph: None,
         frozen,
         entry: RunEntryKind::Ui,
         programs: Default::default(),

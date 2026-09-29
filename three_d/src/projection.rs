@@ -205,6 +205,8 @@ pub enum ProjectionError {
     Resource(AssetId),
     #[error("inconsistent Prefab instance: {0}")]
     InvalidInstance(SceneEntityId),
+    #[error("runtime Prefab instance does not belong to Scene: {0}")]
+    RuntimePrefabTarget(PrefabInstanceId),
     #[error("Prefab overrides require an explicit supported property contract: {0}")]
     UnsupportedOverrides(SceneEntityId),
     #[error("invalid stable material binding target: {0}")]
@@ -615,6 +617,8 @@ fn ensure_model(
 pub struct RuntimeProjectionOverrides {
     pub transforms: BTreeMap<ProjectedEntityId, SceneTransform>,
     pub active: BTreeMap<ProjectedEntityId, bool>,
+    /// Runtime tombstones; persisted PrefabInstance author components remain intact.
+    pub retired_prefabs: BTreeSet<PrefabInstanceId>,
 }
 
 pub fn project_static_scene(
@@ -640,6 +644,11 @@ pub fn project_runtime_scene(
     limits: ProjectionLimits,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<SceneProjection, ProjectionError> {
+    for prefix in &overrides.retired_prefabs {
+        if !scene.components.values().any(|c| matches!(c.kind,SceneComponentKind::PrefabInstance {instance,..} if instance==*prefix)) {
+            return Err(ProjectionError::RuntimePrefabTarget(*prefix));
+        }
+    }
     for transform in overrides.transforms.values() {
         transform.validate()?;
     }
@@ -823,6 +832,9 @@ fn project_static_scene_internal(
                     material_bindings,
                     ..
                 } => {
+                    if overrides.retired_prefabs.contains(instance) {
+                        continue;
+                    }
                     let prefab_resource = resources
                         .prefabs
                         .get(prefab)

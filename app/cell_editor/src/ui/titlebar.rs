@@ -20,19 +20,23 @@ impl CellEditor {
             .is_some();
         // Visibility can change earlier in this same action batch, before overlays are rebuilt.
         let modal_blocked = !self.scene_run.active()
-            && [self.ids.project_modal, self.ids.effect_binding_modal]
-                .into_iter()
-                .any(|id| {
-                    self.declarative
-                        .runtime()
-                        .scene()
-                        .with_widget(id, |w| {
-                            w.as_any()
-                                .downcast_ref::<eui::Modal>()
-                                .is_some_and(eui::Modal::is_visible)
-                        })
-                        .unwrap_or(false)
-                });
+            && [
+                self.ids.project_modal,
+                self.ids.effect_binding_modal,
+                self.ids.project_settings_modal,
+            ]
+            .into_iter()
+            .any(|id| {
+                self.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |w| {
+                        w.as_any()
+                            .downcast_ref::<eui::Modal>()
+                            .is_some_and(eui::Modal::is_visible)
+                    })
+                    .unwrap_or(false)
+            });
         let blocked = overlay_blocked || modal_blocked;
         let action = |action, label: &str, icon, enabled, selected| ActionPresentation {
             action,
@@ -95,6 +99,75 @@ impl CellEditor {
                 ],
             });
         }
+        let run_view_active = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.editor_documents.tabs, |w| {
+                w.as_any()
+                    .downcast_ref::<eui_components::WorkbenchViewGrid>()
+                    .is_some_and(|g| g.active_view_key() == Some("application-run"))
+            })
+            .unwrap_or(false);
+        if run_view_active {
+            let shared = self.application_run_ui.shared.borrow();
+            let live = shared.as_ref()?;
+            let input = live.host.frozen_input();
+            let source = input.frozen.assets.get(&input.frozen.root)?;
+            let name = source
+                .path
+                .as_str()
+                .rsplit('/')
+                .next()
+                .unwrap_or(source.path.as_str());
+            let state = live.run.observe().state;
+            return Some(ToolbarModel {
+                owner: ToolbarOwner::ApplicationRun {
+                    project: input.frozen.project,
+                    asset: input.frozen.root.asset,
+                    sequence: self.application_run_ui.next_sequence,
+                },
+                zoom: None,
+                name: format!(
+                    "{} · {name}",
+                    if input.trial_graph.is_some() {
+                        "图试跑"
+                    } else {
+                        "项目运行"
+                    }
+                ),
+                description: format!(
+                    "冻结运行目标 · {} · {}",
+                    source.path.as_str(),
+                    input.frozen.root.asset
+                ),
+                icon: "cell/actions/play",
+                status: self.application_run_ui.status.clone(),
+                actions: vec![
+                    action(
+                        PrimaryAction::ApplicationPause,
+                        "暂停运行",
+                        "cell/actions/pause",
+                        state == cell_runtime::RunState::Running,
+                        false,
+                    ),
+                    action(
+                        PrimaryAction::ApplicationResume,
+                        "继续运行",
+                        "cell/actions/play",
+                        state == cell_runtime::RunState::Paused,
+                        false,
+                    ),
+                    action(
+                        PrimaryAction::ApplicationStop,
+                        "终止运行",
+                        "cell/actions/stop",
+                        true,
+                        false,
+                    ),
+                ],
+            });
+        }
         let (project, asset, kind, root, group, name) = self
             .editor_documents
             .active_titlebar_document(&self.declarative)?;
@@ -104,7 +177,7 @@ impl CellEditor {
             return None;
         }
         let visible = self.editor_area_visible();
-        let (icon, status, actions) = match kind {
+        let (icon, mut status, mut actions) = match kind {
             EditorKind::Blueprint => {
                 let ready = visible
                     && self.project_controller.blueprint_snapshot().is_some()
@@ -118,20 +191,25 @@ impl CellEditor {
                 };
                 (
                     "cell/resources/blueprint-scene",
-                    self.blueprint_run.status().to_owned(),
+                    if self.current_graph_trial().is_some() {
+                        self.application_run_ui.status.clone()
+                    } else {
+                        "当前图".into()
+                    },
                     vec![
                         item(
                             PrimaryAction::BlueprintRun,
-                            "执行",
+                            "试跑当前图",
                             "cell/actions/play",
-                            ready && !self.blueprint_run.is_running(),
+                            self.explicit_run_command_enabled(CellEditorCommand::TryCurrentGraph)
+                                == Some(true),
                             ToolbarGroup::Runtime,
                         ),
                         item(
                             PrimaryAction::BlueprintStop,
-                            "终止",
+                            "停止试跑",
                             "cell/actions/stop",
-                            visible && self.blueprint_run.is_running(),
+                            visible && self.current_graph_trial().is_some(),
                             ToolbarGroup::Runtime,
                         ),
                         item(
@@ -418,6 +496,45 @@ impl CellEditor {
             }
             _ => return None,
         };
+        let graph_name =
+            self.project_controller
+                .blueprint_snapshot()
+                .map(|snapshot| match snapshot.graph {
+                    blueprint_editor::GraphTarget::Definition { graph, .. } => snapshot
+                        .author_definition
+                        .as_ref()
+                        .and_then(|definition| {
+                            definition.graphs.iter().find(|record| record.id == graph)
+                        })
+                        .map(|g| g.name.clone())
+                        .unwrap_or_else(|| "未加载".into()),
+                    blueprint_editor::GraphTarget::LegacyMain => "主图".into(),
+                });
+        if self.author_surface_is_blueprint() {
+            status = if self.current_graph_trial().is_some() {
+                self.application_run_ui.status.clone()
+            } else {
+                graph_name
+                    .as_ref()
+                    .map_or("尚未创建逻辑".into(), |name| format!("图：{name}"))
+            };
+        }
+        if kind != EditorKind::Blueprint && self.author_surface_is_blueprint() {
+            actions.push(action(
+                PrimaryAction::BlueprintRun,
+                "试跑当前图",
+                "cell/actions/play",
+                self.explicit_run_command_enabled(CellEditorCommand::TryCurrentGraph) == Some(true),
+                false,
+            ));
+            actions.push(action(
+                PrimaryAction::BlueprintStop,
+                "停止试跑",
+                "cell/actions/stop",
+                self.current_graph_trial().is_some(),
+                false,
+            ));
+        }
         Some(ToolbarModel {
             zoom: match kind {
                 EditorKind::Ui => Some(ZoomPresentation {
@@ -441,6 +558,7 @@ impl CellEditor {
                 _ => None,
             },
             owner: ToolbarOwner::Document {
+                graph_trial: self.current_graph_trial().map(|(_, sequence)| sequence),
                 graph: self
                     .author_surface_is_blueprint()
                     .then(|| self.project_controller.blueprint_graph_target()),
@@ -452,7 +570,14 @@ impl CellEditor {
                 root,
                 group,
             },
-            description: format!("{kind:?} · {name} · {asset}"),
+            description: if self.author_surface_is_blueprint() {
+                format!(
+                    "{name} · {}",
+                    graph_name.as_deref().unwrap_or("尚未创建逻辑")
+                )
+            } else {
+                format!("{kind:?} · {name} · {asset}")
+            },
             name,
             icon,
             status,
@@ -575,6 +700,13 @@ impl CellEditor {
             return true;
         }
         let result = match command {
+            PrimaryAction::ApplicationPause => self.pause_application_run(),
+            PrimaryAction::ApplicationResume => self.resume_application_run(),
+            PrimaryAction::ApplicationStop => {
+                self.stop_application_run();
+                Ok(())
+            }
+
             PrimaryAction::SpatialLayout => self.set_spatial_author_surface(
                 crate::spatial_author_document::SceneAuthorSurface::Layout,
             ),
@@ -670,6 +802,15 @@ impl CellEditor {
                 })
             }
             PrimaryAction::UiDesign | PrimaryAction::UiPreview => {
+                if command == PrimaryAction::UiPreview {
+                    return match self.preview_current_resource() {
+                        Ok(()) => true,
+                        Err(error) => {
+                            self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                            true
+                        }
+                    };
+                }
                 if let Some(views) = self.editor_documents.active_ui_views() {
                     views.activate_titlebar_mode(if command == PrimaryAction::UiDesign {
                         UiAuthorMode::Design
@@ -714,7 +855,13 @@ impl CellEditor {
                 }
                 Ok(())
             }
-            PrimaryAction::SceneRun => self.start_scene_run(),
+            PrimaryAction::SceneRun => {
+                if self.scene_run.active() {
+                    self.start_scene_run()
+                } else {
+                    self.preview_current_resource()
+                }
+            }
             PrimaryAction::ScenePause => self
                 .scene_run
                 .session
@@ -728,10 +875,11 @@ impl CellEditor {
         if let Err(error) = result {
             if matches!(
                 current.owner,
-                ToolbarOwner::Document {
-                    kind: EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab,
-                    ..
-                }
+                ToolbarOwner::ApplicationRun { .. }
+                    | ToolbarOwner::Document {
+                        kind: EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab,
+                        ..
+                    }
             ) {
                 self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
             } else if self.scene_run.active() {

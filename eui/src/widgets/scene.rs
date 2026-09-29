@@ -1785,3 +1785,7 @@ mod focus_activation_tests;
 #[cfg(test)]
 #[path = "scene/host_pointer_tests.rs"]
 mod host_pointer_tests;
+
+#[cfg(test)]
+#[path = "scene/runtime_input_semantics_tests.rs"]
+mod runtime_input_semantics_tests;

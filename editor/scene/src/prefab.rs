@@ -314,6 +314,24 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         }
         Ok(schema)
     }
+    fn query_snapshot_with_project(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let mut snapshot = self.query_snapshot(asset, bytes, revision)?;
+        if let Some(behavior) = self.decode(bytes)?.scene.behavior {
+            blueprint_editor::public_interface::enrich_public_interface_query(
+                &mut snapshot,
+                project.into_raw(),
+                asset.into_raw(),
+                &behavior.definition,
+            );
+        }
+        Ok(snapshot)
+    }
     fn query_snapshot(
         &self,
         asset: AssetId,

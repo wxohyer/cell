@@ -3,6 +3,7 @@ pub mod behavior;
 mod discovery;
 pub mod layout_delta;
 pub mod layout_document;
+pub mod property_discovery;
 pub mod slot_inspector;
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 

@@ -32,6 +32,7 @@ pub struct RunObservation {
     pub faulted_instances: usize,
     pub tasks: usize,
     pub waiting: usize,
+    pub service_waits: usize,
     pub queued_events: usize,
     pub ready_items: usize,
     pub source_stale: bool,
@@ -71,6 +72,10 @@ pub struct RunSession {
     pub(crate) cleanup_owner: Option<OwnerHandle>,
     pub(crate) public: crate::public::PublicRegistry,
     pub(crate) query_epoch: u64,
+    pub(crate) services: crate::service::Services,
+    // Current VM is temporarily outside scheduler.tasks during a step. This is a
+    // conservative charged-data observation, never physical-heap or author state.
+    pub(crate) inflight_allocation: Option<(InvocationScope, usize)>,
 }
 impl RunSession {
     pub fn new(limits: RunLimits, execution_limits: ExecutionLimits) -> RuntimeResult<Self> {
@@ -111,6 +116,8 @@ impl RunSession {
             cleanup_owner: None,
             public: Default::default(),
             query_epoch: 0,
+            services: Default::default(),
+            inflight_allocation: None,
         })
     }
     /// The authorized resolver supplies the complete exact resource closure before preparation.
@@ -622,6 +629,7 @@ impl RunSession {
         self.events
             .bytes
             .saturating_add(self.public_bytes())
+            .saturating_add(self.service_bytes())
             .saturating_add(
                 self.diagnostics
                     .iter()

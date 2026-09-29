@@ -1,0 +1,185 @@
+use super::*;
+fn target(instance: &RuntimeUiInstance, source: UiNodeId) -> RuntimeUiAutomationTarget {
+    RuntimeUiAutomationTarget {
+        source,
+        generation: instance.observe_automation().unwrap().generation,
+    }
+}
+#[test]
+fn semantic_activate_text_focus_submit_use_real_runtime_events_and_stale_input_leases() {
+    let (prepared, _, button, input) = fixture();
+    let mut a = instance(&prepared);
+    let b = instance(&prepared);
+    let old = target(&a, button);
+    let clicked = a
+        .perform_automation(&old, RuntimeUiAutomationAction::Activate)
+        .unwrap();
+    assert_eq!(clicked.events.len(), 1);
+    assert_eq!(clicked.events[0].kind, RuntimeUiEventKind::Activated);
+    assert_eq!(clicked.events[0].source, button);
+    assert!(
+        a.perform_automation(&old, RuntimeUiAutomationAction::Activate)
+            .is_err()
+    );
+    assert!(
+        a.perform_automation(&target(&b, button), RuntimeUiAutomationAction::Activate)
+            .is_err()
+    );
+    let typed = a
+        .perform_automation(
+            &target(&a, input),
+            RuntimeUiAutomationAction::SetText("runtime event".into()),
+        )
+        .unwrap();
+    assert_eq!(typed.events.len(), 1);
+    assert_eq!(typed.events[0].kind, RuntimeUiEventKind::ValueChanged);
+    assert_eq!(a.get_text(input).unwrap(), "runtime event");
+    assert_eq!(b.get_text(input).unwrap(), "seed");
+    let submitted = a
+        .perform_automation(&target(&a, input), RuntimeUiAutomationAction::Submit)
+        .unwrap();
+    assert_eq!(submitted.events.len(), 1);
+    assert_eq!(submitted.events[0].kind, RuntimeUiEventKind::Submitted);
+    assert!(submitted.frame.actions.is_empty());
+    let old = target(&a, input);
+    a.arrange(Vec2::new(250., 150.)).unwrap();
+    assert!(
+        a.perform_automation(&old, RuntimeUiAutomationAction::Submit)
+            .is_err()
+    );
+    a.set_input_gate(RuntimeInputGate::Paused).unwrap();
+    assert!(
+        a.perform_automation(
+            &target(&a, input),
+            RuntimeUiAutomationAction::SetText("paused".into())
+        )
+        .is_err()
+    );
+    assert_eq!(a.get_text(input).unwrap(), "runtime event");
+}
+#[test]
+fn semantic_observation_password_has_no_value_length_or_write_equality_oracle() {
+    let (mut prepared, _, _, input) = fixture();
+    fn password(element: &mut eui::UiElement) {
+        if element.tag == "TextInput" {
+            element.attributes.insert("password".into(), "true".into());
+            element.text = "never export this secret".into();
+        }
+        for child in &mut element.children {
+            password(child)
+        }
+    }
+    password(&mut prepared.ir.root);
+    let mut a = instance(&prepared);
+    let obs = a.observe_automation().unwrap();
+    let node = obs.nodes.iter().find(|n| n.source == input).unwrap();
+    assert!(node.sensitive);
+    assert!(node.value.is_none());
+    assert!(!format!("{obs:?}").contains("never export"));
+    assert!(
+        !node
+            .actions
+            .contains(&RuntimeUiAutomationActionKind::SetText)
+    );
+    assert!(
+        a.perform_automation(
+            &target(&a, input),
+            RuntimeUiAutomationAction::SetText("probe".into())
+        )
+        .is_err()
+    );
+    a.perform_automation(&target(&a, input), RuntimeUiAutomationAction::Focus)
+        .unwrap();
+    let frame = a
+        .perform_automation(&target(&a, input), RuntimeUiAutomationAction::Submit)
+        .unwrap();
+    assert_eq!(frame.events.len(), 1);
+    assert!(frame.events[0].sensitive);
+    assert!(frame.events[0].value.is_none());
+    assert!(!format!("{:?}", frame.events).contains("never export"));
+    assert!(
+        !format!("{:?}", RuntimeUiAutomationAction::SetText("private".into())).contains("private")
+    );
+}
+
+#[test]
+fn semantic_toggle_and_typed_numeric_value_emit_real_normalized_changes_without_author_writes() {
+    let registry = WidgetFactoryRegistry::new();
+    let mut doc =
+        LayoutDocument::new_behavior_document("Typed automation", UiLayoutNode::new("VBox"));
+    let mut sources = Vec::new();
+    for (index, tag) in ["Checkbox", "Switch", "Slider", "InputNumber"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut node = UiLayoutNode::new(tag);
+        node.name = format!("typed-{index}");
+        if tag == "Slider" {
+            node.attributes.insert("step".into(), "0.5".into());
+        }
+        sources.push(
+            doc.add_node(
+                doc.root,
+                index,
+                node,
+                doc.default_slot(doc.root, &registry).unwrap(),
+                &registry,
+                LayoutBudget::default(),
+            )
+            .unwrap(),
+        );
+    }
+    let before = doc.clone();
+    let prepared =
+        PreparedUiDocument::from_layout(&doc, 3, &registry, LayoutBudget::default()).unwrap();
+    let mut a = instance(&prepared);
+    for node in &sources[..2] {
+        let frame = a
+            .perform_automation(&target(&a, *node), RuntimeUiAutomationAction::Toggle)
+            .unwrap();
+        assert_eq!(frame.events.len(), 1);
+        assert_eq!(frame.events[0].value, Some(UiValue::Bool(true)));
+        let frame = a
+            .perform_automation(
+                &target(&a, *node),
+                RuntimeUiAutomationAction::SetValue(UiValue::Bool(true)),
+            )
+            .unwrap();
+        assert!(frame.events.is_empty());
+        let frame = a
+            .perform_automation(
+                &target(&a, *node),
+                RuntimeUiAutomationAction::SetValue(UiValue::Bool(false)),
+            )
+            .unwrap();
+        assert_eq!(frame.events.len(), 1);
+        assert_eq!(a.get_value(*node).unwrap(), UiValue::Bool(false));
+    }
+    let frame = a
+        .perform_automation(
+            &target(&a, sources[2]),
+            RuntimeUiAutomationAction::SetValue(UiValue::Number(0.7)),
+        )
+        .unwrap();
+    assert_eq!(frame.events.len(), 1);
+    assert_eq!(a.get_value(sources[2]).unwrap(), UiValue::Number(0.5));
+    let frame = a
+        .perform_automation(
+            &target(&a, sources[3]),
+            RuntimeUiAutomationAction::SetValue(UiValue::Number(12.3456789)),
+        )
+        .unwrap();
+    assert_eq!(frame.events.len(), 1);
+    assert_eq!(
+        a.get_value(sources[3]).unwrap(),
+        UiValue::Number(12.3456789)
+    );
+    assert!(
+        a.perform_automation(
+            &target(&a, sources[3]),
+            RuntimeUiAutomationAction::SetValue(UiValue::Number(f64::NAN))
+        )
+        .is_err()
+    );
+    assert_eq!(doc, before);
+}

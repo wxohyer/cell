@@ -76,6 +76,54 @@ impl ProjectController {
             Err(error) => return scene_port_outcome(error),
         };
         let revision = cell_project::ProjectRevision::new(snapshot.generation);
+        self.set_main_entrypoint_at_revision(
+            snapshot.project_id,
+            self.application_session_generation(),
+            revision,
+            asset,
+        )
+    }
+
+    /// A settings selection retains its read baseline; never silently rebase a form.
+    pub(crate) fn set_main_entrypoint_at_revision(
+        &mut self,
+        project: ProjectId,
+        session_generation: u64,
+        revision: cell_project::ProjectRevision,
+        asset: Option<AssetId>,
+    ) -> ProjectControllerOutcome {
+        if self.current_project_id() != Some(project)
+            || self.application_session_generation() != session_generation
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "项目设置所属会话已改变，请重新打开",
+            );
+        }
+        if !self.can_modify_project() {
+            return scene_controller_error(
+                if self.has_pending_operation() {
+                    ProjectSessionErrorCode::Busy
+                } else {
+                    ProjectSessionErrorCode::ReadOnly
+                },
+                "请等待操作完成或切换到可写项目",
+            );
+        }
+        let Some(session) = self.session.clone() else {
+            return outcome("项目已关闭");
+        };
+        match session.current_explorer_snapshot() {
+            Ok(snapshot)
+                if snapshot.project_id == project && snapshot.generation == revision.value() => {}
+            Ok(_) => {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "项目已更改，请刷新项目设置后重试",
+                );
+            }
+            Err(error) => return scene_port_outcome(error),
+        }
         let label = if asset.is_some() {
             "设置项目主入口"
         } else {

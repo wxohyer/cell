@@ -1279,7 +1279,9 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "TextInput"
         | "Slider"
         | "Typography"
-        | "InputNumber" => WidgetLayoutCapability::Slot,
+        | "InputNumber"
+        | "Checkbox"
+        | "Switch" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
     };
     let child_slot = match tag {

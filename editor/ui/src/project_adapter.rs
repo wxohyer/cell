@@ -245,6 +245,26 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         }
         Ok(schema)
     }
+    fn query_snapshot_with_project(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let mut snapshot = self.query_snapshot(asset, bytes, revision)?;
+        if layout_adapter::is_layout(bytes)? {
+            if let Some(behavior) = self.decode_layout(bytes)?.behavior {
+                blueprint_editor::public_interface::enrich_public_interface_query(
+                    &mut snapshot,
+                    project.into_raw(),
+                    asset.into_raw(),
+                    &behavior.definition,
+                );
+            }
+        }
+        Ok(snapshot)
+    }
     fn query_snapshot(
         &self,
         asset: AssetId,
@@ -726,6 +746,13 @@ fn set_property(
         "width" => node.size.x = number(value)? as f32,
         "height" => node.size.y = number(value)? as f32,
         property if property.starts_with("attribute.") => {
+            if property[10..].trim().eq_ignore_ascii_case("style") {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "attribute.style is reserved; discover ui.allowed_properties individual typed style fields",
+                ));
+            }
+
             node.attributes.insert(
                 property.trim_start_matches("attribute.").into(),
                 text(value)?.into(),
@@ -778,6 +805,16 @@ fn semantic_node(asset: AssetId, document: &EditorDocument, node: &UiNode) -> Se
             ),
         ),
     ]);
+    let (_, mut capabilities) = property(
+        "ui.allowed_properties",
+        layout_adapter::json_semantic(crate::property_discovery::allowed_properties(
+            &eui::WidgetFactoryRegistry::default(),
+            node.kind.tag(),
+        ))
+        .expect("static author property contract"),
+    );
+    capabilities.mutable = false;
+    properties.insert(name("ui.allowed_properties"), capabilities);
     if node.id == document.root {
         properties.extend([
             property(
@@ -789,6 +826,11 @@ fn semantic_node(asset: AssetId, document: &EditorDocument, node: &UiNode) -> Se
                 SemanticValue::Text(document.stylesheet.clone()),
             ),
         ]);
+    }
+    if node.id == document.root {
+        if let Some(p) = properties.get_mut(&name("ui.stylesheet")) {
+            p.mutable = false;
+        }
     }
     SemanticNode {
         reference,

@@ -118,32 +118,49 @@ fn install_delayed_graph(app: &mut CellEditor) {
     );
 }
 
+fn wait_graph_trial(app: &mut CellEditor) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while app.application_run_ui.tasks.is_pending() {
+        let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
+        app.process_frame(frame, Vec2::new(1440., 1000.));
+        assert!(
+            std::time::Instant::now() < deadline,
+            "graph preparation timeout"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
+    app.process_frame(frame, Vec2::new(1440., 1000.));
+    assert!(
+        app.application_run_ui.shared.borrow().is_some(),
+        "{}",
+        app.application_run_ui.status
+    );
+}
 #[test]
-fn titlebar_blueprint_runs_and_stops_the_existing_runtime_without_author_changes() {
+fn titlebar_blueprint_trial_uses_application_runtime_and_retires_old_run_controls() {
     let (_temporary, mut app, _) = fixture();
     install_delayed_graph(&mut app);
     let before = app.project_controller.blueprint_snapshot().unwrap().clone();
     let run = action_id(&mut app, PrimaryAction::BlueprintRun);
-    let stop = action_id(&mut app, PrimaryAction::BlueprintStop);
+    let old_stop = action_id(&mut app, PrimaryAction::BlueprintStop);
     assert!(enabled(&app, run));
-    assert!(!enabled(&app, stop));
+    assert!(!enabled(&app, old_stop));
     assert!(activate(&mut app, run));
     assert!(
-        app.blueprint_run.is_running(),
-        "{}",
-        app.blueprint_run.status()
+        !activate(&mut app, old_stop),
+        "pre-run source cannot stop a new run generation"
     );
-    assert!(!enabled(&app, run));
+    wait_graph_trial(&mut app);
+    assert!(app.application_run_ui.running());
+    assert!(
+        !app.blueprint_run.is_running(),
+        "one ApplicationRun owns graph trials"
+    );
+    let stop = action_id(&mut app, PrimaryAction::ApplicationStop);
     assert!(enabled(&app, stop));
-    assert_eq!(
-        action_id(&mut app, PrimaryAction::BlueprintRun),
-        run,
-        "state updates retain button identity"
-    );
     assert!(activate(&mut app, stop));
-    app.sync_blueprint_runtime(6.);
-    assert!(!app.blueprint_run.is_running());
-    assert!(app.blueprint_run.status().contains("已终止"));
+    assert!(!app.application_run_ui.running());
     let after = app.project_controller.blueprint_snapshot().unwrap();
     assert_eq!(before.project_revision, after.project_revision);
     assert_eq!(before.document_revision, after.document_revision);
@@ -159,7 +176,7 @@ fn titlebar_rejects_old_blueprint_actions_after_ui_switch_and_return() {
     let old_run = action_id(&mut app, PrimaryAction::BlueprintRun);
     open(&mut app, ui);
     assert!(!activate(&mut app, old_run));
-    assert!(!app.blueprint_run.is_running());
+    assert!(!app.application_run_ui.running());
     assert_eq!(
         app.editor_documents.active_ui_views().unwrap().mode(),
         UiAuthorMode::Design
@@ -171,14 +188,15 @@ fn titlebar_rejects_old_blueprint_actions_after_ui_switch_and_return() {
         "A → B → A must invalidate the first mount's actions"
     );
     assert!(!activate(&mut app, old_run));
-    assert!(!app.blueprint_run.is_running());
+    assert!(!app.application_run_ui.running());
     assert!(activate(&mut app, new_run));
+    wait_graph_trial(&mut app);
     assert!(
-        app.blueprint_run.is_running(),
+        app.application_run_ui.running(),
         "{}",
-        app.blueprint_run.status()
+        app.application_run_ui.status
     );
-    let stop = action_id(&mut app, PrimaryAction::BlueprintStop);
+    let stop = action_id(&mut app, PrimaryAction::ApplicationStop);
     assert!(activate(&mut app, stop));
 }
 
@@ -235,7 +253,7 @@ fn titlebar_disables_actions_for_maximized_browser_and_modal_scope() {
     app.sync_editor_titlebar();
     assert!(!enabled(&app, run));
     assert!(activate(&mut app, run));
-    assert!(!app.blueprint_run.is_running());
+    assert!(!app.application_run_ui.running());
     app.handle_browser_action(ProjectBrowserAction::MaximizeRequested { maximized: false });
     settle(&mut app, None);
     assert!(enabled(&app, run));
@@ -252,7 +270,7 @@ fn titlebar_disables_actions_for_maximized_browser_and_modal_scope() {
     // A modal can open after layout but before this frame's queued action is handled.
     // Reject the still-enabled button using live visibility, before overlay scopes refresh.
     assert!(activate(&mut app, run));
-    assert!(!app.blueprint_run.is_running());
+    assert!(!app.application_run_ui.running());
     settle(&mut app, None);
     assert!(
         app.declarative
@@ -265,7 +283,7 @@ fn titlebar_disables_actions_for_maximized_browser_and_modal_scope() {
     );
     assert!(!enabled(&app, run));
     assert!(activate(&mut app, run));
-    assert!(!app.blueprint_run.is_running());
+    assert!(!app.application_run_ui.running());
 }
 
 #[test]
@@ -1097,4 +1115,94 @@ fn titlebar_preview_rejects_a_real_field_draft_and_keeps_the_candidate() {
         app.preview_error.is_none(),
         "UI preview feedback must not poison Scene preview state"
     );
+}
+
+#[test]
+fn stopping_run_workspace_restores_a_matching_author_document_owner() {
+    let (_temp, mut app, first) = fixture();
+    let second = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, second);
+    open(&mut app, first);
+    install_delayed_graph(&mut app);
+    let run = action_id(&mut app, PrimaryAction::BlueprintRun);
+    assert!(activate(&mut app, run));
+    wait_graph_trial(&mut app);
+    open(&mut app, second);
+    open(&mut app, first);
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(app.editor_documents.tabs, |w| {
+            let grid = w
+                .as_any_mut()
+                .downcast_mut::<eui_components::WorkbenchViewGrid>()
+                .unwrap();
+            let group = grid
+                .snapshot()
+                .groups
+                .iter()
+                .find(|g| g.view_order.iter().any(|view| view == "application-run"))
+                .unwrap()
+                .key
+                .clone();
+            grid.set_active_view(&group, "application-run");
+        });
+    let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
+    app.process_frame(frame, Vec2::new(1440., 1000.));
+    let stop = action_id(&mut app, PrimaryAction::ApplicationStop);
+    assert!(activate(&mut app, stop));
+    settle(&mut app, None);
+    let active = app
+        .editor_documents
+        .active_titlebar_document(&app.declarative)
+        .expect("visible author tab and controller must agree after stopping runtime workspace");
+    assert_eq!(
+        app.project_controller.active_document(),
+        Some((active.1, active.2))
+    );
+}
+
+#[test]
+fn stopping_run_preserves_a_dispatched_author_command_and_restores_its_owner() {
+    let (_temp, mut app, first) = fixture();
+    let second = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, second);
+    open(&mut app, first);
+    install_delayed_graph(&mut app);
+    let run = action_id(&mut app, PrimaryAction::BlueprintRun);
+    assert!(activate(&mut app, run));
+    wait_graph_trial(&mut app);
+    let before = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .len();
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    // This is the same formal author intent used by a concurrent authorized Command caller.
+    app.apply_blueprint_action(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Create {
+            template: NodeTemplate::Float,
+            position: Vec2::new(200., 200.),
+        },
+    });
+    assert!(app.project_controller.has_pending_author_operation());
+    let stop = action_id(&mut app, PrimaryAction::ApplicationStop);
+    assert!(activate(&mut app, stop));
+    assert!(
+        app.project_controller.has_pending_author_operation(),
+        "Stop must leave the accepted write and its exact receipt consumable"
+    );
+    let active = app
+        .editor_documents
+        .active_titlebar_document(&app.declarative)
+        .expect("pending author's tab is restored");
+    assert_eq!(active.1, first);
+    settle(&mut app, None);
+    let after = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(after.asset, first);
+    assert_eq!(after.document.nodes.len(), before + 1);
+    assert!(app.application_run_ui.shared.borrow().is_none());
 }

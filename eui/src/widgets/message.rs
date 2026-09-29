@@ -148,6 +148,11 @@ impl MessageItem {
         &self.content
     }
 
+    /// Explicit content color; None uses the Message host's resolved style.
+    pub const fn text_color(&self) -> Option<Color32> {
+        self.text_color
+    }
+
     pub const fn kind(&self) -> MessageKind {
         self.kind
     }

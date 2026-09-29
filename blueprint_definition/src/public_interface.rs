@@ -65,11 +65,20 @@ impl PublicInterfaceSignature {
                 }
             }
         }
-        if (self.kind == InterfaceKind::Event && !self.outputs.is_empty())
-            || (self.kind == InterfaceKind::Property && self.outputs.len() != 1)
-            || (self.kind == InterfaceKind::Command && !self.outputs.is_empty())
-        {
-            return Err(invalid("invalid public interface shape"));
+        if self.kind == InterfaceKind::Property && self.outputs.len() != 1 {
+            return Err(invalid(
+                "Property requires exactly one typed output. Bind behavior.variable and use behavior.interface_set with behavior.mode=read_only/read_write to explicitly complete empty ports.",
+            ));
+        }
+        if self.kind == InterfaceKind::Event && !self.outputs.is_empty() {
+            return Err(invalid(
+                "Event public signature has inputs only; outputs must be empty.",
+            ));
+        }
+        if self.kind == InterfaceKind::Command && !self.outputs.is_empty() {
+            return Err(invalid(
+                "Command public signature has optional input and no data outputs; choose Function for a return value.",
+            ));
         }
         Ok(())
     }
@@ -181,7 +190,7 @@ impl BlueprintDefinition {
     }
 }
 pub fn uses_public_interface_features(definition: &BlueprintDefinition) -> bool {
-    !definition.imports.is_empty() || definition.graphs.iter().flat_map(|g| &g.data.nodes).any(|n| matches!(n.property, NodeProperty::PublicInterface(_)) || matches!(&n.property,NodeProperty::HostCall(p) if matches!(p.operation,Some(HostOperation::SceneGetPrefabInstance|HostOperation::AnimatorGetPhase))))
+    !definition.imports.is_empty() || definition.graphs.iter().flat_map(|g| &g.data.nodes).any(|n| matches!(n.property, NodeProperty::PublicInterface(_)) || matches!(&n.property,NodeProperty::HostCall(p) if matches!(p.operation,Some(HostOperation::SceneGetPrefabInstance|HostOperation::AnimatorGetPhase|HostOperation::SceneDestroyPrefab))))
 }
 /// Same derivation used by both local copies and references to members of a copied target.
 pub fn copied_behavior_identity<T: cell_id::TypedCellId>(
@@ -224,7 +233,7 @@ fn validate_public_sync_graph(
                 | NodeTemplate::PublicCall
                 | NodeTemplate::SetPublicProperty
                 | NodeTemplate::SubscribePublicSignal
-        ) || matches!(&node.property,NodeProperty::HostCall(p) if matches!(p.operation,Some(HostOperation::UiMount|HostOperation::UiClose)))
+        ) || matches!(&node.property,NodeProperty::HostCall(p) if matches!(p.operation,Some(HostOperation::UiMount|HostOperation::UiClose|HostOperation::SceneDestroyPrefab)))
         {
             return Err(invalid(
                 "public synchronous entry cannot suspend or call another owner",

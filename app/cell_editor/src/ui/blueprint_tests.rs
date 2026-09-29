@@ -288,6 +288,24 @@ fn message_texts(app: &CellEditor) -> Vec<String> {
         .unwrap()
 }
 
+fn message_colors(app: &CellEditor) -> Vec<Option<math::Color32>> {
+    let id = app.declarative.output().id("blueprint-messages").unwrap();
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |w| {
+            w.as_any()
+                .downcast_ref::<crate::blueprint_messages::BlueprintMessages>()
+                .unwrap()
+                .message
+                .items()
+                .iter()
+                .map(eui::MessageItem::text_color)
+                .collect()
+        })
+        .unwrap()
+}
+
 fn semantic_point(app: &CellEditor, label: &str) -> Vec2 {
     fn find<'a>(node: &'a SemanticsNode, label: &str) -> Option<&'a SemanticsNode> {
         if node.semantics.label.as_deref() == Some(label)
@@ -319,6 +337,79 @@ fn click(app: &mut CellEditor, label: &str) {
     collector.primary_released();
     input(app, &mut collector);
     settle(app, None);
+}
+
+fn wait_application_trial(app: &mut CellEditor) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while app.application_run_ui.tasks.is_pending() {
+        let frame = app.update(&Default::default(), SIZE);
+        app.process_frame(frame, SIZE);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "trial preparation timeout"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let frame = app.update(&Default::default(), SIZE);
+    app.process_frame(frame, SIZE);
+    assert!(
+        app.application_run_ui.shared.borrow().is_some(),
+        "{}",
+        app.application_run_ui.status
+    );
+}
+fn activate_trial_view(app: &mut CellEditor, key: &str) {
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(app.editor_documents.tabs, |w| {
+            let grid = w
+                .as_any_mut()
+                .downcast_mut::<eui_components::WorkbenchViewGrid>()
+                .unwrap();
+            let group = grid
+                .snapshot()
+                .groups
+                .iter()
+                .find(|g| g.view_order.iter().any(|view| view == key))
+                .unwrap()
+                .key
+                .clone();
+            grid.set_active_view(&group, key);
+        });
+    let mut frame = eui::UiFrame::default();
+    frame.actions.push(
+        UiAction::new(app.editor_documents.tabs, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text(key.into())),
+            },
+        ),
+    );
+    app.process_frame(frame, SIZE);
+    settle(app, None);
+}
+fn activate_author_view(app: &mut CellEditor, asset: db::AssetId) {
+    let key = format!(
+        "{}/{}",
+        app.project_controller.current_project_id().unwrap(),
+        asset
+    );
+    activate_trial_view(app, &key);
+}
+fn trial_id(app: &CellEditor) -> ::blueprint::RunId {
+    app.application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .run
+        .observe()
+        .run
+}
+fn advance_trial(app: &mut CellEditor, seconds: f32) {
+    app.update_application_run(seconds);
+    app.sync_blueprint_runtime(0.);
 }
 
 fn drag_start(app: &mut CellEditor, template: NodeTemplate) -> UiInputCollector {
@@ -529,15 +620,30 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
         "blueprint.value",
         SemanticValue::Text("Saved author output".into()),
     );
-    connect(&mut editor, begin, 0, print);
-    click(&mut editor, "执行");
-    assert!(!editor.blueprint_run.is_running());
-    assert_eq!(message_texts(&editor), ["Saved author output"]);
-    click(&mut editor, "执行");
-    assert_eq!(
-        message_texts(&editor),
-        ["Saved author output", "Saved author output"]
+    property(
+        &mut editor,
+        print,
+        "blueprint.text_color",
+        SemanticValue::Text("red".into()),
     );
+    connect(&mut editor, begin, 0, print);
+    click(&mut editor, "试跑当前图");
+    wait_application_trial(&mut editor);
+    assert!(!editor.application_run_ui.running());
+    assert_eq!(message_texts(&editor), ["Saved author output"]);
+    assert_eq!(
+        message_colors(&editor),
+        [Some(math::Color32::from_rgba_unmultiplied(
+            255, 56, 64, 255
+        ))]
+    );
+    let first_run = trial_id(&editor);
+    activate_author_view(&mut editor, asset);
+    click(&mut editor, "试跑当前图");
+    wait_application_trial(&mut editor);
+    assert_ne!(trial_id(&editor), first_run);
+    assert_eq!(message_texts(&editor), ["Saved author output"]);
+    activate_author_view(&mut editor, asset);
     click(&mut editor, "保存蓝图");
     assert!(
         !editor
@@ -570,8 +676,15 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
             .len(),
         1
     );
-    click(&mut reopened, "执行");
+    click(&mut reopened, "试跑当前图");
+    wait_application_trial(&mut reopened);
     assert_eq!(message_texts(&reopened), ["Saved author output"]);
+    assert_eq!(
+        message_colors(&reopened),
+        [Some(math::Color32::from_rgba_unmultiplied(
+            255, 56, 64, 255
+        ))]
+    );
 }
 
 #[test]
@@ -722,7 +835,7 @@ fn gui_blueprint_title_uses_session_acceptance_before_save() {
 }
 
 #[test]
-fn real_run_stop_and_author_or_document_change_cancel_delayed_output() {
+fn real_graph_trial_stop_and_frozen_author_or_document_changes_keep_explicit_target() {
     let (_temporary, mut editor, asset) = fixture();
     let other = create_asset(&mut editor, ProjectAssetTemplate::Blueprint);
     open(&mut editor, asset);
@@ -743,36 +856,87 @@ fn real_run_stop_and_author_or_document_change_cancel_delayed_output() {
     );
     connect(&mut editor, begin, 0, delay);
     connect(&mut editor, delay, 2, print);
-    click(&mut editor, "执行");
-    assert!(editor.blueprint_run.is_running());
+    let before_main = editor.project_controller.automation_session().unwrap();
+    let initial_main = pollster::block_on(
+        before_main.query_entrypoint(cell_project::ProjectEntrypointQuery {
+            project: before_main.manifest().project_id,
+            expected_revision: editor
+                .project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .project_revision,
+            role: "main".into(),
+        }),
+    )
+    .unwrap()
+    .entry;
+    click(&mut editor, "试跑当前图");
+    wait_application_trial(&mut editor);
+    assert!(editor.application_run_ui.running());
     assert!(message_texts(&editor).is_empty());
-    click(&mut editor, "终止");
-    editor.sync_blueprint_runtime(6.);
-    assert!(!editor.blueprint_run.is_running());
+    click(&mut editor, "终止运行");
+    advance_trial(&mut editor, 6.);
+    assert!(!editor.application_run_ui.running());
     assert!(message_texts(&editor).is_empty());
-    click(&mut editor, "执行");
+    activate_author_view(&mut editor, asset);
+    click(&mut editor, "试跑当前图");
+    wait_application_trial(&mut editor);
+    let frozen_run = trial_id(&editor);
+    activate_author_view(&mut editor, asset);
     property(
         &mut editor,
         print,
         "blueprint.value",
         SemanticValue::Text("edited output".into()),
     );
-    editor.sync_blueprint_runtime(6.);
-    assert!(!editor.blueprint_run.is_running());
-    assert!(message_texts(&editor).is_empty());
-    click(&mut editor, "执行");
+    assert!(editor.application_run_ui.running());
+    assert_eq!(trial_id(&editor), frozen_run);
     open(&mut editor, other);
-    editor.sync_blueprint_runtime(6.);
-    assert!(!editor.blueprint_run.is_running());
-    assert!(message_texts(&editor).is_empty());
-    open(&mut editor, asset);
-    click(&mut editor, "执行");
-    editor.sync_blueprint_runtime(6.);
+    assert!(editor.application_run_ui.running());
+    assert_eq!(trial_id(&editor), frozen_run);
+    assert!(
+        editor
+            .application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .run
+            .observe()
+            .source_stale
+    );
+    activate_trial_view(&mut editor, "application-run");
+    advance_trial(&mut editor, 6.);
+    assert_eq!(
+        message_texts(&editor),
+        ["delayed author output"],
+        "frozen execution uses the confirmed original body"
+    );
+    click(&mut editor, "终止运行");
+    activate_author_view(&mut editor, asset);
+    click(&mut editor, "试跑当前图");
+    wait_application_trial(&mut editor);
+    assert_ne!(trial_id(&editor), frozen_run);
+    advance_trial(&mut editor, 6.);
     assert_eq!(message_texts(&editor), ["edited output"]);
     open(&mut editor, other);
     assert!(
         message_texts(&editor).is_empty(),
-        "message widget is destroyed by its EUI overlay lifecycle"
+        "run messages never paint over another author canvas"
+    );
+    let current = before_main.current_explorer_snapshot().unwrap();
+    assert_eq!(
+        pollster::block_on(
+            before_main.query_entrypoint(cell_project::ProjectEntrypointQuery {
+                project: current.project_id,
+                expected_revision: cell_project::ProjectRevision::new(current.generation),
+                role: "main".into()
+            })
+        )
+        .unwrap()
+        .entry,
+        initial_main,
+        "graph trial never rewrites main"
     );
 }
 

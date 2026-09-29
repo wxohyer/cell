@@ -1,4 +1,11 @@
-use super::{native::Server, protocol::*};
+use super::{RuntimeAccess, RuntimeIntent, native::Server, protocol::*};
+#[path = "import_engine.rs"]
+mod import_engine;
+#[path = "lifecycle_engine.rs"]
+mod lifecycle_engine;
+use import_engine::ImportLease;
+#[path = "runtime_engine.rs"]
+mod runtime_engine;
 use cell_project::{
     AuthorizationRequirement, ProjectPreparedCommand, ProjectPreparedDomainMigration,
     ProjectSessionHandle,
@@ -21,6 +28,7 @@ pub struct HostContext<'a> {
     /// Workbench observations only. Author content must use authorized query ports.
     pub state: Value,
     pub busy: bool,
+    pub runtime_access: Option<RuntimeAccess>,
     pub authorize: &'a dyn Fn(&str, &[AuthorizationRequirement]) -> bool,
 }
 struct Receipt {
@@ -47,6 +55,17 @@ struct PreparedMigration {
     created: Instant,
 }
 enum Finished {
+    ImportPrepared(Result<scene_editor::PreparedGltfImport, BridgeError>),
+    ImportCleaned {
+        handle: String,
+        result: Result<(), BridgeError>,
+    },
+    Runtime {
+        intent: RuntimeIntent,
+        access: Option<RuntimeAccess>,
+        expected_revision: cell_project::ProjectRevision,
+        check: Result<(), BridgeError>,
+    },
     Migration(Result<ProjectPreparedDomainMigration, BridgeError>),
     Value(Reply),
     View {
@@ -87,6 +106,10 @@ pub struct Automation {
     in_flight: bool,
     mutating: bool,
     completed_results: Vec<CompletedProjectResult>,
+    runtime_pending: HashMap<String, (u64, u64)>,
+    lifecycle_pending: HashMap<String, (u64, u64, String)>,
+    imports: HashMap<String, ImportLease>,
+    import_cleanup_receipts: HashMap<String, String>,
 }
 impl Automation {
     pub fn start(wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, BridgeError> {
@@ -106,6 +129,10 @@ impl Automation {
             in_flight: false,
             mutating: false,
             completed_results: Vec::new(),
+            runtime_pending: HashMap::new(),
+            lifecycle_pending: HashMap::new(),
+            imports: HashMap::new(),
+            import_cleanup_receipts: HashMap::new(),
         })
     }
     pub fn instance(&self) -> &Instance {
@@ -138,9 +165,54 @@ impl Automation {
         });
         self.tombstones
             .retain(|_, v| v.terminal_at.elapsed() < Duration::from_secs(TOMBSTONE_TTL_SECONDS));
+        self.poll_lifecycle(&ctx, view);
+        for (operation, (generation, sequence)) in self.runtime_pending.clone() {
+            if ctx.busy || self.in_flight {
+                continue;
+            }
+            let result = if generation != ctx.session_generation {
+                Err(BridgeError::new(
+                    "instance_changed",
+                    "project changed during run preparation",
+                ))
+            } else if !(ctx.authorize)("run.start", &[]) {
+                denied()
+            } else {
+                view(ViewIntent::RuntimePoll { sequence })
+            };
+            // Polling performs no effect. A transient author lock/version race postpones the read,
+            // never issues another Start and never rewrites its original preparation identity.
+            if matches!(&result,Err(error) if matches!(error.code.as_str(),"busy"|"revision_conflict"))
+            {
+                continue;
+            }
+            if !matches!(&result,Ok(v) if v["runtime_pending"]==true) {
+                self.runtime_pending.remove(&operation);
+                let state = terminal(result);
+                let bytes = encode_bounded(&state, MAX_RESULT_BYTES)
+                    .map(|b| b.len())
+                    .unwrap_or(MAX_RESULT_BYTES);
+                self.receipts.insert(
+                    operation,
+                    Receipt {
+                        bytes,
+                        generation,
+                        state,
+                        changed: Instant::now(),
+                    },
+                );
+            }
+        }
         while let Ok(completion) = self.rx.try_recv() {
             self.in_flight = false;
             self.mutating = false;
+            if let Finished::ImportCleaned { handle, result } = &completion.result {
+                self.complete_import_cleanup(handle.clone(), result.clone());
+                continue;
+            }
+            if let Finished::Value(result) = &completion.result {
+                self.finish_import_apply(&completion.id, result);
+            }
             if let Finished::Value(Ok(value)) = &completion.result {
                 if let Ok(result) =
                     serde_json::from_value::<cell_project::ProjectCommandResult>(value.clone())
@@ -153,6 +225,55 @@ impl Automation {
                 }
             }
             let state = match completion.result {
+                Finished::ImportPrepared(result) => {
+                    self.complete_import(&completion.id, completion.generation, result, &ctx)
+                }
+                Finished::ImportCleaned { .. } => {
+                    unreachable!("cleanup completions use their dedicated receipt identity")
+                }
+                Finished::Runtime {
+                    intent,
+                    access,
+                    expected_revision,
+                    check,
+                } => terminal(check.and_then(|_| {
+                    if completion.generation != ctx.session_generation
+                        || access != ctx.runtime_access
+                    {
+                        return Err(BridgeError::new(
+                            "instance_changed",
+                            "run or project changed during runtime authorization",
+                        ));
+                    }
+                    if ctx.busy {
+                        return Err(BridgeError::new(
+                            "busy",
+                            "Host has an active author operation",
+                        ));
+                    }
+                    if !(ctx.authorize)(&completion.operation, &[]) {
+                        return denied();
+                    }
+                    let session = ctx
+                        .session
+                        .as_ref()
+                        .ok_or_else(|| BridgeError::new("instance_changed", "project closed"))?;
+                    if session
+                        .current_explorer_snapshot()
+                        .map_err(BridgeError::from)?
+                        .generation
+                        != expected_revision.value()
+                    {
+                        return Err(BridgeError::new(
+                            "revision_conflict",
+                            "project changed during runtime authorization",
+                        ));
+                    }
+                    view(ViewIntent::Runtime {
+                        operation: completion.id.clone(),
+                        control: intent,
+                    })
+                })),
                 Finished::Migration(result) => match result {
                     Err(error) => OperationState::Failed { error },
                     Ok(plan) => {
@@ -379,12 +500,30 @@ impl Automation {
                     }
                 },
             };
+            let state = match state {
+                OperationState::Completed { ref result } if result["runtime_pending"] == true => {
+                    if let Some(sequence) = result["sequence"].as_u64() {
+                        self.runtime_pending
+                            .insert(completion.id.clone(), (completion.generation, sequence));
+                        OperationState::Pending
+                    } else {
+                        OperationState::Failed {
+                            error: BridgeError::new(
+                                "internal",
+                                "Host pending runtime result has no sequence",
+                            ),
+                        }
+                    }
+                }
+                state => state,
+            };
             if let Some(receipt) = self.receipts.get_mut(&completion.id) {
                 receipt.bytes = serde_json::to_vec(&state).map_or(MAX_RESULT_BYTES, |v| v.len());
                 receipt.state = state;
                 receipt.changed = Instant::now();
             }
         }
+        self.maintain_imports(ctx.session_generation, ctx.busy);
         for _ in 0..8 {
             let Ok(incoming) = self.server.incoming.try_recv() else {
                 break;
@@ -430,9 +569,19 @@ impl Automation {
         }
         match envelope.request {
             Request::Attach => unreachable!(),
+            Request::Runtime { intent } => self.start_runtime(intent, request_id, ctx),
+            Request::Import3dPrepare {
+                path,
+                destination,
+                label,
+                expected_revision,
+            } => self.start_import(path, destination, label, expected_revision, request_id, ctx),
+            Request::Import3dCancel { prepared } => self.cancel_import(prepared, request_id, ctx),
+            Request::Project { intent } => self.start_lifecycle(intent, request_id, ctx, _view),
             Request::State => Ok(ctx.state.clone()),
             Request::Capabilities => {
                 let mut capabilities = host_capabilities(ctx);
+                capabilities["import_staging"] = json!({"jobs":self.imports.len(),"reserved_output_bytes":self.imports.values().map(|lease|lease.budget).sum::<u64>(),"unresolved":self.imports.values().filter(|lease|matches!(lease.status,import_engine::ImportStatus::Unknown|import_engine::ImportStatus::CleanupFailed)).count()});
                 capabilities["schemas"] = super::schema::bundle();
                 Ok(capabilities)
             }
@@ -443,7 +592,7 @@ impl Automation {
                 let operation = canonical_operation_id(&operation);
                 Ok(match self.receipts.get(&operation) {
                     Some(receipt) if receipt.generation == ctx.session_generation => {
-                        json!({"operation":operation,"session_generation":receipt.generation,"receipt":receipt.state})
+                        json!({"operation":operation,"session_generation":receipt.generation,"receipt":receipt.state,"runtime_preparation":self.runtime_pending.get(&operation).map(|(_,sequence)|json!({"sequence":sequence}))})
                     }
                     Some(_) => {
                         return Err(BridgeError::new(
@@ -470,7 +619,12 @@ impl Automation {
             Request::View { intent } => {
                 if matches!(
                     intent,
-                    ViewIntent::PreviewObserve { .. } | ViewIntent::PreviewPerform { .. }
+                    ViewIntent::PreviewObserve { .. }
+                        | ViewIntent::PreviewPerform { .. }
+                        | ViewIntent::Runtime { .. }
+                        | ViewIntent::RuntimePoll { .. }
+                        | ViewIntent::Project { .. }
+                        | ViewIntent::ProjectPoll { .. }
                 ) {
                     return Err(BridgeError::new(
                         "invalid_request",
@@ -572,7 +726,7 @@ impl Automation {
             )
             .with_operation(request_id));
         }
-        if self.in_flight || ctx.busy {
+        if self.in_flight || ctx.busy || !self.lifecycle_pending.is_empty() {
             return Err(BridgeError::new(
                 "busy",
                 "Host has an active project operation",
@@ -596,6 +750,12 @@ impl Automation {
             .clone()
             .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
         let asset = match &intent {
+            ViewIntent::Runtime { .. }
+            | ViewIntent::RuntimePoll { .. }
+            | ViewIntent::Project { .. }
+            | ViewIntent::ProjectPoll { .. } => {
+                return Err(BridgeError::new("invalid_request", "use runtime protocol"));
+            }
             ViewIntent::ActivateDocument { asset }
             | ViewIntent::SetMode { asset, .. }
             | ViewIntent::Fit { asset }
@@ -672,7 +832,7 @@ impl Automation {
             )
             .with_operation(request_id));
         }
-        if self.in_flight || ctx.busy {
+        if self.in_flight || ctx.busy || !self.lifecycle_pending.is_empty() {
             return Err(BridgeError::new(
                 "busy",
                 "host has an active project operation",
@@ -742,6 +902,7 @@ impl Automation {
             {
                 return denied();
             }
+            self.mark_import_apply(prepared, &request_id);
             Some(self.prepared.remove(prepared).unwrap().plan)
         } else {
             None
@@ -913,6 +1074,22 @@ fn observation_asset(state: &Value) -> Option<db::AssetId> {
 }
 fn host_capabilities(ctx: &HostContext<'_>) -> Value {
     let mut capabilities = capabilities();
+    capabilities["operation_grants"] = json!(
+        super::lifecycle_protocol::inputs()
+            .into_iter()
+            .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
+            .chain(
+                super::runtime_schema::inputs()
+                    .into_iter()
+                    .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
+            )
+            .chain(
+                super::import_protocol::inputs()
+                    .into_iter()
+                    .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
+            )
+            .collect::<std::collections::BTreeMap<_, _>>()
+    );
     capabilities["write_enabled"] = json!((ctx.authorize)("command.apply", &[]));
     capabilities
 }
@@ -1153,6 +1330,7 @@ mod tests {
             session_generation: generation,
             state: json!({"observation_generation":5,"project":session.manifest().project_id}),
             busy: false,
+            runtime_access: None,
             authorize: &|_, _| true,
         }
     }
@@ -1311,6 +1489,7 @@ mod tests {
         assert_eq!(revision(&session), rev);
         let ctx = HostContext {
             busy: true,
+            runtime_access: None,
             ..context(&session, 0)
         };
         let envelope = Envelope {
@@ -1643,6 +1822,7 @@ mod failure_tests {
             session_generation: 0,
             state: json!({}),
             busy: false,
+            runtime_access: None,
             authorize: &|_, _| true,
         };
         let command = cell_project::ProjectCommand::CreateFolder {
@@ -1762,6 +1942,7 @@ mod failure_tests {
                 session_generation: 0,
                 state: json!({}),
                 busy: false,
+                runtime_access: None,
                 authorize: &|_, _| false,
             },
             &mut |_| Ok(json!({})),
@@ -1861,6 +2042,7 @@ mod acknowledgement_tests {
             session_generation: generation,
             state: json!({}),
             busy: false,
+            runtime_access: None,
             authorize: &|_, _| true,
         }
     }

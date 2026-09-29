@@ -77,6 +77,9 @@ fn behavior(ids: &mut SequenceIdGenerator) -> SceneEmbeddedBehavior {
     }
 }
 async fn fixture() -> Fixture {
+    fixture_impl(false).await
+}
+async fn fixture_impl(trial: bool) -> Fixture {
     let mut ids = SequenceIdGenerator::new(73_500_000);
     let project = ids.generate();
     let root = ids.generate();
@@ -104,6 +107,34 @@ async fn fixture() -> Fixture {
     let mut prefab_doc = PrefabDocument::new(prefab, "Engine");
     prefab_doc = prefab_doc.migrate_behavior().unwrap().unwrap();
     prefab_doc.scene.behavior = Some(behavior(&mut ids));
+    if trial {
+        use blueprint_editor::*;
+        let definition = &mut prefab_doc.scene.behavior.as_mut().unwrap().definition;
+        let graph = ids.generate();
+        let entry = ids.generate();
+        let event = ids.generate();
+        let mut data = GraphData::default();
+        data.nodes
+            .push(NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.]));
+        definition.graphs.push(GraphDefinition {
+            id: graph,
+            name: "Prefab Trial".into(),
+            data,
+        });
+        definition.events.push(EventDeclaration {
+            id: event,
+            name: "prefab.ready".into(),
+            parameters: vec![],
+        });
+        definition.handlers.push(EventHandlerDeclaration {
+            id: ids.generate(),
+            event,
+            graph,
+            entry,
+            target: None,
+            host_event: "prefab.ready".into(),
+        });
+    }
     let entity = prefab_doc.root;
     let mut scene = SceneDocument::new("Lesson")
         .migrate_behavior()
@@ -309,6 +340,194 @@ fn child_owners(host: &RuntimeSceneHost, parent: OwnerHandle) -> Vec<OwnerHandle
         .copied()
         .collect()
 }
+
+#[test]
+fn static_prefab_destroy_is_queued_once_and_retires_only_its_runtime_namespace() {
+    pollster::block_on(async {
+        let f = fixture().await;
+        let authors = f.session.state().working_copies.clone();
+        let revision = f.session.revision();
+        let history = f.session.history_state();
+        let mut host = host(&f);
+        let mut run = ApplicationRun::start(f.prepared.clone(), &mut host).unwrap();
+        let parent = run.root_owner();
+        let children = child_owners(&host.scene_host, parent);
+        let a = children[0];
+        let b = children[1];
+        let prefix = host.scene_host.records[&a].prefix.unwrap();
+        let remaining = host.scene_host.records[&b].prefix.unwrap();
+        let caller = scope(&host.scene_host, parent);
+        let args = BTreeMap::from([("target".into(), Value::Handle(RuntimeHandle::Owner(a)))]);
+        for _ in 0..2 {
+            host.scene_host
+                .command(
+                    &caller,
+                    &call(),
+                    HostOperation::SceneDestroyPrefab,
+                    args.clone(),
+                )
+                .unwrap();
+        }
+        assert!(host.scene_host.records.contains_key(&a));
+        let plans = host.scene_host.take_prefab_close_plans(run.session());
+        assert_eq!(plans, vec![RuntimePrefabClosePlan { target: a }]);
+        run.session_mut().close_owner(a, &mut host).unwrap();
+        assert!(
+            run.session()
+                .validate_handle(RuntimeHandle::Owner(a))
+                .is_err()
+        );
+        assert!(host.scene_host.records.contains_key(&b));
+        let render = host.scene_host.render_source(parent).unwrap();
+        let projection = render.render_snapshot().unwrap().projection;
+        assert!(!projection.entities.iter().any(|entity| matches!(entity.id, ProjectedEntityId::Prefab { instance, .. } if instance == prefix)));
+        assert!(projection.entities.iter().any(|entity| matches!(entity.id, ProjectedEntityId::Prefab { instance, .. } if instance == remaining)));
+        drop(render);
+        assert!(
+            host.scene_host
+                .command(&caller, &call(), HostOperation::SceneDestroyPrefab, args)
+                .is_err()
+        );
+        let other = scope(&host.scene_host, b);
+        assert!(
+            host.scene_host
+                .command(
+                    &other,
+                    &call(),
+                    HostOperation::SceneDestroyPrefab,
+                    BTreeMap::from([(
+                        "target".into(),
+                        Value::Handle(RuntimeHandle::Owner(parent))
+                    )])
+                )
+                .is_err()
+        );
+        assert_eq!(f.session.state().working_copies, authors);
+        assert_eq!(f.session.revision(), revision);
+        assert_eq!(f.session.history_state(), history);
+    });
+}
+
+#[test]
+fn source_allocation_budget_charges_distinct_ram_and_keeps_shared_pins() {
+    let bytes: Arc<[u8]> = vec![1u8; 16].into();
+    let same = bytes.clone();
+    let duplicate: Arc<[u8]> = bytes.to_vec().into();
+    assert_eq!(
+        db::BlobId::for_bytes(&bytes),
+        db::BlobId::for_bytes(&duplicate)
+    );
+    let mut budget = SourceAllocationBudget::default();
+    for value in [&bytes, &same, &duplicate] {
+        budget
+            .allocation(value.as_ptr() as usize, value.len() as u64)
+            .unwrap();
+    }
+    assert_eq!(budget.bytes, 32);
+    assert_eq!(budget.allocations.len(), 2);
+    // Admission uses declared actual allocation lengths; the test need not
+    // allocate half a gigabyte to exercise the run-wide overflow boundary.
+    assert!(
+        budget
+            .allocation(1, SourceAllocationBudget::MAX_BYTES)
+            .is_err()
+    );
+    assert_eq!(same.as_ref(), &[1; 16]);
+}
+
+#[test]
+fn frozen_source_pool_bounds_distinct_snapshots_and_counts_shared_source_once() {
+    pollster::block_on(async {
+        let f = fixture().await;
+        let source = &f.prepared.scenes[&f.prepared.frozen.root].source;
+        let mut budget = SourceAllocationBudget::default();
+        budget.source(source).unwrap();
+        let before = budget.bytes;
+        budget.source(&source.clone()).unwrap();
+        assert_eq!(budget.bytes, before);
+        let distinct: Vec<_> = (0..SourceAllocationBudget::MAX_SOURCES)
+            .map(|_| Arc::new(source.as_ref().clone()))
+            .collect();
+        for snapshot in distinct
+            .iter()
+            .take(SourceAllocationBudget::MAX_SOURCES - 1)
+        {
+            budget.source(snapshot).unwrap();
+        }
+        assert_eq!(budget.sources.len(), SourceAllocationBudget::MAX_SOURCES);
+        assert!(budget.source(distinct.last().unwrap()).is_err());
+        assert!(budget.bytes > before);
+    });
+}
+
+#[test]
+fn navigation_work_belongs_to_application_and_detach_does_not_cancel_preparation() {
+    pollster::block_on(async {
+        let f = fixture().await;
+        let mut host = host(&f);
+        let mut run = ApplicationRun::start(f.prepared.clone(), &mut host).unwrap();
+        let root = run.root_owner();
+        let app = run.application_owner();
+        let caller = scope(&host.scene_host, root);
+        assert_eq!(
+            host.scene_host
+                .task_lifetime(&caller, HostOperation::SceneReplace),
+            HostTaskLifetime::Application(app)
+        );
+        assert_eq!(
+            host.scene_host
+                .task_lifetime(&caller, HostOperation::SceneInstantiatePrefab),
+            HostTaskLifetime::Invocation
+        );
+        host.scene_host.prepared.remove(&f.prepared.frozen.root);
+        let ticket = host
+            .scene_host
+            .begin_task(
+                &caller,
+                &call(),
+                HostOperation::SceneReplace,
+                BTreeMap::from([(
+                    "resource".into(),
+                    Value::Resource(frozen_reference(&f.prepared.frozen, f.root, None).unwrap()),
+                )]),
+            )
+            .unwrap();
+        let request = host.scene_host.take_preparation_requests().pop().unwrap();
+        host.scene_host.cancel_task_with_disposition(
+            &caller,
+            ticket,
+            CancelDisposition::DetachReceipt,
+        );
+        run.session_mut().close_owner(root, &mut host).unwrap();
+        assert_eq!(host.scene_host.pending_len(), 1);
+        assert_eq!(host.scene_host.pending[0].service_owner, app);
+        assert!(!request.context.cancellation.is_cancelled());
+        assert!(
+            host.scene_host
+                .deliver_preparation(
+                    request.sequence,
+                    Ok(f.prepared.scenes[&f.prepared.frozen.root].as_ref().clone())
+                )
+                .unwrap()
+        );
+        host.scene_host.cancel_task_with_disposition(
+            &caller,
+            ticket,
+            CancelDisposition::CancelWork,
+        );
+        assert_eq!(host.scene_host.pending_len(), 0);
+        assert!(request.context.cancellation.is_cancelled());
+        assert!(
+            !host
+                .scene_host
+                .deliver_preparation(
+                    request.sequence,
+                    Err("late after application cancel".into())
+                )
+                .unwrap()
+        );
+    });
+}
 #[test]
 fn real_project_two_static_prefab_owners_isolate_trs_active_and_preserve_author_history() {
     pollster::block_on(async {
@@ -482,6 +701,7 @@ fn dynamic_prefab_uses_view_namespace_and_retirement_removes_every_composed_enti
         let source = scope(&host.scene_host, root);
         let plan = RuntimeInstallPlan {
             sequence: 900,
+            service_owner: source.owner,
             scope: source,
             ticket: HostTaskHandle {
                 instance: source.instance,
@@ -548,15 +768,21 @@ fn failed_or_cancelled_preparation_completes_plan_without_replacing_current_scen
         let run = ApplicationRun::start(f.prepared.clone(), &mut host).unwrap();
         let root = run.root_owner();
         let caller = scope(&host.scene_host, root);
-        let resource = frozen_reference(&f.prepared.frozen, f.root, None).unwrap();
-        host.scene_host.prepared.remove(&f.prepared.frozen.root);
+        let resource = frozen_reference(&f.prepared.frozen, f.prefab, None).unwrap();
+        host.scene_host.prepared.remove(&FrozenAssetKey {
+            asset: f.prefab,
+            pinned: None,
+        });
         let ticket = host
             .scene_host
             .begin_task(
                 &caller,
                 &call(),
-                HostOperation::SceneReplace,
-                BTreeMap::from([("resource".into(), Value::Resource(resource))]),
+                HostOperation::SceneInstantiatePrefab,
+                BTreeMap::from([
+                    ("resource".into(), Value::Resource(resource)),
+                    ("scene".into(), Value::Handle(RuntimeHandle::Owner(root))),
+                ]),
             )
             .unwrap();
         let request = host.scene_host.take_preparation_requests().pop().unwrap();
@@ -578,8 +804,11 @@ fn failed_or_cancelled_preparation_completes_plan_without_replacing_current_scen
             .begin_task(
                 &caller,
                 &call(),
-                HostOperation::SceneReplace,
-                BTreeMap::from([("resource".into(), Value::Resource(resource))]),
+                HostOperation::SceneInstantiatePrefab,
+                BTreeMap::from([
+                    ("resource".into(), Value::Resource(resource)),
+                    ("scene".into(), Value::Handle(RuntimeHandle::Owner(root))),
+                ]),
             )
             .unwrap();
         let request = host.scene_host.take_preparation_requests().pop().unwrap();
@@ -697,4 +926,73 @@ fn aggregate_effect_budget_applies_to_composed_scene_not_each_child() {
             Err(RuntimeSceneHostError::Budget)
         );
     }
+}
+
+#[test]
+fn explicit_prefab_graph_trial_renders_real_prefab_root_without_author_tab_or_scene_owner() {
+    pollster::block_on(async {
+        let f = fixture_impl(true).await;
+        let before = serde_json::to_vec(f.session.state()).unwrap();
+        let key = FrozenAssetKey {
+            asset: f.prefab,
+            pinned: None,
+        };
+        let document = scene_editor::PrefabProjectAdapter::new_behavior()
+            .decode(&f.prepared.frozen.assets[&key].bytes)
+            .unwrap();
+        let definition = &document.scene.behavior.as_ref().unwrap().definition;
+        let mut frozen = f.prepared.frozen.as_ref().clone();
+        frozen.root = key;
+        let context = crate::blueprint_actions::BlueprintEditContext {
+            project: frozen.project,
+            asset: key.asset,
+            graph: blueprint_editor::GraphTarget::Definition {
+                definition: definition.id,
+                graph: definition.graphs[0].id,
+            },
+            project_revision: frozen.project_revision,
+            document_revision: frozen.assets[&key].author_revision.unwrap(),
+        };
+        let mut prepared = crate::run_compile::prepare_graph_trial(
+            Arc::new(frozen),
+            &builtin_operation_specs(),
+            context,
+        )
+        .unwrap();
+        prepared.scenes = f.prepared.scenes.clone();
+        let prepared = Arc::new(prepared);
+        let ui = RuntimeUiHost::new(
+            prepared.clone(),
+            Arc::new(eui::WidgetFactoryRegistry::default()),
+            eui::FontAtlas::default_shared(),
+            eui::UiTextureAtlas::default_shared(),
+            eui::Theme::dark(),
+        );
+        let mut host = ApplicationRuntimeHost::new(prepared.clone(), ui).unwrap();
+        let mut run = ApplicationRun::start(prepared, &mut host).unwrap();
+        let root = run.root_owner();
+        assert_eq!(host.scene_host.owners[&root].kind, OwnerKind::Prefab);
+        assert_eq!(
+            host.scene_host.owners[&root].parent,
+            Some(run.application_owner())
+        );
+        assert_eq!(host.scene_host.active_scene(), Some(root));
+        let render = host.scene_host.render_source(root).unwrap();
+        let frame = render.render_snapshot().unwrap();
+        assert_eq!(
+            frame.source.provenance.as_ref().unwrap().root_domain,
+            "cell.prefab"
+        );
+        assert!(
+            frame
+                .projection
+                .entities
+                .iter()
+                .any(|entity| entity.id == ProjectedEntityId::Author(document.root))
+        );
+        drop(frame);
+        drop(render);
+        run.stop(&mut host);
+        assert_eq!(serde_json::to_vec(f.session.state()).unwrap(), before);
+    });
 }

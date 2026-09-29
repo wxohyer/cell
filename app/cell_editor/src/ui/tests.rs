@@ -258,6 +258,7 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                     .collect::<Vec<_>>(),
                 vec![
                     app.ids.project_modal,
+                    app.ids.project_settings_modal,
                     app.ids.effect_binding_modal,
                     app.declarative.output().id("blueprint-messages").unwrap(),
                     app.declarative
@@ -753,9 +754,9 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .iter()
             .map(|group| group.title.as_str())
             .collect::<Vec<_>>(),
-        vec!["文件", "编辑", "视图", "帮助"]
+        vec!["文件", "编辑", "运行", "视图", "帮助"]
     );
-    assert_eq!(groups[0].items.len(), 10);
+    assert_eq!(groups[0].items.len(), 14);
     assert!(
         groups[0]
             .items
@@ -775,8 +776,28 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .any(|item| item.command == "file.import-project")
     );
     assert_eq!(groups[1].items.len(), 9);
-    assert_eq!(groups[2].items.len(), 3);
-    assert_eq!(groups[3].items.len(), 2);
+    assert_eq!(groups[2].items.len(), 6);
+    assert_eq!(groups[3].items.len(), 3);
+    assert_eq!(groups[4].items.len(), 2);
+    assert!(
+        groups[0]
+            .items
+            .iter()
+            .any(|item| item.command == "file.project-settings")
+    );
+    for command in [
+        "run.project",
+        "run.preview-resource",
+        "run.try-graph",
+        "run.pause",
+        "run.resume",
+        "run.stop",
+    ] {
+        assert!(
+            groups[2].items.iter().any(|item| item.command == command),
+            "missing runtime target {command}"
+        );
+    }
     let save = groups[0]
         .items
         .iter()
@@ -1007,6 +1028,12 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
     assert!(app.execute_command_id("file.new-blueprint"));
     assert!(app.execute_command_id("file.new-ui"));
     assert!(app.execute_command_id("file.new-scene"));
+    let checkpoints_before_save = app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap()
+        .checkpoints
+        .len();
     assert!(app.execute_command_id("file.save-project"));
     assert_eq!(
         app.project_controller
@@ -1014,7 +1041,7 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
             .unwrap()
             .checkpoints
             .len(),
-        0,
+        checkpoints_before_save,
         "SaveAll publishes author documents without creating a named checkpoint",
     );
     assert!(app.execute_command_id("file.create-checkpoint"));
@@ -1024,7 +1051,7 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
             .unwrap()
             .checkpoints
             .len(),
-        1
+        checkpoints_before_save + 1
     );
     assert!(app.project_controller.model().can_undo);
     let (undo_enabled, redo_enabled) = app
@@ -1177,7 +1204,7 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
             .unwrap()
             .checkpoints
             .len(),
-        1
+        checkpoints_before_save + 1
     );
     assert!(
         reopened

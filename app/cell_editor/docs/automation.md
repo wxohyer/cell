@@ -285,3 +285,118 @@ Undo、SaveAll、grant/Busy、切项目、IPC 重连与 stdio 协商有可执行
 [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、
 [Editor 权威契约](../../../docs/architecture/editor-interaction-command-contract.md)、
 [实施计划](../../../docs/development/editor-authoring-ai-access-implementation-plan-2026-09-28.md)。
+
+## 项目运行与运行界面（M6）
+
+运行工具操作当前窗口的独立 `ApplicationRun`，启动入口始终为项目 `main`，与活动作者 Tab 无关。
+它们复用本机 grant、原 ProjectSession generation 和 `operation.get/wait/ack`；不会创建作者历史、
+修改已确认正文或执行自由 Host RPC。控制与 UI 输入需要显式 write grant。所有运行查询和控制
+都重新授权完整冻结资源闭包，校验原 Run / Owner / Instance / Object generation；权限丢失、
+作者写入 Busy 或观察退休时拒绝本次请求，不把输入延后重放。
+
+| CLI | MCP | 必需输入 |
+| --- | --- | --- |
+| `run-start` | `run.start` | `expected_revision`，来自正式当前项目查询 |
+| `run-pause` / `run-resume` / `run-stop` | `run.pause` / `run.resume` / `run.stop` | `run`，完整 `bprun:<UUID>` |
+| `run-observe` | `run.observe` | `run: null` 发现当前运行；随后传确切 RunId |
+| `run-ui-observe` | `run.ui.observe` | `owner`，完整回传运行目录中的对象 |
+| `run-ui-perform` | `run.ui.perform` | `owner, expected_generation, target, action` |
+| `run-interfaces` | `run.interfaces` | `instance`，完整回传目录中的行为实例 |
+
+`editor.capabilities.schemas.runtime` 与 MCP `tools/list` 发布完整输入结构。Owner 包含
+`run, owner, generation`；Instance 包含 `owner, instance, generation`；UI target 包含
+`owner, kind: "ui_widget", object: "bpruntimeobject:<UUID>", generation`。只使用观察结果，
+不能用作者 UiNodeId、裸 UUID、WidgetId 或任意对象文本构造运行目标。
+
+`run.start` 的 operation 保持 Pending，直到正式冻结、编译及安装实际成功或失败。
+成功结果包含确切 RunId；取消、代际退休和安装失败返回确定错误。Ready 之后的业务故障在
+`run.observe` 中观察，不把“已入准备队列”当作安装完成。读取确定终态后 ack；Pending 和
+Unknown 不可 ack，Unknown 不可盲目重新启动。启动后的动态导航服务不受 receipt ack 影响。
+
+推荐的无源码操作流程：
+
+1. 正式 `project.entrypoint` / `project.catalog` 获得当前项目基线，调用 `run.start`。
+2. `operation.wait` 读取实际安装结果，再 `operation.ack`。
+3. `run.observe {"run":null}` 获得 Owner 目录、已挂载 UI 区域及完整 Instance 身份。
+4. `run.ui.observe` 在指定 Owner 查标签、源层级、geometry、supported actions 和 opaque generation。
+5. 如果尚未聚焦，先使用当前观察的目标执行 `focus`，随后重新观察。
+6. `activate`、`set_text`、`submit`、`toggle` 或 `set_value` 使用最新观察，动作通过正式 UI
+   语义输入更新运行模型并进入共享事件 FIFO。回执只说明输入被接受；通过后续观察检查业务结果。
+
+例如，输入动作（占位身份必须替换成实际观察结果）：
+
+```json
+{
+  "owner": {"run":"bprun:<UUID>","owner":"bpowner:<UUID>","generation":1},
+  "expected_generation":"<完整 opaque generation>",
+  "target": {
+    "owner":{"run":"bprun:<UUID>","owner":"bpowner:<UUID>","generation":1},
+    "kind":"ui_widget","object":"bpruntimeobject:<UUID>","generation":1
+  },
+  "action":{"action":"set_value","value":{"kind":"number","value":2.5}}
+}
+```
+
+文本使用 `{"action":"set_text","value":"文本"}`，单次最多 16 KiB；boolean/integer/number
+值使用 `set_value` 的类型化 `kind/value`。工具不回显输入正文、原始 Frame、内部 UI Action 或
+密码长度；密码节点只返回敏感标记。暂停、隐藏、窗口失焦、浮层遮挡、禁用目标和退休观察
+都不接受业务输入。公开接口只观测正式 Export 签名与公开 Property；不开放 private 变量读写。
+由于运行变量尚无独立敏感标记，文本及 opaque Property 默认脱敏，有限数值、boolean、
+color/vector 和 null 可观察。暂停/恢复/重建后旧输入租约失效，必须重新观察。
+
+准备期尚未产生 RunId 时，`run.observe` 的 `preparation.sequence` 和原 operation 的
+`runtime_preparation.sequence` 提供确切准备序号。`run-cancel-start` / `run.cancel_start`
+接收 `{"sequence":原值}`，通过原 Stop 路径取消该次准备；序号退休则拒绝，不取消另一运行。
+原 Start 回执仍报告实际取消终态，ack 只释放回执。敏感 UI 字段只公布正式支持的动作；当前
+password 内容写入和读取均不通过该桥开放，Focus / Submit 是否可用以观察结果为准。
+
+UI 作者字段通过 `capabilities.discover` / `document.query` 的 `ui.widget` 节点发现：
+`properties["ui.allowed_properties"]` 提供正式 role、允许的 `attribute.*` 名称、wire/literal
+类型、单位、范围、示例与 null reset 规则，并指向类型化 `ui.layout_set`。字段库存由正式
+Adapter / Widget 注册描述驱动，不从运行 Widget 状态猜测；保留 style 字符串明确 Unsupported。
+`ui.stylesheet` 当前只读，不宣传未实现的 setStyleSheet 写能力。
+
+## 项目创建/打开与正式 3D 来源导入（M6）
+
+`project-create` / `project.create` 接收 `name, locator, expected_session_generation`；
+`project-open` / `project.open` 接收 `locator, access, expected_session_generation`。
+`locator` 保持正式 Provider 形状，仅允许 `kind/value`：Native 使用
+`{"kind":"desktop_path","value":"/tmp/QA.cell"}`，必须为规范绝对 `.cell` 路径；
+Browser 使用类型化 ProjectId，Remote 使用 Provider 项目标识。`access` 为 `writable` 或
+`read_only`。平台支持由同一 Provider 决定，不创建另一套可写 Session。
+
+这两项使用 Host 显式生命周期 grant，独立于当前项目是否可写；`operation_grants` 显示
+具体委托状态。原 `expected_session_generation` 来自 attach，不默默替换当前代际。
+Draft、Pending、未保存/从未保存的已确认作品和活跃 Run 阻止切项目；不隐式保存或丢弃。
+回执等待真实 Provider / Controller 完成。一次被接纳的预期切换只有该 lifecycle sequence
+可把自己的最小完成回执转移到新 Session grant，其它旧代际作者 payload 继续不可访问。
+CreatedNeedsOpen / Unknown 必须保留实际发布语义，不能盲目重建同一路径。
+
+`import3d-prepare` / `resource.import3d.prepare` 接收：
+
+```json
+{
+  "path":"/tmp/triangle.glb",
+  "destination":{"entry":"project","id":"project:<实际 UUID>"},
+  "label":"QA 模型导入",
+  "expected_revision":0
+}
+```
+
+Root 与外部包内依赖通过原 Native source capability 获取，普通文件与字节预算受检；
+不接受调用者给出的候选图、CAS blob 票据、作者 JSON 或直接资产文件写入。
+正式 Scene 转换器自动判断节点 TRS 动画并通过同一 Project staging 产生完整 opaque plan。
+仅开放 Standard：root 64 MiB、全部来源 128 MiB、输出 128 MiB；皮肤/morph 等未实现来源
+继续由正式 converter 拒绝。`label` 是请求说明，真实作者历史 label 由 converter 生成。
+Web 不把 Native 路径当作虚构文件能力，本机 Unix 桥在 wasm 返回 Unsupported。
+
+完成结果包含 `review, prefab, prepared`。审查完整 Diff、原目标与资源身份，再用原
+`command.apply` 消费一次。迟到 Applied 仍由原 Controller 消耗并刷新对应项目，切项目
+不会把其结果写入另一会话。准备本身不发布资源或生成作者历史。
+
+最多保留 2 个独立导入作业，staging 输出预算总额 512 MiB；普通 prepared registry 的
+review 字节额度不会替代此约束。`import3d-cancel` / `resource.import3d.cancel` 接收
+`{"prepared":"原 opaque handle"}`，等待正式 job.cancel 清理回执。300 秒 TTL、已知
+未消费票据的代际退休与显式取消复用该后台清理路径，清理失败保留预算/作业，不假报成功。
+已开始 apply 的未知结果、panic 和不确定发布保留原 Session / job，不自动清理、不重试。
+已知 Applied 的资产不能通过 staging.cancel 删除，正式撤销仍属于 Project History。

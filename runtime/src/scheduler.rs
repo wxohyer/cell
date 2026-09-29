@@ -88,7 +88,7 @@ impl RunSession {
             )
         })?;
         validate_arguments(&definition.inputs, &arguments)?;
-        if self.scheduler.tasks.len() >= self.limits.tasks
+        if self.total_task_count() >= self.limits.tasks
             || self.scheduler.ready_count() >= self.limits.ready_items
         {
             return Err(RuntimeError::new(
@@ -130,9 +130,7 @@ impl RunSession {
     pub fn start_startup(&mut self, instance: InstanceHandle) -> RuntimeResult<Vec<TaskId>> {
         let entries = self.instance(instance)?.program.startup.clone();
         if self
-            .scheduler
-            .tasks
-            .len()
+            .total_task_count()
             .checked_add(entries.len())
             .is_none_or(|n| n > self.limits.tasks)
             || self
@@ -207,9 +205,7 @@ impl RunSession {
             .checked_add(waiters.len())
             .ok_or_else(|| RuntimeError::new(RuntimeErrorKind::Budget, "fanout overflow"))?;
         if self
-            .scheduler
-            .tasks
-            .len()
+            .total_task_count()
             .checked_add(handlers.len())
             .is_none_or(|n| n > self.limits.tasks)
             || self
@@ -297,9 +293,7 @@ impl RunSession {
             .map(|candidate| candidate.bytes)
             .fold(0usize, usize::saturating_add);
         if self
-            .scheduler
-            .tasks
-            .len()
+            .total_task_count()
             .checked_add(handlers)
             .is_none_or(|n| n > self.limits.tasks)
             || self
@@ -583,6 +577,7 @@ impl RunSession {
             }
         }
         self.flush_public_replies();
+        self.flush_service_replies();
         while report.steps < (self.limits.frame_steps as u64) {
             let Some(owner) = self.scheduler.fair.pop_front() else {
                 break;
@@ -665,6 +660,7 @@ impl RunSession {
             ))
             .min(u32::MAX as usize) as u32;
             let before_bytes = self.live_bytes().saturating_add(task.vm.retained_bytes());
+            self.inflight_allocation = Some((task.scope, task.vm.retained_bytes()));
             let mut result = {
                 let mut bridge = RuntimeHost {
                     session: self,
@@ -672,6 +668,7 @@ impl RunSession {
                 };
                 task.vm.step(&mut bridge, slice)
             };
+            self.inflight_allocation = None;
             let after_bytes = self.live_bytes().saturating_add(task.vm.retained_bytes());
             tick_allocated =
                 tick_allocated.saturating_add(after_bytes.saturating_sub(before_bytes));
@@ -913,6 +910,7 @@ impl RunSession {
         if self.sources_sealed
             && !live_sources
             && self.scheduler.tasks.is_empty()
+            && self.service_count() == 0
             && self.events.events.is_empty()
         {
             self.state = RunState::Completed;
@@ -934,6 +932,7 @@ impl RunSession {
                 .filter(|instance| instance.faulted)
                 .count(),
             tasks: self.scheduler.tasks.len(),
+            service_waits: self.service_count(),
             waiting: self.scheduler.waiters.len()
                 + self.scheduler.timers.len()
                 + self.scheduler.host_tickets.len(),
@@ -949,6 +948,7 @@ impl RunSession {
         host: &mut dyn HostDispatcher,
     ) {
         self.retire_public_owners(ids);
+        self.retire_services(ids, host);
         let tasks = self
             .scheduler
             .tasks
@@ -992,6 +992,7 @@ impl RunSession {
             .retain(|owner| !ids.contains(owner));
         self.events
             .retain(|event| !ids.contains(&event.target.owner.owner));
+        self.finish_retiring_services();
     }
     pub fn destroy_owner(
         &mut self,

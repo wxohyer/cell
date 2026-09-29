@@ -11,7 +11,7 @@ use blueprint::*;
 use cell_3d::projection::ResourceVersion;
 use cell_3d::{document::*, projection::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
-use cell_runtime::{HostDispatcher, OwnerKind, RunLimits, RunSession};
+use cell_runtime::{OwnerKind, RunLimits, RunSession};
 use scene_editor_frontend::scene_execution::SceneRenderSource;
 use std::{collections::BTreeMap, sync::Arc};
 fn asset(key: FrozenAssetKey, kind: db::AssetKind, bytes: Vec<u8>) -> FrozenRunAsset {
@@ -123,6 +123,50 @@ fn program(project: db::ProjectId, key: FrozenAssetKey, candidate: bool) -> Arc<
     }
     p.validate().unwrap();
     Arc::new(p)
+}
+fn navigation_program(
+    input: &FrozenRunInput,
+    old: FrozenAssetKey,
+    next: FrozenAssetKey,
+) -> Arc<CompiledProgram> {
+    let mut program = program(input.project, old, false).as_ref().clone();
+    let entry = *program.entries.keys().next().unwrap();
+    let graph_id = program.entries[&entry].graph;
+    let spec = builtin_operation_specs()
+        .into_iter()
+        .find(|spec| spec.operation == HostOperation::SceneReplace)
+        .unwrap();
+    let mut graph = Graph::new();
+    graph.add_node(Node::new(
+        "resource",
+        NodeKind::Const {
+            value: Value::Resource(frozen_reference(input, next.asset, None).unwrap()),
+        },
+    ));
+    graph.add_node(Node::new(
+        "replace",
+        NodeKind::HostTask {
+            operation: HostOperation::SceneReplace,
+            inputs: spec
+                .inputs
+                .iter()
+                .map(|port| (port.name.clone(), port.ty))
+                .collect(),
+            outputs: spec
+                .outputs
+                .iter()
+                .map(|port| (port.name.clone(), port.ty))
+                .collect(),
+        },
+    ));
+    graph
+        .connect("resource", "out", "replace", "resource")
+        .unwrap();
+    program.entries.get_mut(&entry).unwrap().node = "replace".into();
+    program.graphs.insert(graph_id, Arc::new(graph));
+    program.required_specs = vec![spec];
+    program.validate().unwrap();
+    Arc::new(program)
 }
 struct Fixture {
     input: Arc<PreparedRunInput>,
@@ -245,12 +289,11 @@ fn fixture(child: bool) -> Fixture {
         .keys()
         .map(|k| frozen_reference(&frozen, k.asset, k.pinned).unwrap())
         .collect();
+    let navigation = navigation_program(&frozen, old, next);
     let input = Arc::new(PreparedRunInput {
+        trial_graph: None,
         entry: RunEntryKind::Scene,
-        programs: BTreeMap::from([
-            (old, program(project, old, false)),
-            (next, program(project, next, true)),
-        ]),
+        programs: BTreeMap::from([(old, navigation), (next, program(project, next, true))]),
         resources: refs,
         compiler_fingerprint: frozen.fingerprint,
         scenes: BTreeMap::from([
@@ -289,7 +332,7 @@ fn prove_silent_failure(child: bool) {
     if child {
         limits.owners = 3;
     } else {
-        limits.tasks = 1;
+        limits.tasks = 2;
     }
     let mut session = RunSession::new(limits, Default::default()).unwrap();
     session.freeze_resources(f.input.resources.clone()).unwrap();
@@ -304,37 +347,20 @@ fn prove_silent_failure(child: bool) {
     crate::application_run::ApplicationHost::prepare_runtime_children(&mut host, &mut session, old)
         .unwrap();
     host.scene_host.advance(&session, 0.5).unwrap();
-    if !child {
-        let key = *f.input.programs[&f.old].entries.keys().next().unwrap();
-        session.start(instance, key, Default::default()).unwrap();
-    }
+    let key = *f.input.programs[&f.old].entries.keys().next().unwrap();
+    session.start(instance, key, Default::default()).unwrap();
+    session.tick(std::time::Duration::ZERO, &mut host).unwrap();
+    assert_eq!(
+        host.scene_host.pending_len(),
+        1,
+        "the real VM must register its application service ticket"
+    );
     let (token, time) = {
         let source = host.scene_host.render_source(old).unwrap();
         let snapshot = source.render_snapshot().unwrap();
         (snapshot.run, snapshot.sample)
     };
     let counts = session.observe();
-    let scope = InvocationScope {
-        run: old.run,
-        owner: old,
-        instance,
-        invocation: SystemIdGenerator.generate(),
-        task: SystemIdGenerator.generate(),
-    };
-    let call = EffectCallId {
-        invocation: scope.invocation,
-        frame: SystemIdGenerator.generate(),
-        node: "replace".into(),
-        ordinal: 1,
-    };
-    let resource = frozen_reference(&f.input.frozen, f.next.asset, None).unwrap();
-    host.begin_task(
-        &scope,
-        &call,
-        HostOperation::SceneReplace,
-        BTreeMap::from([("resource".into(), Value::Resource(resource))]),
-    )
-    .unwrap();
     host.pump(&mut session).unwrap();
     assert_eq!(host.scene_host.active_scene(), Some(old));
     let source = host.scene_host.render_source(old).unwrap();
@@ -359,7 +385,7 @@ fn scene_candidate_child_capacity_failure_destroys_silently_and_keeps_old_scene(
 }
 
 #[test]
-fn same_batch_second_replace_from_retired_origin_does_not_install_another_candidate() {
+fn queued_same_owner_replacement_is_cancelled_when_first_service_retires_its_origin() {
     let f = fixture(false);
     let ui = RuntimeUiHost::new(
         f.input.clone(),
@@ -381,30 +407,15 @@ fn same_batch_second_replace_from_retired_origin_does_not_install_another_candid
     session.mount_owner(old, &mut host).unwrap();
     crate::application_run::ApplicationHost::prepare_runtime_children(&mut host, &mut session, old)
         .unwrap();
-    let resource = frozen_reference(&f.input.frozen, f.next.asset, None).unwrap();
-    for ordinal in 1..=2 {
-        let scope = InvocationScope {
-            run: old.run,
-            owner: old,
-            instance,
-            invocation: SystemIdGenerator.generate(),
-            task: SystemIdGenerator.generate(),
-        };
-        let call = EffectCallId {
-            invocation: scope.invocation,
-            frame: SystemIdGenerator.generate(),
-            node: "replace".into(),
-            ordinal,
-        };
-        host.begin_task(
-            &scope,
-            &call,
-            HostOperation::SceneReplace,
-            BTreeMap::from([("resource".into(), Value::Resource(resource))]),
-        )
-        .unwrap();
-    }
-    assert_eq!(host.scene_host.pending_len(), 2);
+    let entry = *f.input.programs[&f.old].entries.keys().next().unwrap();
+    session.start(instance, entry, Default::default()).unwrap();
+    session.start(instance, entry, Default::default()).unwrap();
+    session.tick(std::time::Duration::ZERO, &mut host).unwrap();
+    assert_eq!(
+        host.scene_host.pending_len(),
+        1,
+        "the first structural safe point retains the owner synchronous barrier; the second invocation is not accepted yet"
+    );
     host.pump(&mut session).unwrap();
     let active = host.scene_host.active_scene().unwrap();
     assert_ne!(active, old);
@@ -415,7 +426,7 @@ fn same_batch_second_replace_from_retired_origin_does_not_install_another_candid
     assert_eq!(host.scene_host.pending_len(), 0);
     assert!(
         host.logs().next().is_none(),
-        "second plan must not close the first accepted candidate"
+        "the unaccepted old-owner invocation cannot install a second candidate or close the accepted one"
     );
     session.tick(std::time::Duration::ZERO, &mut host).unwrap();
     assert_eq!(host.logs().collect::<Vec<_>>(), vec!["candidate ready"]);

@@ -167,6 +167,9 @@ impl ApplicationRun {
                 RunEntryKind::Scene => session
                     .create_owner(OwnerKind::Scene, Some(application))
                     .map_err(|e| e.to_string())?,
+                RunEntryKind::Prefab => session
+                    .create_owner(OwnerKind::Prefab, Some(application))
+                    .map_err(|e| e.to_string())?,
             };
             let root_instance = prepare_runtime_instance(
                 &input,

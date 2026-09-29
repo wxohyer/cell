@@ -40,6 +40,7 @@ pub(crate) struct PreparingRun {
     pub project: db::ProjectId,
     pub session_generation: u64,
     pub token: cell_storage::CancellationToken,
+    pub graph: Option<crate::blueprint_actions::BlueprintEditContext>,
 }
 pub(crate) struct ApplicationRunUi {
     pub shared: SharedApplicationRun,
@@ -61,6 +62,7 @@ pub(crate) struct ApplicationRunUi {
         crate::runtime_scene_host::ScenePreparationRequest,
     )>,
     pub scene_read_active: Option<(blueprint::RunId, u64)>,
+    pub automation_start_outcome: Option<(u64, Result<(), String>)>,
 }
 impl Default for ApplicationRunUi {
     fn default() -> Self {
@@ -77,6 +79,7 @@ impl Default for ApplicationRunUi {
             scene_tasks: Default::default(),
             scene_read_queue: VecDeque::new(),
             scene_read_active: None,
+            automation_start_outcome: None,
         }
     }
 }

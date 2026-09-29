@@ -77,6 +77,90 @@ impl RuntimeHost<'_> {
     }
 }
 impl Host for RuntimeHost<'_> {
+    fn publish_messages(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        messages: Vec<RuntimeMessage>,
+    ) -> Result<(), String> {
+        self.scope(scope)?;
+        let active = self
+            .session
+            .scheduler
+            .tasks
+            .get(&scope.task)
+            .is_some_and(|task| task.scope == *scope)
+            || self
+                .session
+                .inflight_allocation
+                .is_some_and(|(current, _)| current == *scope);
+        if !active {
+            return Err("runtime message invocation is not active".into());
+        }
+        if call.invocation != scope.invocation || messages.len() > 2 {
+            return Err(
+                "runtime message batch has foreign effect identity or exceeds count budget".into(),
+            );
+        }
+        let program = &self
+            .session
+            .instance(scope.instance)
+            .map_err(|error| error.to_string())?
+            .program;
+        let mut bytes = 0usize;
+        for message in &messages {
+            message.validate()?;
+            if message.scope != *scope
+                || message.call != *call
+                || message.source.owner != program.owner
+            {
+                return Err("runtime message scope/effect/source identity mismatch".into());
+            }
+            let graph = program
+                .graphs
+                .get(&message.source.graph)
+                .ok_or("runtime message source graph is unknown")?;
+            if !graph.nodes.contains_key(&call.node) {
+                return Err("runtime message source node is unknown".into());
+            }
+            let expected = program
+                .sources
+                .nodes
+                .get(&(message.source.graph, call.node.clone()))
+                .cloned()
+                .unwrap_or(SourceLocation {
+                    owner: program.owner,
+                    graph: message.source.graph,
+                    node: None,
+                    pin: None,
+                    port: None,
+                });
+            if message.source != expected {
+                return Err("runtime message source location differs from frozen program".into());
+            }
+            bytes = bytes
+                .checked_add(message.byte_len())
+                .and_then(|total| total.checked_add(std::mem::size_of::<RuntimeMessage>()))
+                .ok_or("runtime message batch size overflow")?;
+        }
+        if bytes > self.session.limits.event_bytes
+            || self
+                .session
+                .live_bytes()
+                .saturating_add(self.session.inflight_bytes(scope))
+                .saturating_add(bytes)
+                > self.session.limits.live_bytes
+        {
+            return Err("runtime message whole batch exceeds allocation budget".into());
+        }
+        if messages.is_empty() {
+            return Ok(());
+        }
+        self.dispatcher.publish_messages(scope, call, messages)
+    }
+    fn invocation_retained_bytes(&mut self, scope: &InvocationScope, bytes: usize) {
+        self.session.inflight_allocation = Some((*scope, bytes));
+    }
     fn get_public_property(
         &mut self,
         scope: &InvocationScope,
@@ -287,13 +371,43 @@ impl Host for RuntimeHost<'_> {
         Self::typed_references(&args, &spec.inputs)?;
         self.values(&args)?;
         self.private_targets(scope, &args)?;
+        let lifetime = self.dispatcher.task_lifetime(scope, op);
+        if let HostTaskLifetime::Application(application) = lifetime {
+            self.session
+                .preflight_service(scope, call, application)
+                .map_err(|error| error.to_string())?;
+        }
         let ticket = self.dispatcher.begin_task(scope, call, op, args)?;
         if ticket.instance != scope.instance {
+            self.dispatcher.cancel_task_with_disposition(
+                scope,
+                ticket,
+                CancelDisposition::CancelWork,
+            );
             return Err("host task returned a foreign instance ticket".into());
+        }
+        if let HostTaskLifetime::Application(application) = lifetime {
+            if let Err(error) =
+                self.session
+                    .accept_service(*scope, call.clone(), application, ticket)
+            {
+                self.dispatcher.cancel_task_with_disposition(
+                    scope,
+                    ticket,
+                    CancelDisposition::CancelWork,
+                );
+                return Err(error.to_string());
+            }
         }
         Ok(ticket)
     }
     fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
+        if self
+            .session
+            .detach_service_receipt(scope, ticket, self.dispatcher)
+        {
+            return;
+        }
         if self.session.cancel_public_ticket(ticket) {
             return;
         }

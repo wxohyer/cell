@@ -52,17 +52,19 @@ impl CellEditor {
                 });
             let authorize =
                 |operation: &str, requirements: &[cell_project::AuthorizationRequirement]| {
-                    authorize_delegation(
+                    authorize_host_operation(
                         operation,
                         requirements,
                         project_scope.as_ref(),
-                        writes && write_access,
+                        writes,
+                        write_access,
                     )
                 };
             let state = self.automation_observation();
             let mut view_changed = false;
             server.pump(
                 HostContext {
+                    runtime_access: self.automation_runtime_access(),
                     session,
                     session_generation: generation,
                     state,
@@ -70,8 +72,18 @@ impl CellEditor {
                     authorize: &authorize,
                 },
                 &mut |intent| {
-                    let observe_only =
-                        matches!(intent, crate::automation::ViewIntent::PreviewObserve { .. });
+                    let observe_only = matches!(
+                        intent,
+                        crate::automation::ViewIntent::PreviewObserve { .. }
+                            | crate::automation::ViewIntent::RuntimePoll { .. }
+                            | crate::automation::ViewIntent::ProjectPoll { .. }
+                            | crate::automation::ViewIntent::Runtime {
+                                control: crate::automation::RuntimeIntent::Observe { .. }
+                                    | crate::automation::RuntimeIntent::UiObserve { .. }
+                                    | crate::automation::RuntimeIntent::Interfaces { .. },
+                                ..
+                            }
+                    );
                     let result = self.automation_view_intent(intent);
                     view_changed |= result.is_ok() && !observe_only;
                     result
@@ -249,6 +261,17 @@ impl CellEditor {
         intent: crate::automation::ViewIntent,
     ) -> crate::automation::Reply {
         use crate::automation::{BridgeError, EditorMode, ViewIntent};
+        match &intent {
+            ViewIntent::Runtime { operation, control } => {
+                return self.automation_runtime_intent(operation.clone(), control.clone());
+            }
+            ViewIntent::RuntimePoll { sequence } => return self.automation_runtime_poll(*sequence),
+            ViewIntent::Project { operation, control } => {
+                return self.automation_project_intent(operation.clone(), control.clone());
+            }
+            ViewIntent::ProjectPoll { sequence } => return self.automation_project_poll(*sequence),
+            _ => {}
+        }
         let unsupported = || BridgeError::unsupported("当前编辑器不支持该视图意图");
         if !matches!(intent, ViewIntent::PreviewObserve { .. })
             && !self
@@ -265,6 +288,12 @@ impl CellEditor {
             ));
         }
         match intent {
+            ViewIntent::Project { .. }
+            | ViewIntent::ProjectPoll { .. }
+            | ViewIntent::Runtime { .. }
+            | ViewIntent::RuntimePoll { .. } => {
+                unreachable!("runtime intents dispatched before author overlay guards")
+            }
             ViewIntent::ActivateDocument { asset } => {
                 let project = self
                     .project_controller
@@ -402,12 +431,43 @@ impl CellEditor {
 /// The local grant is a capability subset of the existing session, not a new Principal.
 /// ProjectSession independently authorizes the prepared command again at application time.
 #[cfg(all(unix, not(target_arch = "wasm32")))]
+fn authorize_host_operation(
+    operation: &str,
+    requirements: &[cell_project::AuthorizationRequirement],
+    project_scope: Option<&cell_permission::ScopePath>,
+    writes_granted: bool,
+    project_writable: bool,
+) -> bool {
+    if matches!(operation, "project.create" | "project.open") {
+        // Provider lifecycle access is independent of the currently open project's
+        // writer lease. Its own terminal receipt must survive opening read-only.
+        return writes_granted && requirements.is_empty();
+    }
+    authorize_delegation(
+        operation,
+        requirements,
+        project_scope,
+        writes_granted && project_writable,
+    )
+}
+#[cfg(all(unix, not(target_arch = "wasm32")))]
 fn authorize_delegation(
     operation: &str,
     requirements: &[cell_project::AuthorizationRequirement],
     project_scope: Option<&cell_permission::ScopePath>,
     writable: bool,
 ) -> bool {
+    if matches!(
+        operation,
+        "run.observe" | "run.ui.observe" | "run.interfaces" | "run.poll"
+    ) {
+        return project_scope.is_some_and(|scope| {
+            requirements.iter().all(|requirement| {
+                scope.is_ancestor_of(&requirement.scope)
+                    && requirement.capability.as_str() == "asset.view"
+            })
+        });
+    }
     if matches!(
         operation,
         "project.catalog"
@@ -417,6 +477,10 @@ fn authorize_delegation(
             | "editor.view_intent"
             | "preview.observe"
             | "preview.perform"
+            | "run.observe"
+            | "run.ui.observe"
+            | "run.interfaces"
+            | "run.poll"
     ) {
         return requirements.is_empty();
     }
@@ -437,6 +501,14 @@ fn authorize_delegation(
                 | "history.redo"
                 | "domain.migration.prepare"
                 | "domain.migration.apply"
+                | "run.start"
+                | "run.pause"
+                | "run.resume"
+                | "run.stop"
+                | "run.cancel_start"
+                | "run.ui.perform"
+                | "resource.import3d.prepare"
+                | "resource.import3d.cancel"
         )
     {
         return false;
@@ -470,7 +542,7 @@ fn authorize_delegation(
 
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
 mod delegation_tests {
-    use super::authorize_delegation;
+    use super::{authorize_delegation, authorize_host_operation};
     use cell_permission::ScopePath;
     use cell_project::AuthorizationRequirement;
 
@@ -478,6 +550,65 @@ mod delegation_tests {
         AuthorizationRequirement {
             capability: capability.parse().unwrap(),
             scope: scope.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn provider_lifecycle_grant_survives_readonly_project_without_expanding_author_access() {
+        let scope: ScopePath = "project/p1".parse().unwrap();
+        for operation in ["project.create", "project.open"] {
+            assert!(authorize_host_operation(operation, &[], None, true, false));
+            assert!(authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                true,
+                false
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                false,
+                true
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &[requirement("policy.write", "/")],
+                Some(&scope),
+                true,
+                true
+            ));
+        }
+        assert!(!authorize_host_operation(
+            "command.apply",
+            &[],
+            Some(&scope),
+            true,
+            false
+        ));
+        assert!(!authorize_host_operation(
+            "project.unsupported",
+            &[],
+            None,
+            true,
+            false
+        ));
+        for operation in ["resource.import3d.prepare", "resource.import3d.cancel"] {
+            assert!(authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                true,
+                true
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                true,
+                false
+            ));
         }
     }
 

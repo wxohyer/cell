@@ -11,8 +11,8 @@
 | M2 资源内嵌与持久操作 | 代码与自动门禁完成；原生操控待解锁 | `fc5e5e92` |
 | M3 运行内核与会话 | 无窗口协议与自动门禁完成；实际宿主按 M4/M5 接入 | `90800b23` |
 | M4 UI 交互 | 代码与自动整合门禁完成；原生窗口待解锁 | `a9fe2e07` |
-| M5 Scene/Prefab 行为 | 代码与自动整合门禁完成；真实窗口视觉待连接 | 本阶段提交 |
-| M6 三入口与组合 | 未开始 | — |
+| M5 Scene/Prefab 行为 | 代码与自动整合门禁完成；真实窗口视觉待连接 | `106fb97d` |
+| M6 三入口与组合 | 代码与自动门禁完成；公开创作后半段和真实原生视觉待解锁 | 本阶段提交 |
 | M7 复用与调试 | 未开始 | — |
 
 ## M0 合同冻结
@@ -225,3 +225,27 @@ M3 不宣称 UI/Scene/Animator 已可在真实应用中执行；后续 M4–M7 �
 M5 原生连接复核：桌面 inventory 可读，但通过 CUA 打开最新 QA app 返回 `Computer Use server error -10005: timeoutReached`；没有把窗口建立或视觉验收报告为通过。此前的解锁请求仍未收到新答复。
 
 原生进程证据：CUA 尝试确实启动了 QA 包；公开 Bridge `instances/state` 确认实例 `028fda67-67d1-4efc-ad3a-9f946a461a35`、QA Project、session generation 1 与 write_enabled=true。第二次 AX 连接仍 timeout；公开接口可用于 M6 创作，不把 AX／窗口视觉报告为通过。
+
+
+## M6 当前整合与公开创作
+
+当前尚未宣称完成 M6。项目设置与三个运行目标接同一个正式项目会话；当前图试跑绑定完整作者来源，只启动所选零参数入口一次，挂载不会再次触发它。Scene 导航服务归实际 Application Owner；原 UI 关闭只分离调用回执，应用停止才取消工作。旧场景在新候选完整安装前继续保留。Prefab 销毁退休完整投影和 FX 锚点，不删除作者实体。
+
+公开端口新增项目 Create/Open、正式 3D 导入准备/取消、运行控制及 UI 语义操作。生命周期回执等待真实 Controller 完成，仅本次完整 sequence 对应的最小结果能随新会话换代；项目生命周期使用显式宿主写授权，不把新打开的只读项目误当作旧操作权限撤销。确认未保存的作者文档、未确认 Draft、活动运行或未知作者结果阻止项目切换。导入复用原有转换器和单次 opaque Project prepared command；Unknown 保留暂存与原会话，不清理或重试可能已发布的工作。
+
+无源码独立创作代理仅经公开 CLI/MCP Schema/Query/prepare/apply/poll/ack，在 QA 副本 `/tmp/cell-embedded-m0-qa.cell` 保存了 EnginePanel.eui、Engine.prefab、EngineTeaching.scene，ProjectRevision 231 / epoch 10，main 为 Scene。799 次操作回执均确认，没有未决未知结果。原始记录 `/tmp/cell-m6-public-evidence/events.jsonl` 与 `phase1-report.md`。该段还未完成真实动画注入、双面板挂载与运行 A/B 交互，因此不作为综合样例通过证据。
+
+综合样例来源 `app/cell_editor/fixtures/four-stroke-engine.glb` 是有界的教学几何，包含 piston/crank/rod/intake/exhaust 等局部节点与 8 秒 Cycle_720 动画，不宣称物理仿真。后续由独立代理通过公开正式导入命令接入 QA；不是编辑器生成作者正文或剪贴板导入。真实用户 wcr.cell 没有改写。
+
+本轮 all-targets Native 编译、379 份文档、依赖政策及错项目 Catalog 负回归已通过。原生 QA 包构建成功；重启桌面工具明确报告 Mac 锁屏，实际窗口/点击/视觉和公开创作后半段等待解锁。后续完整测试与最终提交证据继续追加，当前记录不把编译当作真实 Native/Web 验收。
+
+
+### M6 最终自动门禁与限制
+
+原生全 App 库门禁首轮是 494 通过、17 失败、22 忽略（416.46 秒，`/tmp/m6-app-full-tests.log`），没有把失败计为通过。逐项收敛后：导航 5、候选回收 3、生命周期默认 4/内存作者 4、Settings 严格四线程 6、SceneDrop 2、普通 UI 21、运行 Stop 2 全部通过。原失败包括旧阶段 fixture 在资产没有保存版本时建立新导航关系、旧手工 Host hook 没注册真实 service 票据、生命周期 fixture 未先等已知 Busy 的视图偏好发布、旧菜单/Overlay/初始迁移 checkpoint 数量假定、以及只读 Orbit 加载 Pending 时直接请求 Undo。各项保留了正式 Command、版本、历史及保存重开的有效断言；没有删除失败或扩大超时掩盖问题。
+
+Settings 并发下的 Busy 确认属于本轮生产修复：一个 worker 仅调用一次正式端口，按 Entrypoint → 每页 Assets → Entrypoint 验证推进；保留成功阶段，Busy 只重试当前阶段，固定原 Session/ProjectRevision，部分数据不呈现。新增确定性阶段回归，并经两轮严格四线程验证。停止运行后可见页签恢复 Controller；作者命令 Pending 时保留原作者页签并继续消费原结果。
+
+最终受影响层证据：Blueprint 内核 150、Runtime 50、UI 作者 104、EUI 586（1 忽略）、Runtime UI 实例 21、Scene Host 13、正式双发动机 Composite 1、GLB 导入既有 12 + 教学来源 1、公开协议 53（含 500 次操作与 ack）、原生 Socket/权限/重开整合 9，均通过。真实 Print 已从 PointerRun → VM → MessageItem 验证文本、RGBA、RunId 换代和保存冷重开。典型日志 `/tmp/m6-*` 与 `/tmp/embedded-m6-*`；各测试层计数不能相加冒充单次全 workspace 测试。
+
+116 个受影响 Rust 文件格式检查、379 份文档、依赖政策及 diff 检查通过；Native all-targets 检查、最终原生包和 wasm all-targets 检查通过。首次 wasm all-targets 暴露两组使用 Native 项目 Picker/Controller fixture 的旧测试未正确 gate，现按真实平台能力标为 Native-only；共享生产与其余 wasm 目标仍编译。实际 Native/Web 窗口与像素验收没有通过，原生包重启时 CUA 明确 Locked，已请求手动解锁。QA 副本公开创作 phase 1 已保存；phase 2 与真实动画面板交互在解锁后继续。M7 代码尚未实施，当前不宣称全部需求完成。

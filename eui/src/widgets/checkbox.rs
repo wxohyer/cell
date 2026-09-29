@@ -167,6 +167,39 @@ impl Checkbox {
         }
     }
 
+    fn update_control_geometry(&mut self) {
+        let box_min = Vec2::new(
+            self.bounds.min.x + self.style.padding.x,
+            self.bounds.min.y + (self.bounds.height() - self.style.box_size.y).max(0.0) * 0.5,
+        );
+        let new_box = Rect::from_min_max(
+            box_min,
+            Vec2::new(
+                box_min.x + self.style.box_size.x,
+                box_min.y + self.style.box_size.y,
+            ),
+        );
+        if self.box_rect.min != new_box.min || self.box_rect.max != new_box.max {
+            self.box_rect = new_box;
+            self.dirty = true;
+        }
+
+        let label_size = self.measure_label();
+        let text_x = self.box_rect.max.x
+            + if label_size.x > 0.0 {
+                self.style.spacing
+            } else {
+                0.0
+            };
+        let text_y = self.bounds.min.y + (self.bounds.height() - label_size.y) * 0.5;
+        let new_origin = Vec2::new(text_x, text_y);
+        if self.text_origin != new_origin {
+            self.text_origin = new_origin;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
+    }
+
     pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
         let interaction_changed = self.interaction_motion.update(
             self.enabled && self.interaction.hovered(),
@@ -201,6 +234,7 @@ impl Widget for Checkbox {
         WidgetSemantics {
             role: SemanticsRole::CheckBox,
             label: Some(self.label.clone()),
+            actions: vec![crate::SemanticsActionKind::Activate],
             checked: Some(if self.checked {
                 CheckedState::True
             } else {
@@ -244,6 +278,17 @@ impl Widget for Checkbox {
         Vec2::new(width, height)
     }
 
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        self.update_control_geometry();
+    }
+
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let preferred = self.preferred_size();
         let width = preferred.x.min(max_size.x.max(preferred.x));
@@ -256,36 +301,7 @@ impl Widget for Checkbox {
             self.dirty = true;
         }
 
-        let box_min = Vec2::new(
-            self.bounds.min.x + self.style.padding.x,
-            self.bounds.min.y + (self.bounds.height() - self.style.box_size.y).max(0.0) * 0.5,
-        );
-        let new_box = Rect::from_min_max(
-            box_min,
-            Vec2::new(
-                box_min.x + self.style.box_size.x,
-                box_min.y + self.style.box_size.y,
-            ),
-        );
-        if self.box_rect.min != new_box.min || self.box_rect.max != new_box.max {
-            self.box_rect = new_box;
-            self.dirty = true;
-        }
-
-        let label_size = self.measure_label();
-        let text_x = self.box_rect.max.x
-            + if label_size.x > 0.0 {
-                self.style.spacing
-            } else {
-                0.0
-            };
-        let text_y = self.bounds.min.y + (self.bounds.height() - label_size.y) * 0.5;
-        let new_origin = Vec2::new(text_x, text_y);
-        if self.text_origin != new_origin {
-            self.text_origin = new_origin;
-            self.dirty = true;
-        }
-        self.layout_dirty = false;
+        self.update_control_geometry();
     }
 
     fn bounds(&self) -> Rect {
@@ -620,5 +636,20 @@ mod tests {
             checkbox.style().normal.background,
             Theme::light().palette.field
         );
+    }
+    #[test]
+    fn checkbox_slot_keeps_exact_bounds_and_refreshes_label_box_geometry() {
+        let mut w = Checkbox::new("Layout label");
+        let natural = w.preferred_size();
+        w.layout(Vec2::ZERO, Vec2::new(600., 200.));
+        assert_eq!(w.bounds().size(), natural);
+        let rect = Rect::from_min_max(Vec2::new(100., 200.), Vec2::new(320., 256.));
+        w.arrange_in_slot(rect);
+        assert_eq!(w.bounds(), rect);
+        assert_eq!(w.box_rect.min.x, rect.min.x + w.style.padding.x);
+        assert_eq!(w.box_rect.size(), w.style.box_size);
+        assert!(w.text_origin.x > w.box_rect.max.x);
+        assert!(w.text_origin.y >= rect.min.y);
+        assert_eq!(w.layout_support(), crate::layout::LayoutSupport::Slot);
     }
 }

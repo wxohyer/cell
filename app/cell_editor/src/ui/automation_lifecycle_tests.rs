@@ -1,0 +1,235 @@
+use super::*;
+use cell_project::{ProjectAccessMode, ProjectLocator};
+use eui_winit::PlatformKind;
+use std::time::{Duration, Instant};
+fn app(temp: &tempfile::TempDir) -> CellEditor {
+    let mut app =
+        CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
+    app.project_controller
+        .set_user_state_root_for_test(temp.path().join("user-state"));
+    app
+}
+fn create(app: &mut CellEditor, path: &std::path::Path, name: &str) -> Result<Value, BridgeError> {
+    app.automation_project_intent(
+        "test-lifecycle-create".into(),
+        ProjectIntent::Create {
+            name: name.into(),
+            locator: ProjectLocator::DesktopPath(path.into()),
+            expected_session_generation: app.project_controller.application_session_generation(),
+        },
+    )
+}
+fn dispatch_ready(app: &mut CellEditor, intent: ProjectIntent) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match app.automation_project_intent("known-predispatch-busy-retry".into(), intent.clone()) {
+            Ok(value) => return value,
+            Err(error)
+                if error.code == "busy" && !app.project_controller.local_pending_operation() =>
+            {
+                assert!(
+                    Instant::now() < deadline,
+                    "view preference writer did not drain"
+                );
+                app.service_host_work();
+                std::thread::yield_now();
+            }
+            other => panic!("unexpected lifecycle dispatch: {other:?}"),
+        }
+    }
+}
+fn finish(app: &mut CellEditor, sequence: u64) -> Result<Value, BridgeError> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if app.project_controller.local_pending_operation() {
+            let outcome = app
+                .project_controller
+                .complete_pending_for_test(Default::default());
+            app.apply_project_outcome(outcome);
+        }
+        let result = app.automation_project_poll(sequence);
+        if !matches!(&result,Ok(v) if v["project_pending"]==true) {
+            return result;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "lifecycle completion did not arrive"
+        );
+        std::thread::yield_now();
+    }
+}
+#[test]
+fn lifecycle_real_create_name_open_pending_completion_and_minimal_receipt_are_exact() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut app = app(&temp);
+    let path = temp.path().join("FileStem.cell");
+    let initial = create(&mut app, &path, "显式作品名称").unwrap();
+    assert_eq!(initial["project_pending"], true);
+    let seq = initial["sequence"].as_u64().unwrap();
+    assert!(app.automation_project_poll(seq + 1).is_err());
+    let receipt = finish(&mut app, seq).unwrap();
+    assert_eq!(receipt["sequence"], seq);
+    assert_eq!(receipt["status"], "created");
+    let session = app.project_controller.automation_session().unwrap();
+    assert_eq!(session.manifest().name, "显式作品名称");
+    assert_eq!(
+        receipt["project"],
+        serde_json::to_value(session.manifest().project_id).unwrap()
+    );
+    assert_eq!(
+        receipt["session_generation"],
+        app.project_controller.application_session_generation()
+    );
+    assert_eq!(app.automation_project_poll(seq).unwrap(), receipt);
+    let head = std::fs::read(path.join(cell_project::publication::PROJECT_HEAD_PATH)).unwrap();
+    let stale = ProjectIntent::Open {
+        locator: ProjectLocator::DesktopPath(path.clone()),
+        access: ProjectAccessMode::ReadOnly,
+        expected_session_generation: 0,
+    };
+    assert_eq!(
+        app.automation_project_intent("stale".into(), stale)
+            .unwrap_err()
+            .code,
+        "instance_changed"
+    );
+    let intent = ProjectIntent::Open {
+        locator: ProjectLocator::DesktopPath(path.clone()),
+        access: ProjectAccessMode::ReadOnly,
+        expected_session_generation: app.project_controller.application_session_generation(),
+    };
+    let initial = dispatch_ready(&mut app, intent);
+    let receipt = finish(&mut app, initial["sequence"].as_u64().unwrap()).unwrap();
+    assert_eq!(receipt["status"], "opened");
+    assert_eq!(
+        std::fs::read(path.join(cell_project::publication::PROJECT_HEAD_PATH)).unwrap(),
+        head
+    );
+}
+#[test]
+fn lifecycle_unsaved_nonactive_author_and_duplicate_create_never_switch_or_implicitly_save() {
+    use super::super::blueprint_tests::{create_asset, fixture};
+    let (temp, mut app, asset) = fixture();
+    let other = create_asset(
+        &mut app,
+        crate::project_controller::ProjectAssetTemplate::Ui,
+    );
+    let session = app.project_controller.automation_session().unwrap();
+    let old = session.manifest().project_id;
+    let before = (
+        session.current_catalog().unwrap(),
+        session.history_state().unwrap(),
+        session.author_cursor().unwrap(),
+    );
+    let path = temp.path().join("Refused.cell");
+    let generation = app.project_controller.application_session_generation();
+    let initial = dispatch_ready(
+        &mut app,
+        ProjectIntent::Create {
+            name: "拒绝切换".into(),
+            locator: ProjectLocator::DesktopPath(path.clone()),
+            expected_session_generation: generation,
+        },
+    );
+    let error = finish(&mut app, initial["sequence"].as_u64().unwrap()).unwrap_err();
+    assert_eq!(error.code, "lifecycle_failed");
+    assert_eq!(app.project_controller.current_project_id(), Some(old));
+    assert!(!path.exists());
+    assert_eq!(
+        (
+            session.current_catalog().unwrap(),
+            session.history_state().unwrap(),
+            session.author_cursor().unwrap()
+        ),
+        before
+    );
+    let _ = (asset, other);
+}
+#[test]
+fn lifecycle_draft_and_pending_run_guards_do_not_even_dispatch() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut app = app(&temp);
+    let path = temp.path().join("Denied.cell");
+    app.application_run_ui.gate = crate::application_run_control::AuthorStartGate::DraftActive;
+    assert_eq!(
+        create(&mut app, &path, "Draft").unwrap_err().code,
+        "draft_active"
+    );
+    assert!(!path.exists());
+    app.application_run_ui.gate = crate::application_run_control::AuthorStartGate::Ready;
+    use cell_id::IdGeneratorExt;
+    app.application_run_ui.preparing = Some(crate::application_run_control::PreparingRun {
+        sequence: 9,
+        project: cell_id::SystemIdGenerator.generate(),
+        session_generation: app.project_controller.application_session_generation(),
+        token: Default::default(),
+        graph: None,
+    });
+    assert_eq!(
+        create(&mut app, &path, "Run").unwrap_err().code,
+        "run_active"
+    );
+    assert!(!path.exists());
+    app.application_run_ui.preparing = None;
+    let before = app.project_controller.application_session_generation();
+    let initial = create(&mut app, &path, "First").unwrap();
+    assert_eq!(
+        create(&mut app, &temp.path().join("Parallel.cell"), "Second")
+            .unwrap_err()
+            .code,
+        "busy"
+    );
+    finish(&mut app, initial["sequence"].as_u64().unwrap()).unwrap();
+    assert!(app.project_controller.application_session_generation() > before);
+    let generation = app.project_controller.application_session_generation();
+    let duplicate = dispatch_ready(
+        &mut app,
+        ProjectIntent::Create {
+            name: "Already exists".into(),
+            locator: ProjectLocator::DesktopPath(path.clone()),
+            expected_session_generation: generation,
+        },
+    );
+    assert!(finish(&mut app, duplicate["sequence"].as_u64().unwrap()).is_err());
+    assert_eq!(
+        app.project_controller
+            .automation_session()
+            .unwrap()
+            .manifest()
+            .name,
+        "First"
+    );
+}
+
+#[test]
+fn lifecycle_terminal_host_ring_retires_old_receipts_but_more_than_64_real_opens_continue() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut app = app(&temp);
+    let path = temp.path().join("Ring.cell");
+    let initial = create(&mut app, &path, "Ring name").unwrap();
+    let first = initial["sequence"].as_u64().unwrap();
+    finish(&mut app, first).unwrap();
+    for _ in 0..66 {
+        let intent = ProjectIntent::Open {
+            locator: ProjectLocator::DesktopPath(path.clone()),
+            access: ProjectAccessMode::Writable,
+            expected_session_generation: app.project_controller.application_session_generation(),
+        };
+        let pending = dispatch_ready(&mut app, intent);
+        let result = finish(&mut app, pending["sequence"].as_u64().unwrap()).unwrap();
+        assert_eq!(result["status"], "opened");
+    }
+    assert_eq!(app.automation_lifecycle.completed.len(), 64);
+    assert_eq!(
+        app.automation_project_poll(first).unwrap_err().code,
+        "unknown"
+    );
+    assert_eq!(
+        app.project_controller
+            .automation_session()
+            .unwrap()
+            .manifest()
+            .name,
+        "Ring name"
+    );
+}

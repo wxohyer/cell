@@ -184,6 +184,10 @@ pub struct ExecutionContext {
     /// Delays requested by the graph, retained for diagnostics and tests.
     pub scheduled_delays: Vec<Duration>,
     pub screen_messages: Vec<ScreenMessage>,
+    /// ProgramInvocation routes messages through typed Host; the legacy
+    /// Executor retains its original stdout behavior by default.
+    #[doc(hidden)]
+    pub route_runtime_messages: bool,
     #[doc(hidden)]
     pub resolved_inputs: Option<(NodeId, HashMap<String, Value>)>,
 }
@@ -206,6 +210,7 @@ impl ExecutionContext {
             flow_trace: Vec::new(),
             scheduled_delays: Vec::new(),
             screen_messages: Vec::new(),
+            route_runtime_messages: false,
             resolved_inputs: None,
         }
     }
@@ -786,9 +791,11 @@ impl<'a> Executor<'a> {
                     None => value.to_string_lossy(),
                 };
                 ctx.budget.retain(msg.len())?;
-                let mut stdout = io::stdout();
-                writeln!(stdout, "{}", msg).ok();
-                stdout.flush().ok();
+                if !ctx.route_runtime_messages {
+                    let mut stdout = io::stdout();
+                    writeln!(stdout, "{}", msg).ok();
+                    stdout.flush().ok();
+                }
                 if ctx.console_messages.len() < MAX_RECORDS {
                     ctx.console_messages.push(msg);
                 }
@@ -828,9 +835,11 @@ impl<'a> Executor<'a> {
                 let duration = checked_duration(duration)?;
                 ctx.budget.retain(message.len().saturating_mul(2))?;
                 if print_to_log {
-                    let mut stdout = io::stdout();
-                    writeln!(stdout, "{}", message).ok();
-                    stdout.flush().ok();
+                    if !ctx.route_runtime_messages {
+                        let mut stdout = io::stdout();
+                        writeln!(stdout, "{}", message).ok();
+                        stdout.flush().ok();
+                    }
                     if ctx.console_messages.len() < MAX_RECORDS {
                         ctx.console_messages.push(message.clone());
                     }

@@ -59,6 +59,39 @@ Delay 使用活动时间；Pause 不推进计时器。HostTask completion 绑定
 可以保留结果但不执行。销毁 Owner 清理子 Owner、任务、订阅、计时器、票据和对象；迟到结果
 不能使对象复活。FakeClock 可精确推进，拒绝回退与溢出。
 
+## 运行消息
+
+Print String／Console Log 的整批消息经 `HostDispatcher::publish_messages` 交给应用。
+Runtime 先核验活跃 Invocation 的完整 scope、effect call、冻结 Program 的 Owner／Graph／Node
+来源和 SourceMap，再对最多两条消息的整批协议及载荷计费；任何一条失败均不交给接收方。
+VM 继续拥有每调用消息数量和累计数据预算，消息不会写作者资源、历史或 Runtime 私有变量。
+
+应用负责有界 Screen／Console 展示及过期；Kernel 不保存正文。消息 Debug 对文本和 key
+脱敏，公开观察默认只提供计数与身份，不能把显示正文自动带入 MCP。程序执行不旁路输出
+stdout；旧 Executor 的直接调用保持原有日志行为。
+
+## ApplicationScope 服务与回执
+
+HostDispatcher 在异步效果开始前用 `task_lifetime` 声明 Invocation 或真实
+`Application(OwnerHandle)` 生命周期。Application 必须 Ready、属于同 Run 且为发起 Owner 的
+祖先；服务及失败回执空间在效果前计入总 Task／内存预算。缺省仍为 Invocation，应用组合根只对
+正式导航操作选择 ApplicationScope。
+
+`service_wait(ticket)` 返回确切 origin、Application 代际及回执状态，供候选安装前复核。
+发起 UI 或 Invocation 退出时 `DetachReceipt` 只撤销返回等待，已接受服务继续由 Application
+持有；Application／Run 退出时 `CancelWork` 取消宿主工作并回收记录。宿主必须按该 disposition
+清理自己的候选，不把已销毁的 origin 当作仍可执行的 VM scope。
+
+`complete_service_task` 消费一次宿主结果：调用方仍活跃时进入原 HostTask FIFO，暂停或队列满时
+返回 Pending 并有界保留；调用方已经退出时返回 Detached，不复活原任务。Pending 表示结果已
+接受，宿主不能重新安装候选或再次提交该结果。旧 Run／Owner、重复或已消费票据明确拒绝。
+`observe.service_waits` 包含还未完成的服务；无窗口应用存在服务时不会提前 Completed。
+
+`observe_owners` 提供 Owner／Instance 的完整运行身份与父级目录，
+`observe_public_interfaces` 只读取声明的公开接口及 variable-backed Property，Preparing 只给
+签名。两者不提供私有变量读取或作者写入口；外部工具仍由应用重验冻结闭包权限、精确会话
+代际，并按敏感策略脱敏 Text、拒绝受保护 Widget 值。
+
 ## 冻结版本的公开接口
 
 实例在 Preparing 期间通过 `attach_source_resource` 一次登记完整 FrozenResourceRef。

@@ -1362,3 +1362,10 @@ mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "runtime_ui_host/plan_tests.rs"]
 mod plan_tests;
+
+#[path = "runtime_ui_host/automation.rs"]
+mod automation;
+pub use automation::{RuntimeUiHostAutomationNode, RuntimeUiHostObservation, RuntimeUiHostTarget};
+pub use ui_editor_frontend::runtime_instance::{
+    RuntimeUiAutomationAction, RuntimeUiAutomationActionKind,
+};

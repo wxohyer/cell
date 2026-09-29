@@ -77,3 +77,21 @@ Animator seek 为秒，运行宿主进一步检查有限 speed >= 0 与冻结 cl
 
 验证包括双输出、禁止数据读取触发副作用、超过旧 nodes×2 次数的合法循环、变量读写、
 两千节点纯链、等待恢复、任务 generation、函数与稳定 PortId 调用，以及 Native/wasm。
+
+## Prefab 实例销毁
+
+`scene.destroy_prefab` 是版本 1 的类型化 Host Command，输入 `target: Handle`，无数据输出。
+它只接收当前作用域或其直接父级所拥有的 Prefab Owner/Instance，实际 Host 校验 Run、存活代际、
+来源类别与所属关系；私有 Object/HostTask 不通过这个入口。销毁排入已有生命周期安全点，
+下一节点执行前完成关闭与取消，不读取作者树，也不写 Project。同步公开函数不能排出这个结构操作。
+该操作的作者属性要求 epoch 10，原文档与操作库存的旧门槛保持。
+
+## 程序输出消息
+
+新 VM 的 PrintString/ConsoleLog 保留原节点与字段，通过 `Host::publish_messages` 发送当前 effect 的完整批次。
+`RuntimeMessage` 带 InvocationScope、EffectCallId、SourceLocation、Screen/Console 通道、正文、颜色、时长与替换键；
+屏幕消息字段继承旧 ScreenMessage。每 effect 最多两条、每 invocation 最多 4096 条，单正文/键各最多 1 MiB。
+Host 必须先核验整批配额再接收，拒绝时 VM 保留源定位；数据输出预算同样在消息发布前预留。
+消息在 effect 执行时立即交给宿主，不依赖调用帧仍存在，Delay、函数返回、结构安全点不会丢失。
+重复读取 effect 输出复用原结果，不重复发消息。Program 路径关闭原 stdout，旧 Executor 默认 stdout 语义保持。
+实际 UI 可显示用户程序的真实输出；RuntimeMessage Debug 和工具默认观察正文/替换键脱敏。

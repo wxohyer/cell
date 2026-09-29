@@ -2290,3 +2290,745 @@ fn frozen_resource_manifest_cannot_be_extended_or_substituted_after_preparation(
         Value::Resource(resource)
     );
 }
+
+#[derive(Default)]
+struct OwnedServiceHost {
+    tasks: FakeTasks,
+    application: Option<OwnerHandle>,
+    dispositions: Vec<(HostTaskHandle, CancelDisposition)>,
+}
+impl HostDispatcher for OwnedServiceHost {
+    fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
+        self.dispositions
+            .push((ticket, CancelDisposition::CancelWork));
+        self.tasks.cancel_task(scope, ticket);
+    }
+    fn task_lifetime(&self, _: &InvocationScope, _: HostOperation) -> HostTaskLifetime {
+        self.application
+            .map(HostTaskLifetime::Application)
+            .unwrap_or(HostTaskLifetime::Invocation)
+    }
+    fn operation_spec(&self, op: HostOperation) -> Option<HostOperationSpec> {
+        self.tasks.operation_spec(op)
+    }
+    fn begin_task(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        op: HostOperation,
+        args: HostValues,
+    ) -> Result<HostTaskHandle, String> {
+        self.tasks.begin_task(scope, call, op, args)
+    }
+    fn cancel_task_with_disposition(
+        &mut self,
+        scope: &InvocationScope,
+        ticket: HostTaskHandle,
+        disposition: CancelDisposition,
+    ) {
+        self.dispositions.push((ticket, disposition));
+        if disposition == CancelDisposition::CancelWork {
+            self.tasks.cancel_task(scope, ticket);
+        }
+    }
+}
+fn owned_service_fixture(
+    limits: RunLimits,
+) -> (
+    RunSession,
+    OwnedServiceHost,
+    OwnerHandle,
+    InstanceHandle,
+    VariableId,
+    EntryKey,
+) {
+    let mut ids = SequenceIdGenerator::new(76_000_000);
+    let (program, variable, key) = host_task_program(&mut ids);
+    let mut session = RunSession::new(limits, Default::default()).unwrap();
+    let mut host = OwnedServiceHost::default();
+    let application = session.create_owner(OwnerKind::Application, None).unwrap();
+    session.mount_owner(application, &mut host).unwrap();
+    host.application = Some(application);
+    let owner = session
+        .create_owner(OwnerKind::Ui, Some(application))
+        .unwrap();
+    let caller = session
+        .register_instance(owner, program, Default::default(), &host)
+        .unwrap();
+    session.mount_owner(owner, &mut host).unwrap();
+    (session, host, application, caller, variable, key)
+}
+
+#[test]
+fn accepted_application_service_survives_origin_close_without_reviving_its_receipt() {
+    let (mut session, mut host, application, caller, _, key) =
+        owned_service_fixture(Default::default());
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    let ticket = host.tasks.tickets[0];
+    let before = session.service_wait(ticket).unwrap();
+    assert_eq!(before.origin.instance, caller);
+    assert_eq!(before.application, application);
+    assert!(before.receipt_attached);
+    session.close_owner(caller.owner, &mut host).unwrap();
+    assert_eq!(session.observe().tasks, 0);
+    assert_eq!(session.observe().service_waits, 1);
+    assert!(!session.service_wait(ticket).unwrap().receipt_attached);
+    assert_eq!(
+        host.dispositions,
+        vec![(ticket, CancelDisposition::DetachReceipt)]
+    );
+    // An accepted navigation can install an application-owned candidate after its UI retired.
+    let candidate = session
+        .create_owner(OwnerKind::Scene, Some(application))
+        .unwrap();
+    session.mount_owner(candidate, &mut host).unwrap();
+    assert_eq!(
+        session
+            .complete_service_task(
+                ticket,
+                Ok(BTreeMap::from([("ok".into(), Value::Bool(true))]))
+            )
+            .unwrap(),
+        ServiceCompletion::Detached
+    );
+    assert_eq!(session.observe().service_waits, 0);
+    assert!(session.service_wait(ticket).is_err());
+    assert!(
+        session
+            .complete_service_task(ticket, Ok(Default::default()))
+            .is_err()
+    );
+    assert!(
+        session
+            .validate_handle(RuntimeHandle::Owner(candidate))
+            .is_ok()
+    );
+}
+
+#[test]
+fn paused_service_completion_is_retained_once_and_resumes_only_in_caller_fifo() {
+    let (mut session, mut host, _, caller, variable, key) =
+        owned_service_fixture(Default::default());
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    let ticket = host.tasks.tickets[0];
+    session.pause().unwrap();
+    assert_eq!(
+        session
+            .complete_service_task(
+                ticket,
+                Ok(BTreeMap::from([("ok".into(), Value::Bool(true))]))
+            )
+            .unwrap(),
+        ServiceCompletion::Pending
+    );
+    assert!(session.service_wait(ticket).unwrap().reply_pending);
+    assert!(
+        session
+            .complete_service_task(ticket, Ok(Default::default()))
+            .is_err()
+    );
+    session.tick(Duration::from_secs(10), &mut host).unwrap();
+    assert_eq!(
+        session.variable(caller, variable).unwrap(),
+        Value::Bool(false)
+    );
+    assert_eq!(session.observe().service_waits, 1);
+    session.resume().unwrap();
+    drain(&mut session, &mut host);
+    assert_eq!(
+        session.variable(caller, variable).unwrap(),
+        Value::Bool(true)
+    );
+    assert_eq!(session.observe().service_waits, 0);
+    assert!(session.service_wait(ticket).is_err());
+}
+
+#[test]
+fn service_result_waits_for_capacity_and_completed_receipt_detach_reclaims_it_immediately() {
+    let (mut session, mut host, _, caller, _, key) = owned_service_fixture(Default::default());
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    let ticket = host.tasks.tickets[0];
+    session.limits.ready_items = 1;
+    session.scheduler.enqueue(
+        caller.owner.owner,
+        crate::scheduler::ReadyWork {
+            task: cell_id::SystemIdGenerator.generate(),
+            resume: None,
+        },
+    );
+    assert_eq!(
+        session
+            .complete_service_task(
+                ticket,
+                Ok(BTreeMap::from([("ok".into(), Value::Bool(true))]))
+            )
+            .unwrap(),
+        ServiceCompletion::Pending
+    );
+    assert!(session.service_wait(ticket).unwrap().reply_pending);
+    session.close_owner(caller.owner, &mut host).unwrap();
+    assert_eq!(session.observe().service_waits, 0);
+    assert!(session.service_wait(ticket).is_err());
+    assert_eq!(
+        host.dispositions,
+        vec![(ticket, CancelDisposition::DetachReceipt)]
+    );
+}
+
+#[test]
+fn application_stop_cancels_accepted_service_work_once_and_late_result_is_rejected() {
+    let (mut session, mut host, application, caller, _, key) =
+        owned_service_fixture(Default::default());
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    let ticket = host.tasks.tickets[0];
+    session.stop(&mut host);
+    assert_eq!(session.observe().state, RunState::Stopped);
+    assert_eq!(session.observe().service_waits, 0);
+    assert_eq!(
+        host.dispositions,
+        vec![(ticket, CancelDisposition::CancelWork)]
+    );
+    assert_eq!(host.tasks.cancelled, vec![ticket]);
+    session.close_owner(application, &mut host).unwrap();
+    assert_eq!(host.tasks.cancelled, vec![ticket]);
+    assert!(
+        session
+            .complete_service_task(ticket, Ok(Default::default()))
+            .is_err()
+    );
+}
+
+#[test]
+fn service_task_budget_and_application_identity_are_checked_before_host_effect() {
+    let (mut session, mut host, _, caller, _, key) = owned_service_fixture(RunLimits {
+        tasks: 1,
+        ..Default::default()
+    });
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert!(host.tasks.tickets.is_empty());
+    assert_eq!(session.observe().service_waits, 0);
+    assert!(
+        session
+            .observe()
+            .diagnostics
+            .iter()
+            .any(|error| error.message.contains("reservation"))
+    );
+
+    let (mut session, mut host, _, caller, _, key) = owned_service_fixture(Default::default());
+    let unrelated = session.create_owner(OwnerKind::Application, None).unwrap();
+    session.mount_owner(unrelated, &mut host).unwrap();
+    host.application = Some(unrelated);
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert!(host.tasks.tickets.is_empty());
+    assert!(
+        session
+            .observe()
+            .diagnostics
+            .iter()
+            .any(|error| error.message.contains("ancestry"))
+    );
+}
+
+#[test]
+fn service_wait_keeps_pure_application_alive_after_its_origin_is_detached() {
+    let (mut session, mut host, _, caller, _, key) = owned_service_fixture(Default::default());
+    session.seal_external_sources();
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    let ticket = host.tasks.tickets[0];
+    session.close_owner(caller.owner, &mut host).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(session.observe().state, RunState::Running);
+    assert_eq!(
+        session
+            .complete_service_task(ticket, Ok(Default::default()))
+            .unwrap(),
+        ServiceCompletion::Detached
+    );
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(session.observe().state, RunState::Completed);
+}
+
+#[test]
+fn runtime_directory_lists_exact_owners_and_only_explicit_public_properties() {
+    let mut ids = SequenceIdGenerator::new(76_100_000);
+    let (original, variable, _, _) = counter(&mut ids);
+    let mut program = (*original).clone();
+    let private = ids.generate();
+    program.variables.insert(
+        private,
+        (ValueType::Str, Value::Str("private secret".into())),
+    );
+    let export = ids.generate();
+    let output = ids.generate();
+    program.public_interfaces.insert(
+        export,
+        CompiledPublicInterface {
+            signature: PublicInterfaceSignature {
+                qualified: QualifiedInterface {
+                    project: program.owner.project,
+                    owner_asset: program.owner.resource,
+                    definition: program.owner.definition,
+                    export,
+                },
+                kind: InterfaceKind::Property,
+                inputs: vec![],
+                outputs: vec![PortDeclaration {
+                    id: output,
+                    name: "value".into(),
+                    data_type: PinType::Integer,
+                }],
+            },
+            implementation: CompiledPublicImplementation::Property { variable },
+        },
+    );
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let owner = session.create_owner(OwnerKind::Ui, None).unwrap();
+    let mut host = NullHost;
+    let handle = session
+        .register_instance(owner, Arc::new(program), Default::default(), &host)
+        .unwrap();
+    let directory = session.observe_owners();
+    assert_eq!(directory.len(), 1);
+    assert_eq!(directory[0].handle, owner);
+    assert_eq!(directory[0].instances, vec![handle]);
+    assert_eq!(
+        session.observe_public_interfaces(handle).unwrap()[0].property,
+        None
+    );
+    session.mount_owner(owner, &mut host).unwrap();
+    let public = session.observe_public_interfaces(handle).unwrap();
+    assert_eq!(public.len(), 1);
+    assert_eq!(public[0].signature.qualified.export, export);
+    assert_eq!(public[0].property, Some(Value::Int(0)));
+    session.close_owner(owner, &mut host).unwrap();
+    assert!(session.observe_owners().is_empty());
+    assert!(session.observe_public_interfaces(handle).is_err());
+}
+
+#[test]
+fn service_allocation_reservation_precedes_effect_and_pending_reply_later_drains() {
+    let (mut session, mut host, _, caller, _, key) = owned_service_fixture(Default::default());
+    session.limits.live_bytes = session.live_bytes() + 128;
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert!(host.tasks.tickets.is_empty());
+    assert_eq!(session.observe().service_waits, 0);
+
+    let (mut session, mut host, _, caller, variable, key) =
+        owned_service_fixture(Default::default());
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    let ticket = host.tasks.tickets[0];
+    session.mark_source_stale();
+    session.limits.ready_items = 1;
+    session.scheduler.enqueue(
+        caller.owner.owner,
+        crate::scheduler::ReadyWork {
+            task: cell_id::SystemIdGenerator.generate(),
+            resume: None,
+        },
+    );
+    assert_eq!(
+        session
+            .complete_service_task(
+                ticket,
+                Ok(BTreeMap::from([("ok".into(), Value::Bool(true))]))
+            )
+            .unwrap(),
+        ServiceCompletion::Pending
+    );
+    drain(&mut session, &mut host);
+    assert_eq!(
+        session.variable(caller, variable).unwrap(),
+        Value::Bool(true)
+    );
+    assert_eq!(session.observe().service_waits, 0);
+    assert!(session.observe().source_stale);
+}
+
+#[test]
+fn two_accepted_services_from_one_origin_survive_its_retirement_independently() {
+    let (mut session, mut host, application, caller, _, key) =
+        owned_service_fixture(Default::default());
+    session.start(caller, key, Default::default()).unwrap();
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(host.tasks.tickets.len(), 2);
+    let tickets = host.tasks.tickets.clone();
+    assert_eq!(session.observe().service_waits, 2);
+    session.close_owner(caller.owner, &mut host).unwrap();
+    assert_eq!(session.observe().service_waits, 2);
+    assert_eq!(
+        host.dispositions,
+        vec![
+            (tickets[0], CancelDisposition::DetachReceipt),
+            (tickets[1], CancelDisposition::DetachReceipt)
+        ]
+    );
+    assert!(host.tasks.cancelled.is_empty());
+    for ticket in tickets {
+        assert_eq!(
+            session.service_wait(ticket).unwrap().application,
+            application
+        );
+        assert_eq!(
+            session
+                .complete_service_task(ticket, Ok(Default::default()))
+                .unwrap(),
+            ServiceCompletion::Detached
+        );
+    }
+    assert_eq!(session.observe().service_waits, 0);
+}
+
+#[test]
+fn same_slice_argument_allocation_is_observed_before_service_effect_reservation() {
+    struct AllocHost {
+        application: OwnerHandle,
+        spec: HostOperationSpec,
+        effects: usize,
+    }
+    impl HostDispatcher for AllocHost {
+        fn task_lifetime(&self, _: &InvocationScope, _: HostOperation) -> HostTaskLifetime {
+            HostTaskLifetime::Application(self.application)
+        }
+        fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+            (operation == self.spec.operation).then(|| self.spec.clone())
+        }
+        fn begin_task(
+            &mut self,
+            scope: &InvocationScope,
+            _: &EffectCallId,
+            _: HostOperation,
+            _: HostValues,
+        ) -> Result<HostTaskHandle, String> {
+            self.effects += 1;
+            Ok(HostTaskHandle {
+                instance: scope.instance,
+                task: cell_id::SystemIdGenerator.generate(),
+                generation: 1,
+            })
+        }
+    }
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let application = session.create_owner(OwnerKind::Application, None).unwrap();
+    let mut host = AllocHost {
+        application,
+        spec: HostOperationSpec {
+            operation: HostOperation::UiCreate,
+            version: 1,
+            kind: HostOperationKind::Task,
+            inputs: vec![HostParameter {
+                name: "text".into(),
+                ty: ValueType::Str,
+                object_kind: None,
+            }],
+            outputs: vec![],
+        },
+        effects: 0,
+    };
+    session.mount_owner(application, &mut host).unwrap();
+    let mut ids = SequenceIdGenerator::new(76_200_000);
+    let mut program = CompiledProgram::new(owner(&mut ids));
+    program.required_specs.push(host.spec.clone());
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "payload",
+        NodeKind::Const {
+            value: Value::Str("x".repeat(4096)),
+        },
+    ));
+    graph.add_node(Node::new(
+        "host",
+        NodeKind::HostTask {
+            operation: HostOperation::UiCreate,
+            inputs: BTreeMap::from([("text".into(), ValueType::Str)]),
+            outputs: Default::default(),
+        },
+    ));
+    graph.connect("payload", "out", "host", "text").unwrap();
+    graph.connect_execution("begin", "then", "host").unwrap();
+    let key = entry(&mut ids, &mut program, graph, "begin");
+    let owner = session
+        .create_owner(OwnerKind::Ui, Some(application))
+        .unwrap();
+    let caller = session
+        .register_instance(owner, Arc::new(program), Default::default(), &host)
+        .unwrap();
+    session.mount_owner(owner, &mut host).unwrap();
+    session.start(caller, key, Default::default()).unwrap();
+    // Enough for service metadata alone, insufficient for the argument charged this slice.
+    session.limits.live_bytes = session.live_bytes() + 1024;
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(host.effects, 0);
+    assert_eq!(session.observe().service_waits, 0);
+    assert!(session.inflight_allocation.is_none());
+    assert!(
+        session
+            .observe()
+            .diagnostics
+            .iter()
+            .any(|error| error.message.contains("reservation")
+                || error.message.contains("allocation"))
+    );
+}
+
+#[test]
+fn stopping_application_cancels_detached_service_even_when_origin_owner_is_already_gone() {
+    let (mut session, mut host, application, caller, _, key) =
+        owned_service_fixture(Default::default());
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    let ticket = host.tasks.tickets[0];
+    session.close_owner(caller.owner, &mut host).unwrap();
+    assert!(!session.service_wait(ticket).unwrap().receipt_attached);
+    session.close_owner(application, &mut host).unwrap();
+    assert_eq!(
+        host.dispositions,
+        vec![
+            (ticket, CancelDisposition::DetachReceipt),
+            (ticket, CancelDisposition::CancelWork)
+        ]
+    );
+    assert_eq!(host.tasks.cancelled, vec![ticket]);
+    assert_eq!(session.observe().service_waits, 0);
+    assert!(session.service_wait(ticket).is_err());
+    assert!(
+        session
+            .complete_service_task(ticket, Ok(Default::default()))
+            .is_err()
+    );
+}
+
+#[derive(Default)]
+struct MessageHost {
+    batches: Vec<Vec<RuntimeMessage>>,
+}
+impl HostDispatcher for MessageHost {
+    fn publish_messages(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        messages: Vec<RuntimeMessage>,
+    ) -> Result<(), String> {
+        assert!(
+            messages
+                .iter()
+                .all(|message| message.scope == *scope && message.call == *call)
+        );
+        self.batches.push(messages);
+        Ok(())
+    }
+}
+fn message_fixture() -> (
+    RunSession,
+    InstanceHandle,
+    VariableId,
+    EntryKey,
+    SourceLocation,
+) {
+    let mut ids = SequenceIdGenerator::new(76_300_000);
+    let mut program = CompiledProgram::new(owner(&mut ids));
+    let variable = ids.generate();
+    program
+        .variables
+        .insert(variable, (ValueType::Str, Value::Str(String::new())));
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new("print", NodeKind::PrintString));
+    for (name, value) in [
+        ("in", Value::Str("private runtime text".into())),
+        ("print_to_screen", Value::Bool(true)),
+        ("print_to_log", Value::Bool(true)),
+        ("text_color", Value::Color([0.2, 0.3, 0.4, 1.])),
+        ("duration", Value::Float(2.5)),
+        ("key", Value::Name("private runtime key".into())),
+    ] {
+        let node = format!("value_{name}");
+        graph.add_node(Node::new(&node, NodeKind::Const { value }));
+        graph.connect(&node, "out", "print", name).unwrap();
+    }
+    graph.add_node(Node::new(
+        "set",
+        NodeKind::SetVariable {
+            variable,
+            ty: ValueType::Str,
+        },
+    ));
+    graph.connect("print", "out", "set", "value").unwrap();
+    graph.connect_execution("begin", "then", "print").unwrap();
+    graph.connect_execution("print", "then", "set").unwrap();
+    let key = entry(&mut ids, &mut program, graph, "begin");
+    let graph = program.entries[&key].graph;
+    let source = SourceLocation {
+        owner: program.owner,
+        graph,
+        node: Some(ids.generate()),
+        pin: None,
+        port: None,
+    };
+    program
+        .sources
+        .nodes
+        .insert((graph, "print".into()), source.clone());
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let handle = instance(
+        &mut session,
+        &mut MessageHost::default(),
+        OwnerKind::Ui,
+        Arc::new(program),
+    );
+    (session, handle, variable, key, source)
+}
+fn direct_messages(
+    session: &mut RunSession,
+    instance: InstanceHandle,
+    key: EntryKey,
+    source: SourceLocation,
+) -> (InvocationScope, EffectCallId, Vec<RuntimeMessage>) {
+    let task = session.start(instance, key, Default::default()).unwrap();
+    let scope = session.scheduler.tasks[&task].scope;
+    let call = EffectCallId {
+        invocation: scope.invocation,
+        frame: cell_id::SystemIdGenerator.generate(),
+        node: "print".into(),
+        ordinal: 1,
+    };
+    let screen = RuntimeMessage {
+        scope,
+        call: call.clone(),
+        source,
+        channel: RuntimeMessageChannel::Screen,
+        text: "private runtime text".into(),
+        color: [1.; 4],
+        duration: Duration::from_secs(2),
+        key: Some("private runtime key".into()),
+    };
+    let mut console = screen.clone();
+    console.channel = RuntimeMessageChannel::Console;
+    console.key = None;
+    (scope, call, vec![screen, console])
+}
+
+#[test]
+fn print_string_routes_atomic_screen_console_batch_once_across_tiny_vm_slices() {
+    let (mut session, instance, variable, key, source) = message_fixture();
+    session.limits.owner_slice_steps = 1;
+    let mut host = MessageHost::default();
+    session.start(instance, key, Default::default()).unwrap();
+    drain(&mut session, &mut host);
+    assert_eq!(host.batches.len(), 1);
+    assert_eq!(host.batches[0].len(), 2);
+    let screen = &host.batches[0][0];
+    assert_eq!(screen.channel, RuntimeMessageChannel::Screen);
+    assert_eq!(screen.source, source);
+    assert_eq!(screen.text, "private runtime text");
+    assert_eq!(screen.key.as_deref(), Some("private runtime key"));
+    assert_eq!(screen.color, [0.2, 0.3, 0.4, 1.]);
+    assert_eq!(screen.duration, Duration::from_secs_f64(2.5));
+    assert_eq!(host.batches[0][1].channel, RuntimeMessageChannel::Console);
+    assert_eq!(
+        session.variable(instance, variable).unwrap(),
+        Value::Str("private runtime text".into())
+    );
+    assert!(session.inflight_allocation.is_none());
+}
+
+#[test]
+fn message_batch_rejects_full_scope_call_or_source_mismatch_without_partial_delivery() {
+    let (mut session, instance, _, key, source) = message_fixture();
+    let (scope, call, messages) = direct_messages(&mut session, instance, key, source);
+    let mut host = MessageHost::default();
+    for mismatch in 0..4 {
+        let mut batch = messages.clone();
+        match mismatch {
+            0 => batch[1].scope.invocation = cell_id::SystemIdGenerator.generate(),
+            1 => batch[1].call.ordinal += 1,
+            2 => batch[1].source.node = Some(cell_id::SystemIdGenerator.generate()),
+            _ => {
+                batch[1].source.owner.resource =
+                    cell_id::SystemIdGenerator.generate::<OwnerId>().into_raw()
+            }
+        }
+        let mut bridge = crate::bridge::RuntimeHost {
+            session: &mut session,
+            dispatcher: &mut host,
+        };
+        assert!(Host::publish_messages(&mut bridge, &scope, &call, batch).is_err());
+        assert!(host.batches.is_empty());
+    }
+    let mut forged = scope;
+    forged.task = cell_id::SystemIdGenerator.generate();
+    let mut batch = messages;
+    for message in &mut batch {
+        message.scope = forged;
+    }
+    let mut bridge = crate::bridge::RuntimeHost {
+        session: &mut session,
+        dispatcher: &mut host,
+    };
+    assert!(Host::publish_messages(&mut bridge, &forged, &call, batch).is_err());
+    assert!(host.batches.is_empty());
+}
+
+#[test]
+fn message_whole_batch_budget_and_invalid_metadata_fail_before_sink_acceptance() {
+    let (mut session, instance, _, key, source) = message_fixture();
+    let (scope, call, messages) = direct_messages(&mut session, instance, key, source);
+    let mut host = MessageHost::default();
+    let one = messages[0].byte_len() + std::mem::size_of::<RuntimeMessage>();
+    session.limits.event_bytes = one + 1;
+    {
+        let mut bridge = crate::bridge::RuntimeHost {
+            session: &mut session,
+            dispatcher: &mut host,
+        };
+        assert!(Host::publish_messages(&mut bridge, &scope, &call, messages.clone()).is_err());
+    }
+    assert!(host.batches.is_empty());
+    session.limits.event_bytes = RunLimits::default().event_bytes;
+    session.limits.live_bytes = session.live_bytes() + one + 1;
+    {
+        let mut bridge = crate::bridge::RuntimeHost {
+            session: &mut session,
+            dispatcher: &mut host,
+        };
+        assert!(Host::publish_messages(&mut bridge, &scope, &call, messages.clone()).is_err());
+    }
+    assert!(host.batches.is_empty());
+    session.limits.live_bytes = RunLimits::default().live_bytes;
+    let mut malformed = messages;
+    malformed[1].color[0] = f32::NAN;
+    let mut bridge = crate::bridge::RuntimeHost {
+        session: &mut session,
+        dispatcher: &mut host,
+    };
+    assert!(Host::publish_messages(&mut bridge, &scope, &call, malformed).is_err());
+    assert!(host.batches.is_empty());
+}
+
+#[test]
+fn retired_message_scope_is_rejected_and_debug_never_discloses_text_or_key() {
+    let (mut session, instance, _, key, source) = message_fixture();
+    let (scope, call, messages) = direct_messages(&mut session, instance, key, source);
+    let debug = format!("{:?}", messages);
+    assert!(!debug.contains("private runtime text"));
+    assert!(!debug.contains("private runtime key"));
+    let mut host = MessageHost::default();
+    session.close_owner(instance.owner, &mut host).unwrap();
+    let mut bridge = crate::bridge::RuntimeHost {
+        session: &mut session,
+        dispatcher: &mut host,
+    };
+    assert!(Host::publish_messages(&mut bridge, &scope, &call, messages).is_err());
+    assert!(host.batches.is_empty());
+}

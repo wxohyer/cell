@@ -295,6 +295,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
     let projection =
         project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
     let mut snapshot = SceneResourceSnapshot {
+        provenance: None,
         residency_generation: 0,
         readiness: Default::default(),
         project: ids.generate(),
@@ -1156,6 +1157,35 @@ fn host_frame_with_reserved(
     ),
     String,
 > {
+    host_frame_source(
+        ctx,
+        images,
+        runtime,
+        session,
+        session.observer,
+        image,
+        edge,
+        limits,
+        already_reserved,
+    )
+}
+fn host_frame_source(
+    ctx: &render::RenderContext,
+    images: &mut render::ui::external_image::ExternalImageRegistry,
+    runtime: &mut SceneExecutionView,
+    source: &dyn crate::scene_execution::SceneRenderSource,
+    observer: OrbitCamera,
+    image: ExternalImageId,
+    edge: u32,
+    limits: render::core::frame_resources::FrameResourceLimits,
+    already_reserved: u64,
+) -> Result<
+    (
+        Option<Vec<u8>>,
+        render::core::frame_resources::FrameResourceStats,
+    ),
+    String,
+> {
     use render::core::{frame_resources::FrameResourceBudget, upload_scheduler::UploadScheduler};
     let mut encoder = ctx.device().create_command_encoder(&Default::default());
     let mut pins = ctx.device_resources().new_frame().unwrap();
@@ -1173,7 +1203,7 @@ fn host_frame_with_reserved(
             .unwrap();
     }
     let size = Vec2::splat(edge as f32);
-    runtime.encode(
+    runtime.encode_source(
         &mut UiGpuFrame {
             context: ctx,
             encoder: &mut encoder,
@@ -1186,7 +1216,8 @@ fn host_frame_with_reserved(
         },
         image,
         Rect::from_min_max(Vec2::ZERO, size),
-        session,
+        source,
+        observer,
     )?;
     let complete = runtime.gpu.as_ref().is_none_or(|gpu| !gpu.deferred_frame);
     let buffer = if complete {
@@ -1268,4 +1299,229 @@ fn host_frame_with_reserved(
         complete.then(Vec::new)
     };
     Ok((pixels, stats))
+}
+
+#[test]
+fn readonly_render_epoch_updates_paused_projection_without_advancing_the_producer() {
+    use crate::scene_execution::{SceneRenderSnapshot, SceneRenderSource};
+    struct ReadonlyProjection<'a> {
+        session: &'a SceneExecutionSession,
+        projection: SceneProjection,
+        epoch: u64,
+    }
+    impl SceneRenderSource for ReadonlyProjection<'_> {
+        fn render_snapshot(&self) -> Option<SceneRenderSnapshot<'_>> {
+            let mut snapshot = self.session.render_snapshot()?;
+            snapshot.projection = &self.projection;
+            snapshot.sample_epoch = self.epoch;
+            Some(snapshot)
+        }
+    }
+    let ctx = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        render::RenderContext::new(instance, device, queue, None, None)
+    });
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let source = Arc::new(fixture(true, true).snapshot);
+    let author = source.scene.clone();
+    let mut session = SceneExecutionSession::default();
+    let ticket = session
+        .start(SceneExecutionStart {
+            source: source.clone(),
+            observer: OrbitCamera::default(),
+            options: SceneExecutionOptions::default(),
+        })
+        .unwrap();
+    session
+        .complete_preparation(ticket.run_id, Ok(source.clone()))
+        .unwrap();
+    session.advance(0.5).unwrap();
+    session.control(SceneExecutionControl::Pause).unwrap();
+    let sample = session.sample();
+    let mut observer = OrbitCamera::default();
+    observer
+        .fit(session.projection().unwrap().bounds, Vec2::splat(256.))
+        .unwrap();
+    let mut projection = ReadonlyProjection {
+        projection: session.projection().unwrap().clone(),
+        session: &session,
+        epoch: 1,
+    };
+    let mut view = SceneExecutionView::default();
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let limits = render::core::frame_resources::FrameResourceLimits::default();
+    for _ in 0..100 {
+        host_frame_source(
+            &ctx,
+            images,
+            &mut view,
+            &projection,
+            observer,
+            image,
+            256,
+            limits,
+            0,
+        )
+        .unwrap();
+        if view
+            .gpu
+            .as_ref()
+            .is_some_and(|g| !g.deferred_frame && !g.renderer.streamed_status().pending)
+        {
+            break;
+        }
+    }
+    assert!(view.gpu.as_ref().unwrap().rendered.is_some());
+    assert!(!view.gpu.as_ref().unwrap().deferred_frame);
+    let initial = view
+        .gpu
+        .as_ref()
+        .unwrap()
+        .renderer
+        .stats()
+        .update_generation;
+    assert_eq!(view.gpu.as_ref().unwrap().sample_epoch, Some(1));
+    projection.projection.draws.clear();
+    projection.projection.unique_primitives = 0;
+    projection.epoch = 2;
+    for _ in 0..100 {
+        host_frame_source(
+            &ctx,
+            images,
+            &mut view,
+            &projection,
+            observer,
+            image,
+            256,
+            limits,
+            0,
+        )
+        .unwrap();
+        if view
+            .gpu
+            .as_ref()
+            .is_some_and(|g| !g.deferred_frame && !g.renderer.streamed_status().pending)
+        {
+            break;
+        }
+    }
+    let gpu = view.gpu.as_ref().unwrap();
+    assert!(gpu.renderer.stats().update_generation > initial);
+    assert_eq!(gpu.sample, sample);
+    assert_eq!(gpu.sample_epoch, Some(2));
+    let latest = gpu.renderer.stats().update_generation;
+    observer.rotate(Vec2::new(0.1, 0.)).unwrap();
+    host_frame_source(
+        &ctx,
+        images,
+        &mut view,
+        &projection,
+        observer,
+        image,
+        256,
+        limits,
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        view.gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .stats()
+            .update_generation,
+        latest
+    );
+    assert_eq!(session.sample(), sample);
+    assert_eq!(source.scene, author);
+    view.clear();
+    drop(ui);
+    ctx.device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        })
+        .unwrap();
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+fn composite_render_resources_keep_exact_layer_versions_and_reject_floating_ambiguity() {
+    use crate::scene_execution::SceneRenderSnapshot;
+    let root = Arc::new(fixture(true, true).snapshot);
+    let mut child = root.as_ref().clone();
+    child.scene_asset = SystemIdGenerator.generate();
+    let asset = *root.resources.models.keys().next().unwrap();
+    let old = root.resources.models[&asset].version;
+    let next = ResourceVersion {
+        asset,
+        revision: SystemIdGenerator.generate(),
+    };
+    let mut model = root.resources.models[&asset].as_ref().clone();
+    model.version = next;
+    child.resources.models.insert(asset, Arc::new(model));
+    child.current_versions.insert(asset, next);
+    child.residency_generation = 2;
+    let child = Arc::new(child);
+    let snapshot = SceneRenderSnapshot {
+        run: crate::scene_execution::SceneRunId::new().unwrap(),
+        source: &root,
+        additional_sources: vec![&child],
+        projection: &root.projection,
+        sample: cell_3d::runtime::TimeSample::from_ticks(0., 0).unwrap(),
+        sample_epoch: 0,
+        effect_inputs: vec![],
+    };
+    let resources = CompositeResources::new(&snapshot).unwrap();
+    assert!(resources.model_owner(old).is_some());
+    assert!(resources.model_owner(next).is_some());
+    assert!(resources.model(old).is_some());
+    assert!(resources.model(next).is_some());
+    assert_eq!(
+        resources
+            .resolve_exact(&AssetRef {
+                asset,
+                revision: Some(next.revision)
+            })
+            .unwrap(),
+        Some(next)
+    );
+    assert!(
+        resources
+            .resolve_exact(&AssetRef {
+                asset,
+                revision: None
+            })
+            .unwrap_err()
+            .contains("多个浮动版本")
+    );
+    let mut projection = root.projection.clone();
+    let mut overlay = projection.draws[0].clone();
+    overlay.geometry.model = next;
+    projection.draws.push(overlay);
+    resources.retain_ready_draws(&mut projection).unwrap();
+    assert_eq!(projection.draws.len(), root.projection.draws.len() + 1);
+    assert_eq!(resources.epochs().len(), 2);
+    assert_eq!(resources.epochs()[1].residency, 2);
+    let mut foreign = child.as_ref().clone();
+    foreign.project = SystemIdGenerator.generate();
+    let foreign = Arc::new(foreign);
+    let foreign_snapshot = SceneRenderSnapshot {
+        additional_sources: vec![&foreign],
+        ..snapshot
+    };
+    assert!(CompositeResources::new(&foreign_snapshot).is_err());
 }

@@ -134,7 +134,10 @@ pub(crate) async fn read_document<S: AsyncStorage>(
     .await
 }
 
-pub(crate) async fn read_document_with_context<S: AsyncStorage>(
+/// Authorized bounded image read without recursively validating its external
+/// relations. Only the relation resolver calls this; it owns the complete
+/// candidate graph, read budget and validation rounds.
+pub(crate) async fn read_document_image_with_context<S: AsyncStorage>(
     storage: &S,
     state: &ProjectResourceState,
     principal: &PrincipalContext,
@@ -228,20 +231,50 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
     context.check(bytes.len() as u64).map_err(storage_error)?;
     adapter.validate_document(&bytes)?;
     crate::transaction::validate_domain_references(state, principal, adapter.as_ref(), &bytes)?;
+    Ok(ProjectWorkingCopy {
+        domain: adapter.domain().to_string(),
+        revision: document_revision,
+        bytes: Arc::new(bytes),
+        dirty,
+    })
+}
+
+pub(crate) async fn read_document_with_context<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    asset_id: AssetId,
+    context: &OperationContext,
+) -> Result<ProjectWorkingCopy, ProjectCommandError> {
+    let image =
+        read_document_image_with_context(storage, state, principal, adapters, asset_id, context)
+            .await?;
+    let kind = &state
+        .catalog
+        .assets
+        .get(&asset_id)
+        .ok_or_else(|| invalid("authorized author asset disappeared"))?
+        .kind;
+    let adapter = adapters
+        .iter()
+        .find(|adapter| adapter.supports(kind) && adapter.domain().to_string() == image.domain)
+        .ok_or_else(|| invalid("authorized author image has no adapter"))?;
+    let bytes = image.bytes.as_slice();
     let relations = crate::domain_relations::validate_document(
         storage,
         state,
         principal,
         adapters,
         asset_id,
-        &bytes,
+        bytes,
         &Default::default(),
         &context,
     )
     .await?;
     let minimum_epoch = relations
         .minimum_epoch
-        .max(adapter.minimum_document_epoch(&bytes)?);
+        .max(adapter.minimum_document_epoch(bytes)?);
     if minimum_epoch > 2 {
         let head =
             crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage))
@@ -256,13 +289,10 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
         }
     }
     crate::domain_relations::verify_stored_objects(storage, &relations.objects, &context).await?;
-    context.check(0).map_err(storage_error)?;
-    Ok(ProjectWorkingCopy {
-        domain: adapter.domain().to_string(),
-        revision: document_revision,
-        bytes: bytes.into(),
-        dirty,
-    })
+    context
+        .check(0)
+        .map_err(|e| error(ProjectErrorCode::Cancelled, e.to_string()))?;
+    Ok(image)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -4,6 +4,70 @@ pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
+pub(super) fn blocks_host_pointer_at(root: &dyn Widget, position: Vec2) -> bool {
+    match hit_result(root, position, Vec2::ZERO, true, false) {
+        HitResult::Blocked => true,
+        HitResult::Miss => false,
+        HitResult::Target(path) => {
+            host_pointer_interaction_on_path(root, &path, position, Vec2::ZERO)
+        }
+    }
+}
+pub(super) fn blocks_host_wheel_at(root: &dyn Widget, position: Vec2) -> bool {
+    match hit_result(root, position, Vec2::ZERO, true, false) {
+        HitResult::Blocked => true,
+        HitResult::Miss => false,
+        HitResult::Target(path) => wheel_input_on_path(root, &path),
+    }
+}
+fn wheel_input_on_path(widget: &dyn Widget, path: &[WidgetId]) -> bool {
+    if path.first().copied() != Some(widget.id()) {
+        return false;
+    }
+    if widget.accepts_wheel_input() {
+        return true;
+    }
+    let Some(child) = path.get(1) else {
+        return false;
+    };
+    let mut accepts = false;
+    widget.visit_children(&mut |w| {
+        if w.id() == *child {
+            accepts = wheel_input_on_path(w, &path[1..]);
+        }
+    });
+    accepts
+}
+
+fn host_pointer_interaction_on_path(
+    widget: &dyn Widget,
+    path: &[WidgetId],
+    position: Vec2,
+    translation: Vec2,
+) -> bool {
+    if path.first().copied() != Some(widget.id()) {
+        return false;
+    }
+    if widget.is_focusable() || widget.captures_pointer_before_children(position - translation) {
+        return true;
+    }
+    let Some(child) = path.get(1) else {
+        return false;
+    };
+    let mut blocks = false;
+    widget.visit_children(&mut |w| {
+        if w.id() == *child {
+            blocks = host_pointer_interaction_on_path(
+                w,
+                &path[1..],
+                position,
+                translation + widget.children_translation(),
+            );
+        }
+    });
+    blocks
+}
+
 pub(super) fn pointer_event_path(root: &dyn Widget, position: Vec2) -> Vec<WidgetId> {
     match hit_result(root, position, Vec2::ZERO, false, false) {
         HitResult::Target(path) => path,

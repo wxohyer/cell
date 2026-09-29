@@ -372,6 +372,11 @@ pub trait Widget: Any {
         WidgetUpdate::default()
     }
     /// Applies a logical-pixel scroll delta when this widget can consume it.
+    /// Whether this arranged widget can receive wheel input. This is a read-only
+    /// capability query; it must not consume a delta or change scroll position.
+    fn accepts_wheel_input(&self) -> bool {
+        false
+    }
     fn handle_scroll(&mut self, _delta: Vec2) -> bool {
         false
     }

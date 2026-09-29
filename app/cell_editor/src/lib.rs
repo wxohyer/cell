@@ -11,6 +11,9 @@ use blueprint_editor_frontend::blueprint_surface;
 pub mod application_run;
 mod application_run_control;
 mod application_run_surface;
+mod application_runtime_host;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod application_runtime_rollback_tests;
 pub mod automation;
 mod command;
 mod editor_documents;
@@ -18,9 +21,13 @@ mod editor_input;
 mod editor_registry;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
+pub mod frozen_scene_input;
 pub mod run_compile;
 pub mod run_input;
+mod runtime_scene_host;
+mod runtime_scene_surface;
 pub mod runtime_ui_host;
+mod spatial_author_document;
 mod titlebar_toolbar;
 mod ui_editor_document;
 use scene_editor_frontend::effect_binding_dialog;

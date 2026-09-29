@@ -37,15 +37,37 @@ pub struct ProjectDomainDescriptor {
     pub bytes: Arc<[u8]>,
 }
 
+/// Complete confirmed author image from the same candidate state. It is not a
+/// saved descriptor and is never presented as an immutable CAS revision.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectDomainAuthorDescriptor {
+    pub project: db::ProjectId,
+    pub asset: AssetId,
+    pub kind: AssetKind,
+    pub document_revision: u64,
+    pub saved_revision: Option<AssetRevisionId>,
+    pub dirty: bool,
+    pub hash: BlobId,
+    pub bytes: Arc<[u8]>,
+}
+
 /// Read-only descriptor cache. A floating lookup uses the frozen Catalog's current
 /// saved revision; loading a historical pin never changes that interpretation.
 #[derive(Clone, Debug, Default)]
 pub struct ProjectDomainDescriptors {
+    project: Option<db::ProjectId>,
     current: BTreeMap<AssetId, AssetRevisionId>,
     saved: BTreeMap<(AssetId, AssetRevisionId), ProjectDomainDescriptor>,
+    author: BTreeMap<AssetId, ProjectDomainAuthorDescriptor>,
 }
 
 impl ProjectDomainDescriptors {
+    pub fn project(&self) -> Option<db::ProjectId> {
+        self.project
+    }
+    pub fn get_author(&self, asset: AssetId) -> Option<&ProjectDomainAuthorDescriptor> {
+        self.author.get(&asset)
+    }
     pub fn get(
         &self,
         asset: AssetId,
@@ -63,6 +85,9 @@ impl ProjectDomainDescriptors {
 pub enum ProjectDomainRelationCheck {
     Complete,
     Require(Vec<ProjectDomainAssetReference>),
+    /// Floating references require confirmed author images. Exact pins continue
+    /// to use saved descriptors; a pin cannot silently become a current draft.
+    RequireAuthor(Vec<ProjectDomainAssetReference>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -170,7 +195,10 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
             adapters,
             new_objects,
             budget: Budget::new(context),
-            descriptors: ProjectDomainDescriptors::default(),
+            descriptors: ProjectDomainDescriptors {
+                project: Some(state.catalog.project_id),
+                ..Default::default()
+            },
             evidence: ProjectRelationEvidence::default(),
         }
     }
@@ -291,6 +319,87 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
         Ok(true)
     }
 
+    async fn load_author(
+        &mut self,
+        reference: &ProjectDomainAssetReference,
+    ) -> Result<bool, ProjectCommandError> {
+        if reference.pinned_revision.is_some() {
+            return self.load(reference).await;
+        }
+        self.authorize(reference.asset)?;
+        let asset = self
+            .state
+            .catalog
+            .assets
+            .get(&reference.asset)
+            .ok_or_else(|| {
+                error(
+                    ProjectErrorCode::TargetNotFound,
+                    "author relation asset is not active",
+                )
+            })?;
+        if asset.id != reference.asset
+            || reference
+                .expected_kind
+                .as_ref()
+                .is_some_and(|kind| kind != &asset.kind)
+        {
+            return Err(error(
+                ProjectErrorCode::InvalidTarget,
+                "author relation asset identity or kind differs",
+            ));
+        }
+        if let Some(cached) = self.descriptors.author.get(&asset.id) {
+            if cached.kind != asset.kind || cached.saved_revision != asset.current_revision {
+                return Err(invalid("cached author relation identity changed"));
+            }
+            return Ok(false);
+        }
+        let context = self
+            .budget
+            .context
+            .clone()
+            .with_budget(MAX_DESCRIPTOR_BYTES);
+        let image = crate::domain_query::read_document_image_with_context(
+            self.storage,
+            self.state,
+            self.principal,
+            self.adapters,
+            asset.id,
+            &context,
+        )
+        .await?;
+        self.budget.descriptor(image.bytes.len() as u64)?;
+        let hash = BlobId::for_bytes(&image.bytes);
+        if let Some(adapter) = self
+            .adapters
+            .iter()
+            .find(|adapter| adapter.supports(&asset.kind))
+        {
+            adapter.validate_document(&image.bytes)?;
+            self.evidence.minimum_epoch = self
+                .evidence
+                .minimum_epoch
+                .max(adapter.minimum_document_epoch(&image.bytes)?);
+        }
+        self.evidence.assets.insert(asset.id);
+        self.descriptors.author.insert(
+            asset.id,
+            ProjectDomainAuthorDescriptor {
+                project: self.state.catalog.project_id,
+                asset: asset.id,
+                kind: asset.kind.clone(),
+                document_revision: image.revision,
+                saved_revision: asset.current_revision,
+                dirty: image.dirty,
+                hash,
+                bytes: Arc::from(image.bytes.as_slice()),
+            },
+        );
+        self.budget.check()?;
+        Ok(true)
+    }
+
     async fn validate(
         &mut self,
         adapter: &dyn ProjectDomainAdapter,
@@ -321,6 +430,19 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
                         return Err(error(
                             ProjectErrorCode::AdapterFailure,
                             "relation validator requested no new descriptors",
+                        ));
+                    }
+                }
+                ProjectDomainRelationCheck::RequireAuthor(references) => {
+                    self.budget.requirements(references.len())?;
+                    let mut progress = false;
+                    for reference in &references {
+                        progress |= self.load_author(reference).await?;
+                    }
+                    if !progress {
+                        return Err(error(
+                            ProjectErrorCode::AdapterFailure,
+                            "relation validator requested no new author descriptors",
                         ));
                     }
                 }
@@ -725,6 +847,99 @@ mod tests {
             expected_kind: Some(AssetKind::Binary),
             pinned_revision: None,
         }
+    }
+
+    #[test]
+    fn author_relations_use_dirty_and_never_saved_images_without_claiming_cas() {
+        pollster::block_on(async {
+            let mut fixture = Fixture::new();
+            let (root, _) = fixture.root(b"root");
+            let (target, old_revision) = fixture.root(b"old target");
+            fixture.draft(target, b"confirmed target");
+            let validator = adapter(move |asset, _, descriptors| {
+                if asset != root {
+                    return Ok(ProjectDomainRelationCheck::Complete);
+                }
+                let Some(author) = descriptors.get_author(target) else {
+                    return Ok(ProjectDomainRelationCheck::RequireAuthor(vec![
+                        ProjectDomainAssetReference {
+                            asset: target,
+                            expected_kind: Some(AssetKind::Custom("relations".into())),
+                            pinned_revision: None,
+                        },
+                    ]));
+                };
+                assert_eq!(author.asset, target);
+                assert_eq!(&*author.bytes, b"confirmed target");
+                assert_eq!(author.document_revision, 1);
+                assert!(author.dirty);
+                assert_eq!(author.hash, BlobId::for_bytes(b"confirmed target"));
+                Ok(ProjectDomainRelationCheck::Complete)
+            });
+            let evidence = fixture.validate(&[validator.clone()]).await.unwrap();
+            assert!(evidence.assets.contains(&target));
+            assert!(
+                !evidence
+                    .objects
+                    .contains_key(&BlobId::for_bytes(b"confirmed target"))
+            );
+            fixture
+                .state
+                .catalog
+                .assets
+                .get_mut(&target)
+                .unwrap()
+                .current_revision = None;
+            fixture.state.catalog.revisions.remove(&old_revision);
+            let evidence = fixture.validate(&[validator]).await.unwrap();
+            assert!(evidence.assets.contains(&target));
+            assert!(
+                !evidence
+                    .objects
+                    .contains_key(&BlobId::for_bytes(b"confirmed target"))
+            );
+        });
+    }
+
+    #[test]
+    fn author_relation_pins_stay_saved_and_repeated_requests_fail() {
+        pollster::block_on(async {
+            let mut fixture = Fixture::new();
+            let (root, _) = fixture.root(b"root");
+            let (target, revision) = fixture.root(b"saved target");
+            fixture.draft(target, b"dirty target");
+            let validator = adapter(move |asset, _, descriptors| {
+                if asset != root {
+                    return Ok(ProjectDomainRelationCheck::Complete);
+                }
+                let Some(saved) = descriptors.get(target, Some(revision)) else {
+                    return Ok(ProjectDomainRelationCheck::RequireAuthor(vec![
+                        ProjectDomainAssetReference {
+                            asset: target,
+                            expected_kind: None,
+                            pinned_revision: Some(revision),
+                        },
+                    ]));
+                };
+                assert_eq!(&*saved.bytes, b"saved target");
+                assert!(descriptors.get_author(target).is_none());
+                Ok(ProjectDomainRelationCheck::Complete)
+            });
+            fixture.validate(&[validator]).await.unwrap();
+            let repeated = adapter(move |_, _, _| {
+                Ok(ProjectDomainRelationCheck::RequireAuthor(vec![
+                    ProjectDomainAssetReference {
+                        asset: target,
+                        expected_kind: None,
+                        pinned_revision: None,
+                    },
+                ]))
+            });
+            assert_eq!(
+                fixture.validate(&[repeated]).await.unwrap_err().code,
+                ProjectErrorCode::AdapterFailure
+            );
+        });
     }
 
     #[test]

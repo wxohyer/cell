@@ -423,6 +423,65 @@ impl RunSession {
         );
         Ok(())
     }
+    /// Correlate a failed structural Host installation to its exact paused continuation.
+    /// Retires only that invocation; the shared Run and independent mounted owners survive.
+    pub fn report_host_install_failure(
+        &mut self,
+        scope: InvocationScope,
+        message: String,
+    ) -> RuntimeResult<()> {
+        scope
+            .validate()
+            .map_err(|message| RuntimeError::new(RuntimeErrorKind::InvalidHandle, message))?;
+        self.instance(scope.instance)?;
+        let record = self
+            .scheduler
+            .tasks
+            .get(&scope.task)
+            .filter(|task| task.scope == scope)
+            .filter(|task| matches!(task.vm.state(), InvocationState::Yielded))
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    RuntimeErrorKind::InvalidHandle,
+                    "Host install result belongs to a retired or different invocation",
+                )
+            })?;
+        let source = record.vm.source_location();
+        let mut task = self.scheduler.tasks.remove(&scope.task).unwrap();
+        let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
+        error.scope = Some(scope);
+        error.source = source;
+        self.diagnose(error);
+        {
+            let mut bridge = RuntimeHost {
+                session: self,
+                dispatcher: &mut crate::host::NullHost,
+            };
+            task.vm.cancel(&mut bridge);
+        }
+        self.finish_public_vm(scope.task, Err("public Host installation failed".into()));
+        self.scheduler.active.retain(|_, task| *task != scope.task);
+        self.scheduler
+            .waiters
+            .retain(|waiter| waiter.task != scope.task);
+        self.scheduler.timers.retain(|_, task| *task != scope.task);
+        self.scheduler
+            .host_tickets
+            .retain(|_, task| *task != scope.task);
+        for queue in self.scheduler.ready.values_mut() {
+            queue.retain(|work| work.task != scope.task);
+        }
+        if self
+            .scheduler
+            .ready
+            .get(&scope.owner.owner)
+            .is_some_and(|queue| !queue.is_empty())
+        {
+            self.scheduler.mark_ready(scope.owner.owner);
+        }
+        self.update_completion();
+        Ok(())
+    }
     pub fn tick_clock(
         &mut self,
         clock: &dyn RuntimeClock,
@@ -523,52 +582,80 @@ impl RunSession {
                 }
             }
         }
+        self.flush_public_replies();
         while report.steps < (self.limits.frame_steps as u64) {
             let Some(owner) = self.scheduler.fair.pop_front() else {
                 break;
             };
             self.scheduler.scheduled.remove(&owner);
-            let task_id = if let Some(task) = self.scheduler.active.get(&owner) {
-                *task
-            } else {
-                let Some(work) = self
+            let task_id =
+                if let Some(task) = self.scheduler.active.get(&owner) {
+                    *task
+                } else {
+                    let Some(work) = self
+                        .scheduler
+                        .ready
+                        .get_mut(&owner)
+                        .and_then(VecDeque::pop_front)
+                    else {
+                        continue;
+                    };
+                    if self.public.requests.get(&work.task).is_some_and(|request| {
+                        !matches!(request.work, crate::public::PublicWork::Vm)
+                    }) {
+                        self.scheduler.active.insert(owner, work.task);
+                        work.task
+                    } else {
+                        let Some(task) = self.scheduler.tasks.get_mut(&work.task) else {
+                            continue;
+                        };
+                        if let Some(payload) = work.resume {
+                            if let Err(message) = task.vm.resume(payload) {
+                                let mut error =
+                                    RuntimeError::new(RuntimeErrorKind::Protocol, message);
+                                error.scope = Some(task.scope);
+                                self.diagnose(error);
+                                self.scheduler.tasks.remove(&work.task);
+                                report.faults += 1;
+                                if self
+                                    .scheduler
+                                    .ready
+                                    .get(&owner)
+                                    .is_some_and(|queue| !queue.is_empty())
+                                {
+                                    self.scheduler.mark_ready(owner);
+                                }
+                                continue;
+                            }
+                        }
+                        self.scheduler.active.insert(owner, work.task);
+                        work.task
+                    }
+                };
+            if let Some(result) = self.process_public_work(task_id) {
+                self.scheduler.active.remove(&owner);
+                report.steps += 1;
+                if let Err(error) = result {
+                    self.diagnose(error);
+                    report.faults += 1;
+                }
+                if self
                     .scheduler
                     .ready
-                    .get_mut(&owner)
-                    .and_then(VecDeque::pop_front)
-                else {
-                    continue;
-                };
-                let Some(task) = self.scheduler.tasks.get_mut(&work.task) else {
-                    continue;
-                };
-                if let Some(payload) = work.resume {
-                    if let Err(message) = task.vm.resume(payload) {
-                        let mut error = RuntimeError::new(RuntimeErrorKind::Protocol, message);
-                        error.scope = Some(task.scope);
-                        self.diagnose(error);
-                        self.scheduler.tasks.remove(&work.task);
-                        report.faults += 1;
-                        if self
-                            .scheduler
-                            .ready
-                            .get(&owner)
-                            .is_some_and(|queue| !queue.is_empty())
-                        {
-                            self.scheduler.mark_ready(owner);
-                        }
-                        continue;
-                    }
+                    .get(&owner)
+                    .is_some_and(|q| !q.is_empty())
+                {
+                    self.scheduler.mark_ready(owner);
                 }
-                self.scheduler.active.insert(owner, work.task);
-                work.task
-            };
+                continue;
+            }
             let Some(mut task) = self.scheduler.tasks.remove(&task_id) else {
                 self.scheduler.active.remove(&owner);
                 continue;
             };
             if self.instance(task.scope.instance).is_err() {
                 self.scheduler.active.remove(&owner);
+                self.finish_public_vm(task_id, Err("public target is no longer live".into()));
                 continue;
             }
             let slice = (self.limits.owner_slice_steps.min(
@@ -609,6 +696,10 @@ impl RunSession {
                 }
                 InvocationState::Suspended(reason) => {
                     self.scheduler.active.remove(&owner);
+                    let immediate = match &reason {
+                        Suspension::HostTask { ticket } => Some(*ticket),
+                        _ => None,
+                    };
                     let registration = self.register_suspension(task_id, &task, reason);
                     if let Err(error) = registration {
                         self.diagnose(error);
@@ -620,10 +711,25 @@ impl RunSession {
                         report.faults += 1;
                     } else {
                         self.scheduler.tasks.insert(task_id, task);
+                        if let Some(ticket) = immediate {
+                            self.finish_preparing_public_receipt(ticket);
+                        }
                     }
                 }
                 InvocationState::Completed(values) => {
                     self.scheduler.active.remove(&owner);
+                    if self.finish_public_vm(task_id, Ok(values.clone())) {
+                        report.completed += 1;
+                        if self
+                            .scheduler
+                            .ready
+                            .get(&owner)
+                            .is_some_and(|queue| !queue.is_empty())
+                        {
+                            self.scheduler.mark_ready(owner);
+                        }
+                        continue;
+                    }
                     report.completed += 1;
                     if self.scheduler.completed.len() == self.limits.diagnostics {
                         self.scheduler.completed.pop_front();
@@ -651,9 +757,11 @@ impl RunSession {
                 }
                 InvocationState::Cancelled => {
                     self.scheduler.active.remove(&owner);
+                    self.finish_public_vm(task_id, Err("public callee cancelled".into()));
                 }
                 InvocationState::Faulted(message) => {
                     self.scheduler.active.remove(&owner);
+                    self.finish_public_vm(task_id, Err(message.clone()));
                     let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
                     error.scope = Some(task.scope);
                     error.source = task.vm.source_location();
@@ -708,7 +816,13 @@ impl RunSession {
                         "cross-instance wait is not a public interface",
                     ));
                 }
-                if self.scheduler.waiters.len() >= self.limits.waiters {
+                if self
+                    .scheduler
+                    .waiters
+                    .len()
+                    .saturating_add(self.public_subscription_count())
+                    >= self.limits.waiters
+                {
                     return Err(RuntimeError::new(
                         RuntimeErrorKind::Budget,
                         "waiter capacity exceeded",
@@ -834,6 +948,7 @@ impl RunSession {
         ids: &BTreeSet<OwnerId>,
         host: &mut dyn HostDispatcher,
     ) {
+        self.retire_public_owners(ids);
         let tasks = self
             .scheduler
             .tasks

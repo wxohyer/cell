@@ -68,6 +68,33 @@ impl SceneInspectorWidgets {
         self.transform_inputs.iter().position(|id| *id == source)
     }
 
+    pub fn cancel_author_drafts(&self, ui: &mut DeclarativeUi) {
+        for id in self.transform_inputs {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    if let Some(input) = widget.as_any_mut().downcast_mut::<eui::InputNumber>() {
+                        input.cancel_edit();
+                    }
+                });
+            ui.runtime_mut()
+                .scene_mut()
+                .retire_widget_edit_session(id, true);
+        }
+    }
+    pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
+        self.transform_inputs.iter().any(|id| {
+            scene
+                .with_widget(*id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::InputNumber>()
+                        .is_some_and(eui::InputNumber::has_unconfirmed_edit)
+                })
+                .unwrap_or(false)
+        })
+    }
+
     pub fn sync(&self, ui: &mut DeclarativeUi, state: SceneInspectorWidgetState) {
         ui.runtime_mut()
             .scene_mut()

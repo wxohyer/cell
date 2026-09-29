@@ -2,13 +2,17 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+use crate::scene_read_port::{
+    ProjectSceneReadPort, SceneAuthorInput, SceneProjectionCatalog, SceneReadBlob,
+    SceneSnapshotReadPort, SceneSourceProvenance,
+};
 use cell_3d::{asset::*, document::*, projection::*};
 use cell_project::{
-    ProjectAuthorDocumentRequest, ProjectResourceBlobRequest, ProjectRevision,
-    ProjectSessionErrorCode as Code, ProjectSessionPortError as Error, ProjectSessionQueryPort,
+    ProjectRevision, ProjectSessionErrorCode as Code, ProjectSessionPortError as Error,
+    ProjectSessionQueryPort,
 };
 use cell_storage::OperationContext;
-use db::{AssetId, AssetKind, BlobId, ProjectId, ResourceCatalog};
+use db::{AssetId, AssetKind, BlobId, ProjectId};
 
 #[path = "scene_load_plan.rs"]
 mod load_plan;
@@ -73,6 +77,8 @@ pub struct SceneResourceSnapshot {
     pub scene_asset: AssetId,
     pub author_revision: u64,
     pub author_dirty: bool,
+    /// None is an explicitly unproven pure projection fixture; run input must retain Some.
+    pub provenance: Option<crate::SceneSnapshotProvenance>,
     pub scene: SceneDocument,
     pub resources: SceneProjectionResources,
     pub effects: BTreeMap<ResourceVersion, Arc<cell_3d::effects::EffectAsset>>,
@@ -93,6 +99,19 @@ pub struct SceneResourceSnapshot {
     pub readiness: BTreeMap<ResourceVersion, SceneResourceReadiness>,
 }
 impl SceneResourceSnapshot {
+    pub fn author_provenance(&self) -> Option<&SceneSourceProvenance> {
+        self.provenance.as_ref().map(|source| &source.author)
+    }
+    pub fn resource_provenance(&self, version: ResourceVersion) -> Option<&SceneSourceProvenance> {
+        self.provenance
+            .as_ref()
+            .and_then(|source| source.resources.get(&version))
+    }
+    pub fn resource_provenances(
+        &self,
+    ) -> Option<&BTreeMap<ResourceVersion, SceneSourceProvenance>> {
+        self.provenance.as_ref().map(|source| &source.resources)
+    }
     /// Reproject a confirmed scalar Scene edit from the one session author body.
     /// The immutable Model/Material/Texture representations remain shared; callers
     /// may use this only for operations that cannot change resource references.
@@ -119,6 +138,20 @@ impl SceneResourceSnapshot {
         updated.projection = projection;
         updated.author_revision = author_revision;
         updated.author_dirty = author_dirty;
+        if let Some(source) = updated.provenance.as_mut() {
+            let saved_revision = match source.author {
+                SceneSourceProvenance::Published { revision, .. } => Some(revision),
+                SceneSourceProvenance::Author { saved_revision, .. } => saved_revision,
+            };
+            source.author = SceneSourceProvenance::Author {
+                project_revision: self.project_revision,
+                document_revision: author_revision,
+                fingerprint: BlobId::for_bytes(bytes),
+                dirty: author_dirty,
+                saved_revision,
+                author_cursor: None,
+            };
+        }
         Ok(updated)
     }
 
@@ -210,7 +243,7 @@ impl SceneResourceSnapshot {
         plan.into_complete_snapshot()
     }
     async fn describe_plan(
-        port: &dyn ProjectSessionQueryPort,
+        port: &dyn SceneSnapshotReadPort,
         project: ProjectId,
         scene_asset: AssetId,
         revision: ProjectRevision,
@@ -232,7 +265,8 @@ impl SceneResourceSnapshot {
             stats: SceneSnapshotStats::default(),
             cache: cache.clone(),
         };
-        let author = loader.author(scene_asset).await?;
+        let author_source = loader.author(scene_asset).await?;
+        let author = &author_source.document;
         let scene: SceneDocument = if author.document.domain == "cell.scene" {
             serde_json::from_slice(&author.document.bytes).map_err(invalid)?
         } else if author.document.domain == "cell.prefab" {
@@ -246,7 +280,8 @@ impl SceneResourceSnapshot {
         check_scene_size(&scene, &limits.projection)?;
         scene.validate().map_err(invalid)?;
         validate_static_instances(&scene).map_err(invalid)?;
-        let catalog = port.current_catalog()?;
+        let catalog = port.catalog(project, revision)?;
+        catalog.validate_at(project, revision)?;
         check_generation(port, project, revision)?;
         if catalog.project_id != project {
             return Err(error(Code::InvalidTarget, "Catalog project mismatch"));
@@ -269,6 +304,11 @@ impl SceneResourceSnapshot {
             scene_asset,
             author_revision: author.document.revision,
             author_dirty: author.document.dirty,
+            provenance: Some(crate::SceneSnapshotProvenance {
+                root_domain: author.document.domain.clone(),
+                author: author_source.provenance.clone(),
+                resources: BTreeMap::new(),
+            }),
             scene,
             resources: SceneProjectionResources::default(),
             effects: BTreeMap::new(),
@@ -291,6 +331,17 @@ impl SceneResourceSnapshot {
         let mut payload_documents = Vec::new();
         while let Some((version, kind)) = pending.queue.pop_front() {
             loader.check()?;
+            let source = catalog
+                .provenance
+                .get(&version)
+                .ok_or_else(|| invalid("resource projection source provenance missing"))?
+                .clone();
+            snapshot
+                .provenance
+                .as_mut()
+                .unwrap()
+                .resources
+                .insert(version, source);
             if matches!(&kind, AssetKind::Custom(value) if value == "gaussian-splat") {
                 let (bytes, digest) = loader
                     .raw_content_payload_from_catalog(version, limits.max_resource_bytes, &catalog)
@@ -471,7 +522,7 @@ impl SceneResourceSnapshot {
         // Recheck persistent Head as well as in-memory revision after all reads and cache reuse.
         // This also covers an empty scene and a provider which changes its draft without advancing.
         let final_author = loader.author(scene_asset).await?;
-        if final_author != author {
+        if final_author != author_source {
             return Err(error(
                 Code::RevisionConflict,
                 "author input changed during scene load",
@@ -484,7 +535,7 @@ impl SceneResourceSnapshot {
             payload_documents,
             requested_textures,
             catalog,
-            author,
+            author_source,
             limits,
             loader.context,
             cache,
@@ -564,14 +615,14 @@ fn extend_gaussian_bounds(
     Ok(())
 }
 pub(crate) struct Pending<'a> {
-    catalog: &'a ResourceCatalog,
+    catalog: &'a SceneProjectionCatalog,
     max: usize,
     queue: VecDeque<(ResourceVersion, AssetKind)>,
     scheduled: BTreeMap<ResourceVersion, AssetKind>,
     current: BTreeMap<AssetId, ResourceVersion>,
 }
 impl<'a> Pending<'a> {
-    pub(crate) fn new(catalog: &'a ResourceCatalog, max: usize) -> Self {
+    pub(crate) fn new(catalog: &'a SceneProjectionCatalog, max: usize) -> Self {
         Self {
             catalog,
             max,
@@ -669,7 +720,7 @@ impl<'a> Pending<'a> {
 }
 
 fn resolve(
-    catalog: &ResourceCatalog,
+    catalog: &SceneProjectionCatalog,
     reference: AssetRef,
     kind: &AssetKind,
 ) -> Result<ResourceVersion, Error> {
@@ -700,22 +751,13 @@ fn resolve(
     })
 }
 pub(crate) fn check_generation(
-    port: &dyn ProjectSessionQueryPort,
+    port: &dyn SceneSnapshotReadPort,
     project: ProjectId,
     revision: ProjectRevision,
 ) -> Result<(), Error> {
-    let current = port.current_explorer_snapshot()?;
-    if current.project_id != project {
-        return Err(error(
-            Code::InvalidTarget,
-            "resource snapshot belongs to another project",
-        ));
-    }
-    if current.generation != revision.value() {
-        return Err(error(Code::RevisionConflict, "resource snapshot is stale"));
-    }
-    Ok(())
+    port.check_generation(project, revision)
 }
+
 fn checked_bytes(current: u64, extra: u64, max: u64) -> Result<u64, Error> {
     current
         .checked_add(extra)
@@ -724,7 +766,7 @@ fn checked_bytes(current: u64, extra: u64, max: u64) -> Result<u64, Error> {
 }
 pub(crate) struct Loader<'a> {
     pub(crate) cache: Option<Arc<crate::resource_cache::ResourceCache>>,
-    port: &'a dyn ProjectSessionQueryPort,
+    port: &'a dyn SceneSnapshotReadPort,
     project: ProjectId,
     revision: ProjectRevision,
     limits: SceneSnapshotLimits,
@@ -733,7 +775,7 @@ pub(crate) struct Loader<'a> {
 }
 impl<'a> Loader<'a> {
     pub(crate) fn new(
-        port: &'a dyn ProjectSessionQueryPort,
+        port: &'a dyn SceneSnapshotReadPort,
         project: ProjectId,
         revision: ProjectRevision,
         limits: SceneSnapshotLimits,
@@ -780,10 +822,7 @@ impl<'a> Loader<'a> {
             .saturating_sub(self.total_read_bytes()?);
         Ok(self.context.clone().with_budget(remaining.min(max_bytes)))
     }
-    async fn author(
-        &mut self,
-        asset: AssetId,
-    ) -> Result<cell_project::ProjectAuthorDocument, Error> {
+    async fn author(&mut self, asset: AssetId) -> Result<SceneAuthorInput, Error> {
         let max_bytes = self.limits.max_author_bytes.min(
             self.limits
                 .max_descriptor_bytes
@@ -792,26 +831,46 @@ impl<'a> Loader<'a> {
         let context = self.bounded(max_bytes)?;
         let result = self
             .port
-            .read_author_document(
-                ProjectAuthorDocumentRequest {
-                    project: self.project,
-                    asset,
-                    expected_project_revision: self.revision,
-                    max_bytes,
-                },
-                context,
-            )
+            .author(self.project, asset, self.revision, max_bytes, context)
             .await?;
-        if result.project != self.project
-            || result.project_revision != self.revision
-            || result.asset != asset
-            || result.document.bytes.len() as u64 > max_bytes
+        match &result.provenance {
+            SceneSourceProvenance::Author {
+                project_revision,
+                document_revision,
+                dirty,
+                saved_revision,
+                ..
+            } if *project_revision != result.document.project_revision
+                || *document_revision != result.document.document.revision
+                || *dirty != result.document.document.dirty
+                || *saved_revision != result.document.saved_revision =>
+            {
+                return Err(invalid("author source provenance metadata mismatch"));
+            }
+            SceneSourceProvenance::Published { revision, .. }
+                if result.document.saved_revision != Some(*revision)
+                    || result.document.document.dirty =>
+            {
+                return Err(invalid(
+                    "published root source cannot contain an author draft",
+                ));
+            }
+            _ => {}
+        }
+        if result.document.project != self.project
+            || result.document.project_revision != self.revision
+            || result.document.asset != asset
+            || result.document.document.bytes.len() as u64 > max_bytes
+            || result.provenance.content_hash()
+                != BlobId::for_bytes(&result.document.document.bytes)
         {
-            return Err(invalid("author port response identity mismatch"));
+            return Err(invalid(
+                "author source response identity or provenance mismatch",
+            ));
         }
         self.stats.descriptor_bytes_read = checked_bytes(
             self.stats.descriptor_bytes_read,
-            result.document.bytes.len() as u64,
+            result.document.document.bytes.len() as u64,
             self.limits.max_descriptor_bytes,
         )?;
         self.check()?;
@@ -822,9 +881,16 @@ impl<'a> Loader<'a> {
         &mut self,
         version: ResourceVersion,
         max_bytes: u64,
-        catalog: &ResourceCatalog,
+        catalog: &SceneProjectionCatalog,
     ) -> Result<Vec<u8>, Error> {
+        let provenance = catalog
+            .provenance
+            .get(&version)
+            .ok_or_else(|| invalid("resource has no projection source provenance"))?;
         let bytes = self.header(version, max_bytes).await?;
+        if provenance.content_hash() != BlobId::for_bytes(&bytes) {
+            return Err(invalid("resource descriptor provenance digest mismatch"));
+        }
         let record = catalog
             .revisions
             .get(&version.revision)
@@ -849,7 +915,7 @@ impl<'a> Loader<'a> {
         &mut self,
         version: ResourceVersion,
         max_bytes: u64,
-        catalog: &ResourceCatalog,
+        catalog: &SceneProjectionCatalog,
     ) -> Result<(Vec<u8>, BlobId), Error> {
         let record = catalog
             .revisions
@@ -889,7 +955,7 @@ impl<'a> Loader<'a> {
         &mut self,
         version: ResourceVersion,
         kind: &AssetKind,
-        catalog: &ResourceCatalog,
+        catalog: &SceneProjectionCatalog,
         bytes: &[u8],
     ) -> Result<AssetDocument, Error> {
         self.check()?;
@@ -1146,31 +1212,20 @@ impl<'a> Loader<'a> {
         role: &str,
         max_bytes: u64,
         context: OperationContext,
-    ) -> Result<cell_project::ProjectResourceBlob, Error> {
+    ) -> Result<SceneReadBlob, Error> {
         let result = self
             .port
-            .read_resource_blob(
-                ProjectResourceBlobRequest {
-                    project: self.project,
-                    asset: version.asset,
-                    revision: version.revision,
-                    role: role.into(),
-                    max_bytes,
-                    expected_project_revision: Some(self.revision),
-                },
+            .read(
+                self.project,
+                version,
+                role,
+                max_bytes,
+                self.revision,
                 context,
             )
             .await?;
-        if result.project != self.project
-            || result.project_revision != self.revision
-            || result.asset != version.asset
-            || result.revision != version.revision
-            || result.role != role
-            || result.bytes.len() as u64 > max_bytes
-        {
-            return Err(invalid(
-                "resource port response identity or integrity mismatch",
-            ));
+        if result.view != version || result.role != role || result.bytes.len() as u64 > max_bytes {
+            return Err(invalid("resource source response identity mismatch"));
         }
         Ok(result)
     }

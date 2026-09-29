@@ -6,7 +6,7 @@ use cell_3d::animation::{
 use cell_3d::{asset::*, document::*, effects::*, projection::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use serde_json::json;
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 struct Fixture {
     snapshot: SceneResourceSnapshot,
@@ -293,6 +293,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
     let projection =
         project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
     let snapshot = SceneResourceSnapshot {
+        provenance: None,
         residency_generation: 0,
         readiness: Default::default(),
         project: ids.generate(),
@@ -637,11 +638,21 @@ fn separate_animators_keep_independent_authored_clips_and_speeds() {
     session.advance(1.).unwrap();
     let runtime = session.running.as_ref().unwrap();
     assert_eq!(
-        runtime.animation.clips[&ProjectedComponentId::Author(f.animator.unwrap())],
+        runtime
+            .state
+            .animator(ProjectedComponentId::Author(f.animator.unwrap()))
+            .unwrap()
+            .sample()
+            .clip,
         f.clip.unwrap()
     );
     assert_eq!(
-        runtime.animation.clips[&ProjectedComponentId::Author(animator)],
+        runtime
+            .state
+            .animator(ProjectedComponentId::Author(animator))
+            .unwrap()
+            .sample()
+            .clip,
         v
     );
     let model = &source.resources.models[&model];
@@ -663,7 +674,8 @@ fn separate_animators_keep_independent_authored_clips_and_speeds() {
     )
     .unwrap();
     let actual_second: Vec<_> = runtime
-        .projection
+        .state
+        .projection()
         .draws
         .iter()
         .filter(|d| d.entity == ProjectedEntityId::Author(second))

@@ -163,6 +163,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
         }
         let mut package_identities = crate::ProjectDocumentIdentityMap::default();
+        package_identities.destination_project = Some(self.state.catalog.project_id);
         if !graph.package_sources.is_empty() {
             if graph.package_sources.len() != graph.assets.len() {
                 return Err(invalid(
@@ -366,6 +367,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 used.insert(input.blob.blob_id(), input.blob.len());
             }
             let import_context = ImportDocumentContext {
+                destination_project: Some(self.state.catalog.project_id),
                 identity,
                 kind: &node.kind,
                 blobs: &blobs,

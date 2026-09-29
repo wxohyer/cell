@@ -19,6 +19,7 @@ const BLUEPRINT_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 #[derive(Default)]
 pub struct BlueprintProjectAdapter {
     definition_authoring: bool,
+    public_interfaces: bool,
 }
 
 impl BlueprintProjectAdapter {
@@ -28,6 +29,13 @@ impl BlueprintProjectAdapter {
     pub fn definition_authoring() -> Self {
         Self {
             definition_authoring: true,
+            public_interfaces: false,
+        }
+    }
+    pub fn public_interface_authoring() -> Self {
+        Self {
+            definition_authoring: true,
+            public_interfaces: true,
         }
     }
     pub fn decode_definition(
@@ -524,7 +532,13 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
-        if self.definition_authoring { 9 } else { 3 }
+        if self.public_interfaces {
+            10
+        } else if self.definition_authoring {
+            9
+        } else {
+            3
+        }
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         match document_schema(bytes)? {
@@ -535,6 +549,26 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             }
             _ => Err(invalid_request("unsupported Blueprint schema")),
         }
+    }
+    fn validates_relations(&self) -> bool {
+        true
+    }
+    fn validate_relations(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        if document_schema(bytes)? != 3 {
+            self.decode(bytes)?;
+            return Ok(cell_project::ProjectDomainRelationCheck::Complete);
+        }
+        let document = crate::decode_definition(bytes)?;
+        crate::public_interface::validate_interface_imports(
+            &document.behavior,
+            descriptors,
+            Clone::clone,
+        )
     }
     fn referenced_assets(
         &self,
@@ -698,6 +732,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 destination,
                 bytes,
                 &cell_project::ProjectDocumentIdentityMap {
+                    destination_project: None,
                     assets: _assets.clone(),
                     revisions: Default::default(),
                 },
@@ -764,6 +799,10 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             },
             |target| match *target {},
         )?;
+        crate::public_interface::remap_interface_imports(
+            &mut document.behavior.definition,
+            identities,
+        )?;
         crate::encode_definition(&document)
     }
     fn prepare_package_document_with_identities(
@@ -804,6 +843,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             ));
         }
         let identities = cell_project::ProjectDocumentIdentityMap {
+            destination_project: context.destination_project,
             assets: assets
                 .iter()
                 .map(|(source, target)| (*source, target.asset))

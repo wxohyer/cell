@@ -302,6 +302,7 @@ fn complete_resource_copy_remaps_local_ids_and_exact_pins_without_latest_fallbac
         .duplicate_document_with_identities(asset, destination, &bytes, &map)
         .unwrap();
     let context = cell_project::ImportDocumentContext {
+        destination_project: None,
         identity: cell_project::ImportAssetIdentity {
             asset: destination,
             revision: None,

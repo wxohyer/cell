@@ -463,3 +463,136 @@ mod choice_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod public_import_tests {
+    use super::*;
+    use crate::blueprint_surface::BlueprintViews;
+    use blueprint_editor::inspector_schema::{Field, FieldEditorKind};
+    use blueprint_editor::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn public_nodes_use_only_declared_import_choices_and_never_uuid_text_fields() {
+        for template in [
+            NodeTemplate::PublicCall,
+            NodeTemplate::GetPublicProperty,
+            NodeTemplate::SetPublicProperty,
+            NodeTemplate::SubscribePublicSignal,
+        ] {
+            let mut ids = SequenceIdGenerator::new(18_000_000);
+            let mut definition = BlueprintDefinition::new(ids.generate());
+            let graph = ids.generate();
+            let node = ids.generate();
+            let binding = ids.generate();
+            definition.bindings.push(BindingDeclaration {
+                id: binding,
+                name: "target resource".into(),
+                kind: BindingKind::Resource,
+            });
+            let kind = match template {
+                NodeTemplate::PublicCall => InterfaceKind::Command,
+                NodeTemplate::SubscribePublicSignal => InterfaceKind::Event,
+                _ => InterfaceKind::Property,
+            };
+            let imported = ids.generate();
+            let input = PortDeclaration {
+                id: ids.generate(),
+                name: "value".into(),
+                data_type: PinType::Number,
+            };
+            let output = PortDeclaration {
+                id: ids.generate(),
+                name: "value".into(),
+                data_type: PinType::Number,
+            };
+            definition.imports.push(InterfaceImport {
+                id: imported,
+                name: "Declared public member".into(),
+                binding,
+                signature: PublicInterfaceSignature {
+                    qualified: QualifiedInterface {
+                        project: ids.generate::<db::ProjectId>().into_raw(),
+                        owner_asset: ids.generate::<db::AssetId>().into_raw(),
+                        definition: ids.generate(),
+                        export: ids.generate(),
+                    },
+                    kind,
+                    inputs: if kind == InterfaceKind::Command {
+                        vec![]
+                    } else {
+                        vec![input]
+                    },
+                    outputs: if kind == InterfaceKind::Property {
+                        vec![output]
+                    } else {
+                        vec![]
+                    },
+                },
+            });
+            definition.graphs.push(GraphDefinition {
+                id: graph,
+                name: "caller".into(),
+                data: GraphData {
+                    nodes: vec![NodeData::new(node, template, [0., 0.])],
+                    connections: vec![],
+                },
+            });
+            let context = BlueprintEditContext {
+                project: ids.generate(),
+                asset: ids.generate(),
+                graph: GraphTarget::Definition {
+                    definition: definition.id,
+                    graph,
+                },
+                project_revision: cell_project::ProjectRevision::new(5),
+                document_revision: 2,
+            };
+            let views = BlueprintViews::new();
+            views.set_edit_context(Some(context), false, false);
+            views.sync_author_snapshot(
+                Arc::new(BlueprintEditor::from_graph_data(&definition.graphs[0].data).unwrap()),
+                context,
+                Some(node),
+                String::new(),
+            );
+            views
+                .set_author_metadata(Some(
+                    BlueprintInspectorMetadata::new(context, Arc::new(definition), vec![]).unwrap(),
+                ))
+                .unwrap();
+            let snapshot = views.inspector_snapshot().unwrap();
+            assert_eq!(
+                snapshot
+                    .fields
+                    .iter()
+                    .find(|field| field.field == Field::Symbol)
+                    .unwrap()
+                    .editor,
+                FieldEditorKind::Reference
+            );
+            let choices = &snapshot
+                .choices
+                .iter()
+                .find(|(field, _)| *field == Field::Symbol)
+                .unwrap()
+                .1;
+            let choice = choices
+                .iter()
+                .find(|choice| choice.label == "Declared public member")
+                .unwrap();
+            assert!(
+                views
+                    .submit_inspector_field(context, node, Field::Symbol, imported.to_string())
+                    .is_err()
+            );
+            assert!(views.take_edit_actions().is_empty());
+            assert!(
+                views
+                    .submit_inspector_choice(context, node, Field::Symbol, choice.key.clone())
+                    .unwrap()
+            );
+            assert_eq!(views.take_edit_actions().len(), 1);
+        }
+    }
+}

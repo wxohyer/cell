@@ -44,3 +44,5 @@ pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
         library: None,
     }),
 };
+
+pub use scene_view::runtime_overrides;

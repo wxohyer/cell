@@ -29,6 +29,9 @@ pub struct FrozenBlob {
 #[derive(Clone, Debug)]
 pub struct FrozenRunAsset {
     pub key: FrozenAssetKey,
+    /// Authorized source path, needed to decode opaque sources without guessing
+    /// from their display name or consulting a newer catalog.
+    pub path: db::AssetPath,
     pub kind: AssetKind,
     pub domain: String,
     pub saved_revision: Option<AssetRevisionId>,
@@ -381,6 +384,7 @@ pub async fn resolve_asset(
             key,
             FrozenRunAsset {
                 key,
+                path: metadata.relative_path,
                 kind: metadata.kind,
                 domain,
                 author_revision,
@@ -411,12 +415,12 @@ pub async fn resolve_asset(
     let summary:Vec<_>=assets.iter().map(|(key,asset)| {
         let blobs:Vec<_> = asset.blobs.iter().map(|(role,blob)|serde_json::json!({"role":role,"hash":blob.hash,"bytes":blob.bytes})).collect();
         serde_json::json!({
-        "asset":key.asset,"pin":key.pinned,"kind":asset.kind,"domain":asset.domain,
+        "asset":key.asset,"pin":key.pinned,"kind":asset.kind,"domain":asset.domain,"path":asset.path,
         "hash":asset.fingerprint,"saved":asset.saved_revision,"author":asset.author_revision,
         "references":asset.references,"blobs":blobs,
     })}).collect();
     let fingerprint=BlobId::for_bytes(&serde_json::to_vec(&serde_json::json!({
-        "compiler":"cell-program-v1","project":project,"root":root_key.asset,"root_pin":root_key.pinned,
+        "compiler":"cell-program-v2","project":project,"root":root_key.asset,"root_pin":root_key.pinned,
         "policy":format!("{policy:?}"),"assets":summary,"floating":floating.iter().map(|(asset,key)|serde_json::json!({"asset":asset,"pin":key.pinned})).collect::<Vec<_>>(),
     })).map_err(|e|error(ProjectSessionErrorCode::Internal,e.to_string()))?);
     Ok(FrozenRunInput {
@@ -437,7 +441,7 @@ impl FrozenRunInput {
     /// survive unrelated author revisions. It never asks for current/latest content.
     pub async fn read_payload(
         &self,
-        session: &dyn ProjectSessionPort,
+        session: &dyn cell_project::ProjectSessionQueryPort,
         key: FrozenAssetKey,
         role: &str,
         context: OperationContext,
@@ -483,7 +487,14 @@ impl FrozenRunInput {
                 context,
             )
             .await?;
-        if blob.blob != expected.hash || blob.bytes.len() as u64 != expected.bytes {
+        if blob.project != self.project
+            || blob.asset != key.asset
+            || blob.revision != revision
+            || blob.role != role
+            || blob.blob != expected.hash
+            || blob.bytes.len() as u64 != expected.bytes
+            || BlobId::for_bytes(&blob.bytes) != expected.hash
+        {
             return Err(error(
                 ProjectSessionErrorCode::InvalidTarget,
                 "冻结 Blob 身份或长度不一致",

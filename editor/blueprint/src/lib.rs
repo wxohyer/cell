@@ -13,8 +13,8 @@ pub mod graph_address;
 pub mod inspector_schema;
 pub mod program_compiler;
 pub use program_compiler::{
-    CompileModuleKind, CompileProgramInput, ProgramCompileError, compile_legacy_program,
-    compile_program,
+    CompileModuleKind, CompileProgramInput, ProgramCompileError, ResolvedPublicInterfaceCatalog,
+    compile_legacy_program, compile_program, compile_program_with_interfaces,
 };
 mod model;
 mod project_adapter;
@@ -60,3 +60,10 @@ pub use blueprint_definition::{
     CompareMode, HostCallProperty, HostOperation, HostOperationKind, HostSignature, node_signature,
     required_behavior_epoch, uses_program_features, variable_type,
 };
+
+pub use blueprint_definition::{
+    ImportId, InterfaceImport, InterfaceImportId, PublicInterfaceProperty,
+    PublicInterfaceSignature, QualifiedInterface, public_interface_signature,
+    uses_public_interface_features,
+};
+pub mod public_interface;

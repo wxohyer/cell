@@ -111,3 +111,30 @@ multi-target edit leases and real-window IME acceptance remain to be verified.
 Clip row identity includes the complete Animator target and pinned Clip version.
 Switching between Animators that share a Clip retires the old inputs, clears their
 displayed ticks with the draft, and rejects late actions from removed controls.
+
+## Read-only application runtime rendering
+
+`SceneExecutionSession` is a compatibility facade over one
+`scene_view::runtime_overrides::RuntimeSceneState`: animation phases, the Scene clock,
+Effect frames and the complete runtime projection are not duplicated. Resource reads
+retain their existing cancellation lifetime; Stop does not cancel author commands.
+The state samples CPU simulation once; the renderer never advances it.
+
+`SceneRenderSource::render_snapshot` supplies the immutable projection, Effect inputs,
+logical TimeSample, a runtime sample epoch, the primary frozen resource snapshot and
+additional frozen resource layers. `RuntimeSceneRenderSource` adapts a borrowed state
+without owning another evaluator. The opaque `SceneRunId` is a transient rendering token;
+the application associates it with the real Run/Owner/generation. Cameras remain view state.
+`SceneExecutionView::encode_source` reuses the original static, Effect and Gaussian renderer
+within the Host's shared GPU frame budget. Existing `encode(session)` callers remain supported.
+
+The runtime sample epoch includes Transform/Active/Animator changes even while paused.
+Camera/redraw and resource residency updates do not reset animation or FX clocks.
+Each resource layer retains its exact Project/source provenance and residency cache key.
+Layers must belong to one Project, with at most 256 additional sources. Model owners,
+prepared primitives/mips, material/texture, blobs, readiness and Gaussian data resolve across
+the frozen layers by exact version; conflicting floating references fail explicitly.
+Projection/FX composition and instance namespaces are supplied by the Scene Host; no author
+Scene is synthesized by the renderer. Runtime active Gaussian transforms invalidate their
+cached cloud just as Mesh projections do. GPU submission pins keep in-flight payloads alive
+through retirement, and incomplete candidates retain the previous complete image.

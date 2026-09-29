@@ -902,6 +902,11 @@ impl Widget for Panel {
             || self.horizontal_scrollbar.captures_pointer_at(position)
     }
 
+    fn accepts_wheel_input(&self) -> bool {
+        (self.viewport.width() > f32::EPSILON && self.horizontal.max_scroll > f32::EPSILON)
+            || (self.viewport.height() > f32::EPSILON && self.vertical.max_scroll > f32::EPSILON)
+    }
+
     fn handle_scroll(&mut self, delta: Vec2) -> bool {
         self.scroll_by(delta)
     }

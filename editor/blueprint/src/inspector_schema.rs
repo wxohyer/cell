@@ -17,6 +17,7 @@ pub enum Field {
     PrintDuration,
     PrintKey,
     Symbol,
+    ReceiverEvent,
     HostOperation,
     HostVersion,
     ConversionType,
@@ -40,6 +41,7 @@ impl Field {
             Self::PrintDuration => "print.duration",
             Self::PrintKey => "print.key",
             Self::Symbol => "symbol",
+            Self::ReceiverEvent => "receiver.event",
             Self::HostOperation => "host.operation",
             Self::HostVersion => "host.version",
             Self::ConversionType => "conversion.type",
@@ -73,6 +75,7 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
     use crate::NodeProperty as P;
     match field {
         Field::Symbol
+        | Field::ReceiverEvent
         | Field::HostOperation
         | Field::HostVersion
         | Field::ConversionType
@@ -124,6 +127,18 @@ fn field_values(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
         ));
     }
     match &node.property {
+        crate::NodeProperty::PublicInterface(p) => {
+            result.push((Field::Symbol, "公开接口", node.property.display_value()));
+            if node.template == crate::NodeTemplate::SubscribePublicSignal {
+                result.push((
+                    Field::ReceiverEvent,
+                    "接收事件",
+                    p.event
+                        .map(|id| id.to_string())
+                        .unwrap_or_else(|| "未选择事件".into()),
+                ));
+            }
+        }
         crate::NodeProperty::Variable(_)
         | crate::NodeProperty::Event(_)
         | crate::NodeProperty::Parameter(_)
@@ -206,6 +221,7 @@ pub fn parse_field(
     };
     let (name, value) = match field {
         Field::Symbol
+        | Field::ReceiverEvent
         | Field::HostOperation
         | Field::HostVersion
         | Field::ConversionType
@@ -398,7 +414,11 @@ pub fn fields_with_context(node: &BlueprintNode, ctx: &InspectorContext) -> Vec<
     for field in &mut result {
         if matches!(
             field.field,
-            Field::Symbol | Field::HostOperation | Field::ConversionType | Field::Comparison
+            Field::Symbol
+                | Field::ReceiverEvent
+                | Field::HostOperation
+                | Field::ConversionType
+                | Field::Comparison
         ) {
             field.editor = FieldEditorKind::Reference;
         }
@@ -437,14 +457,58 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
         )))
     };
     let mut result = Vec::new();
-    if matches!(field, Field::Symbol | Field::HostOperation) {
+    if matches!(
+        field,
+        Field::Symbol | Field::ReceiverEvent | Field::HostOperation
+    ) {
         result.push(ReferenceChoice {
             label: "未绑定".into(),
             value: V::Null,
         });
     }
     match field {
+        Field::ReceiverEvent => {
+            if let P::PublicInterface(ref p) = node.property {
+                if let Some(import) = d.imports.iter().find(|i| Some(i.id) == p.import) {
+                    result.extend(
+                        d.events
+                            .iter()
+                            .filter(|e| {
+                                e.parameters.len() == import.signature.inputs.len()
+                                    && e.parameters.iter().zip(&import.signature.inputs).all(
+                                        |(a, b)| a.name == b.name && a.data_type == b.data_type,
+                                    )
+                            })
+                            .map(|e| ReferenceChoice {
+                                label: e.name.clone(),
+                                value: member("events", &e.id),
+                            }),
+                    );
+                }
+            }
+        }
         Field::Symbol => match node.property {
+            P::PublicInterface(_) => result.extend(
+                d.imports
+                    .iter()
+                    .filter(|i| match node.template {
+                        T::PublicCall => matches!(
+                            i.signature.kind,
+                            crate::InterfaceKind::Command | crate::InterfaceKind::Function
+                        ),
+                        T::GetPublicProperty => i.signature.kind == crate::InterfaceKind::Property,
+                        T::SetPublicProperty => {
+                            i.signature.kind == crate::InterfaceKind::Property
+                                && i.signature.inputs.len() == 1
+                        }
+                        T::SubscribePublicSignal => i.signature.kind == crate::InterfaceKind::Event,
+                        _ => false,
+                    })
+                    .map(|i| ReferenceChoice {
+                        label: i.name.clone(),
+                        value: member("imports", &i.id),
+                    }),
+            ),
             P::Variable(_) => result.extend(d.variables.iter().map(|v| ReferenceChoice {
                 label: v.name.clone(),
                 value: member("variables", &v.id),
@@ -579,7 +643,7 @@ pub fn field_value(
     }
     match field {
         Field::Symbol => {
-            let group_id:Option<(&str,String)>=match &node.property{P::Variable(Some(id))=>Some(("variables",id.to_string())),P::Event(Some(id))=>Some(("events",id.to_string())),P::Binding(Some(id))=>Some(("bindings",id.to_string())),P::Export(Some(id))=>Some(("interfaces",id.to_string())),P::Parameter(Some(id))=>return choices(node,field,ctx).into_iter().find(|c|match &c.value{V::Reference(r)=>matches!(&r.identity,cell_semantics::SemanticIdentity::DocumentPath{path,..} if path.as_str().ends_with(&format!("/ports/{id}"))),_=>false}).map(|c|c.value),_=>None};
+            let group_id:Option<(&str,String)>=match &node.property{P::PublicInterface(p) if p.import.is_some()=>Some(("imports",p.import.unwrap().to_string())),P::Variable(Some(id))=>Some(("variables",id.to_string())),P::Event(Some(id))=>Some(("events",id.to_string())),P::Binding(Some(id))=>Some(("bindings",id.to_string())),P::Export(Some(id))=>Some(("interfaces",id.to_string())),P::Parameter(Some(id))=>return choices(node,field,ctx).into_iter().find(|c|match &c.value{V::Reference(r)=>matches!(&r.identity,cell_semantics::SemanticIdentity::DocumentPath{path,..} if path.as_str().ends_with(&format!("/ports/{id}"))),_=>false}).map(|c|c.value),_=>None};
             Some(
                 group_id
                     .map(|(group, id)| {
@@ -592,6 +656,24 @@ pub fn field_value(
                     })
                     .unwrap_or(V::Null),
             )
+        }
+        Field::ReceiverEvent => {
+            if let P::PublicInterface(p) = &node.property {
+                Some(
+                    p.event
+                        .map(|id| {
+                            V::Reference(Box::new(crate::behavior::member_ref(
+                                ctx.document,
+                                ctx.definition.id,
+                                "events",
+                                id,
+                            )))
+                        })
+                        .unwrap_or(V::Null),
+                )
+            } else {
+                None
+            }
         }
         Field::HostOperation => {
             if let P::HostCall(call) = &node.property {
@@ -650,6 +732,7 @@ pub fn parse_typed_field(
     }
     let name = match field {
         Field::Symbol => "blueprint.symbol",
+        Field::ReceiverEvent => "blueprint.receiver_event",
         Field::HostOperation => "blueprint.host_signature",
         Field::ConversionType => "blueprint.conversion_type",
         Field::Comparison => "blueprint.comparison",

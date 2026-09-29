@@ -168,6 +168,7 @@ fn validate_node(node: &BlueprintNode) -> Result<(), ProjectCommandError> {
             | NodeProperty::Parameter(Some(_))
             | NodeProperty::Binding(Some(_))
             | NodeProperty::Export(Some(_))
+            | NodeProperty::PublicInterface(_)
             | NodeProperty::HostCall(crate::HostCallProperty {
                 operation: Some(_),
                 ..

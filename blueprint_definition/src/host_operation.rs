@@ -16,10 +16,12 @@ pub enum HostOperation {
     SceneLoad,
     SceneReplace,
     SceneGetTransform,
+    SceneGetPrefabInstance,
     SceneSetTransform,
     SceneSetActive,
     SceneInstantiatePrefab,
     AnimatorPlay,
+    AnimatorGetPhase,
     AnimatorPause,
     AnimatorResume,
     AnimatorStop,
@@ -38,9 +40,11 @@ pub enum HostOperationKind {
 impl HostOperation {
     pub fn kind(self) -> HostOperationKind {
         match self {
-            Self::UiGetText | Self::UiGetValue | Self::SceneGetTransform => {
-                HostOperationKind::Query
-            }
+            Self::UiGetText
+            | Self::UiGetValue
+            | Self::SceneGetTransform
+            | Self::SceneGetPrefabInstance
+            | Self::AnimatorGetPhase => HostOperationKind::Query,
             Self::UiCreate
             | Self::SceneLoad
             | Self::SceneReplace
@@ -51,7 +55,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::UiCreate,
         Self::UiMount,
         Self::UiClose,
@@ -65,10 +69,12 @@ impl HostOperation {
         Self::SceneLoad,
         Self::SceneReplace,
         Self::SceneGetTransform,
+        Self::SceneGetPrefabInstance,
         Self::SceneSetTransform,
         Self::SceneSetActive,
         Self::SceneInstantiatePrefab,
         Self::AnimatorPlay,
+        Self::AnimatorGetPhase,
         Self::AnimatorPause,
         Self::AnimatorResume,
         Self::AnimatorStop,
@@ -92,10 +98,12 @@ impl HostOperation {
             Self::SceneLoad => "scene.load",
             Self::SceneReplace => "scene.replace",
             Self::SceneGetTransform => "scene.get_transform",
+            Self::SceneGetPrefabInstance => "scene.get_prefab_instance",
             Self::SceneSetTransform => "scene.set_transform",
             Self::SceneSetActive => "scene.set_active",
             Self::SceneInstantiatePrefab => "scene.instantiate_prefab",
             Self::AnimatorPlay => "animator.play",
+            Self::AnimatorGetPhase => "animator.get_phase",
             Self::AnimatorPause => "animator.pause",
             Self::AnimatorResume => "animator.resume",
             Self::AnimatorStop => "animator.stop",

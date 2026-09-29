@@ -12,7 +12,9 @@ pub use registry::{OwnerKind, OwnerState};
 
 mod host_events;
 mod instance;
+mod public;
 pub use host_events::{HostEventRoute, InstanceObservation};
+pub use public::PublicEndpointLease;
 mod close;
 pub use close::CloseReport;
 

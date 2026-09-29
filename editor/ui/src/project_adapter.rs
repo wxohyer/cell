@@ -29,6 +29,7 @@ const UI_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 pub struct UiProjectAdapter {
     create_layout: bool,
     create_behavior: bool,
+    public_interfaces: bool,
     font_cache: font_edit_cache::FontEditCache,
 }
 
@@ -54,6 +55,12 @@ impl UiProjectAdapter {
         }
     }
 
+    pub fn public_interface_authoring() -> Self {
+        Self {
+            public_interfaces: true,
+            ..Self::behavior_authoring()
+        }
+    }
     fn apply_embedded_behavior(
         &self,
         asset: AssetId,
@@ -276,7 +283,13 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
-        if self.create_behavior { 9 } else { 3 }
+        if self.public_interfaces {
+            10
+        } else if self.create_behavior {
+            9
+        } else {
+            3
+        }
     }
 
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
@@ -393,6 +406,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                 destination,
                 bytes,
                 &cell_project::ProjectDocumentIdentityMap {
+                    destination_project: None,
                     assets: assets.clone(),
                     revisions: BTreeMap::new(),
                 },
@@ -545,7 +559,24 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         bytes: &[u8],
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
-        let references = self.referenced_assets(bytes)?;
+        let references = if layout_adapter::is_layout(bytes)? {
+            self.decode_layout(bytes)?
+                .behavior
+                .as_ref()
+                .map(|b| {
+                    b.slot
+                        .resources
+                        .iter()
+                        .filter(|(binding, _)| {
+                            !b.definition.imports.iter().any(|i| i.binding == **binding)
+                        })
+                        .map(|(_, r)| r.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            self.referenced_assets(bytes)?
+        };
         let mut missing = Vec::new();
         for reference in references {
             if let Some(descriptor) = descriptors.get(reference.asset, reference.pinned_revision) {
@@ -562,11 +593,19 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                 missing.push(reference);
             }
         }
-        Ok(if missing.is_empty() {
-            cell_project::ProjectDomainRelationCheck::Complete
-        } else {
-            cell_project::ProjectDomainRelationCheck::Require(missing)
-        })
+        if !missing.is_empty() {
+            return Ok(cell_project::ProjectDomainRelationCheck::Require(missing));
+        }
+        if layout_adapter::is_layout(bytes)? {
+            if let Some(behavior) = self.decode_layout(bytes)?.behavior {
+                return blueprint_editor::public_interface::validate_interface_imports(
+                    &behavior,
+                    descriptors,
+                    Clone::clone,
+                );
+            }
+        }
+        Ok(cell_project::ProjectDomainRelationCheck::Complete)
     }
 
     fn referenced_assets(

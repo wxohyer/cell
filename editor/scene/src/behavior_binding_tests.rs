@@ -61,6 +61,7 @@ fn codec_transform_and_resource_copy_keep_one_definition_and_rewrite_local_targe
                     destination,
                     &bytes,
                     &ProjectDocumentIdentityMap {
+                        destination_project: None,
                         assets: BTreeMap::from([(asset, destination)]),
                         revisions: Default::default(),
                     },
@@ -304,12 +305,14 @@ fn package_document_retains_behavior_and_maps_declared_resource_and_local_bindin
                 && reference.expected_kind == Some(db::AssetKind::Material))
     );
     let map = ProjectDocumentIdentityMap {
+        destination_project: None,
         assets: BTreeMap::from([(source, destination), (material, copied_material)]),
         revisions: BTreeMap::from([((material, old_pin), new_pin)]),
     };
     let bindings = BTreeMap::new();
     let kind = db::AssetKind::Scene;
     let context = cell_project::ImportDocumentContext {
+        destination_project: None,
         identity: cell_project::ImportAssetIdentity {
             asset: destination,
             revision: Some(ids.generate()),

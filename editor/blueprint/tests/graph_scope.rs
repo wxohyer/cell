@@ -166,6 +166,7 @@ fn schema_two_roundtrip_and_compile_facade_keep_original_identity_and_format() {
         interfaces: vec![],
         handlers: vec![],
         bindings: vec![],
+        imports: vec![],
         id: ids.generate(),
         graphs: vec![GraphDefinition {
             id: graph,

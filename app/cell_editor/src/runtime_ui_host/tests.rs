@@ -104,6 +104,7 @@ fn frozen(
             key,
             FrozenRunAsset {
                 key,
+                path: db::AssetPath::new("UI/Counter.eui").unwrap(),
                 kind: AssetKind::Custom("ui".into()),
                 domain: "cell.ui".into(),
                 saved_revision: session.state().catalog.assets[&asset].current_revision,

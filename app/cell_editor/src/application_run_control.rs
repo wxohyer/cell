@@ -1,16 +1,24 @@
 //! Window control for an independent application run. Runtime hosts receive only frozen input.
 use crate::{
-    application_run::ApplicationRun, run_compile::PreparedRunInput, runtime_ui_host::RuntimeUiHost,
+    application_run::ApplicationRun, application_runtime_host::ApplicationRuntimeHost,
+    run_compile::PreparedRunInput,
 };
 use blueprint::OwnerHandle;
 use cell_project::task_host::ProjectTaskHost;
 use eui::UiFrame;
 use math::Rect;
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+    sync::Arc,
+};
 
 pub(crate) struct LiveApplicationUi {
     pub run: ApplicationRun,
-    pub host: RuntimeUiHost,
+    pub host: ApplicationRuntimeHost,
+    pub scene_presentation: crate::runtime_scene_surface::RuntimeScenePresentation,
+    pub scene_presentation_owner: Option<OwnerHandle>,
     pub bounds: Rect,
     pub regions: BTreeMap<OwnerHandle, Rect>,
     pub focused: Option<OwnerHandle>,
@@ -42,6 +50,17 @@ pub(crate) struct ApplicationRunUi {
     pub status: String,
     pub gate: AuthorStartGate,
     pub bound_session_generation: Option<u64>,
+    pub retired_scene_images: Vec<cell_graphics::paint_image::ExternalImageId>,
+    pub scene_tasks: ProjectTaskHost<(
+        blueprint::RunId,
+        u64,
+        Result<crate::frozen_scene_input::PreparedSceneRuntimeInput, String>,
+    )>,
+    pub scene_read_queue: VecDeque<(
+        blueprint::RunId,
+        crate::runtime_scene_host::ScenePreparationRequest,
+    )>,
+    pub scene_read_active: Option<(blueprint::RunId, u64)>,
 }
 impl Default for ApplicationRunUi {
     fn default() -> Self {
@@ -54,6 +73,10 @@ impl Default for ApplicationRunUi {
             status: String::new(),
             gate: AuthorStartGate::Ready,
             bound_session_generation: None,
+            retired_scene_images: Vec::new(),
+            scene_tasks: Default::default(),
+            scene_read_queue: VecDeque::new(),
+            scene_read_active: None,
         }
     }
 }
@@ -70,12 +93,19 @@ impl Drop for ApplicationRunUi {
 impl ApplicationRunUi {
     pub fn needs_frame(&self) -> bool {
         self.tasks.is_pending()
+            || self.scene_tasks.is_pending()
+            || !self.scene_read_queue.is_empty()
             || self.shared.borrow().as_ref().is_some_and(|live| {
                 live.run.observe().state == cell_runtime::RunState::Running
                     && (live.run.observe().tasks > 0
                         || live.run.observe().queued_events > 0
                         || live.host.pending_len() > 0
+                        || live.host.scene_host.animations_active()
                         || live.platform.animations_active)
+                    || (live.authorized
+                        && live.surface_visible
+                        && live.host.scene_host.active_scene().is_some()
+                        && live.scene_presentation.needs_frame())
             })
     }
     pub fn running(&self) -> bool {

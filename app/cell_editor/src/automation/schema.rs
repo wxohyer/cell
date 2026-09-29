@@ -732,7 +732,7 @@ mod program_inventory_tests {
         let registry = blueprint_editor::BlueprintNodeRegistry::new();
         let templates = inventory["author_templates"].as_array().unwrap();
         assert_eq!(templates.len(), registry.definitions().len());
-        assert_eq!(templates.len(), 37);
+        assert_eq!(templates.len(), blueprint_editor::NodeTemplate::ALL.len());
         for definition in registry.definitions() {
             let template = serde_json::to_value(definition.template).unwrap();
             let published = templates

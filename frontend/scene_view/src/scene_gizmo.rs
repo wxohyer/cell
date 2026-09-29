@@ -1427,6 +1427,7 @@ mod tests {
         }
         (
             SceneResourceSnapshot {
+                provenance: None,
                 residency_generation: 0,
                 readiness: Default::default(),
                 effects: Default::default(),

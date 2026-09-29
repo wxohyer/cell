@@ -319,6 +319,16 @@ fn node_definition(template: NodeTemplate) -> BlueprintNodeDefinition {
         ),
         NodeTemplate::CallTask => ("blueprint.program.call_task", NodeIntent::Wait, &[]),
         NodeTemplate::Return => ("blueprint.program.return", NodeIntent::Transform, &[]),
+        NodeTemplate::PublicCall => ("blueprint.public.call", NodeIntent::Transform, &[]),
+        NodeTemplate::GetPublicProperty => {
+            ("blueprint.public.get_property", NodeIntent::Transform, &[])
+        }
+        NodeTemplate::SetPublicProperty => {
+            ("blueprint.public.set_property", NodeIntent::Transform, &[])
+        }
+        NodeTemplate::SubscribePublicSignal => {
+            ("blueprint.public.subscribe", NodeIntent::Transform, &[])
+        }
     };
     BlueprintNodeDefinition {
         template,
@@ -543,6 +553,7 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 NodeProperty::Event(_) => vec!["blueprint.event"],
                 NodeProperty::Export(_) => vec!["blueprint.interface"],
                 NodeProperty::Parameter(_) => vec!["blueprint.interface_port"],
+                NodeProperty::PublicInterface(_) => vec!["blueprint.import"],
                 _ => Vec::new(),
             };
             if !kinds.is_empty() {
@@ -605,6 +616,14 @@ impl<'a> BlueprintSemanticAdapter<'a> {
         }
         if let crate::GraphTarget::Definition { definition, .. } = self.graph {
             let symbol = match node.property {
+                NodeProperty::PublicInterface(ref p) if p.import.is_some() => {
+                    Some(crate::behavior::member_ref(
+                        self.document,
+                        definition,
+                        "imports",
+                        p.import.unwrap(),
+                    ))
+                }
                 NodeProperty::Variable(Some(id)) => Some(crate::behavior::member_ref(
                     self.document,
                     definition,
@@ -637,6 +656,98 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                     SemanticProperty {
                         value: SemanticValue::Reference(Box::new(symbol)),
                         mutable: true,
+                        sensitive: false,
+                    },
+                );
+            }
+        }
+        if let (
+            crate::GraphTarget::Definition { definition, .. },
+            NodeProperty::PublicInterface(p),
+        ) = (self.graph, &node.property)
+        {
+            let kinds = match node.template {
+                NodeTemplate::PublicCall => vec!["command", "function"],
+                NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => {
+                    vec!["property"]
+                }
+                NodeTemplate::SubscribePublicSignal => vec!["event"],
+                _ => vec![],
+            };
+            properties.insert(
+                semantic_name("blueprint.public_interface_kinds"),
+                SemanticProperty {
+                    value: SemanticValue::List(
+                        kinds
+                            .into_iter()
+                            .map(|k| SemanticValue::Text(k.into()))
+                            .collect(),
+                    ),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            if node.template == NodeTemplate::SubscribePublicSignal {
+                properties.insert(
+                    semantic_name("blueprint.receiver_event"),
+                    SemanticProperty {
+                        value: p
+                            .event
+                            .map(|id| {
+                                SemanticValue::Reference(Box::new(crate::behavior::member_ref(
+                                    self.document,
+                                    definition,
+                                    "events",
+                                    id,
+                                )))
+                            })
+                            .unwrap_or(SemanticValue::Null),
+                        mutable: true,
+                        sensitive: false,
+                    },
+                );
+                properties.insert(
+                    semantic_name("blueprint.receiver_event_schema"),
+                    SemanticProperty {
+                        value: SemanticValue::Object(BTreeMap::from([
+                            (
+                                semantic_name("blueprint.declaration_scope"),
+                                SemanticValue::Reference(Box::new(
+                                    crate::behavior::definition_ref(self.document, definition),
+                                )),
+                            ),
+                            (
+                                semantic_name("blueprint.required_kind"),
+                                SemanticValue::Text("blueprint.event".into()),
+                            ),
+                            (
+                                semantic_name("blueprint.signature_from"),
+                                p.import
+                                    .map(|id| {
+                                        SemanticValue::Reference(Box::new(
+                                            crate::behavior::member_ref(
+                                                self.document,
+                                                definition,
+                                                "imports",
+                                                id,
+                                            ),
+                                        ))
+                                    })
+                                    .unwrap_or(SemanticValue::Null),
+                            ),
+                            (
+                                semantic_name("blueprint.allow_clear"),
+                                SemanticValue::Bool(true),
+                            ),
+                            (
+                                semantic_name("blueprint.signature_rule"),
+                                SemanticValue::Text(
+                                    "exact input names/types/arity; receiver PortIds remain local"
+                                        .into(),
+                                ),
+                            ),
+                        ])),
+                        mutable: false,
                         sensitive: false,
                     },
                 );
@@ -1436,7 +1547,8 @@ fn node_property_value(property: &NodeProperty) -> SemanticValue {
         | NodeProperty::Export(_)
         | NodeProperty::Type(_)
         | NodeProperty::Comparison(_)
-        | NodeProperty::HostCall(_) => {
+        | NodeProperty::HostCall(_)
+        | NodeProperty::PublicInterface(_) => {
             SemanticValue::Text(serde_json::to_string(property).expect("pure author property"))
         }
         NodeProperty::None => SemanticValue::Null,
@@ -1489,7 +1601,7 @@ pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
                 if parameter.name.as_str() == "blueprint.node_kind" {
                     parameter.schema.allowed = BlueprintNodeRegistry::new().definitions().iter().map(|definition| SemanticValue::Text(definition.kind.to_string())).collect();
                 } else if parameter.name.as_str() == "blueprint.property_name" {
-                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value", "blueprint.text", "blueprint.print_to_screen", "blueprint.print_to_log", "blueprint.duration", "blueprint.text_color", "blueprint.key", "blueprint.arguments","blueprint.symbol","blueprint.host_signature","blueprint.conversion_type","blueprint.comparison"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
+                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value", "blueprint.text", "blueprint.print_to_screen", "blueprint.print_to_log", "blueprint.duration", "blueprint.text_color", "blueprint.key", "blueprint.arguments","blueprint.symbol","blueprint.host_signature","blueprint.conversion_type","blueprint.comparison","blueprint.receiver_event"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
                 }
             }
             action.permission = Some(semantic_name("project.domain.edit"));

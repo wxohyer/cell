@@ -51,3 +51,21 @@ Variable、Event、Export、Port、Binding 和 Handler 身份，重写默认值/
 `uses_program_features` / `required_behavior_epoch` 按正文判定新程序能力：新节点、动态签名、
 Function/Task、Handle/Resource 要求 Project epoch 9；原 schema 3 正文仍为 epoch 8。
 宿主操作是 `HostOperation` 类型化库存；声明目录与实际运行实现的支持检查是不同边界。
+
+## 跨实例公开接口（M5）
+
+`ImportId` 与 `QualifiedInterface { project, owner_asset, definition, export }` 保存完整目标身份。
+`InterfaceImport` 引用资源 Binding，并缓存 `PublicInterfaceSignature`；候选签名必须由领域关系校验
+对照受授权的来源正文，不能作为作者或运行权威。外部 PortId 是引用，不是当前定义拥有的新对象。
+
+M5 支持 Property、Command、Function、Event，最多一个输入和一个输出；Property 必须绑定变量并有一个输出，
+可选一个同类型输入表示可写；Command 无数据输出；Event 无输出，未显式指定 inputs 时引用其关联事件端口。
+公开端口只接受标量、Color/Vector 和 Handle；Handle 的实际值只允许 Owner/Instance（或空引用），
+私有 Widget/Animator、任务句柄、旧 Object 字符串与 Resource 不通过公开 ABI。
+同步公开 Function/Command 不能等待、Yield 或发起跨实例调用；跨 Task 与复合值留到后续阶段。
+
+新增 PublicCall/GetPublicProperty/SetPublicProperty/SubscribePublicSignal 四模板；签名派生与持久 Pin 校验
+沿用 `node_signature`。订阅接收端引用自己的 EventId，参数名称/类型严格匹配，端口身份保持各自所属定义。
+`required_behavior_epoch` 对 imports、新模板、SceneGetPrefabInstance/AnimatorGetPhase 操作返回 10；
+旧正文的 8/9 门槛和原 17 模板保持。复制映射包含 ImportId，外部 Definition/Export/Port 由目标资产复制闭包
+使用同一确定性角色映射，不猜当前版本、不复用删除对象身份。

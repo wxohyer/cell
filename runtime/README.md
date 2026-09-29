@@ -21,7 +21,7 @@ Host 的 Handle／Resource 参数仍要求真实引用，并继续校验代际�
 纯蓝图应用用 Application Owner，并在外部输入关闭后 `seal_external_sources`；无任务和事件
 即进入 Completed。Ui/Scene/Prefab Ready Owner 保持外部来源，静态界面不会因没有行为任务立即
 退出。作者变化只 `mark_source_stale`，切作者标签不影响会话；项目关闭或权限撤销由组合根 stop。
-UI/Scene 实际宿主属于后续阶段，M3 仅冻结 prepare/mount/retire 与类型化操作协议。
+UI/Scene 实际宿主由应用组合根实现；此包只拥有 prepare/mount/retire 与类型化操作协议。
 
 ## Host 输入与关闭
 
@@ -58,6 +58,29 @@ WaitEvent 为一次性广播订阅，注册 barrier 是 last_enqueued_seq；排�
 Delay 使用活动时间；Pause 不推进计时器。HostTask completion 绑定完整票据，一次消费；暂停中
 可以保留结果但不执行。销毁 Owner 清理子 Owner、任务、订阅、计时器、票据和对象；迟到结果
 不能使对象复活。FakeClock 可精确推进，拒绝回退与溢出。
+
+## 冻结版本的公开接口
+
+实例在 Preparing 期间通过 `attach_source_resource` 一次登记完整 FrozenResourceRef。
+`resolve_public_endpoint` 同时匹配调用方已编译的 import、完整 QualifiedInterface、稳定端口签名、
+目标实例代际和精确冻结版本。历史 pin 与 current 同时在场时不会仅凭作者 DefinitionId 误选实例。
+接口值只允许声明的标量和公开 Owner／Instance 句柄；私有对象、HostTask、动态 Object 与 Resource
+不跨越该边界。
+
+Getter 只读取目标公开的 variable-backed Property。Function／Command 在目标 Owner FIFO 中
+执行同步程序，使用稳定 PortId 返回票据结果；禁止到达等待、跨调用或安装生命周期效果。
+Ready Property setter 同样经过目标 FIFO。直接父 Owner 对 Preparing 子 Owner 的公开 Property
+setter 则原子注入变量并完成调用方票据，使 `UiCreate → 注入目标 → UiMount` 可以继续；准备期
+Getter、Function、Command、Signal 均不开放。跨 Owner Task 仍属于后续能力。
+
+公开 Signal 订阅由 Owner 生命期管理，foreign export 端口明确映射到接收实例的本地 Event 端口。
+每个信号形成新事件与调用，共享普通队列、扇出和分配限制。关闭源或接收方立即撤销订阅。
+票据结果、请求、订阅和载荷计入会话内存；队列暂满时保留结果，输出超预算返回有预留空间的失败。
+目标关闭或返回句柄在等待期间退休时，活跃调用方收到失败；关闭调用方同步回收待定结果与票据。
+
+`report_host_install_failure(scope, message)` 只匹配确切安全点 Yielded 的 InvocationScope，
+以当前节点 SourceLocation 记录 Host 故障并退休该调用，保留已经挂载的其他 Owner。
+重复、退休或不匹配的 scope 返回 InvalidHandle，不能故障到另一调用。
 
 ## 预算与观察
 

@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+use crate::scene_read_port::ProjectSceneReadPort;
 use cell_3d::{asset::*, projection::ResourceVersion};
 use cell_project::{
     ProjectRevision, ProjectSessionErrorCode as Code, ProjectSessionPortError as Error,
@@ -92,6 +93,24 @@ impl AssetResourceSnapshot {
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
+        let reader = ProjectSceneReadPort::new(port);
+        Self::load_with_reader(
+            &reader, project, root, kind, revision, limits, context, previous, demand, cache,
+        )
+        .await
+    }
+    pub async fn load_with_reader(
+        port: &dyn crate::SceneSnapshotReadPort,
+        project: ProjectId,
+        root: ResourceVersion,
+        kind: AssetKind,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        previous: Option<&Self>,
+        demand: cell_3d::display::ResourceDemand,
+        cache: Option<Arc<crate::resource_cache::ResourceCache>>,
+    ) -> Result<Self, Error> {
         let error = |code, message| Error::new(code, "load asset resource snapshot", message);
         if !matches!(kind, AssetKind::Model | AssetKind::Material)
             && kind != crate::effect_asset_kind()
@@ -105,7 +124,8 @@ impl AssetResourceSnapshot {
         loader.cache = cache.clone();
         loader.check()?;
         check_generation(port, project, revision)?;
-        let catalog = port.current_catalog()?;
+        let catalog = port.catalog(project, revision)?;
+        catalog.validate_at(project, revision)?;
         if catalog.project_id != project {
             return Err(error(Code::InvalidTarget, "Catalog project mismatch"));
         }

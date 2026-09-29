@@ -14,7 +14,7 @@ pub struct ExecutionAnimationSampling {
     pub held: BTreeSet<ProjectedComponentId>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SceneEffects {
     cache_owner: Option<std::sync::Arc<editor_resources::resource_cache::ResourceCache>>,
     pub warning: Option<String>,
@@ -39,17 +39,32 @@ struct AnimatorSample {
     renderer: ProjectedComponentId,
 }
 impl SceneEffects {
-    fn sync(&mut self, snapshot: &SceneResourceSnapshot) -> Result<(), String> {
+    fn sync(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        projection: Option<&SceneProjection>,
+    ) -> Result<(), String> {
         let key = (
             snapshot.project,
             snapshot.scene_asset,
             snapshot.project_revision,
             snapshot.author_revision,
         );
-        if self.key == Some(key) {
+        let instances = if let Some(projection) = projection {
+            snapshot.effect_instances_for_projection(projection)
+        } else {
+            snapshot.effect_instances()
+        }
+        .map_err(|e| e.to_string())?;
+        if self.key == Some(key)
+            && self
+                .instances
+                .iter()
+                .map(|i| (i.component, i.effect))
+                .eq(instances.iter().map(|i| (i.component, i.effect)))
+        {
             return self.refresh_resources(snapshot);
         }
-        let instances = snapshot.effect_instances().map_err(|e| e.to_string())?;
         let mut programs = BTreeMap::new();
         for instance in &instances {
             if programs.contains_key(&instance.effect) {
@@ -93,7 +108,7 @@ impl SceneEffects {
         fit: bool,
         draft: Option<(SceneEntityId, SceneTransform)>,
     ) -> Result<SceneProjection, String> {
-        self.sample_inner(snapshot, selected, time, looping, fit, draft, None)
+        self.sample_inner(snapshot, selected, time, looping, fit, draft, None, None)
     }
     pub fn sample_execution(
         &mut self,
@@ -102,7 +117,31 @@ impl SceneEffects {
         fit: bool,
         animation: &ExecutionAnimationSampling,
     ) -> Result<SceneProjection, String> {
-        self.sample_inner(snapshot, None, time, true, fit, None, Some(animation))
+        self.sample_inner(snapshot, None, time, true, fit, None, Some(animation), None)
+    }
+    /// Atomic runtime sampling. Local entity overrides are applied before poses
+    /// and FX attachment evaluation; each Animator uses its own captured phase.
+    pub fn sample_runtime(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        time: TimeSample,
+        overrides: &RuntimeProjectionOverrides,
+        animators: &BTreeMap<ProjectedComponentId, cell_3d::runtime::AnimatorTime>,
+        fit: bool,
+    ) -> Result<SceneProjection, String> {
+        let mut candidate = self.clone();
+        let projection = candidate.sample_inner(
+            snapshot,
+            None,
+            time,
+            true,
+            fit,
+            None,
+            None,
+            Some((overrides, animators)),
+        )?;
+        *self = candidate;
+        Ok(projection)
     }
     fn sample_inner(
         &mut self,
@@ -113,13 +152,28 @@ impl SceneEffects {
         fit: bool,
         draft: Option<(SceneEntityId, SceneTransform)>,
         execution: Option<&ExecutionAnimationSampling>,
+        runtime: Option<(
+            &RuntimeProjectionOverrides,
+            &BTreeMap<ProjectedComponentId, cell_3d::runtime::AnimatorTime>,
+        )>,
     ) -> Result<SceneProjection, String> {
-        self.sync(snapshot)?;
-        let mut projection = snapshot.projection.clone();
+        let mut projection = if let Some((overrides, _)) = runtime {
+            project_runtime_scene(
+                &snapshot.scene,
+                &snapshot.resources,
+                overrides,
+                ProjectionLimits::default(),
+                &|| false,
+            )
+            .map_err(|error| error.to_string())?
+        } else {
+            snapshot.projection.clone()
+        };
+        self.sync(snapshot, runtime.map(|_| &projection))?;
         apply_draft(&mut projection, draft)?;
         let mut animators = BTreeMap::new();
         let mut configs = Vec::new();
-        append_animators(&snapshot.scene, None, &snapshot.projection, &mut configs);
+        append_animators(&snapshot.scene, None, &projection, &mut configs);
         for c in snapshot.scene.components.values() {
             if let SceneComponentKind::PrefabInstance {
                 prefab, instance, ..
@@ -129,7 +183,7 @@ impl SceneEffects {
                     append_animators(
                         &p.document.scene,
                         Some(*instance),
-                        &snapshot.projection,
+                        &projection,
                         &mut configs,
                     );
                 }
@@ -137,8 +191,10 @@ impl SceneEffects {
         }
         let mut rendered = BTreeMap::new();
         for (id, clips, speed) in configs {
-            let selected = execution
-                .and_then(|a| a.clips.get(&id).copied())
+            let captured = runtime.and_then(|(_, states)| states.get(&id));
+            let selected = captured
+                .map(|state| state.clip)
+                .or_else(|| execution.and_then(|a| a.clips.get(&id).copied()))
                 .or(selected);
             let speed = if execution.is_some_and(|a| a.held.contains(&id)) {
                 0.
@@ -166,19 +222,22 @@ impl SceneEffects {
                 continue;
             }
             let target = snapshot
-                .resolve_animator_renderer(
+                .resolve_animator_renderer_for_projection(
                     id,
                     AssetRef {
                         asset: clip.asset,
                         revision: Some(clip.revision),
                     },
+                    &projection,
                 )
                 .map_err(|e| e.to_string())?;
             if rendered.insert(target.component, id).is_some() {
                 return Err("多个Animator试图驱动同一模型实例".into());
             }
             let absolute = time.seconds() * speed;
-            let (seconds, cycles) = if looping {
+            let (seconds, cycles) = if let Some(captured) = captured {
+                (captured.seconds, captured.cycles)
+            } else if looping {
                 (absolute.rem_euclid(d), (absolute / d).floor() as i64)
             } else {
                 (absolute.clamp(0., ((d * 60.).ceil() - 1.).max(0.) / 60.), 0)
@@ -212,6 +271,27 @@ impl SceneEffects {
         let mut particles = 0;
         let mut bounds = projection.bounds;
         for instance in &self.instances {
+            if runtime.is_some()
+                && !projection
+                    .entities
+                    .iter()
+                    .any(|entity| entity.id == instance.entity && entity.active)
+            {
+                continue;
+            }
+            // A deactivated dependency retires this effect output for the same frame.
+            if runtime.is_some()
+                && (instance.anchors.values().any(|anchor| {
+                    !projection
+                        .entities
+                        .iter()
+                        .any(|e| e.id == anchor.entity && e.active)
+                }) || instance
+                    .animator
+                    .is_some_and(|id| !animators.contains_key(&id)))
+            {
+                continue;
+            }
             let program = &self.programs[&instance.effect];
             let a = program.asset();
             let mut evaluated = EffectInstance {
@@ -286,14 +366,16 @@ impl SceneEffects {
                     } else {
                         0.
                     }
-            } else if looping && a.play_mode == PlayMode::Once {
+            } else if runtime.is_none() && looping && a.play_mode == PlayMode::Once {
                 time.ticks().rem_euclid(f64::from(a.duration_ticks))
             } else {
                 time.ticks()
             };
             let sample = TimeSample::from_ticks(
                 ticks + instance.binding.phase_offset_ticks as f64,
-                time.request_generation,
+                runtime
+                    .and_then(|(_, states)| instance.animator.and_then(|id| states.get(&id)))
+                    .map_or(time.request_generation, |state| state.generation),
             )
             .map_err(|e| e.to_string())?;
             if fit && let Some(resources) = self.resources.get(&instance.effect) {

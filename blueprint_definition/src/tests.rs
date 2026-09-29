@@ -44,6 +44,7 @@ fn pure_definition_enforces_global_persistent_identity_and_cumulative_budgets() 
         interfaces: vec![],
         handlers: vec![],
         bindings: vec![],
+        imports: vec![],
         id: ids.generate(),
         graphs: vec![
             GraphDefinition {

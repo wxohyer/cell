@@ -113,16 +113,28 @@ fn submit(app: &mut CellEditor, action: UiAction) {
 }
 
 fn enable(app: &mut CellEditor) {
-    assert!(button_enabled(app, "scene-material-enable"));
+    let before_revision = revision(app);
+    let before = app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .clone();
+    assert!(before.schema_version >= cell_3d::document::SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION);
+    assert!(
+        !button_enabled(app, "scene-material-enable"),
+        "modern author format already supports material bindings"
+    );
     let action = enable_action(app);
     submit(app, action);
     assert_eq!(
-        app.project_controller
-            .scene_snapshot()
-            .unwrap()
-            .scene
-            .schema_version,
-        cell_3d::document::SCENE_GAUSSIAN_SCHEMA_VERSION
+        revision(app),
+        before_revision,
+        "obsolete enable intent cannot publish a redundant migration"
+    );
+    assert_eq!(
+        app.project_controller.scene_snapshot().unwrap().scene,
+        before
     );
 }
 
@@ -261,7 +273,7 @@ fn material_summary_row_keeps_identity_across_revision_and_theme_but_retires_on_
 }
 
 #[test]
-fn material_inspector_migrates_explicitly_and_edits_inherit_clear_pin_with_history() {
+fn modern_material_inspector_preserves_format_and_edits_inherit_clear_pin_with_history() {
     let mut fixture = fixture("MaterialInspectorValues");
     let before_roots = fixture
         .app
@@ -279,12 +291,9 @@ fn material_inspector_migrates_explicitly_and_edits_inherit_clear_pin_with_histo
             .unwrap()
             .scene
             .schema_version,
-        1
+        cell_3d::document::SCENE_BEHAVIOR_SCHEMA_VERSION
     );
-    assert_eq!(
-        material_controls_enabled(&fixture.app),
-        (false, false, false)
-    );
+    assert_eq!(material_controls_enabled(&fixture.app), (true, true, false));
     enable(&mut fixture.app);
     assert_eq!(
         fixture
@@ -469,7 +478,7 @@ fn material_inspector_blocks_preview_busy_read_only_and_old_recovery_input() {
             .unwrap()
             .scene
             .schema_version,
-        1
+        cell_3d::document::SCENE_BEHAVIOR_SCHEMA_VERSION
     );
     assert!(!button_enabled(&fixture.app, "scene-material-enable"));
     let mut queued = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
@@ -485,7 +494,7 @@ fn material_inspector_blocks_preview_busy_read_only_and_old_recovery_input() {
             .unwrap()
             .scene
             .schema_version,
-        1
+        cell_3d::document::SCENE_BEHAVIOR_SCHEMA_VERSION
     );
     enable(&mut fixture.app);
 

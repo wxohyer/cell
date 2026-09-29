@@ -1,0 +1,1705 @@
+//! Run/Owner-qualified Scene and Prefab host. Frozen inputs are supplied by the
+//! read-only preparation bridge; no author view, Project writer or history exists here.
+use crate::{
+    application_run::ApplicationHost,
+    frozen_scene_input::PreparedSceneRuntimeInput,
+    run_compile::{PreparedRunInput, frozen_reference},
+    run_input::{FrozenAssetKey, FrozenRunAsset},
+};
+use blueprint::*;
+use cell_3d::{
+    document::*,
+    projection::{ProjectedComponentId, ProjectedEntityId, ResourceVersion},
+};
+use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
+use cell_runtime::{HostDispatcher, OwnerKind, RunSession, RunState};
+use cell_storage::OperationContext;
+use scene_editor_frontend::runtime_overrides::RuntimeSceneState;
+use scene_editor_frontend::scene_execution::{SceneRenderSnapshot, SceneRenderSource, SceneRunId};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fmt,
+    sync::Arc,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RuntimeSceneHostError {
+    Unsupported,
+    InvalidHandle,
+    InvalidValue,
+    NotReady,
+    Budget,
+    Paused,
+    Preparation(String),
+    Runtime(String),
+}
+impl fmt::Display for RuntimeSceneHostError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SceneHost.{self:?}")
+    }
+}
+type Result<T> = std::result::Result<T, RuntimeSceneHostError>;
+fn runtime(error: impl fmt::Display) -> RuntimeSceneHostError {
+    RuntimeSceneHostError::Runtime(error.to_string())
+}
+fn preparation(error: impl fmt::Display) -> RuntimeSceneHostError {
+    RuntimeSceneHostError::Preparation(error.to_string())
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Entity(ProjectedEntityId),
+    Animator(ProjectedComponentId),
+    Component(ProjectedComponentId),
+}
+struct OwnerMeta {
+    kind: OwnerKind,
+    parent: Option<OwnerHandle>,
+}
+struct SceneRecord {
+    key: FrozenAssetKey,
+    prepared: Arc<PreparedSceneRuntimeInput>,
+    source: SourceOwner,
+    /// Static Prefab owners borrow the one parent Scene state; dynamic Prefabs own a state.
+    model_owner: OwnerHandle,
+    prefix: Option<PrefabInstanceId>,
+    state: Option<RuntimeSceneState>,
+    render: SceneRunId,
+    instance: Option<InstanceHandle>,
+    targets: BTreeMap<LocalSource, Target>,
+    objects: BTreeMap<cell_id::CellId, (RuntimeObjectHandle, Target)>,
+    mounted: bool,
+    children_prepared: bool,
+}
+impl SceneRenderSource for SceneRecord {
+    fn render_snapshot(&self) -> Option<SceneRenderSnapshot<'_>> {
+        let state = self.state.as_ref()?;
+        Some(SceneRenderSnapshot {
+            run: self.render,
+            source: state.source(),
+            additional_sources: Vec::new(),
+            projection: state.projection(),
+            sample: state.sample(),
+            sample_epoch: state.sample_epoch(),
+            effect_inputs: state.effect_inputs(),
+        })
+    }
+}
+pub(crate) struct RuntimeSceneRenderRef<'a> {
+    owner: OwnerHandle,
+    root: &'a SceneRecord,
+    children: Vec<(OwnerHandle, &'a SceneRecord)>,
+    projection: &'a cell_3d::projection::SceneProjection,
+    epoch: u64,
+    effect_ids: &'a BTreeMap<(OwnerHandle, u64), u64>,
+}
+impl SceneRenderSource for RuntimeSceneRenderRef<'_> {
+    fn render_snapshot(&self) -> Option<SceneRenderSnapshot<'_>> {
+        let state = self.root.state.as_ref()?;
+        let mut effects = Vec::new();
+        for (owner, record) in std::iter::once((self.owner, self.root)).chain(
+            self.children
+                .iter()
+                .map(|(owner, record)| (*owner, *record)),
+        ) {
+            for mut input in record.state.as_ref()?.effect_inputs() {
+                input.instance_id = *self.effect_ids.get(&(owner, input.instance_id))?;
+                effects.push(input);
+            }
+        }
+        Some(SceneRenderSnapshot {
+            run: self.root.render,
+            source: state.source(),
+            additional_sources: self
+                .children
+                .iter()
+                .filter_map(|(_, child)| child.state.as_ref().map(|state| state.source()))
+                .collect(),
+            projection: self.projection,
+            sample: state.sample(),
+            sample_epoch: self.epoch,
+            effect_inputs: effects,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ScenePreparationRequest {
+    pub sequence: u64,
+    pub key: FrozenAssetKey,
+    pub context: OperationContext,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskKind {
+    Load,
+    Replace,
+    Instantiate(OwnerHandle),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StaticPrefabChildPlan {
+    pub key: FrozenAssetKey,
+    pub instance: PrefabInstanceId,
+}
+enum StagedOwner {
+    Static {
+        parent: OwnerHandle,
+        plan: StaticPrefabChildPlan,
+    },
+    Dynamic {
+        key: FrozenAssetKey,
+        prefix: Option<PrefabInstanceId>,
+    },
+}
+pub(crate) struct RuntimeInstallPlan {
+    pub sequence: u64,
+    pub scope: InvocationScope,
+    pub ticket: HostTaskHandle,
+    pub key: FrozenAssetKey,
+    pub kind: TaskKind,
+    pub context: OperationContext,
+    pub error: Option<String>,
+}
+struct Pending {
+    sequence: u64,
+    scope: InvocationScope,
+    ticket: HostTaskHandle,
+    key: FrozenAssetKey,
+    kind: TaskKind,
+    context: OperationContext,
+    requested: bool,
+    failed: Option<String>,
+}
+pub(crate) struct RuntimeSceneHost {
+    input: Arc<PreparedRunInput>,
+    prepared: BTreeMap<FrozenAssetKey, Arc<PreparedSceneRuntimeInput>>,
+    owners: BTreeMap<OwnerHandle, OwnerMeta>,
+    records: BTreeMap<OwnerHandle, SceneRecord>,
+    active: Option<OwnerHandle>,
+    pending: VecDeque<Pending>,
+    next_sequence: u64,
+    paused: bool,
+    candidate: bool,
+    diagnostics: VecDeque<String>,
+    staged: BTreeMap<OwnerHandle, StagedOwner>,
+    merged: BTreeMap<OwnerHandle, cell_3d::projection::SceneProjection>,
+    render_epoch: u64,
+    effect_ids: BTreeMap<(OwnerHandle, u64), u64>,
+    next_effect_id: u64,
+}
+impl RuntimeSceneHost {
+    pub(crate) fn new(input: Arc<PreparedRunInput>) -> Self {
+        Self {
+            input,
+            prepared: BTreeMap::new(),
+            owners: BTreeMap::new(),
+            records: BTreeMap::new(),
+            active: None,
+            pending: VecDeque::new(),
+            next_sequence: 0,
+            paused: false,
+            candidate: false,
+            diagnostics: VecDeque::new(),
+            staged: BTreeMap::new(),
+            merged: BTreeMap::new(),
+            render_epoch: 0,
+            effect_ids: BTreeMap::new(),
+            next_effect_id: 0,
+        }
+    }
+    pub(crate) fn supply_snapshot(&mut self, prepared: PreparedSceneRuntimeInput) -> Result<()> {
+        let asset = self
+            .input
+            .frozen
+            .assets
+            .get(&prepared.key)
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        if prepared.source.project != self.input.frozen.project
+            || prepared.source.project_revision != self.input.frozen.project_revision
+            || prepared.source.scene_asset != prepared.key.asset
+            || asset
+                .author_revision
+                .is_some_and(|revision| revision != prepared.source.author_revision)
+            || !prepared
+                .source
+                .demand
+                .covers(cell_3d::display::ResourceDemand::FULL)
+        {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        let provenance = prepared
+            .source
+            .provenance
+            .as_ref()
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        if !matches_provenance(
+            &provenance.author,
+            asset,
+            self.input.frozen.project_revision,
+            self.input.frozen.author_cursor,
+        ) || provenance.resources.iter().any(|(version, origin)| {
+            prepared
+                .versions
+                .get(version)
+                .and_then(|key| self.input.frozen.assets.get(key))
+                .is_none_or(|asset| {
+                    !matches_provenance(
+                        origin,
+                        asset,
+                        self.input.frozen.project_revision,
+                        self.input.frozen.author_cursor,
+                    )
+                })
+        }) {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        if prepared
+            .source
+            .blocks
+            .iter()
+            .any(|(hash, bytes)| db::BlobId::for_bytes(bytes) != *hash)
+        {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        let document = decode_scene(asset)?;
+        let expected_domain = if asset.kind == db::AssetKind::Prefab {
+            "cell.prefab"
+        } else {
+            "cell.scene"
+        };
+        if prepared
+            .source
+            .provenance
+            .as_ref()
+            .is_none_or(|source| source.root_domain != expected_domain)
+        {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        if document != prepared.source.scene
+            || prepared
+                .versions
+                .values()
+                .any(|key| !self.input.frozen.assets.contains_key(key))
+        {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        if prepared
+            .source
+            .readiness
+            .values()
+            .any(|state| !matches!(state, scene_editor::SceneResourceReadiness::Ready))
+        {
+            return Err(RuntimeSceneHostError::NotReady);
+        }
+        self.prepared.insert(prepared.key, Arc::new(prepared));
+        Ok(())
+    }
+    pub(crate) fn active_scene(&self) -> Option<OwnerHandle> {
+        self.active
+    }
+    pub(crate) fn render_source(&self, owner: OwnerHandle) -> Result<RuntimeSceneRenderRef<'_>> {
+        let root = self
+            .records
+            .get(&owner)
+            .filter(|record| record.mounted && record.state.is_some())
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        let children = self
+            .records
+            .iter()
+            .filter_map(|(child, record)| {
+                (record.mounted
+                    && self.merged.get(&owner).is_some_and(|projection|record.prefix.is_some_and(|prefix|projection.entities.iter().any(|entity|matches!(entity.id,ProjectedEntityId::Prefab {instance,..} if instance==prefix))))
+                    && record.prefix.is_some()
+                    && record.state.is_some()
+                    && self
+                        .owners
+                        .get(child)
+                        .is_some_and(|meta| meta.parent == Some(owner)))
+                .then_some((*child, record))
+            })
+            .collect();
+        let projection = self
+            .merged
+            .get(&owner)
+            .unwrap_or_else(|| root.state.as_ref().unwrap().projection());
+        Ok(RuntimeSceneRenderRef {
+            owner,
+            root,
+            children,
+            projection,
+            epoch: self.render_epoch,
+            effect_ids: &self.effect_ids,
+        })
+    }
+    fn refresh_projection(&mut self) -> Result<()> {
+        let mut merged = BTreeMap::new();
+        for (owner, record) in &self.records {
+            let Some(state) = record.state.as_ref().filter(|_| record.mounted) else {
+                continue;
+            };
+            let mut projection = state.projection().clone();
+            for (child, child_record) in &self.records {
+                if !child_record.mounted
+                    || self
+                        .owners
+                        .get(child)
+                        .is_none_or(|meta| meta.parent != Some(*owner))
+                {
+                    continue;
+                }
+                if let (Some(prefix), Some(state)) =
+                    (child_record.prefix, child_record.state.as_ref())
+                {
+                    append_prefab_projection(&mut projection, state.projection(), prefix)?;
+                }
+            }
+            let limits = render::effects::EffectRenderLimits::default();
+            let mut instances = 0usize;
+            let mut particles = 0usize;
+            let mut surfaces = 0usize;
+            for (_, part) in self.records.iter().filter(|(part, record)| {
+                record.mounted
+                    && record.state.is_some()
+                    && (**part == *owner
+                        || self
+                            .owners
+                            .get(part)
+                            .is_some_and(|meta| meta.parent == Some(*owner)))
+            }) {
+                for input in part.state.as_ref().unwrap().effect_inputs() {
+                    instances = instances
+                        .checked_add(1)
+                        .ok_or(RuntimeSceneHostError::Budget)?;
+                    particles = particles
+                        .checked_add(input.frame.particles.len())
+                        .ok_or(RuntimeSceneHostError::Budget)?;
+                    surfaces = surfaces
+                        .checked_add(input.frame.surfaces.len())
+                        .ok_or(RuntimeSceneHostError::Budget)?;
+                }
+            }
+            check_effect_totals(instances, particles, surfaces, limits)?;
+            merged.insert(*owner, projection);
+        }
+        let mut effect_ids = self.effect_ids.clone();
+        let mut next_effect_id = self.next_effect_id;
+        for (owner, record) in &self.records {
+            if let Some(state) = record.state.as_ref().filter(|_| record.mounted) {
+                for input in state.effect_inputs() {
+                    allocate_effect_identity(
+                        &mut effect_ids,
+                        &mut next_effect_id,
+                        *owner,
+                        input.instance_id,
+                    )?;
+                }
+            }
+        }
+        self.effect_ids = effect_ids;
+        self.next_effect_id = next_effect_id;
+        self.merged = merged;
+        self.render_epoch = self.render_epoch.wrapping_add(1);
+        Ok(())
+    }
+    pub(crate) fn pending_len(&self) -> usize {
+        self.pending.len()
+    }
+    pub(crate) fn diagnostics(&self) -> impl Iterator<Item = &str> {
+        self.diagnostics.iter().map(String::as_str)
+    }
+    fn diagnose(&mut self, error: String) {
+        if self.diagnostics.len() == 64 {
+            self.diagnostics.pop_front();
+        }
+        self.diagnostics.push_back(error);
+    }
+    fn caller(&self, scope: &InvocationScope) -> Result<()> {
+        scope.validate().map_err(runtime)?;
+        let record = self.records.get(&scope.owner);
+        if !self.owners.contains_key(&scope.owner)
+            || record.is_some_and(|record| record.instance != Some(scope.instance))
+        {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        Ok(())
+    }
+    fn resource_key(&self, resource: FrozenResourceRef) -> Result<FrozenAssetKey> {
+        if !matches!(resource.kind, ResourceKind::Scene | ResourceKind::Prefab) {
+            return Err(RuntimeSceneHostError::Unsupported);
+        }
+        self.input
+            .frozen
+            .assets
+            .keys()
+            .find(|key| {
+                frozen_reference(&self.input.frozen, key.asset, key.pinned).ok() == Some(resource)
+            })
+            .copied()
+            .ok_or(RuntimeSceneHostError::InvalidHandle)
+    }
+    fn object_target(
+        &self,
+        scope: &InvocationScope,
+        value: &Value,
+        kind: ObjectKind,
+    ) -> Result<(OwnerHandle, Target)> {
+        self.caller(scope)?;
+        let Value::Handle(RuntimeHandle::Object(handle)) = value else {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        };
+        // Private entity/Animator operations run in the receiver's invocation. Public
+        // cross-owner calls are authorized by RunSession, never by this adapter.
+        if handle.owner != scope.owner || handle.kind != kind {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        let record = self
+            .records
+            .get(&handle.owner)
+            .filter(|record| record.mounted)
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        let (actual, target) = record
+            .objects
+            .get(&handle.object)
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        if actual != handle {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        Ok((record.model_owner, *target))
+    }
+    fn state(&self, owner: OwnerHandle) -> Result<&RuntimeSceneState> {
+        self.records
+            .get(&owner)
+            .and_then(|record| record.state.as_ref())
+            .ok_or(RuntimeSceneHostError::InvalidHandle)
+    }
+    fn mutate_state(
+        &mut self,
+        owner: OwnerHandle,
+        operation: impl FnOnce(&mut RuntimeSceneState) -> std::result::Result<bool, String>,
+    ) -> Result<()> {
+        let mut candidate = self.state(owner)?.clone();
+        if !operation(&mut candidate).map_err(preparation)? {
+            return Ok(());
+        }
+        let previous = self
+            .records
+            .get_mut(&owner)
+            .unwrap()
+            .state
+            .replace(candidate);
+        if let Err(error) = self.refresh_projection() {
+            self.records.get_mut(&owner).unwrap().state = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+    pub(crate) fn needs_frame(&self) -> bool {
+        if self.paused {
+            return false;
+        }
+        self.records.iter().any(|(_, record)| {
+            record.mounted
+                && record.state.as_ref().is_some_and(|state| {
+                    state.is_playing()
+                        && (!state.effect_inputs().is_empty()
+                            || self
+                                .records
+                                .values()
+                                .filter(|target| target.model_owner == record.model_owner)
+                                .flat_map(|target| target.targets.values())
+                                .any(|target| match target {
+                                    Target::Animator(id) => {
+                                        state.animator(*id).is_some_and(|animator| {
+                                            animator.state()
+                                                == cell_3d::runtime::AnimatorPlaybackState::Playing
+                                                && animator.speed() > 0.
+                                        })
+                                    }
+                                    _ => false,
+                                }))
+                })
+        })
+    }
+    pub(crate) fn animations_active(&self) -> bool {
+        self.needs_frame()
+    }
+    fn source_plan(
+        &self,
+        key: FrozenAssetKey,
+        document: &SceneDocument,
+        prefix: Option<PrefabInstanceId>,
+        projected: bool,
+    ) -> Result<(SourceOwner, BTreeMap<LocalSource, Target>)> {
+        let source = self
+            .input
+            .programs
+            .get(&key)
+            .map(|program| program.owner)
+            .unwrap_or_else(|| SourceOwner {
+                project: self.input.frozen.project.into_raw(),
+                resource: key.asset.into_raw(),
+                definition: NamespacedIdGenerator::new(key.asset.into_raw())
+                    .derive("runtime/scene-static-definition"),
+            });
+        let entity = |id| {
+            if projected {
+                ProjectedEntityId::Prefab {
+                    instance: prefix.unwrap(),
+                    entity: id,
+                }
+            } else {
+                ProjectedEntityId::Author(id)
+            }
+        };
+        let component = |id| {
+            if projected {
+                ProjectedComponentId::Prefab {
+                    instance: prefix.unwrap(),
+                    component: id,
+                }
+            } else {
+                ProjectedComponentId::Author(id)
+            }
+        };
+        let mut targets = BTreeMap::new();
+        for node in document.entities.keys() {
+            targets.insert(
+                LocalSource {
+                    owner: source,
+                    kind: ObjectKind::Entity,
+                    object: node.into_raw(),
+                },
+                Target::Entity(entity(*node)),
+            );
+        }
+        for node in document.components.values() {
+            let (kind, target) = if matches!(node.kind, SceneComponentKind::Animator { .. }) {
+                (ObjectKind::Animator, Target::Animator(component(node.id)))
+            } else {
+                (ObjectKind::Component, Target::Component(component(node.id)))
+            };
+            targets.insert(
+                LocalSource {
+                    owner: source,
+                    kind,
+                    object: node.id.into_raw(),
+                },
+                target,
+            );
+        }
+        Ok((source, targets))
+    }
+    fn install_record(
+        &mut self,
+        owner: OwnerHandle,
+        key: FrozenAssetKey,
+        prepared: Arc<PreparedSceneRuntimeInput>,
+        prefix: Option<PrefabInstanceId>,
+        parent_model: Option<OwnerHandle>,
+        document: &SceneDocument,
+    ) -> Result<Vec<LocalSource>> {
+        if self.records.contains_key(&owner) || self.records.len() >= 128 {
+            return Err(RuntimeSceneHostError::Budget);
+        }
+        let (source, targets) = self.source_plan(key, document, prefix, parent_model.is_some())?;
+        let state = if parent_model.is_none() {
+            Some(RuntimeSceneState::new(prepared.source.clone()).map_err(preparation)?)
+        } else {
+            None
+        };
+        let keys = targets.keys().copied().collect();
+        self.records.insert(
+            owner,
+            SceneRecord {
+                key,
+                prepared,
+                source,
+                model_owner: parent_model.unwrap_or(owner),
+                prefix,
+                state,
+                render: SceneRunId::new().map_err(preparation)?,
+                instance: None,
+                targets,
+                objects: BTreeMap::new(),
+                mounted: false,
+                children_prepared: parent_model.is_some(),
+            },
+        );
+        Ok(keys)
+    }
+    pub(crate) fn static_child_plans(
+        &self,
+        parent: OwnerHandle,
+    ) -> Result<Vec<StaticPrefabChildPlan>> {
+        let record = self
+            .records
+            .get(&parent)
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        if record.children_prepared {
+            return Ok(Vec::new());
+        }
+        let document = decode_scene(&self.input.frozen.assets[&record.key])?;
+        let mut children = Vec::new();
+        for component in document.components.values() {
+            if let SceneComponentKind::PrefabInstance {
+                prefab, instance, ..
+            } = component.kind
+            {
+                let definition = record
+                    .prepared
+                    .source
+                    .resources
+                    .prefabs
+                    .get(&prefab)
+                    .ok_or(RuntimeSceneHostError::NotReady)?;
+                if definition
+                    .document
+                    .scene
+                    .components
+                    .values()
+                    .any(|component| {
+                        matches!(component.kind, SceneComponentKind::PrefabInstance { .. })
+                    })
+                {
+                    return Err(RuntimeSceneHostError::Unsupported);
+                }
+                let key = *record
+                    .prepared
+                    .versions
+                    .get(&definition.version)
+                    .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+                children.push(StaticPrefabChildPlan { key, instance });
+            }
+        }
+        Ok(children)
+    }
+    pub(crate) fn stage_static_child(
+        &mut self,
+        child: OwnerHandle,
+        parent: OwnerHandle,
+        plan: StaticPrefabChildPlan,
+    ) -> Result<()> {
+        if self.staged.contains_key(&child)
+            || self.records.contains_key(&child)
+            || child.run != parent.run
+        {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        let record = self
+            .records
+            .get(&parent)
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        if !record.mounted
+            || !self
+                .static_child_plans(parent)?
+                .iter()
+                .any(|actual| actual == &plan)
+        {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        self.staged
+            .insert(child, StagedOwner::Static { parent, plan });
+        Ok(())
+    }
+    pub(crate) fn children_ready(&mut self, parent: OwnerHandle) -> Result<()> {
+        let plans = self.static_child_plans(parent)?;
+        for plan in plans {
+            if !self.records.iter().any(|(owner, record)| {
+                self.owners
+                    .get(owner)
+                    .is_some_and(|meta| meta.parent == Some(parent))
+                    && record.key == plan.key
+                    && record.prefix == Some(plan.instance)
+                    && record.mounted
+            }) {
+                return Err(RuntimeSceneHostError::NotReady);
+            }
+        }
+        self.records
+            .get_mut(&parent)
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?
+            .children_prepared = true;
+        Ok(())
+    }
+    pub(crate) fn take_install_plans(&mut self, session: &RunSession) -> Vec<RuntimeInstallPlan> {
+        if session.observe().state != RunState::Running {
+            return Vec::new();
+        }
+        let mut result = Vec::new();
+        let mut waiting = VecDeque::new();
+        while let Some(pending) = self.pending.pop_front() {
+            if pending.context.cancellation.is_cancelled()
+                || session
+                    .validate_handle(RuntimeHandle::Instance(pending.scope.instance))
+                    .is_err()
+            {
+                pending.context.cancellation.cancel();
+                continue;
+            }
+            if let Some(error) = pending.failed {
+                let _ = session;
+                self.diagnose(error.clone());
+                result.push(RuntimeInstallPlan {
+                    sequence: pending.sequence,
+                    scope: pending.scope,
+                    ticket: pending.ticket,
+                    key: pending.key,
+                    kind: pending.kind,
+                    context: pending.context,
+                    error: Some(error),
+                });
+                continue;
+            }
+            if self.prepared.contains_key(&pending.key) {
+                result.push(RuntimeInstallPlan {
+                    sequence: pending.sequence,
+                    scope: pending.scope,
+                    ticket: pending.ticket,
+                    key: pending.key,
+                    kind: pending.kind,
+                    context: pending.context,
+                    error: None,
+                });
+            } else {
+                waiting.push_back(pending)
+            }
+        }
+        self.pending = waiting;
+        result
+    }
+    pub(crate) fn stage_runtime_owner(
+        &mut self,
+        owner: OwnerHandle,
+        plan: &RuntimeInstallPlan,
+    ) -> Result<()> {
+        if plan.error.is_some()
+            || plan.context.cancellation.is_cancelled()
+            || owner.run != plan.scope.run
+            || !self.prepared.contains_key(&plan.key)
+            || self.staged.contains_key(&owner)
+            || self.records.contains_key(&owner)
+        {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        let prefix = match plan.kind {
+            TaskKind::Instantiate(parent) => {
+                if self
+                    .records
+                    .get(&parent)
+                    .is_none_or(|record| !record.mounted || record.state.is_none())
+                {
+                    return Err(RuntimeSceneHostError::InvalidHandle);
+                }
+                Some(
+                    NamespacedIdGenerator::new(owner.owner.into_raw())
+                        .derive("runtime/prefab-instance"),
+                )
+            }
+            _ => None,
+        };
+        self.staged.insert(
+            owner,
+            StagedOwner::Dynamic {
+                key: plan.key,
+                prefix,
+            },
+        );
+        Ok(())
+    }
+    pub(crate) fn advance(&mut self, session: &RunSession, dt: f64) -> Result<bool> {
+        let active = session.observe().state == RunState::Running;
+        self.paused = !active;
+        if !active {
+            for record in self.records.values_mut() {
+                if let Some(state) = record.state.as_mut() {
+                    state.pause();
+                }
+            }
+            return Ok(false);
+        }
+        let mut candidates = Vec::new();
+        let mut changed = false;
+        for (owner, record) in self.records.iter().filter(|(_, record)| record.mounted) {
+            if let Some(state) = record.state.as_ref() {
+                let mut candidate = state.clone();
+                candidate.resume();
+                changed |= candidate.advance(dt).map_err(preparation)?;
+                candidates.push((*owner, candidate));
+            }
+        }
+        if !changed {
+            return Ok(false);
+        }
+        let previous = candidates
+            .into_iter()
+            .map(|(owner, state)| {
+                (
+                    owner,
+                    self.records.get_mut(&owner).unwrap().state.replace(state),
+                )
+            })
+            .collect::<Vec<_>>();
+        if let Err(error) = self.refresh_projection() {
+            for (owner, state) in previous {
+                self.records.get_mut(&owner).unwrap().state = state;
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+    pub(crate) fn take_preparation_requests(&mut self) -> Vec<ScenePreparationRequest> {
+        self.pending
+            .iter_mut()
+            .filter_map(|pending| {
+                if pending.requested
+                    || self.prepared.contains_key(&pending.key)
+                    || pending.failed.is_some()
+                {
+                    return None;
+                }
+                pending.requested = true;
+                Some(ScenePreparationRequest {
+                    sequence: pending.sequence,
+                    key: pending.key,
+                    context: pending.context.clone(),
+                })
+            })
+            .collect()
+    }
+    pub(crate) fn deliver_preparation(
+        &mut self,
+        sequence: u64,
+        result: std::result::Result<PreparedSceneRuntimeInput, String>,
+    ) -> Result<bool> {
+        let Some(pending) = self
+            .pending
+            .iter()
+            .find(|pending| pending.sequence == sequence)
+        else {
+            return Ok(false);
+        };
+        if pending.context.cancellation.is_cancelled() {
+            return Ok(false);
+        }
+        let key = pending.key;
+        let outcome = match result {
+            Ok(prepared) if prepared.key == key => self
+                .supply_snapshot(prepared)
+                .map_err(|error| error.to_string()),
+            Ok(_) => Err(RuntimeSceneHostError::InvalidHandle.to_string()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = outcome {
+            self.pending
+                .iter_mut()
+                .find(|pending| pending.sequence == sequence)
+                .unwrap()
+                .failed = Some(error);
+        }
+        Ok(true)
+    }
+}
+impl ApplicationHost for RuntimeSceneHost {
+    fn prepare_asset(
+        &mut self,
+        owner: OwnerHandle,
+        asset: &FrozenRunAsset,
+    ) -> std::result::Result<Vec<LocalSource>, String> {
+        (|| -> Result<_> {
+            let meta = self
+                .owners
+                .get(&owner)
+                .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+            if !matches!(meta.kind, OwnerKind::Scene | OwnerKind::Prefab)
+                || !matches!(asset.kind, db::AssetKind::Scene | db::AssetKind::Prefab)
+            {
+                return Err(RuntimeSceneHostError::Unsupported);
+            }
+            if self
+                .input
+                .frozen
+                .assets
+                .get(&asset.key)
+                .is_none_or(|frozen| {
+                    frozen.fingerprint != asset.fingerprint || frozen.bytes != asset.bytes
+                })
+            {
+                return Err(RuntimeSceneHostError::InvalidHandle);
+            }
+            let document = decode_scene(asset)?;
+            match self.staged.remove(&owner) {
+                Some(StagedOwner::Static { parent, plan }) => {
+                    if plan.key != asset.key {
+                        return Err(RuntimeSceneHostError::InvalidHandle);
+                    }
+                    let prepared = self
+                        .records
+                        .get(&parent)
+                        .ok_or(RuntimeSceneHostError::InvalidHandle)?
+                        .prepared
+                        .clone();
+                    let definition = prepared
+                        .source
+                        .resources
+                        .prefabs
+                        .get(&asset.key.asset)
+                        .ok_or(RuntimeSceneHostError::NotReady)?;
+                    if definition.document.scene != document {
+                        return Err(RuntimeSceneHostError::InvalidHandle);
+                    }
+                    self.install_record(
+                        owner,
+                        asset.key,
+                        prepared,
+                        Some(plan.instance),
+                        Some(parent),
+                        &document,
+                    )
+                }
+                Some(StagedOwner::Dynamic { key, prefix }) => {
+                    if key != asset.key {
+                        return Err(RuntimeSceneHostError::InvalidHandle);
+                    }
+                    let prepared = self
+                        .prepared
+                        .get(&key)
+                        .cloned()
+                        .ok_or(RuntimeSceneHostError::NotReady)?;
+                    self.install_record(owner, key, prepared, prefix, None, &document)
+                }
+                None => {
+                    let prepared = self
+                        .prepared
+                        .get(&asset.key)
+                        .cloned()
+                        .ok_or(RuntimeSceneHostError::NotReady)?;
+                    self.install_record(owner, asset.key, prepared, None, None, &document)
+                }
+            }
+        })()
+        .map_err(|error| error.to_string())
+    }
+    fn bind_objects(
+        &mut self,
+        owner: OwnerHandle,
+        objects: &[(LocalSource, RuntimeObjectHandle)],
+    ) -> std::result::Result<(), String> {
+        (|| -> Result<()> {
+            let record = self
+                .records
+                .get_mut(&owner)
+                .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+            let mut mapped = BTreeMap::new();
+            for (source, object) in objects {
+                let target = *record
+                    .targets
+                    .get(source)
+                    .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+                if source.owner != record.source
+                    || object.owner != owner
+                    || object.kind != source.kind
+                    || mapped.insert(object.object, (*object, target)).is_some()
+                {
+                    return Err(RuntimeSceneHostError::InvalidHandle);
+                }
+            }
+            if mapped.len() != record.targets.len() {
+                return Err(RuntimeSceneHostError::InvalidHandle);
+            }
+            record.objects = mapped;
+            Ok(())
+        })()
+        .map_err(|error| error.to_string())
+    }
+    fn bind_instance(
+        &mut self,
+        owner: OwnerHandle,
+        instance: Option<InstanceHandle>,
+    ) -> std::result::Result<(), String> {
+        if instance.is_some_and(|instance| instance.owner != owner) {
+            return Err(RuntimeSceneHostError::InvalidHandle.to_string());
+        }
+        self.records
+            .get_mut(&owner)
+            .ok_or_else(|| RuntimeSceneHostError::InvalidHandle.to_string())?
+            .instance = instance;
+        Ok(())
+    }
+}
+impl HostDispatcher for RuntimeSceneHost {
+    fn safe_point_required(&self) -> bool {
+        !self.pending.is_empty()
+    }
+    fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+        matches!(
+            operation,
+            HostOperation::SceneLoad
+                | HostOperation::SceneReplace
+                | HostOperation::SceneInstantiatePrefab
+                | HostOperation::SceneGetTransform
+                | HostOperation::SceneGetPrefabInstance
+                | HostOperation::SceneSetTransform
+                | HostOperation::SceneSetActive
+                | HostOperation::AnimatorGetPhase
+                | HostOperation::AnimatorPlay
+                | HostOperation::AnimatorPause
+                | HostOperation::AnimatorResume
+                | HostOperation::AnimatorStop
+                | HostOperation::AnimatorSeek
+                | HostOperation::AnimatorSetSpeed
+                | HostOperation::AnimatorSetLoop
+                | HostOperation::RuntimeLog
+        )
+        .then(|| {
+            builtin_operation_specs()
+                .into_iter()
+                .find(|spec| spec.operation == operation)
+        })
+        .flatten()
+    }
+    fn prepare_owner(
+        &mut self,
+        owner: OwnerHandle,
+        kind: OwnerKind,
+        parent: Option<OwnerHandle>,
+    ) -> std::result::Result<(), String> {
+        if self.owners.contains_key(&owner) || parent.is_some_and(|parent| parent.run != owner.run)
+        {
+            return Err(RuntimeSceneHostError::InvalidHandle.to_string());
+        }
+        self.owners.insert(owner, OwnerMeta { kind, parent });
+        Ok(())
+    }
+    fn mount_owner(&mut self, owner: OwnerHandle) -> std::result::Result<(), String> {
+        let meta = self
+            .owners
+            .get(&owner)
+            .ok_or_else(|| RuntimeSceneHostError::InvalidHandle.to_string())?;
+        if !matches!(meta.kind, OwnerKind::Scene | OwnerKind::Prefab) {
+            return Ok(());
+        }
+        let record = self
+            .records
+            .get_mut(&owner)
+            .ok_or_else(|| RuntimeSceneHostError::NotReady.to_string())?;
+        if record.mounted || record.objects.len() != record.targets.len() {
+            return Err(RuntimeSceneHostError::InvalidHandle.to_string());
+        }
+        if meta.kind == OwnerKind::Scene && self.active.is_some() && !self.candidate {
+            return Err("SceneHost.SceneAlreadyMounted".into());
+        }
+        record.mounted = true;
+        if meta.kind == OwnerKind::Scene && !self.candidate {
+            self.active = Some(owner)
+        }
+        self.refresh_projection().map_err(|error| error.to_string())
+    }
+    fn retire_owner(&mut self, owner: OwnerHandle) {
+        self.records.remove(&owner);
+        self.merged.remove(&owner);
+        self.effect_ids
+            .retain(|(identity, _), _| *identity != owner);
+        self.owners.remove(&owner);
+        self.staged.remove(&owner);
+        if self.active == Some(owner) {
+            self.active = None;
+        }
+        if let Err(error) = self.refresh_projection() {
+            self.diagnose(error.to_string());
+        }
+        self.pending.retain(|pending| {
+            let remove = pending.scope.owner == owner
+                || matches!(pending.kind,TaskKind::Instantiate(parent) if parent==owner);
+            if remove {
+                pending.context.cancellation.cancel();
+            }
+            !remove
+        });
+    }
+    fn query(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        operation: HostOperation,
+        args: HostValues,
+    ) -> std::result::Result<HostValues, String> {
+        (|| -> Result<_> {
+            let spec = self
+                .operation_spec(operation)
+                .ok_or(RuntimeSceneHostError::Unsupported)?;
+            check_args(&spec, &args)?;
+            if operation == HostOperation::AnimatorGetPhase {
+                let (model, target) =
+                    self.object_target(scope, &args["target"], ObjectKind::Animator)?;
+                let Target::Animator(id) = target else {
+                    return Err(RuntimeSceneHostError::InvalidHandle);
+                };
+                let animator = self
+                    .state(model)?
+                    .animator(id)
+                    .ok_or(RuntimeSceneHostError::NotReady)?;
+                let sample = animator.sample();
+                return Ok(BTreeMap::from([
+                    ("seconds".into(), Value::Float(sample.seconds)),
+                    (
+                        "phase".into(),
+                        Value::Float(if animator.duration() > 0. {
+                            sample.seconds / animator.duration()
+                        } else {
+                            0.
+                        }),
+                    ),
+                    ("cycles".into(), Value::Int(sample.cycles)),
+                ]));
+            }
+            if operation == HostOperation::SceneGetPrefabInstance {
+                let (_, target) =
+                    self.object_target(scope, &args["target"], ObjectKind::Component)?;
+                let Target::Component(ProjectedComponentId::Author(component)) = target else {
+                    return Err(RuntimeSceneHostError::InvalidHandle);
+                };
+                let record = self
+                    .records
+                    .get(&scope.owner)
+                    .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+                let stored = record
+                    .prepared
+                    .source
+                    .scene
+                    .components
+                    .get(&component)
+                    .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+                let SceneComponentKind::PrefabInstance {
+                    prefab, instance, ..
+                } = stored.kind
+                else {
+                    return Err(RuntimeSceneHostError::InvalidHandle);
+                };
+                let mut children = self.records.iter().filter(|(owner, child)| {
+                    child.mounted
+                        && child.children_prepared
+                        && child.prefix == Some(instance)
+                        && child.key.asset == prefab
+                        && self
+                            .owners
+                            .get(owner)
+                            .is_some_and(|meta| meta.parent == Some(scope.owner))
+                });
+                let child = *children.next().ok_or(RuntimeSceneHostError::NotReady)?.0;
+                if children.next().is_some() {
+                    return Err(RuntimeSceneHostError::InvalidHandle);
+                }
+                return Ok(BTreeMap::from([(
+                    "instance".into(),
+                    Value::Handle(RuntimeHandle::Owner(child)),
+                )]));
+            }
+            if operation != HostOperation::SceneGetTransform {
+                return Err(RuntimeSceneHostError::Unsupported);
+            }
+            let (model, target) = self.object_target(scope, &args["target"], ObjectKind::Entity)?;
+            let Target::Entity(entity) = target else {
+                return Err(RuntimeSceneHostError::InvalidHandle);
+            };
+            let transform = self
+                .state(model)?
+                .get_transform(entity)
+                .map_err(preparation)?;
+            let radians = math::core::quaternion_to_euler_xyz_f64(transform.rotation)
+                .ok_or(RuntimeSceneHostError::InvalidValue)?;
+            Ok(BTreeMap::from([
+                ("translation".into(), Value::Vector(transform.translation)),
+                (
+                    "rotation_euler_degrees".into(),
+                    Value::Vector(radians.map(f64::to_degrees)),
+                ),
+                ("scale".into(), Value::Vector(transform.scale)),
+            ]))
+        })()
+        .map_err(|error| error.to_string())
+    }
+    fn command(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        operation: HostOperation,
+        args: HostValues,
+    ) -> std::result::Result<HostValues, String> {
+        (|| -> Result<_> {
+            if self.paused {
+                return Err(RuntimeSceneHostError::Paused);
+            }
+            let spec = self
+                .operation_spec(operation)
+                .ok_or(RuntimeSceneHostError::Unsupported)?;
+            check_args(&spec, &args)?;
+            if operation == HostOperation::RuntimeLog {
+                self.caller(scope)?;
+                self.diagnose(format!("{:?}", args["value"]));
+                return Ok(BTreeMap::new());
+            }
+            let kind = if matches!(
+                operation,
+                HostOperation::SceneSetTransform | HostOperation::SceneSetActive
+            ) {
+                ObjectKind::Entity
+            } else {
+                ObjectKind::Animator
+            };
+            let (model, target) = self.object_target(scope, &args["target"], kind)?;
+            match (operation, target) {
+                (HostOperation::SceneSetTransform, Target::Entity(entity)) => {
+                    let translation = vector(&args["translation"])?;
+                    let degrees = vector(&args["rotation_euler_degrees"])?;
+                    let scale = vector(&args["scale"])?;
+                    let rotation =
+                        math::core::quaternion_from_euler_xyz_f64(degrees.map(f64::to_radians))
+                            .ok_or(RuntimeSceneHostError::InvalidValue)?;
+                    let transform = SceneTransform {
+                        translation,
+                        rotation,
+                        scale,
+                    };
+                    transform.validate().map_err(preparation)?;
+                    self.mutate_state(model, |state| state.set_transform(entity, transform))?;
+                }
+                (HostOperation::SceneSetActive, Target::Entity(entity)) => {
+                    let Value::Bool(active) = args["value"] else {
+                        return Err(RuntimeSceneHostError::InvalidValue);
+                    };
+                    self.mutate_state(model, |state| state.set_active(entity, active))?;
+                }
+                (HostOperation::AnimatorPlay, Target::Animator(animator)) => {
+                    let Value::Name(ref name) = args["clip"] else {
+                        return Err(RuntimeSceneHostError::InvalidValue);
+                    };
+                    let clip = self.resolve_clip(scope.owner, model, animator, name)?;
+                    self.mutate_state(model, |state| state.animator_play(animator, clip, 0.))?;
+                }
+                (HostOperation::AnimatorPause, Target::Animator(animator)) => {
+                    self.mutate_state(model, |state| state.animator_pause(animator))?;
+                }
+                (HostOperation::AnimatorResume, Target::Animator(animator)) => {
+                    self.mutate_state(model, |state| state.animator_resume(animator))?;
+                }
+                (HostOperation::AnimatorStop, Target::Animator(animator)) => {
+                    self.mutate_state(model, |state| state.animator_stop(animator))?;
+                }
+                (HostOperation::AnimatorSeek, Target::Animator(animator)) => {
+                    let time = number(&args["time"])?;
+                    self.mutate_state(model, |state| state.animator_seek(animator, time))?;
+                }
+                (HostOperation::AnimatorSetSpeed, Target::Animator(animator)) => {
+                    let value = number(&args["value"])?;
+                    self.mutate_state(model, |state| state.animator_set_speed(animator, value))?;
+                }
+                (HostOperation::AnimatorSetLoop, Target::Animator(animator)) => {
+                    let Value::Bool(value) = args["value"] else {
+                        return Err(RuntimeSceneHostError::InvalidValue);
+                    };
+                    self.mutate_state(model, |state| state.animator_set_loop(animator, value))?;
+                }
+                _ => return Err(RuntimeSceneHostError::Unsupported),
+            }
+            Ok(BTreeMap::new())
+        })()
+        .map_err(|error| error.to_string())
+    }
+    fn begin_task(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        operation: HostOperation,
+        args: HostValues,
+    ) -> std::result::Result<HostTaskHandle, String> {
+        (|| -> Result<_> {
+            if self.paused {
+                return Err(RuntimeSceneHostError::Paused);
+            }
+            self.caller(scope)?;
+            let spec = self
+                .operation_spec(operation)
+                .ok_or(RuntimeSceneHostError::Unsupported)?;
+            check_args(&spec, &args)?;
+            let Value::Resource(resource) = args["resource"] else {
+                return Err(RuntimeSceneHostError::InvalidValue);
+            };
+            let key = self.resource_key(resource)?;
+            let kind = match operation {
+                HostOperation::SceneLoad if resource.kind == ResourceKind::Scene => {
+                    if self.active.is_some() {
+                        return Err(RuntimeSceneHostError::InvalidValue);
+                    }
+                    TaskKind::Load
+                }
+                HostOperation::SceneReplace if resource.kind == ResourceKind::Scene => {
+                    TaskKind::Replace
+                }
+                HostOperation::SceneInstantiatePrefab if resource.kind == ResourceKind::Prefab => {
+                    let parent = owner_value(&args["scene"])?;
+                    if parent.run != scope.run
+                        || self
+                            .records
+                            .get(&parent)
+                            .is_none_or(|record| !record.mounted || record.state.is_none())
+                    {
+                        return Err(RuntimeSceneHostError::InvalidHandle);
+                    }
+                    TaskKind::Instantiate(parent)
+                }
+                _ => return Err(RuntimeSceneHostError::Unsupported),
+            };
+            if self.pending.len() >= 64 {
+                return Err(RuntimeSceneHostError::Budget);
+            }
+            self.next_sequence = self
+                .next_sequence
+                .checked_add(1)
+                .ok_or(RuntimeSceneHostError::Budget)?;
+            let ticket = HostTaskHandle {
+                instance: scope.instance,
+                task: SystemIdGenerator.generate(),
+                generation: 1,
+            };
+            self.pending.push_back(Pending {
+                sequence: self.next_sequence,
+                scope: *scope,
+                ticket,
+                key,
+                kind,
+                context: OperationContext::default(),
+                requested: false,
+                failed: None,
+            });
+            Ok(ticket)
+        })()
+        .map_err(|error| error.to_string())
+    }
+    fn cancel_task(&mut self, _: &InvocationScope, ticket: HostTaskHandle) {
+        self.pending.retain(|pending| {
+            if pending.ticket == ticket {
+                pending.context.cancellation.cancel();
+                false
+            } else {
+                true
+            }
+        });
+    }
+}
+impl RuntimeSceneHost {
+    fn resolve_clip(
+        &self,
+        owner: OwnerHandle,
+        model: OwnerHandle,
+        animator: ProjectedComponentId,
+        name: &str,
+    ) -> Result<ResourceVersion> {
+        let record = self
+            .records
+            .get(&owner)
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        let local = record
+            .targets
+            .iter()
+            .find_map(|(source, target)| {
+                (*target == Target::Animator(animator)).then_some(source.object)
+            })
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        let document = if record.state.is_none() {
+            &record
+                .prepared
+                .source
+                .resources
+                .prefabs
+                .get(&record.key.asset)
+                .ok_or(RuntimeSceneHostError::InvalidHandle)?
+                .document
+                .scene
+        } else {
+            &record.prepared.source.scene
+        };
+        let component = document
+            .components
+            .get(&SceneComponentId::from_raw(local))
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        let SceneComponentKind::Animator { clips, .. } = &component.kind else {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        };
+        let source = self.state(model)?.source();
+        let candidates = source
+            .animations
+            .iter()
+            .filter(|(version, asset)| {
+                clips.contains(&version.asset)
+                    && asset.clip.name == name
+                    && source.current_versions.get(&version.asset) == Some(*version)
+            })
+            .map(|(version, _)| *version)
+            .collect::<Vec<_>>();
+        if candidates.len() != 1 {
+            return Err(RuntimeSceneHostError::InvalidValue);
+        }
+        Ok(candidates[0])
+    }
+    /// Called by the Composite only after candidate owners and children are fully
+    /// installed. Replacement cleanup belongs to that same Composite safe point.
+    pub(crate) fn commit_install(
+        &mut self,
+        plan: &RuntimeInstallPlan,
+        owner: OwnerHandle,
+    ) -> Result<HostValues> {
+        if plan.context.cancellation.is_cancelled() || plan.error.is_some() {
+            return Err(RuntimeSceneHostError::InvalidHandle);
+        }
+        let record = self
+            .records
+            .get(&owner)
+            .filter(|record| record.mounted && record.children_prepared && record.key == plan.key)
+            .ok_or(RuntimeSceneHostError::NotReady)?;
+        match plan.kind {
+            TaskKind::Load | TaskKind::Replace => {
+                self.active = Some(owner);
+                Ok(BTreeMap::from([(
+                    "scene".into(),
+                    Value::Handle(RuntimeHandle::Owner(owner)),
+                )]))
+            }
+            TaskKind::Instantiate(parent) => {
+                if self
+                    .owners
+                    .get(&owner)
+                    .is_none_or(|meta| meta.parent != Some(parent))
+                    || record.prefix.is_none()
+                {
+                    return Err(RuntimeSceneHostError::InvalidHandle);
+                }
+                Ok(BTreeMap::from([(
+                    "instance".into(),
+                    Value::Handle(RuntimeHandle::Owner(owner)),
+                )]))
+            }
+        }
+    }
+    pub(crate) fn set_installing_candidate(&mut self, value: bool) {
+        self.candidate = value;
+    }
+    pub(crate) fn synchronize_gate(&mut self, state: RunState) {
+        self.paused = state != RunState::Running;
+        for record in self.records.values_mut() {
+            if let Some(model) = record.state.as_mut() {
+                if self.paused {
+                    model.pause()
+                } else {
+                    model.resume()
+                }
+            }
+        }
+    }
+}
+fn decode_scene(asset: &FrozenRunAsset) -> Result<SceneDocument> {
+    match asset.kind {
+        db::AssetKind::Scene => scene_editor::SceneProjectAdapter::new_behavior()
+            .decode(&asset.bytes)
+            .map_err(preparation),
+        db::AssetKind::Prefab => scene_editor::PrefabProjectAdapter::new_behavior()
+            .decode(&asset.bytes)
+            .map(|document| document.scene)
+            .map_err(preparation),
+        _ => Err(RuntimeSceneHostError::Unsupported),
+    }
+}
+fn vector(value: &Value) -> Result<[f64; 3]> {
+    match value {
+        Value::Vector(value) if value.iter().all(|value| value.is_finite()) => Ok(*value),
+        _ => Err(RuntimeSceneHostError::InvalidValue),
+    }
+}
+fn number(value: &Value) -> Result<f64> {
+    value
+        .as_f64()
+        .filter(|value| value.is_finite())
+        .ok_or(RuntimeSceneHostError::InvalidValue)
+}
+fn owner_value(value: &Value) -> Result<OwnerHandle> {
+    match value {
+        Value::Handle(RuntimeHandle::Owner(owner)) => Ok(*owner),
+        _ => Err(RuntimeSceneHostError::InvalidHandle),
+    }
+}
+fn check_args(spec: &HostOperationSpec, args: &HostValues) -> Result<()> {
+    if args.len() != spec.inputs.len() {
+        return Err(RuntimeSceneHostError::InvalidValue);
+    }
+    for parameter in &spec.inputs {
+        let value = args
+            .get(&parameter.name)
+            .ok_or(RuntimeSceneHostError::InvalidValue)?;
+        if !parameter.ty.can_cast_from(value.value_type())
+            || matches!(parameter.ty, ValueType::Handle) && !matches!(value, Value::Handle(_))
+            || matches!(parameter.ty, ValueType::Resource) && !matches!(value, Value::Resource(_))
+        {
+            return Err(RuntimeSceneHostError::InvalidValue);
+        }
+    }
+    Ok(())
+}
+
+/// A view-only namespace transform. The immutable authored Scene/Prefab body and
+/// its root-only local_to_entity mapping are never extended or serialized.
+fn append_prefab_projection(
+    output: &mut cell_3d::projection::SceneProjection,
+    source: &cell_3d::projection::SceneProjection,
+    instance: PrefabInstanceId,
+) -> Result<()> {
+    use cell_3d::projection::*;
+    let entity = |id| match id {
+        ProjectedEntityId::Author(entity) => Ok(ProjectedEntityId::Prefab { instance, entity }),
+        _ => Err(RuntimeSceneHostError::Unsupported),
+    };
+    let component = |id| match id {
+        ProjectedComponentId::Author(component) => Ok(ProjectedComponentId::Prefab {
+            instance,
+            component,
+        }),
+        _ => Err(RuntimeSceneHostError::Unsupported),
+    };
+    for node in &source.entities {
+        let mut node = node.clone();
+        node.id = entity(node.id)?;
+        node.parent = node.parent.map(entity).transpose()?;
+        output.entities.push(node);
+    }
+    for draw in &source.draws {
+        let mut draw = draw.clone();
+        draw.id.component = component(draw.id.component)?;
+        draw.entity = entity(draw.entity)?;
+        output.draws.push(draw);
+    }
+    for cloud in &source.gaussians {
+        let mut cloud = cloud.clone();
+        cloud.entity = entity(cloud.entity)?;
+        cloud.component = component(cloud.component)?;
+        output.gaussians.push(cloud);
+    }
+    for light in &source.lights {
+        let mut light = light.clone();
+        light.id = match light.id {
+            ProjectedLightId::Author(id) => ProjectedLightId::Author(component(id)?),
+            ProjectedLightId::Model {
+                component: id,
+                model,
+                node,
+                light,
+            } => ProjectedLightId::Model {
+                component: component(id)?,
+                model,
+                node,
+                light,
+            },
+        };
+        output.lights.push(light);
+    }
+    output.bounds = match (output.bounds, source.bounds) {
+        (None, other) => other,
+        (other, None) => other,
+        (Some(a), Some(b)) => Some(WorldBounds {
+            min: std::array::from_fn(|i| a.min[i].min(b.min[i])),
+            max: std::array::from_fn(|i| a.max[i].max(b.max[i])),
+        }),
+    };
+    output.unique_primitives = output
+        .draws
+        .iter()
+        .map(|draw| draw.geometry.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    output.model_nodes = output
+        .model_nodes
+        .checked_add(source.model_nodes)
+        .ok_or(RuntimeSceneHostError::Budget)?;
+    output.legacy_light_count = output
+        .legacy_light_count
+        .checked_add(source.legacy_light_count)
+        .ok_or(RuntimeSceneHostError::Budget)?;
+    let limits = ProjectionLimits::default();
+    if output.entities.len() > limits.max_expanded_entities
+        || output.draws.len() > limits.max_draws
+        || output.model_nodes > limits.max_model_nodes
+    {
+        return Err(RuntimeSceneHostError::Budget);
+    }
+    Ok(())
+}
+
+fn matches_provenance(
+    origin: &scene_editor::SceneSourceProvenance,
+    asset: &FrozenRunAsset,
+    project_revision: cell_project::ProjectRevision,
+    cursor: Option<cell_project::ProjectEditCursor>,
+) -> bool {
+    match origin {
+        scene_editor::SceneSourceProvenance::Author {
+            project_revision: actual,
+            document_revision,
+            fingerprint,
+            dirty,
+            saved_revision,
+            author_cursor,
+        } => {
+            asset.author_revision == Some(*document_revision)
+                && *actual == project_revision
+                && *fingerprint == asset.fingerprint
+                && *dirty == asset.dirty
+                && *saved_revision == asset.saved_revision
+                && *author_cursor == cursor
+        }
+        scene_editor::SceneSourceProvenance::Published {
+            revision,
+            content_hash,
+        } => {
+            asset.author_revision.is_none()
+                && asset.key.pinned.or(asset.saved_revision) == Some(*revision)
+                && asset.fingerprint == *content_hash
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "runtime_scene_host/tests.rs"]
+mod tests;
+
+fn check_effect_totals(
+    instances: usize,
+    particles: usize,
+    surfaces: usize,
+    limits: render::effects::EffectRenderLimits,
+) -> Result<()> {
+    let frame_bytes = particles
+        .checked_mul(std::mem::size_of::<cell_3d::effects::ParticleDraw>())
+        .and_then(|bytes| {
+            surfaces
+                .checked_mul(std::mem::size_of::<cell_3d::effects::SurfaceDraw>())
+                .and_then(|other| bytes.checked_add(other))
+        })
+        .ok_or(RuntimeSceneHostError::Budget)?;
+    if instances > limits.max_instances
+        || particles > limits.max_particles
+        || surfaces > limits.max_surfaces
+        || frame_bytes as u64 > limits.max_frame_bytes
+    {
+        Err(RuntimeSceneHostError::Budget)
+    } else {
+        Ok(())
+    }
+}
+fn allocate_effect_identity(
+    ids: &mut BTreeMap<(OwnerHandle, u64), u64>,
+    next: &mut u64,
+    owner: OwnerHandle,
+    local: u64,
+) -> Result<u64> {
+    if let Some(id) = ids.get(&(owner, local)) {
+        return Ok(*id);
+    }
+    *next = next.checked_add(1).ok_or(RuntimeSceneHostError::Budget)?;
+    ids.insert((owner, local), *next);
+    Ok(*next)
+}

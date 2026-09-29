@@ -161,3 +161,32 @@ GUI 和无窗口调用共用 `blueprint.property_set`，以下属性不是自由
 `behavior.owner` 的 `behavior.host_operations` 一次公布类型化操作、版本、kind、输入/输出与
 ObjectKind；Host 节点的 `blueprint.host_signature_schema` 指向该目录。运行实例注册再次检查
 实际 Host 实现支持的完整规格。不会为每个节点展开整份变量目录，避免快照随节点×声明膨胀。
+
+## M5 公开接口作者与编译边界
+
+`BlueprintProjectAdapter::public_interface_authoring()` 显式启用 epoch 10 创建/迁移门槛；
+`definition_authoring()` 仍为 9，普通旧正文保存不升级。UI/Scene/Prefab 的同名 opt-in 保持一致。
+
+通过现有 Project Command 发现并调用 `behavior.import_create`、`behavior.import_refresh`、
+`behavior.import_remove`。create 以 Definition 为 target，参数为 `behavior.name`、完整资源 Binding 引用
+`behavior.binding`、类型化 `behavior.signature` Object；refresh/remove 使用 Import 的完整 SemanticRef。
+签名对象包含 typed Project/Asset/Definition/Export ID、kind、inputs/outputs，每个端口带 typed PortId/name/type。
+这只是候选投影：领域 Adapter 在 prepare/apply/save/reopen 使用同候选项目的关系检查验证真实来源。
+浮动引用只读取 `RequireAuthor` 的确认作者正文，精确 pin 只读取该保存版本，不退回 latest。
+
+Inspector 的 Symbol 选择来自当前定义 imports，接收事件选择仅允许参数一致的本地事件；
+不接受文本 UUID。节点仍使用 `blueprint.property_set`，`blueprint.symbol` 选择导入，
+`blueprint.receiver_event` 选择信号接收事件。连线受影响的签名刷新明确 `NeedsRebind`；
+未连接的多节点签名在同一候选中重绑，最后一次完整结构校验。删除被引用 import/声明拒绝执行。
+
+`compile_program_with_interfaces(input, &ResolvedPublicInterfaceCatalog)` 要求可信目录以
+`(FrozenResourceRef, QualifiedInterface)` 为键，避免同一资产的历史 pin 与当前草稿互相覆盖。
+编译器对照实际 Binding 冻结版本和完整签名，输出 `CompiledProgram.imports/public_interfaces`。
+旧 `compile_program` 仅接受不含 import 的定义；不能把作者缓存签名直接当编译权威。
+`SourceMap.public_ports` 记录外部完整接口和 Port 身份，节点/Pin 本身仍回源当前作者图。
+
+整资产复制/包导入使用中央 `destination_project` 和精确 revision map，目标同时复制时重映射其
+Definition/Export/Port；跨项目而目标不在闭包内明确拒绝。普通节点片段不能携带有绑定的公开符号。
+
+验证包括 `tests/public_interface.rs` 和 `tests/project_session.rs` 的正式 dirty-author 导入、恶意签名拒绝、
+完整历史与 SaveAll 重开；Runtime 的双实例调度与 EngineControl 实际运行由应用集成验收覆盖。

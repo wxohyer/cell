@@ -119,24 +119,40 @@ enum PumpEffect {
     Mounted,
     Closed,
 }
-enum Pending {
-    Create {
-        scope: InvocationScope,
-        ticket: HostTaskHandle,
-        resource: FrozenResourceRef,
-        overrides: BTreeMap<blueprint_editor::VariableId, Value>,
-    },
-    Mount {
-        scope: InvocationScope,
-        owner: OwnerHandle,
-        region: String,
-        generation: u64,
-    },
-    Close {
-        scope: InvocationScope,
-        owner: OwnerHandle,
-    },
+pub(crate) struct RuntimeUiInstallPlan {
+    pub scope: InvocationScope,
+    pub ticket: HostTaskHandle,
+    pub key: FrozenAssetKey,
+    pub resource: FrozenResourceRef,
+    pub overrides: BTreeMap<blueprint_editor::VariableId, Value>,
 }
+pub(crate) struct RuntimeUiMountPlan {
+    pub scope: InvocationScope,
+    pub owner: OwnerHandle,
+    pub region: String,
+    pub generation: u64,
+}
+pub(crate) struct RuntimeUiClosePlan {
+    pub scope: InvocationScope,
+    pub owner: OwnerHandle,
+}
+/// Move-only requests. The composition root consumes each at one Host safe point.
+/// A plan is not a newly executed side effect and carries no author mutation port.
+pub(crate) enum RuntimeUiPlan {
+    Create(RuntimeUiInstallPlan),
+    Mount(RuntimeUiMountPlan),
+    Close(RuntimeUiClosePlan),
+}
+impl RuntimeUiPlan {
+    pub(crate) fn scope(&self) -> InvocationScope {
+        match self {
+            Self::Create(p) => p.scope,
+            Self::Mount(p) => p.scope,
+            Self::Close(p) => p.scope,
+        }
+    }
+}
+type Pending = RuntimeUiPlan;
 /// A single frozen closure and registered region table. All objects use runtime owner generations.
 pub struct RuntimeUiHost {
     input: Arc<PreparedRunInput>,
@@ -267,6 +283,12 @@ impl RuntimeUiHost {
     }
     pub fn pending_len(&self) -> usize {
         self.pending.len()
+    }
+    pub(crate) fn owner_metadata(&self) -> Vec<(OwnerHandle, OwnerKind, Option<OwnerHandle>)> {
+        self.owners
+            .iter()
+            .map(|(owner, meta)| (*owner, meta.kind, meta.parent))
+            .collect()
     }
     fn diagnose(&mut self, error: RuntimeUiHostError) {
         if self.diagnostics.len() == self.limits.diagnostics {
@@ -550,16 +572,7 @@ impl RuntimeUiHost {
     /// Safe-point API. Only the frozen closure is read; every side effect is runtime state.
     pub fn pump(&mut self, session: &mut RunSession) -> RuntimeUiPumpReport {
         let mut report = RuntimeUiPumpReport::default();
-        let paused = session.observe().state == RunState::Paused;
-        let count = self.pending.len();
-        for _ in 0..count {
-            let Some(request) = self.pending.pop_front() else {
-                break;
-            };
-            if paused && !matches!(request, Pending::Close { .. }) {
-                self.pending.push_back(request);
-                continue;
-            }
+        for request in self.take_plans(session) {
             match self.execute_pending(session, request) {
                 Ok(PumpEffect::Created) => report.created += 1,
                 Ok(PumpEffect::Mounted) => report.mounted += 1,
@@ -574,18 +587,75 @@ impl RuntimeUiHost {
         }
         report
     }
+    /// Drain only currently admissible requests, in their original FIFO order.
+    /// The caller must revalidate every scope immediately before execution: an
+    /// earlier Close in this batch can retire a later request's original caller.
+    pub(crate) fn take_plans(&mut self, session: &RunSession) -> Vec<RuntimeUiPlan> {
+        let paused = session.observe().state == RunState::Paused;
+        let count = self.pending.len();
+        let mut plans = Vec::with_capacity(count);
+        for _ in 0..count {
+            let request = self.pending.pop_front().expect("bounded pending count");
+            if paused && !matches!(request, Pending::Close(_)) {
+                self.pending.push_back(request);
+            } else {
+                plans.push(request);
+            }
+        }
+        plans
+    }
+
+    pub(crate) fn begin_mount_plan(&mut self, plan: &RuntimeUiMountPlan) -> Result<()> {
+        self.caller(&plan.scope)?;
+        self.ui_owner(
+            &plan.scope,
+            &Value::Handle(RuntimeHandle::Owner(plan.owner)),
+        )?;
+        self.begin_mount_reservation(plan.owner, &plan.region, plan.generation)
+    }
+    fn begin_mount_reservation(
+        &mut self,
+        owner: OwnerHandle,
+        region: &str,
+        generation: u64,
+    ) -> Result<()> {
+        if self.mount_target.is_some() {
+            return Err(RuntimeUiHostError::NotReady);
+        }
+        let entry = self
+            .regions
+            .get(region)
+            .ok_or(RuntimeUiHostError::RegionUnknown)?;
+        let record = self.record(owner)?;
+        if entry.generation != generation
+            || entry.reserved != Some(owner)
+            || entry.occupant.is_some()
+            || !record.mount_pending
+            || record.close_pending
+            || record.region.is_some()
+        {
+            return Err(RuntimeUiHostError::InvalidHandle);
+        }
+        self.mount_target = Some((owner, region.into()));
+        Ok(())
+    }
+    pub(crate) fn end_mount_plan(&mut self) {
+        self.mount_target = None;
+    }
+
     fn execute_pending(
         &mut self,
         session: &mut RunSession,
         pending: Pending,
     ) -> Result<PumpEffect> {
         match pending {
-            Pending::Create {
+            Pending::Create(RuntimeUiInstallPlan {
                 scope,
                 ticket,
                 resource,
                 overrides,
-            } => {
+                ..
+            }) => {
                 session
                     .validate_handle(RuntimeHandle::Instance(scope.instance))
                     .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
@@ -609,12 +679,12 @@ impl RuntimeUiHost {
                     }
                 }
             }
-            Pending::Mount {
+            Pending::Mount(RuntimeUiMountPlan {
                 scope,
                 owner,
                 region,
                 generation,
-            } => {
+            }) => {
                 if let Err(error) = session.validate_handle(RuntimeHandle::Instance(scope.instance))
                 {
                     let _ = session.destroy_owner(owner, self);
@@ -631,7 +701,7 @@ impl RuntimeUiHost {
                 self.finish_mount(session, owner, &region)?;
                 Ok(PumpEffect::Mounted)
             }
-            Pending::Close { scope, owner } => {
+            Pending::Close(RuntimeUiClosePlan { scope, owner }) => {
                 session
                     .validate_handle(RuntimeHandle::Instance(scope.instance))
                     .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
@@ -648,11 +718,16 @@ impl RuntimeUiHost {
         owner: OwnerHandle,
         region: &str,
     ) -> Result<()> {
-        self.mount_target = Some((owner, region.into()));
+        let generation = self
+            .regions
+            .get(region)
+            .ok_or(RuntimeUiHostError::RegionUnknown)?
+            .generation;
+        self.begin_mount_reservation(owner, region, generation)?;
         let result = session
             .mount_owner(owner, self)
             .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()));
-        self.mount_target = None;
+        self.end_mount_plan();
         result?;
         if let Some(instance) = self.record(owner)?.instance {
             if let Err(error) = session.start_startup(instance) {
@@ -738,6 +813,11 @@ impl RuntimeUiHost {
                 }
                 None
             };
+            if let Some(instance) = instance {
+                session
+                    .attach_source_resource(instance, resource)
+                    .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+            }
             self.bind_instance(owner, instance)
                 .map_err(RuntimeUiHostError::Runtime)?;
             Ok(())
@@ -935,7 +1015,7 @@ impl HostDispatcher for RuntimeUiHost {
     fn safe_point_required(&self) -> bool {
         self.pending
             .iter()
-            .any(|p| matches!(p, Pending::Mount { .. } | Pending::Close { .. }))
+            .any(|p| matches!(p, Pending::Mount(_) | Pending::Close(_)))
     }
     fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
         if matches!(
@@ -1043,17 +1123,13 @@ impl HostDispatcher for RuntimeUiHost {
                 region.generation = region.generation.saturating_add(1);
             }
         }
-        self.pending.retain(|p| match p {
-            Pending::Create { scope, .. } => scope.owner != owner,
-            Pending::Mount {
-                scope,
-                owner: target,
-                ..
-            }
-            | Pending::Close {
-                scope,
-                owner: target,
-            } => scope.owner != owner && *target != owner,
+        self.pending.retain(|p| {
+            p.scope().owner != owner
+                && match p {
+                    Pending::Mount(plan) => plan.owner != owner,
+                    Pending::Close(plan) => plan.owner != owner,
+                    Pending::Create(_) => true,
+                }
         });
     }
     fn query(
@@ -1121,21 +1197,21 @@ impl HostDispatcher for RuntimeUiHost {
                         return Err(RuntimeUiHostError::InvalidValue);
                     };
                     match self.reserve_mount(owner, region) {
-                        Ok(generation) => self.enqueue(Pending::Mount {
+                        Ok(generation) => self.enqueue(Pending::Mount(RuntimeUiMountPlan {
                             scope: *scope,
                             owner,
                             region: region.clone(),
                             generation,
-                        })?,
+                        }))?,
                         Err(error) => {
                             if self.record(owner)?.region.is_none()
                                 && !self.record(owner)?.close_pending
                             {
                                 self.record_mut(owner)?.close_pending = true;
-                                self.enqueue(Pending::Close {
+                                self.enqueue(Pending::Close(RuntimeUiClosePlan {
                                     scope: *scope,
                                     owner,
-                                })?;
+                                }))?;
                             }
                             return Err(error);
                         }
@@ -1150,10 +1226,10 @@ impl HostDispatcher for RuntimeUiHost {
                         return Err(RuntimeUiHostError::NotReady);
                     }
                     self.record_mut(owner)?.close_pending = true;
-                    self.enqueue(Pending::Close {
+                    self.enqueue(Pending::Close(RuntimeUiClosePlan {
                         scope: *scope,
                         owner,
-                    })?;
+                    }))?;
                 }
                 HostOperation::RuntimeLog => {
                     let value = &args["value"];
@@ -1262,22 +1338,27 @@ impl HostDispatcher for RuntimeUiHost {
                 task: SystemIdGenerator.generate(),
                 generation: 1,
             };
-            self.enqueue(Pending::Create {
+            self.enqueue(Pending::Create(RuntimeUiInstallPlan {
                 scope: *scope,
                 ticket,
+                key: self.resource_key(resource)?,
                 resource,
                 overrides: Default::default(),
-            })?;
+            }))?;
             Ok(ticket)
         })()
         .map_err(|e| e.to_string())
     }
     fn cancel_task(&mut self, _: &InvocationScope, ticket: HostTaskHandle) {
         self.pending
-            .retain(|p| !matches!(p,Pending::Create{ticket:pending,..}if *pending==ticket));
+            .retain(|p| !matches!(p,Pending::Create(p)if p.ticket==ticket));
     }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "runtime_ui_host/tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "runtime_ui_host/plan_tests.rs"]
+mod plan_tests;

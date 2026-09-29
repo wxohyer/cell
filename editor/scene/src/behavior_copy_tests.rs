@@ -61,6 +61,7 @@ fn exact_copy_maps_two_pins_of_one_material_without_floating_or_changing_sources
     let adapter = SceneProjectAdapter::new_behavior();
     let bytes = adapter.encode(&scene).unwrap();
     let mut map = ProjectDocumentIdentityMap {
+        destination_project: None,
         assets: BTreeMap::from([(source, destination), (material, copied_material)]),
         revisions: BTreeMap::from([
             ((material, pins[0]), new_pins[0]),
@@ -149,6 +150,7 @@ fn selected_texture_pin_is_mapped_inside_material_descriptors() {
     }));
     let bytes = document.encode().unwrap();
     let map = ProjectDocumentIdentityMap {
+        destination_project: None,
         assets: BTreeMap::from([(source, destination), (texture, copied_texture)]),
         revisions: BTreeMap::from([((texture, pin), copied_pin)]),
     };

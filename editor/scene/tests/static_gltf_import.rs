@@ -755,6 +755,7 @@ fn conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen() {
             let kind = db::AssetKind::Custom(cell_3d::import_record::IMPORT_RECORD_KIND.into());
             let bindings = BTreeMap::new();
             let context = ImportDocumentContext {
+                destination_project: None,
                 identity: ImportAssetIdentity {
                     asset: ids.generate(),
                     revision: Some(ids.generate()),
@@ -944,6 +945,7 @@ fn prefab_adapter_resolves_a_formal_document_and_rejects_invalid_context() {
     )]);
     let kind = AssetKind::Prefab;
     let context = ImportDocumentContext {
+        destination_project: None,
         identity: ImportAssetIdentity {
             asset: prefab,
             revision: Some(ids.generate()),
@@ -995,6 +997,7 @@ fn prefab_adapter_resolves_a_formal_document_and_rejects_invalid_context() {
     extra_binding.insert("extra".into(), bindings[PREFAB_MODEL_BINDING]);
     for invalid_bindings in [BTreeMap::new(), pinned, extra_binding] {
         let invalid_context = ImportDocumentContext {
+            destination_project: None,
             identity: context.identity,
             kind: &kind,
             blobs: &[],

@@ -214,7 +214,13 @@ pub fn sync_scene_document_view(
     } else {
         None
     };
-    preview.interaction.configure_frame(owner, frame.busy);
+    if !frame.active && frame.busy && preview.interaction.has_submission() {
+        // Changing the author face cancels only the unfinished gesture. The submitted
+        // result stays visible/consumable until the authoritative snapshot arrives.
+        preview.interaction.cancel_unconfirmed_draft();
+    } else {
+        preview.interaction.configure_frame(owner, frame.busy);
+    }
     ui.runtime_mut()
         .scene_mut()
         .with_widget_mut_preserving_structure(ids.transform_tools, |widget| {

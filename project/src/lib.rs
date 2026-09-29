@@ -94,7 +94,8 @@ pub use domain_query::{
     ProjectDomainView, domain_operation, domain_parameter, validate_domain_request,
 };
 pub use domain_relations::{
-    ProjectDomainDescriptor, ProjectDomainDescriptors, ProjectDomainRelationCheck,
+    ProjectDomainAuthorDescriptor, ProjectDomainDescriptor, ProjectDomainDescriptors,
+    ProjectDomainRelationCheck,
 };
 pub use error::{ProjectCommandError, ProjectDiagnostic, ProjectErrorCode};
 pub use explorer_projection::{

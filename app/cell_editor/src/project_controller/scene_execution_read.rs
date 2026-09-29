@@ -187,6 +187,7 @@ mod tests {
     fn source() -> SceneResourceSnapshot {
         let mut ids = SystemIdGenerator;
         SceneResourceSnapshot {
+            provenance: None,
             project: ids.generate(),
             project_revision: cell_project::ProjectRevision::new(7),
             scene_asset: ids.generate(),

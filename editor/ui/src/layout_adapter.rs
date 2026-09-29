@@ -908,6 +908,12 @@ pub(super) fn duplicate_with_identities(
             },
         )?);
     }
+    if let Some(behavior) = &mut document.behavior {
+        blueprint_editor::public_interface::remap_interface_imports(
+            &mut behavior.definition,
+            identities,
+        )?;
+    }
     document.root = mapping[&document.root];
     document.nodes = document
         .nodes

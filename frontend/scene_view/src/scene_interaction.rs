@@ -126,6 +126,12 @@ impl SceneInteraction {
         self.draft()
             .or_else(|| self.submitted.map(|(_, value)| value))
     }
+    /// Retire an unconfirmed viewport gesture when its author surface is hidden.
+    /// Released input still awaiting Project completion remains consumable.
+    pub fn cancel_unconfirmed_draft(&mut self) {
+        self.cancel_active();
+        self.presented = None;
+    }
     pub fn cancel(&mut self) {
         self.submitted = None;
         self.cancel_active();
@@ -374,5 +380,30 @@ mod tests {
         interaction.begin_frame();
         assert!(!interaction.blocks_camera(A::Activate(Vec2::ZERO)));
         assert!(interaction.blocks_camera(A::PrimaryDrag(Vec2::new(1., 0.))));
+    }
+    #[test]
+    fn cancel_unconfirmed_draft_preserves_submitted_completion_and_visual_value() {
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        let lease = Lease {
+            project: SystemIdGenerator.generate(),
+            asset: SystemIdGenerator.generate(),
+            revision: cell_project::ProjectRevision::new(3),
+            author: 4,
+            entity: SystemIdGenerator.generate(),
+        };
+        let value = SceneTransform {
+            translation: [1., 2., 3.],
+            ..Default::default()
+        };
+        let mut interaction = SceneInteraction::default();
+        interaction.submit_inspector_transform(lease, value);
+        interaction.cancel_unconfirmed_draft();
+        assert!(interaction.has_submission());
+        assert_eq!(interaction.visual_edit(), Some((lease.entity, value)));
+        assert_eq!(interaction.owner, Some(lease));
+        assert!(interaction.busy);
+        interaction.configure_frame(Some(lease), false);
+        assert!(!interaction.has_submission());
+        assert_eq!(interaction.visual_edit(), None);
     }
 }

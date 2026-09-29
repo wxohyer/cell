@@ -22,6 +22,7 @@ pub struct SceneProjectAdapter {
     effects: bool,
     gaussian: bool,
     behavior: bool,
+    public_interfaces: bool,
 }
 
 impl SceneProjectAdapter {
@@ -34,6 +35,12 @@ impl SceneProjectAdapter {
     ) -> Result<Vec<u8>, ProjectCommandError> {
         let mut scene = self.decode(bytes)?;
         crate::package_remap::scene_exact_resources(&mut scene, identities)?;
+        if let Some(behavior) = &mut scene.behavior {
+            blueprint_editor::public_interface::remap_interface_imports(
+                &mut behavior.definition,
+                identities,
+            )?;
+        }
         let bytes = self.encode(&scene)?;
         self.duplicate_with_revisions(source, destination, &bytes, &identities.assets, None)
     }
@@ -241,12 +248,19 @@ impl SceneProjectAdapter {
     }
 
     /// Opt into schema 6 author behavior; existing adapters retain their migration targets.
+    pub fn public_interface_authoring() -> Self {
+        Self {
+            public_interfaces: true,
+            ..Self::new_behavior()
+        }
+    }
     pub fn new_behavior() -> Self {
         Self {
             runtime: true,
             effects: true,
             gaussian: true,
             behavior: true,
+            public_interfaces: false,
         }
     }
 
@@ -256,6 +270,7 @@ impl SceneProjectAdapter {
             effects: false,
             gaussian: false,
             behavior: false,
+            public_interfaces: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -264,6 +279,7 @@ impl SceneProjectAdapter {
             effects: true,
             gaussian: false,
             behavior: false,
+            public_interfaces: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -272,6 +288,7 @@ impl SceneProjectAdapter {
             effects: false,
             gaussian: false,
             behavior: false,
+            public_interfaces: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -280,6 +297,7 @@ impl SceneProjectAdapter {
             effects: true,
             gaussian: true,
             behavior: false,
+            public_interfaces: false,
         }
     }
 
@@ -563,7 +581,9 @@ impl SceneProjectAdapter {
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
-        if self.behavior {
+        if self.public_interfaces {
+            10
+        } else if self.behavior {
             9
         } else if self.gaussian {
             7
@@ -588,17 +608,22 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         let scene = self.decode(bytes)?;
         let a = crate::material_bindings::validate(&scene, descriptors)?;
         let b = crate::effect_bindings::validate(asset, &scene, false, descriptors)?;
-        let mut missing = Vec::new();
-        for c in [a, b] {
-            if let cell_project::ProjectDomainRelationCheck::Require(r) = c {
-                missing.extend(r);
-            }
-        }
-        Ok(if missing.is_empty() {
-            cell_project::ProjectDomainRelationCheck::Complete
+        let behavior = if let Some(behavior) = &scene.behavior {
+            blueprint_editor::public_interface::validate_interface_imports(
+                behavior,
+                descriptors,
+                |r| cell_project::ProjectDomainAssetReference {
+                    asset: r.asset,
+                    pinned_revision: r.revision,
+                    expected_kind: Some(r.kind.clone()),
+                },
+            )?
         } else {
-            cell_project::ProjectDomainRelationCheck::Require(missing)
-        })
+            cell_project::ProjectDomainRelationCheck::Complete
+        };
+        Ok(blueprint_editor::public_interface::merge_relation_checks([
+            a, b, behavior,
+        ]))
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         let scene = self.decode(bytes)?;

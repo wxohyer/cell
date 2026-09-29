@@ -31,6 +31,7 @@ struct Record {
     root: WidgetId,
     title: String,
     surface: Surface,
+    spatial: Option<crate::spatial_author_document::SpatialAuthorView>,
     blueprint_metadata_context: Option<crate::blueprint_actions::BlueprintEditContext>,
 }
 pub use scene_editor_frontend::scene_document_view::SceneCanvasIds;
@@ -41,6 +42,14 @@ enum Surface {
     Ui(crate::ui_editor_document::UiEditorDocument),
     Blueprint(blueprint_editor_frontend::document::BlueprintDocument),
 }
+impl Record {
+    fn spatial_logic_active(&self) -> bool {
+        self.spatial.as_ref().is_some_and(|view| {
+            view.surface.get() == crate::spatial_author_document::SceneAuthorSurface::Logic
+        })
+    }
+}
+
 pub struct EditorDocuments {
     /// The real editor grid; retained name avoids changing unrelated application IDs.
     pub tabs: WidgetId,
@@ -63,6 +72,9 @@ impl EditorDocuments {
     ) -> Result<(), eui::DeclarativeError> {
         let mut mounted = Vec::new();
         for record in self.records.values_mut() {
+            if let Some(spatial) = &mut record.spatial {
+                mounted.push(spatial.logic.template_output_mut());
+            }
             match &mut record.surface {
                 Surface::Scene(document) => mounted.extend(document.template_outputs_mut()),
                 Surface::Blueprint(document) => mounted.push(document.template_output_mut()),
@@ -247,6 +259,15 @@ impl EditorDocuments {
                         (content, Surface::Blueprint(document))
                     }
                 };
+                let (content, spatial) = if matches!(kind, EditorKind::Scene | EditorKind::Prefab) {
+                    let (root, spatial) = crate::spatial_author_document::SpatialAuthorView::wrap(
+                        content,
+                        &ui.theme(),
+                    );
+                    (root, Some(spatial))
+                } else {
+                    (content, None)
+                };
                 let root = content.id();
                 let title = catalog
                     .iter()
@@ -294,6 +315,7 @@ impl EditorDocuments {
                             root,
                             title,
                             surface,
+                            spatial,
                             blueprint_metadata_context: None,
                         },
                     );
@@ -398,6 +420,12 @@ impl EditorDocuments {
             controller.clear_model_preview();
         }
         for (key, record) in &mut self.records {
+            let logic_active = record.spatial.as_ref().is_some_and(|s| {
+                s.surface.get() == crate::spatial_author_document::SceneAuthorSurface::Logic
+            });
+            if logic_active && Some(key) == active_key.as_ref() {
+                controller.request_owned_blueprint_graph();
+            }
             if let Some((_, title, _)) = catalog.iter().find(|(id, _, _)| *id == record.asset) {
                 record.title.clone_from(title);
             }
@@ -406,10 +434,10 @@ impl EditorDocuments {
                     ui,
                     controller,
                     record.asset,
-                    Some(key) == active_key.as_ref(),
+                    Some(key) == active_key.as_ref() && !logic_active,
                 ),
                 Surface::Scene(document) => {
-                    let active = Some(key) == active_key.as_ref();
+                    let active = Some(key) == active_key.as_ref() && !logic_active;
                     document.sync(
                         ui,
                         SceneViewFrame {
@@ -605,6 +633,74 @@ impl EditorDocuments {
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
             }
+            if let Some(spatial) = &mut record.spatial {
+                let active = logic_active && Some(key) == active_key.as_ref();
+                let snapshot = controller
+                    .blueprint_snapshot()
+                    .filter(|s| active && s.project == project && s.asset == record.asset);
+                spatial.sync_local_choices(
+                    ui,
+                    snapshot.and_then(|_| controller.blueprint_edit_context()),
+                    snapshot
+                        .into_iter()
+                        .flat_map(|s| s.spatial_local_choices.iter())
+                        .map(|c| (c.label.clone(), c.reference.clone())),
+                    writable && !busy && active,
+                );
+                let views = &spatial.logic.views;
+                views.set_applied_receipt(controller.blueprint_applied_receipt());
+                views.set_edit_context(
+                    if active {
+                        controller.blueprint_edit_context()
+                    } else {
+                        None
+                    },
+                    !writable || !active,
+                    busy,
+                );
+                if let Some(snapshot) = controller
+                    .blueprint_snapshot()
+                    .filter(|s| active && s.project == project && s.asset == record.asset)
+                {
+                    let context = crate::blueprint_actions::BlueprintEditContext {
+                        project,
+                        asset: record.asset,
+                        graph: snapshot.graph,
+                        project_revision: snapshot.project_revision,
+                        document_revision: snapshot.document_revision,
+                    };
+                    views.sync_author_snapshot(
+                        snapshot.document.clone(),
+                        context,
+                        controller.blueprint_selected_node(),
+                        controller.blueprint_status(),
+                    );
+                    if record.blueprint_metadata_context != Some(context) {
+                        let metadata = snapshot.author_definition.clone().map(|definition| blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata {
+                            context, definition, host_specs: blueprint::builtin_operation_specs(),
+                        });
+                        if matches!(views.set_author_metadata(metadata), Ok(true)) {
+                            record.blueprint_metadata_context = Some(context);
+                        }
+                    }
+                    views.set_selections(
+                        &controller.blueprint_selected_nodes(),
+                        controller.blueprint_selected_node(),
+                    );
+                } else if active {
+                    record.blueprint_metadata_context = None;
+                    views.sync(
+                        None,
+                        None,
+                        if active {
+                            controller.blueprint_status()
+                        } else {
+                            "切到逻辑表面编辑所属资源蓝图".into()
+                        },
+                    );
+                }
+                views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+            }
         }
         self.sync_scene_playback_widgets(ui);
         self.sync_scene_display_widgets(ui);
@@ -708,6 +804,7 @@ impl EditorDocuments {
             Surface::Scene(_) => EditorKind::Scene,
             Surface::Ui(_) => EditorKind::Ui,
             Surface::Blueprint(_) => EditorKind::Blueprint,
+            Surface::Preview(_) if record.spatial.is_some() => EditorKind::Prefab,
             _ => return None,
         };
         let (group, grid_view) = ui
@@ -762,6 +859,64 @@ impl EditorDocuments {
         }
         changed
     }
+    pub(crate) fn spatial_author_surface(
+        &self,
+    ) -> Option<crate::spatial_author_document::SceneAuthorSurface> {
+        Some(
+            self.records
+                .get(self.active.as_ref()?)?
+                .spatial
+                .as_ref()?
+                .surface
+                .get(),
+        )
+    }
+    #[cfg(test)]
+    pub(crate) fn spatial_local_controls(&self, ui: &DeclarativeUi) -> (WidgetId, WidgetId) {
+        self.records
+            .get(self.active.as_ref().unwrap())
+            .unwrap()
+            .spatial
+            .as_ref()
+            .unwrap()
+            .local_controls(ui)
+    }
+    pub(crate) fn set_spatial_author_surface(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        surface: crate::spatial_author_document::SceneAuthorSurface,
+    ) -> bool {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return false;
+        };
+        let Some(spatial) = record.spatial.as_mut() else {
+            return false;
+        };
+        if spatial.surface.get() == surface {
+            return false;
+        }
+        spatial
+            .logic
+            .views
+            .cancel_input_drafts(ui.runtime_mut().scene_mut());
+        if let Surface::Scene(document) = &mut record.surface {
+            document.preview.interaction.cancel_unconfirmed_draft();
+        }
+        spatial.surface.set(surface);
+        record.blueprint_metadata_context = None;
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(record.root, |_| {});
+        spatial
+            .logic
+            .views
+            .invalidate_changed_views(ui.runtime_mut().scene_mut());
+        true
+    }
     pub fn active_ui_views(&self) -> Option<UiAuthorViews> {
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Ui(document) => Some(document.views.clone()),
@@ -769,6 +924,12 @@ impl EditorDocuments {
         }
     }
     pub fn active_blueprint_views(&self) -> Option<BlueprintViews> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Some(spatial) = &record.spatial
+            && spatial.surface.get() == crate::spatial_author_document::SceneAuthorSurface::Logic
+        {
+            return Some(spatial.logic.views.clone());
+        }
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Blueprint(document) => Some(document.views.clone()),
             Surface::Ui(document)
@@ -878,6 +1039,11 @@ impl EditorDocuments {
         Some(preview.display_request())
     }
     pub fn active_scene_ids(&self) -> Option<SceneCanvasIds> {
+        if self.spatial_author_surface()
+            == Some(crate::spatial_author_document::SceneAuthorSurface::Logic)
+        {
+            return None;
+        }
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Scene(SceneDocumentView { ids, .. }) => Some(*ids),
             _ => None,
@@ -893,6 +1059,11 @@ impl EditorDocuments {
         }
         self.records
             .values()
+            .filter(|record| {
+                record.spatial.as_ref().is_none_or(|s| {
+                    s.surface.get() == crate::spatial_author_document::SceneAuthorSurface::Layout
+                })
+            })
             .find_map(|record| match &record.surface {
                 Surface::Scene(document) => document
                     .command_for(action)
@@ -916,14 +1087,17 @@ impl EditorDocuments {
     }
 
     pub fn model_animation_active(&self) -> bool {
-        self.records.values().any(|record| match &record.surface {
-            Surface::Preview(d) => d.is_playing(),
-            _ => false,
+        self.records.values().any(|record| {
+            !record.spatial_logic_active()
+                && matches!(&record.surface, Surface::Preview(d) if d.is_playing())
         })
     }
 
     pub fn tick_model_animations(&mut self, ui: &mut DeclarativeUi, dt: f32) {
         for record in self.records.values_mut() {
+            if record.spatial_logic_active() {
+                continue;
+            }
             if let Surface::Preview(document) = &mut record.surface {
                 document.tick(ui, dt);
             }
@@ -977,6 +1151,9 @@ impl EditorDocuments {
             return false;
         };
 
+        if record.spatial_logic_active() {
+            return false;
+        }
         if let Surface::Preview(document) = &mut record.surface {
             document.action(ui, controller, record.asset, action)
         } else {
@@ -988,9 +1165,20 @@ impl EditorDocuments {
         let Some(record) = self.active.as_ref().and_then(|key| self.records.get(key)) else {
             return false;
         };
+        let spatial_logic = record.spatial.as_ref().is_some_and(|s| {
+            s.surface.get() == crate::spatial_author_document::SceneAuthorSurface::Logic
+        });
+        let root = if spatial_logic {
+            record.root
+        } else {
+            record
+                .spatial
+                .as_ref()
+                .map_or(record.root, |s| s.layout_root)
+        };
         ui.runtime()
             .scene()
-            .with_widget(record.root, |w| {
+            .with_widget(root, |w| {
                 let contains = |r: math::Rect| {
                     point.x >= r.min.x
                         && point.x < r.max.x
@@ -998,15 +1186,16 @@ impl EditorDocuments {
                         && point.y < r.max.y
                 };
                 contains(w.bounds())
-                    && match &record.surface {
-                        Surface::Ui(_) | Surface::Blueprint(_) => true,
-                        _ => w
-                            .as_any()
-                            .downcast_ref::<eui_components::ViewportTools>()
-                            .is_some_and(|tools| {
-                                !tools.tool_region_bounds().into_iter().any(contains)
-                            }),
-                    }
+                    && (spatial_logic
+                        || match &record.surface {
+                            Surface::Ui(_) | Surface::Blueprint(_) => true,
+                            _ => w
+                                .as_any()
+                                .downcast_ref::<eui_components::ViewportTools>()
+                                .is_some_and(|tools| {
+                                    !tools.tool_region_bounds().into_iter().any(contains)
+                                }),
+                        })
             })
             .unwrap_or(false)
     }
@@ -1050,6 +1239,9 @@ impl EditorDocuments {
             let Some(record) = self.records.get(&key) else {
                 continue;
             };
+            if record.spatial_logic_active() {
+                continue;
+            }
             let view = match &record.surface {
                 Surface::Scene(SceneDocumentView { preview, ids, .. }) => {
                     let drawable = ui
@@ -1095,12 +1287,14 @@ impl EditorDocuments {
     pub fn update_scene_hover(&mut self, ui: &DeclarativeUi, point: Option<Vec2>) {
         let visible = self.visible_keys(ui);
         for (key, record) in &mut self.records {
+            let layout_active = !record.spatial_logic_active();
             let Surface::Scene(SceneDocumentView { preview, ids, .. }) = &mut record.surface else {
                 continue;
             };
             let probe = point
                 .filter(|p| {
-                    visible.contains(key)
+                    layout_active
+                        && visible.contains(key)
                         && ui
                             .runtime()
                             .scene()
@@ -1119,11 +1313,19 @@ impl EditorDocuments {
                     let blocked = ui
                         .runtime()
                         .scene()
-                        .with_widget(record.root, |w| {
-                            w.as_any()
-                                .downcast_ref::<eui_components::ViewportTools>()
-                                .is_none_or(|t| t.tool_region_bounds().into_iter().any(contains))
-                        })
+                        .with_widget(
+                            record
+                                .spatial
+                                .as_ref()
+                                .map_or(record.root, |s| s.layout_root),
+                            |w| {
+                                w.as_any()
+                                    .downcast_ref::<eui_components::ViewportTools>()
+                                    .is_none_or(|t| {
+                                        t.tool_region_bounds().into_iter().any(contains)
+                                    })
+                            },
+                        )
                         .unwrap_or(true);
                     (contains(bounds) && !blocked).then_some((p - bounds.min, bounds))
                 });
@@ -1169,6 +1371,9 @@ impl EditorDocuments {
     pub fn tick_scene_camera_inertia(&mut self, ui: &DeclarativeUi, delta_seconds: f32) {
         let mut active = false;
         for record in self.records.values_mut() {
+            if record.spatial_logic_active() {
+                continue;
+            }
             let Surface::Scene(SceneDocumentView { preview, ids, .. }) = &mut record.surface else {
                 continue;
             };
@@ -1223,7 +1428,6 @@ impl EditorDocuments {
             None
         }
     }
-    #[cfg(test)]
     pub fn scene_draft(&self) -> Option<cell_3d::document::SceneTransform> {
         let record = self.records.get(self.active.as_ref()?)?;
         if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
@@ -1242,6 +1446,10 @@ impl EditorDocuments {
     }
     pub fn discard_submitted_edits(&mut self) {
         for record in self.records.values_mut() {
+            if let Some(spatial) = &record.spatial {
+                spatial.logic.views.reject_submitted_move();
+            }
+
             match &mut record.surface {
                 Surface::Scene(SceneDocumentView { preview, .. }) => {
                     preview.interaction.reject_submission()
@@ -1317,6 +1525,9 @@ impl EditorDocuments {
     ) -> Option<ProjectControllerOutcome> {
         self.validate_scene_gestures(ui, controller, blocked);
         for record in self.records.values_mut() {
+            if record.spatial_logic_active() {
+                continue;
+            }
             if let Surface::Scene(SceneDocumentView { preview, ids, .. }) = &mut record.surface {
                 if let Some(gesture) =
                     eui_components::ImageViewportGestureAction::from_ui(action, ids.viewport)
@@ -1407,6 +1618,9 @@ impl EditorDocuments {
         let visible = self.visible_keys(ui);
         for key in visible {
             let record = self.records.get_mut(&key)?;
+            if record.spatial_logic_active() {
+                continue;
+            }
             if let Surface::Scene(SceneDocumentView { preview, ids, .. }) = &mut record.surface {
                 let navigation = ui
                     .runtime()
@@ -1466,6 +1680,9 @@ impl EditorDocuments {
         let visible = self.visible_keys(ui);
         for key in visible {
             let record = self.records.get_mut(&key)?;
+            if record.spatial_logic_active() {
+                continue;
+            }
             let Surface::Scene(SceneDocumentView {
                 preview,
                 snapshot,
@@ -1567,10 +1784,7 @@ impl EditorDocuments {
         self.active
             .as_ref()
             .and_then(|key| self.records.get(key))
-            .is_some_and(|record| match &record.surface {
-                Surface::Scene(SceneDocumentView { preview, .. }) => preview.is_animation_playing(),
-                _ => false,
-            })
+            .is_some_and(|record| !record.spatial_logic_active() && matches!(&record.surface, Surface::Scene(SceneDocumentView { preview, .. }) if preview.is_animation_playing()))
     }
     /// Advance the active Scene once per input frame, independently of GPU redraw count.
     pub fn tick_scene_animation(&mut self, delta_seconds: f32) -> Result<(), String> {
@@ -1581,6 +1795,9 @@ impl EditorDocuments {
         else {
             return Ok(());
         };
+        if record.spatial_logic_active() {
+            return Ok(());
+        }
         if let Surface::Scene(SceneDocumentView {
             preview,
             snapshot: Some(snapshot),
@@ -1648,6 +1865,9 @@ impl EditorDocuments {
         action: &UiAction,
     ) -> Option<Result<(), String>> {
         let record = self.records.get_mut(self.active.as_ref()?)?;
+        if record.spatial_logic_active() {
+            return None;
+        }
         let Surface::Scene(SceneDocumentView {
             preview,
             ids,
@@ -1758,6 +1978,9 @@ impl EditorDocuments {
             let Some(record) = self.records.get(&key) else {
                 continue;
             };
+            if record.spatial_logic_active() {
+                continue;
+            }
             let toolbar = match &record.surface {
                 Surface::Scene(SceneDocumentView { toolbar, .. }) => *toolbar,
                 Surface::Blueprint(_) => continue,
@@ -1842,6 +2065,16 @@ impl EditorDocuments {
         let mut encoded = false;
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {
+                if record.spatial_logic_active() {
+                    encoded |= record
+                        .spatial
+                        .as_ref()
+                        .unwrap()
+                        .logic
+                        .views
+                        .encode_grid(ui.runtime().scene(), frame)?;
+                    continue;
+                }
                 if let Surface::Preview(document) = &mut record.surface {
                     document.encode(ui, frame);
                 }
@@ -1880,6 +2113,15 @@ impl EditorDocuments {
         let project = self
             .project
             .filter(|p| Some(*p) == controller.current_project_id())?;
+        if let Some((context, name, target)) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get(key))
+            .and_then(|record| record.spatial.as_ref())
+            .and_then(|spatial| spatial.local_reference_action(ui, action))
+        {
+            return Some(controller.create_spatial_local_reference(context, name, target));
+        }
         let moved = action.source == self.tabs && action.kind == UiActionKind::Moved;
         let key = if moved {
             ui.runtime()

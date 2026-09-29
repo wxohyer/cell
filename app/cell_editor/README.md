@@ -12,6 +12,19 @@
 `src/ui/tests.rs` 与同目录的专题测试文件中。测试入口不进入生产调用链。
 本轮收尾状态见[审查修复计划](../../docs/development/cell-editor-review-remediation-2026-09-27.md)。
 
+## Scene / Prefab 作者表面
+
+Scene 与 Prefab 标签页由 App 组合内容表面和所属资源的 Logic 表面。
+标题栏负责表面切换、所属资源保存/历史与图缩放；普通 Scene 预演和项目运行仍有独立生命周期。
+Prefab Logic 读取 Prefab 定义资产的原始作者图及局部 ID，不使用场景实例的投影实体。
+空 Logic 不隐式创建行为；“就绪逻辑”通过正式 Command 创建或定位生命周期图。
+Logic 中的“局部目标”小表单提供本资源实体和 Animator 的约束选择；选择仅更新视图，
+“添加引用”一次 `behavior.local_reference_create` Command 创建 binding、slot 与 GetBinding 节点。
+表单随完整资源/图/Revision 上下文退休旧 Widget 来源，作品与历史仍由 ProjectSession 管理。
+切换表面取消未确认输入，已提交操作继续消费回执；隐藏内容不执行作者 GPU 绘制或接受旧视口动作。
+入口见 `spatial_author_document.rs`、`editor_documents.rs`、`ui/scene_logic.rs` 和
+`project_controller/blueprint_author.rs`；跨前端组合不引入 Scene frontend → Blueprint frontend 依赖。
+
 ## 内嵌蓝图作者格式
 
 正式注册使用 Blueprint `definition_authoring()`、UI `behavior_authoring()`、Scene/Prefab
@@ -19,7 +32,7 @@
 保存、撤销与复制；公开行为及图命令由所属 Adapter 处理，不建立隐藏 Blueprint 资产。
 Controller 从完整所属文档提取指定 Definition/Graph 的只读投影，编辑仍提交同一资产。
 
-新建的空项目在发布作者资源之前通过正式迁移端口初始化到 Project epoch 9。
+新建的空项目在发布作者资源之前通过正式迁移端口初始化到 Project epoch 10。
 已有项目普通打开保持原格式；文件菜单的“升级内嵌蓝图格式（备份并归档旧历史）”
 显式准备并应用迁移。CLI/MCP 使用相同的 `domain.migration.prepare/apply`，迁移拥有备份与
 历史屏障，不能当作普通 Undo。旧格式的行为操作返回 NeedsMigration。
@@ -29,12 +42,23 @@ Controller 从完整所属文档提取指定 Definition/Graph 的只读投影，
 M3 的 `run_input` 以确切 ProjectRevision、可选作者 Cursor 和完整授权闭包冻结当前已确认正文；
 `run_compile` 生成携带完整 Host ABI、来源身份、变量和多事件入口的程序；`application_run`
 独立管理一个 RunSession。它没有 Project writer，不依赖作者 Tab 生命周期；来源变化仅标记
-stale。纯 Blueprint 可无窗口结束，UI/Scene 提供候选准备/挂载/失败回收协议，实际运行宿主与
-Logic 作者表面仍在 M4–M6 接入。编译指纹包含闭包、项目版本、Host 签名及完整运行资源版本。
+stale。纯 Blueprint 可无窗口结束。UI、Scene、Prefab 的实例、局部对象与生命周期由
+`application_runtime_host` 共用一个调度端口；UI/Scene/Prefab 的 Logic 作者表面提交所属资产。
+编译指纹包含闭包、授权路径、项目版本、Host 签名及完整运行资源版本。
 
 新动态 Pin、Handle/Resource、函数和任务需要 Project epoch 9 / Intent 7。正文 schema 3/4/6
 保持，旧 basic 内嵌定义最低 epoch 8；旧 writer 在 Head/Intent 屏障处拒绝新程序特征。已有
 项目仍须显式备份迁移，不在打开或编译时改作者格式。
+
+公开跨实例接口与新增 Animator 相位查询需要 Project epoch 10 / Intent 8。接口导入包含
+Project、所属资产、Definition、Export 和稳定 Port ID，作者请求的签名通过已授权的关系读取
+验证；运行编译和调用绑定确切冻结版本。准备期 UI 只允许直接父 Owner 初始化其公开变量
+属性，挂载后再发 Ready。公开函数保持同步，跨实例 Task 与复合值按 M7 接入。
+
+`frozen_scene_input` 经 `SceneSnapshotReadPort` 复用原场景准备流程；未保存正文使用明确
+Author 来源及私有投影缓存身份，载荷始终读取真实发布 pin/role/hash。运行 TRS/Active 和
+Animator 相位由独立 `RuntimeSceneState` 管理，渲染只消费只读 `SceneRenderSource`。
+取消或失败候选静默回收；已接受实例才执行一次关闭生命周期，不修改作者历史。
 
 编辑器输入映射由 [`input/cell_editor.input.ron`](input/cell_editor.input.ron) 定义。桌面与 Web
 Host 在首帧前统一校验并加载该 RON；编辑器逻辑只读取 `InputFrame` 中的 Action，不在业务代码中

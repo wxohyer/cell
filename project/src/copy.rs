@@ -176,6 +176,7 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
         })
         .collect();
     let identities = ProjectDocumentIdentityMap {
+        destination_project: Some(state.catalog.project_id),
         assets: mapping.clone(),
         revisions: revision_map.clone(),
     };

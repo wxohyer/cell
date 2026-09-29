@@ -183,3 +183,6 @@ mod tests {
         assert_eq!(p.advance(2.).unwrap().seconds(), 2.);
     }
 }
+
+mod animation_state;
+pub use animation_state::{AnimatorPlayback, AnimatorPlaybackState, AnimatorTime};

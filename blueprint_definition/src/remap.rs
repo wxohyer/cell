@@ -17,6 +17,7 @@ pub struct BehaviorIdentityMap {
     pub exports: BTreeMap<ExportId, ExportId>,
     pub ports: BTreeMap<PortId, PortId>,
     pub bindings: BTreeMap<BindingId, BindingId>,
+    pub imports: BTreeMap<ImportId, ImportId>,
     pub handlers: BTreeMap<HandlerId, HandlerId>,
 }
 #[derive(Clone, Copy, Debug)]
@@ -106,6 +107,7 @@ impl BehaviorIdentityMap {
                 "port"
             ),
             bindings: map!(definition.bindings.iter().map(|value| value.id), "binding"),
+            imports: map!(definition.imports.iter().map(|value| value.id), "import"),
             handlers: map!(definition.handlers.iter().map(|value| value.id), "handler"),
         })
     }
@@ -119,11 +121,23 @@ impl BehaviorIdentityMap {
         }
         let mut target = source.clone();
         target.definition.id = mapped(&self.definitions, source.definition.id)?;
+        for import in &mut target.definition.imports {
+            import.id = mapped(&self.imports, import.id)?;
+            import.binding = mapped(&self.bindings, import.binding)?;
+        }
         for graph in &mut target.definition.graphs {
             graph.id = mapped(&self.graphs, graph.id)?;
             for node in &mut graph.data.nodes {
                 node.id = mapped(&self.nodes, node.id)?;
                 match &mut node.property {
+                    NodeProperty::PublicInterface(p) => {
+                        if let Some(id) = p.import {
+                            p.import = Some(mapped(&self.imports, id)?);
+                        }
+                        if let Some(id) = p.event {
+                            p.event = Some(mapped(&self.events, id)?);
+                        }
+                    }
                     NodeProperty::Variable(Some(id)) => *id = mapped(&self.variables, *id)?,
                     NodeProperty::Event(Some(id)) => *id = mapped(&self.events, *id)?,
                     NodeProperty::Parameter(Some(id)) => *id = mapped(&self.ports, *id)?,
@@ -132,7 +146,10 @@ impl BehaviorIdentityMap {
                     _ => {}
                 }
                 for pin in &mut node.dynamic_pins {
-                    if let Some(id) = pin.port {
+                    if let Some(id) = pin
+                        .port
+                        .filter(|_| !matches!(node.property, NodeProperty::PublicInterface(_)))
+                    {
                         let next = mapped(&self.ports, id)?;
                         if pin.id.as_ref() == id.to_string() {
                             pin.id = next.to_string().into();
@@ -290,6 +307,12 @@ impl BehaviorIdentityMap {
                 result.insert(
                     format!("behavior/{old}/bindings/{id}"),
                     format!("behavior/{new}/bindings/{mapped}"),
+                );
+            }
+            for (id, mapped) in &self.imports {
+                result.insert(
+                    format!("behavior/{old}/imports/{id}"),
+                    format!("behavior/{new}/imports/{mapped}"),
                 );
             }
             for (id, mapped) in &self.handlers {

@@ -371,6 +371,36 @@ impl UiScene {
         &self.overlays
     }
 
+    /// Read-only arbitration for a host surface behind this scene. Uses the
+    /// last arranged routing geometry, overlays, clips and actual capture.
+    /// Paint-only labels/panels do not reserve a transparent host background.
+    pub fn blocks_host_pointer_at(&self, position: Vec2) -> bool {
+        if !position.x.is_finite() || !position.y.is_finite() {
+            return true;
+        }
+        if self.overlays.topmost_blocking(position).is_some() {
+            return true;
+        }
+        if self.pointer_capture.as_ref().is_some_and(|path| {
+            !path.is_empty()
+                && path.iter().all(|id| {
+                    self.widget_index
+                        .active_state(*id)
+                        .is_some_and(WidgetState::accepts_pointer)
+                })
+        }) {
+            return true;
+        }
+        routing::blocks_host_pointer_at(self.root(), position)
+    }
+
+    /// Wheel arbitration additionally includes arranged scroll containers in
+    /// the real hit path, including non-focusable containers with label content.
+    pub fn blocks_host_wheel_at(&self, position: Vec2) -> bool {
+        self.blocks_host_pointer_at(position)
+            || routing::blocks_host_wheel_at(self.root(), position)
+    }
+
     /// Builds the current platform-neutral accessibility tree.
     ///
     /// Hidden and collapsed widgets are omitted. The snapshot uses the same
@@ -1751,3 +1781,7 @@ mod root_slot_compatibility {
 
 #[cfg(test)]
 mod focus_activation_tests;
+
+#[cfg(test)]
+#[path = "scene/host_pointer_tests.rs"]
+mod host_pointer_tests;

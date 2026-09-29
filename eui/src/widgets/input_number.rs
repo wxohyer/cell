@@ -61,6 +61,7 @@ pub struct InputNumber {
     focused: bool,
     focus_visible: bool,
     edit_buffer: String,
+    composition_pending: bool,
     edit_revision: u64,
     cursor: usize,
     selection_anchor: Option<usize>,
@@ -116,6 +117,7 @@ impl InputNumber {
             focused: false,
             focus_visible: false,
             edit_buffer: String::new(),
+            composition_pending: false,
             edit_revision: 0,
             cursor: 0,
             selection_anchor: None,
@@ -353,6 +355,15 @@ impl InputNumber {
         self.focused
     }
 
+    /// True only for an actual numeric draft or unconfirmed IME composition.
+    /// Focus, navigation, selection and display rounding alone are not edits.
+    pub fn has_unconfirmed_edit(&self) -> bool {
+        self.is_editing()
+            && (self.composition_pending
+                || self.edit_buffer != self.value.to_string()
+                || (self.dragging && self.value.to_bits() != self.drag_start_value.to_bits()))
+    }
+
     pub fn is_focus_visible(&self) -> bool {
         self.focus_visible
     }
@@ -427,6 +438,7 @@ impl InputNumber {
     }
 
     fn sync_buffer_with_value(&mut self) {
+        self.composition_pending = false;
         self.edit_revision = self.edit_revision.wrapping_add(1);
         // Display precision is not an edit. Enter/blur must round-trip the accepted
         // value exactly until the user actually changes the numeric buffer.
@@ -603,6 +615,14 @@ impl InputNumber {
     }
 
     fn apply_text_edit(&mut self, edit: &TextEditState) -> bool {
+        if !self.read_only {
+            if let Some(preedit) = &edit.preedit {
+                self.composition_pending = !preedit.is_empty();
+            }
+            if edit.insert.is_some() {
+                self.composition_pending = false;
+            }
+        }
         self.edit_revision = self.edit_revision.wrapping_add(1);
         let before = (self.cursor, self.selection_anchor);
         let mut changed = false;
@@ -1870,5 +1890,78 @@ mod normalization_tests {
             input.set_value(requested);
             assert_eq!(input.value(), normalized);
         }
+    }
+    #[test]
+    fn unconfirmed_edit_reports_actual_buffer_and_ime_not_idle_focus() {
+        let mut input = InputNumber::new();
+        input.set_value(1.23456789);
+        input.set_format("0.00");
+        assert!(!input.has_unconfirmed_edit());
+        input.update_interaction(EventState {
+            focus: true,
+            ..Default::default()
+        });
+        assert!(!input.has_unconfirmed_edit());
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                select_all: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(!input.has_unconfirmed_edit());
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                insert: Some("9.5".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(input.has_unconfirmed_edit());
+        input.cancel_edit();
+        assert!(!input.has_unconfirmed_edit());
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                preedit: Some("12".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(input.has_unconfirmed_edit());
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                preedit: Some(String::new()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(!input.has_unconfirmed_edit());
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                insert: Some("6".into()),
+                submit: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(!input.has_unconfirmed_edit());
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                preedit: Some("2".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        input.set_read_only(true);
+        assert!(!input.has_unconfirmed_edit());
+        input.set_read_only(false);
+        input.set_enabled(false);
+        assert!(!input.has_unconfirmed_edit());
     }
 }

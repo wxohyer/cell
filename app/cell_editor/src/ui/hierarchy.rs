@@ -7,6 +7,9 @@ impl CellEditor {
     pub(super) fn hierarchy_context(&self, kind: HierarchyKind) -> Option<HierarchyContext> {
         match kind {
             HierarchyKind::Scene => {
+                if self.author_surface_is_blueprint() {
+                    return None;
+                }
                 let s = self.project_controller.scene_snapshot()?;
                 (self.project_controller.active_scene_asset() == Some(s.scene_asset)
                     && self.project_controller.scene_error().is_none())

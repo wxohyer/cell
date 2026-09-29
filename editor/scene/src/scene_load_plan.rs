@@ -68,8 +68,8 @@ pub struct SceneLoadPlan {
     documents: BTreeMap<ResourceVersion, Arc<AssetDocument>>,
     tasks: VecDeque<PayloadTask>,
     requested_textures: BTreeSet<ResourceVersion>,
-    catalog: ResourceCatalog,
-    author: cell_project::ProjectAuthorDocument,
+    catalog: SceneProjectionCatalog,
+    author: SceneAuthorInput,
     limits: SceneSnapshotLimits,
     context: OperationContext,
     cache: Option<Arc<crate::resource_cache::ResourceCache>>,
@@ -97,8 +97,31 @@ impl SceneLoadPlan {
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
+        let reader = ProjectSceneReadPort::new(port);
+        Self::describe_with_reader(
+            &reader,
+            project,
+            scene_asset,
+            revision,
+            limits,
+            context,
+            demand,
+            cache,
+        )
+        .await
+    }
+    pub async fn describe_with_reader(
+        reader: &dyn SceneSnapshotReadPort,
+        project: ProjectId,
+        scene_asset: AssetId,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        demand: cell_3d::display::ResourceDemand,
+        cache: Option<Arc<crate::resource_cache::ResourceCache>>,
+    ) -> Result<Self, Error> {
         SceneResourceSnapshot::describe_plan(
-            port,
+            reader,
             project,
             scene_asset,
             revision,
@@ -113,8 +136,8 @@ impl SceneLoadPlan {
         mut snapshot: SceneResourceSnapshot,
         documents: Vec<(ResourceVersion, AssetDocument)>,
         requested_textures: BTreeSet<ResourceVersion>,
-        catalog: ResourceCatalog,
-        author: cell_project::ProjectAuthorDocument,
+        catalog: SceneProjectionCatalog,
+        author: SceneAuthorInput,
         limits: SceneSnapshotLimits,
         context: OperationContext,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
@@ -191,13 +214,14 @@ impl SceneLoadPlan {
     pub fn rebase_unrelated_project_revision(
         &mut self,
         new_revision: ProjectRevision,
-        catalog: ResourceCatalog,
+        catalog: db::ResourceCatalog,
     ) -> Result<(), Error> {
+        let catalog = SceneProjectionCatalog::from_project_records(catalog)?;
         if !self.is_complete()
             || new_revision.value() <= self.snapshot.project_revision.value()
-            || self.snapshot.project_revision != self.author.project_revision
-            || self.author.project != self.snapshot.project
-            || self.author.asset != self.snapshot.scene_asset
+            || self.snapshot.project_revision != self.author.document.project_revision
+            || self.author.document.project != self.snapshot.project
+            || self.author.document.asset != self.snapshot.scene_asset
             || catalog.project_id != self.snapshot.project
             || self.catalog.dependencies != catalog.dependencies
             || catalog
@@ -231,7 +255,21 @@ impl SceneLoadPlan {
             ));
         }
         self.snapshot.project_revision = new_revision;
-        self.author.project_revision = new_revision;
+        self.author.document.project_revision = new_revision;
+        if let SceneSourceProvenance::Author {
+            project_revision, ..
+        } = &mut self.author.provenance
+        {
+            *project_revision = new_revision;
+        }
+        if let Some(source) = self.snapshot.provenance.as_mut() {
+            if let SceneSourceProvenance::Author {
+                project_revision, ..
+            } = &mut source.author
+            {
+                *project_revision = new_revision;
+            }
+        }
         self.catalog = catalog;
         Ok(())
     }
@@ -422,8 +460,8 @@ impl SceneLoadPlan {
         budget: SceneLoadStepBudget,
         previous: Option<&SceneResourceSnapshot>,
     ) -> Result<SceneLoadProgress, Error> {
-        self.step_with_yield(port, budget, previous, || std::future::ready(()))
-            .await
+        let reader = ProjectSceneReadPort::new(port);
+        self.step_with_reader(&reader, budget, previous).await
     }
     /// The callback is awaited before every admitted blob/preparation job and after preparation.
     /// It must yield to a browser macrotask/frame when used on Web. A ready Future does not yield.
@@ -431,6 +469,30 @@ impl SceneLoadPlan {
     pub async fn step_with_yield<Y, F>(
         &mut self,
         port: &dyn ProjectSessionQueryPort,
+        budget: SceneLoadStepBudget,
+        previous: Option<&SceneResourceSnapshot>,
+        yield_to_host: Y,
+    ) -> Result<SceneLoadProgress, Error>
+    where
+        Y: FnMut() -> F,
+        F: Future<Output = ()>,
+    {
+        let reader = ProjectSceneReadPort::new(port);
+        self.step_with_reader_yield(&reader, budget, previous, yield_to_host)
+            .await
+    }
+    pub async fn step_with_reader(
+        &mut self,
+        reader: &dyn SceneSnapshotReadPort,
+        budget: SceneLoadStepBudget,
+        previous: Option<&SceneResourceSnapshot>,
+    ) -> Result<SceneLoadProgress, Error> {
+        self.step_with_reader_yield(reader, budget, previous, || std::future::ready(()))
+            .await
+    }
+    pub async fn step_with_reader_yield<Y, F>(
+        &mut self,
+        port: &dyn SceneSnapshotReadPort,
         budget: SceneLoadStepBudget,
         previous: Option<&SceneResourceSnapshot>,
         mut yield_to_host: Y,
@@ -458,7 +520,7 @@ impl SceneLoadPlan {
     }
     async fn step_inner<Y, F>(
         &mut self,
-        port: &dyn ProjectSessionQueryPort,
+        port: &dyn SceneSnapshotReadPort,
         budget: SceneLoadStepBudget,
         previous: Option<&SceneResourceSnapshot>,
         yield_to_host: &mut Y,

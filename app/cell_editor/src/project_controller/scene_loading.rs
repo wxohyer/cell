@@ -206,7 +206,7 @@ impl ProjectController {
         }
     }
 }
-pub(super) async fn yield_scene_batch() {
+pub(crate) async fn yield_scene_batch() {
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::yield_now();
     #[cfg(target_arch = "wasm32")]

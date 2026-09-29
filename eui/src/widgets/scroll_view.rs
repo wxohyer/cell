@@ -652,6 +652,15 @@ impl Widget for ScrollView {
         self.id
     }
 
+    fn accepts_wheel_input(&self) -> bool {
+        (self.allow_hscroll
+            && self.viewport.width() > f32::EPSILON
+            && self.horizontal.max_scroll > f32::EPSILON)
+            || (self.allow_vscroll
+                && self.viewport.height() > f32::EPSILON
+                && self.vertical.max_scroll > f32::EPSILON)
+    }
+
     fn handle_scroll(&mut self, delta: Vec2) -> bool {
         self.scroll_by(delta)
     }

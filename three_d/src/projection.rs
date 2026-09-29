@@ -213,6 +213,8 @@ pub enum ProjectionError {
     LegacyMaterials(ProjectedComponentId),
     #[error("static projection does not support skinned rendering: {0:?}")]
     SkinnedRenderer(ProjectedComponentId),
+    #[error("runtime target does not belong to this scene projection: {0:?}")]
+    RuntimeTarget(ProjectedEntityId),
     #[error("world transform or bounds overflow")]
     WorldOverflow,
     #[error("invalid node animation: {0}")]
@@ -607,12 +609,48 @@ fn ensure_model(
 
 /// Expands static mesh renderers. Camera, light, animation and custom author data remain in the
 /// supplied documents for their own consumers; this projection does not evaluate those systems.
+/// Runtime-local overrides for one scene instance. Caller qualifies this map by
+/// Run/Owner generation; persistent author IDs are never widened or rewritten.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RuntimeProjectionOverrides {
+    pub transforms: BTreeMap<ProjectedEntityId, SceneTransform>,
+    pub active: BTreeMap<ProjectedEntityId, bool>,
+}
+
 pub fn project_static_scene(
     scene: &SceneDocument,
     resources: &SceneProjectionResources,
     limits: ProjectionLimits,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<SceneProjection, ProjectionError> {
+    project_runtime_scene(
+        scene,
+        resources,
+        &RuntimeProjectionOverrides::default(),
+        limits,
+        cancelled,
+    )
+}
+/// Reuses the validated static traversal with runtime local TRS and Active
+/// decisions before hierarchy expansion, drawing, Gaussian and light assembly.
+pub fn project_runtime_scene(
+    scene: &SceneDocument,
+    resources: &SceneProjectionResources,
+    overrides: &RuntimeProjectionOverrides,
+    limits: ProjectionLimits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<SceneProjection, ProjectionError> {
+    for transform in overrides.transforms.values() {
+        transform.validate()?;
+    }
+    if overrides
+        .transforms
+        .len()
+        .saturating_add(overrides.active.len())
+        > limits.max_expanded_entities.saturating_mul(2)
+    {
+        return Err(ProjectionError::Budget("runtime overrides"));
+    }
     // A skinned Model's rest pose is geometrically identical to a MeshRenderer. Normalize the
     // component only for this read-only static projection; playback later supplies a transient
     // animated pose. The author document remains typed and unchanged.
@@ -644,14 +682,15 @@ pub fn project_static_scene(
                 };
             }
         }
-        return project_static_scene_internal(&normalized, resources, limits, cancelled);
+        return project_static_scene_internal(&normalized, resources, overrides, limits, cancelled);
     }
-    project_static_scene_internal(scene, resources, limits, cancelled)
+    project_static_scene_internal(scene, resources, overrides, limits, cancelled)
 }
 
 fn project_static_scene_internal(
     scene: &SceneDocument,
     resources: &SceneProjectionResources,
+    overrides: &RuntimeProjectionOverrides,
     limits: ProjectionLimits,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<SceneProjection, ProjectionError> {
@@ -715,9 +754,15 @@ fn project_static_scene_internal(
             })
             .unwrap_or(ProjectedEntityId::Author(id));
         let world = checked_world(
-            parent_world * author_matrix(document.transform(id).expect("document validated")),
+            parent_world
+                * author_matrix(
+                    overrides
+                        .transforms
+                        .get(&key)
+                        .unwrap_or_else(|| document.transform(id).expect("document validated")),
+                ),
         )?;
-        let active = parent_active && entity.active;
+        let active = parent_active && overrides.active.get(&key).copied().unwrap_or(entity.active);
         output.entities.push(ProjectedEntity {
             id: key,
             parent,
@@ -956,6 +1001,15 @@ fn project_static_scene_internal(
         }
     }
     output.unique_primitives = unique_primitives.len();
+    let identities: BTreeSet<_> = output.entities.iter().map(|entity| entity.id).collect();
+    if let Some(target) = overrides
+        .transforms
+        .keys()
+        .chain(overrides.active.keys())
+        .find(|target| !identities.contains(target))
+    {
+        return Err(ProjectionError::RuntimeTarget(*target));
+    }
     Ok(output)
 }
 

@@ -300,6 +300,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         scene_asset,
         author_revision: 3,
         author_dirty: false,
+        provenance: None,
         scene,
         resources,
         effects: BTreeMap::from([(effect_version, Arc::new(effect))]),
@@ -1172,4 +1173,522 @@ fn residency_refresh_binds_new_fx_resources_without_resampling_frozen_frames() {
             .unwrap(),
         original
     );
+}
+
+fn runtime_two_engines() -> (Fixture, SceneEntityId, SceneComponentId) {
+    let mut f = fixture(true, true);
+    let mut ids = SystemIdGenerator;
+    let b = f
+        .snapshot
+        .scene
+        .create_entity(&mut ids, None, "Engine B")
+        .unwrap();
+    f.snapshot
+        .scene
+        .set_transform(
+            b,
+            SceneTransform {
+                translation: [30., 0., 0.],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut map = BTreeMap::from([(
+        f.snapshot.scene.entities[&f.entity].components[0],
+        f.snapshot.scene.entities[&b].components[0],
+    )]);
+    let components: Vec<_> = f.snapshot.scene.entities[&f.entity]
+        .components
+        .iter()
+        .map(|id| f.snapshot.scene.components[id].clone())
+        .collect();
+    for c in &components {
+        if matches!(
+            c.kind,
+            SceneComponentKind::Transform(_) | SceneComponentKind::Effect(_)
+        ) {
+            continue;
+        }
+        let new = f
+            .snapshot
+            .scene
+            .add_component(&mut ids, b, c.kind.clone())
+            .unwrap();
+        map.insert(c.id, new);
+    }
+    let target = |target: &mut EffectTarget| {
+        let EffectTarget::Scene {
+            entity, component, ..
+        } = target
+        else {
+            panic!()
+        };
+        *entity = b;
+        *component = map[component];
+    };
+    for c in &components {
+        if let SceneComponentKind::Effect(binding) = &c.kind {
+            let mut binding = binding.clone();
+            for a in binding.anchors.values_mut() {
+                target(&mut a.target);
+            }
+            if let EffectClockBinding::Animator { target: t } = &mut binding.clock {
+                target(t)
+            }
+            for p in &mut binding.clip_phase_maps {
+                target(&mut p.target);
+            }
+            f.snapshot
+                .scene
+                .add_component(&mut ids, b, SceneComponentKind::Effect(binding))
+                .unwrap();
+        }
+    }
+    f.snapshot.projection = project_static_scene(
+        &f.snapshot.scene,
+        &f.snapshot.resources,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    let animator = map[&f.animator.unwrap()];
+    (f, b, animator)
+}
+#[test]
+fn runtime_two_animators_pause_resume_speed_seek_and_effects_share_each_phase() {
+    use crate::runtime_overrides::RuntimeSceneState;
+    let (f, b, animator_b) = runtime_two_engines();
+    let source = Arc::new(f.snapshot);
+    let original = source.scene.clone();
+    let mut run = RuntimeSceneState::new(source.clone()).unwrap();
+    let a = ProjectedComponentId::Author(f.animator.unwrap());
+    let b_anim = ProjectedComponentId::Author(animator_b);
+    run.advance(1.25).unwrap();
+    run.animator_pause(a).unwrap();
+    run.advance(0.75).unwrap();
+    assert_eq!(run.animator(a).unwrap().sample().seconds, 1.25);
+    assert_eq!(run.animator(b_anim).unwrap().sample().seconds, 2.);
+    let draw = |run: &RuntimeSceneState, entity| {
+        run.projection()
+            .draws
+            .iter()
+            .find(|d| d.entity == ProjectedEntityId::Author(entity))
+            .unwrap()
+            .world
+            .transform_point([0.; 3])[0]
+    };
+    assert!((draw(&run, f.entity) - 10.0975).abs() < 1e-9);
+    assert!((draw(&run, b) - 30.12).abs() < 1e-9);
+    let positions: Vec<_> = run
+        .effect_inputs()
+        .iter()
+        .map(|i| i.frame.particles[0].position[0])
+        .collect();
+    assert!(positions.iter().any(|x| (*x - 10.0975).abs() < 1e-9));
+    assert!(positions.iter().any(|x| (*x - 30.12).abs() < 1e-9));
+    run.animator_resume(a).unwrap();
+    run.animator_set_speed(a, 2.).unwrap();
+    run.advance(0.5).unwrap();
+    assert_eq!(run.animator(a).unwrap().sample().seconds, 2.25);
+    assert_eq!(run.animator(b_anim).unwrap().sample().seconds, 2.5);
+    run.animator_seek(a, 8.).unwrap();
+    assert_eq!(run.animator(a).unwrap().sample().seconds, 8.);
+    run.animator_set_speed(a, 0.).unwrap();
+    run.advance(0.5).unwrap();
+    assert_eq!(run.animator(a).unwrap().sample().seconds, 8.);
+    run.animator_stop(a).unwrap();
+    assert_eq!(run.animator(a).unwrap().sample().seconds, 0.);
+    assert_eq!(source.scene, original);
+}
+#[test]
+fn runtime_inactive_to_active_rebuilds_model_fx_bounds_and_retains_source() {
+    use crate::runtime_overrides::RuntimeSceneState;
+    let mut f = fixture(true, true);
+    f.snapshot.scene.entities.get_mut(&f.entity).unwrap().active = false;
+    f.snapshot.projection = project_static_scene(
+        &f.snapshot.scene,
+        &f.snapshot.resources,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    let source = Arc::new(f.snapshot);
+    let original = source.scene.clone();
+    let mut run = RuntimeSceneState::new(source.clone()).unwrap();
+    assert!(run.projection().draws.is_empty());
+    assert!(run.effect_inputs().is_empty());
+    run.set_active(ProjectedEntityId::Author(f.entity), true)
+        .unwrap();
+    run.advance(1.).unwrap();
+    assert_eq!(run.projection().draws.len(), 1);
+    assert_eq!(run.effect_inputs().len(), 1);
+    assert!((run.effect_inputs()[0].frame.particles[0].position[0] - 10.09).abs() < 1e-9);
+    run.set_transform(
+        ProjectedEntityId::Author(f.entity),
+        SceneTransform {
+            translation: [40., 0., 0.],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!((run.effect_inputs()[0].frame.particles[0].position[0] - 40.09).abs() < 1e-9);
+    assert!(run.projection().bounds.unwrap().min[0] >= 40.);
+    run.set_active(ProjectedEntityId::Author(f.entity), false)
+        .unwrap();
+    assert!(run.projection().draws.is_empty());
+    assert!(run.effect_inputs().is_empty());
+    assert!(run.projection().bounds.is_none());
+    assert_eq!(source.scene, original);
+    assert!(!source.author_dirty);
+}
+#[test]
+fn runtime_invalid_candidates_preserve_epoch_time_pose_and_fx() {
+    use crate::runtime_overrides::RuntimeSceneState;
+    let f = fixture(true, true);
+    let a = ProjectedComponentId::Author(f.animator.unwrap());
+    let mut run = RuntimeSceneState::new(Arc::new(f.snapshot)).unwrap();
+    run.advance(0.25).unwrap();
+    let epoch = run.sample_epoch();
+    let sample = run.sample();
+    let projection = run.projection().clone();
+    let frame = run.effect_inputs()[0].frame.clone();
+    let animator = run.animator(a).unwrap().clone();
+    for value in [-1., 8.01, f64::NAN, f64::INFINITY] {
+        assert!(run.animator_seek(a, value).is_err());
+    }
+    assert!(run.animator_set_speed(a, -1.).is_err());
+    assert!(run.advance(f64::MAX).is_err());
+    assert!(
+        run.set_transform(
+            ProjectedEntityId::Author(f.entity),
+            SceneTransform {
+                scale: [0.; 3],
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(run.sample_epoch(), epoch);
+    assert_eq!(run.sample(), sample);
+    assert_eq!(run.projection(), &projection);
+    assert_eq!(run.effect_inputs()[0].frame, &frame);
+    assert_eq!(run.animator(a), Some(&animator));
+    assert!(
+        !run.set_transform(
+            ProjectedEntityId::Author(f.entity),
+            run.get_transform(ProjectedEntityId::Author(f.entity))
+                .unwrap()
+        )
+        .unwrap()
+    );
+    assert_eq!(run.sample_epoch(), epoch);
+}
+#[test]
+fn runtime_paused_transform_and_resource_refresh_do_not_reset_phase() {
+    use crate::runtime_overrides::RuntimeSceneState;
+    let f = fixture(true, true);
+    let a = ProjectedComponentId::Author(f.animator.unwrap());
+    let source = Arc::new(f.snapshot);
+    let mut run = RuntimeSceneState::new(source.clone()).unwrap();
+    run.advance(1.25).unwrap();
+    run.pause();
+    let sample = run.sample();
+    let phase = run.animator(a).unwrap().sample();
+    run.set_transform(
+        ProjectedEntityId::Author(f.entity),
+        SceneTransform {
+            translation: [20., 0., 0.],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(run.sample(), sample);
+    assert_eq!(run.animator(a).unwrap().sample(), phase);
+    let mut refresh = (*source).clone();
+    refresh.residency_generation += 1;
+    assert!(run.update_resources(Arc::new(refresh)).unwrap());
+    assert_eq!(run.animator(a).unwrap().sample(), phase);
+    assert!(!run.advance(5.).unwrap());
+    run.resume();
+    run.advance(0.5).unwrap();
+    assert_eq!(run.animator(a).unwrap().sample().seconds, 1.75);
+}
+
+#[test]
+fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
+    use crate::runtime_overrides::RuntimeSceneState;
+    let mut f = fixture(true, true);
+    let prefab = version();
+    let as_local = |t: &mut EffectTarget| {
+        let EffectTarget::Scene {
+            entity,
+            component,
+            model_node,
+            ..
+        } = t.clone()
+        else {
+            panic!()
+        };
+        *t = EffectTarget::PrefabLocal {
+            entity,
+            component,
+            model_node,
+        };
+    };
+    for c in f.snapshot.scene.components.values_mut() {
+        if let SceneComponentKind::Effect(binding) = &mut c.kind {
+            for a in binding.anchors.values_mut() {
+                as_local(&mut a.target)
+            }
+            if let EffectClockBinding::Animator { target } = &mut binding.clock {
+                as_local(target)
+            }
+            for p in &mut binding.clip_phase_maps {
+                as_local(&mut p.target)
+            }
+        }
+    }
+    let definition = PrefabDocument {
+        format: "cell.prefab".into(),
+        schema_version: 4,
+        root: f.entity,
+        scene: f.snapshot.scene.clone(),
+    };
+    definition.validate().unwrap();
+    f.snapshot.resources.prefabs.insert(
+        prefab.asset,
+        Arc::new(Versioned {
+            version: prefab,
+            document: definition,
+        }),
+    );
+    let mut scene = SceneDocument::new("Two Engines");
+    scene.schema_version = 4;
+    let mut ids = SystemIdGenerator;
+    let a = scene
+        .instantiate_prefab(&mut ids, None, prefab.asset, "Engine A")
+        .unwrap();
+    let b = scene
+        .instantiate_prefab(&mut ids, None, prefab.asset, "Engine B")
+        .unwrap();
+    scene
+        .set_transform(
+            b,
+            SceneTransform {
+                translation: [20., 0., 0.],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let ai = scene.entities[&a].prefab_source.as_ref().unwrap().instance;
+    let bi = scene.entities[&b].prefab_source.as_ref().unwrap().instance;
+    f.snapshot.scene = scene;
+    f.snapshot.current_versions.insert(prefab.asset, prefab);
+    f.snapshot.projection = project_static_scene(
+        &f.snapshot.scene,
+        &f.snapshot.resources,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    let source = Arc::new(f.snapshot);
+    let before = source.scene.clone();
+    let mut run = RuntimeSceneState::new(source.clone()).unwrap();
+    let aa = ProjectedComponentId::Prefab {
+        instance: ai,
+        component: f.animator.unwrap(),
+    };
+    let ba = ProjectedComponentId::Prefab {
+        instance: bi,
+        component: f.animator.unwrap(),
+    };
+    run.advance(1.).unwrap();
+    run.animator_pause(aa).unwrap();
+    run.animator_set_speed(ba, 2.).unwrap();
+    run.advance(0.5).unwrap();
+    assert_eq!(run.animator(aa).unwrap().sample().seconds, 1.);
+    assert_eq!(run.animator(ba).unwrap().sample().seconds, 2.);
+    let ae = ProjectedEntityId::Prefab {
+        instance: ai,
+        entity: f.entity,
+    };
+    let be = ProjectedEntityId::Prefab {
+        instance: bi,
+        entity: f.entity,
+    };
+    run.set_transform(
+        ae,
+        SceneTransform {
+            translation: [5., 0., 0.],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(run.get_transform(be).unwrap().translation, [10., 0., 0.]);
+    let bx = run
+        .projection()
+        .draws
+        .iter()
+        .find(|d| d.entity == be)
+        .unwrap()
+        .world
+        .transform_point([0.; 3])[0];
+    assert!((bx - 30.12).abs() < 1e-9);
+    run.set_active(ProjectedEntityId::Author(a), false).unwrap();
+    assert_eq!(run.projection().draws.len(), 1);
+    assert_eq!(run.effect_inputs().len(), 1);
+    assert!((run.effect_inputs()[0].frame.particles[0].position[0] - bx).abs() < 1e-9);
+    assert_eq!(source.scene, before);
+    let SceneComponentKind::PrefabInstance {
+        local_to_entity, ..
+    } = &source.scene.components[&source.scene.entities[&a].components[1]].kind
+    else {
+        panic!()
+    };
+    assert_eq!(local_to_entity.len(), 1);
+}
+#[test]
+fn runtime_activating_invalid_inactive_animator_fails_without_mutating_any_frame() {
+    use crate::runtime_overrides::RuntimeSceneState;
+    let mut f = fixture(true, true);
+    let mut ids = SystemIdGenerator;
+    let bad = f
+        .snapshot
+        .scene
+        .create_entity(&mut ids, None, "Disabled invalid Animator")
+        .unwrap();
+    f.snapshot
+        .scene
+        .add_component(
+            &mut ids,
+            bad,
+            SceneComponentKind::Animator {
+                controller: None,
+                clips: vec![f.clip.unwrap().asset],
+                autoplay: true,
+                speed: 1.,
+            },
+        )
+        .unwrap();
+    f.snapshot.scene.entities.get_mut(&bad).unwrap().active = false;
+    f.snapshot.projection = project_static_scene(
+        &f.snapshot.scene,
+        &f.snapshot.resources,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    let mut run = RuntimeSceneState::new(Arc::new(f.snapshot)).unwrap();
+    let epoch = run.sample_epoch();
+    let pose = run.projection().clone();
+    let frame = run.effect_inputs()[0].frame.clone();
+    assert!(
+        run.set_active(ProjectedEntityId::Author(bad), true)
+            .is_err()
+    );
+    assert!(!run.get_active(ProjectedEntityId::Author(bad)).unwrap());
+    assert_eq!(run.sample_epoch(), epoch);
+    assert_eq!(run.projection(), &pose);
+    assert_eq!(run.effect_inputs()[0].frame, &frame);
+}
+
+#[test]
+fn runtime_scene_clock_once_effect_does_not_repeat_at_its_duration() {
+    use crate::runtime_overrides::RuntimeSceneState;
+    let mut f = fixture(false, false);
+    let effect = *f.snapshot.effects.keys().next().unwrap();
+    Arc::make_mut(f.snapshot.effects.get_mut(&effect).unwrap()).play_mode = PlayMode::Once;
+    let mut run = RuntimeSceneState::new(Arc::new(f.snapshot)).unwrap();
+    assert_eq!(run.effect_inputs()[0].frame.particles.len(), 1);
+    run.advance(9.).unwrap();
+    assert!(run.effect_inputs()[0].frame.particles.is_empty());
+    assert_eq!(run.sample().seconds(), 9.);
+}
+#[test]
+fn runtime_reflected_scaled_rotated_trs_moves_draw_and_fx_anchor_in_same_frame() {
+    use crate::runtime_overrides::RuntimeSceneState;
+    let f = fixture(true, true);
+    let key = ProjectedEntityId::Author(f.entity);
+    let mut run = RuntimeSceneState::new(Arc::new(f.snapshot)).unwrap();
+    run.advance(1.).unwrap();
+    let q = (0.5_f64).sqrt();
+    run.set_transform(
+        key,
+        SceneTransform {
+            translation: [-4., 3., 7.],
+            rotation: [0., 0., q, q],
+            scale: [-2., 3., 0.5],
+        },
+    )
+    .unwrap();
+    let draw = run.projection().draws[0].world.transform_point([0.; 3]);
+    let particle = run.effect_inputs()[0].frame.particles[0].position;
+    for i in 0..3 {
+        assert!((draw[i] - particle[i]).abs() < 1e-9);
+    }
+    assert!((draw[0] + 4.).abs() < 1e-9);
+    assert!((draw[1] - 2.82).abs() < 1e-9);
+    assert!((draw[2] - 7.).abs() < 1e-9);
+}
+
+#[test]
+fn runtime_standalone_prefab_fx_requires_real_root_domain_and_keeps_local_author_targets() {
+    use crate::runtime_overrides::RuntimeSceneState;
+    let mut f = fixture(true, true);
+    let as_local = |t: &mut EffectTarget| {
+        let EffectTarget::Scene {
+            entity,
+            component,
+            model_node,
+            ..
+        } = t.clone()
+        else {
+            panic!()
+        };
+        *t = EffectTarget::PrefabLocal {
+            entity,
+            component,
+            model_node,
+        };
+    };
+    for c in f.snapshot.scene.components.values_mut() {
+        if let SceneComponentKind::Effect(binding) = &mut c.kind {
+            for a in binding.anchors.values_mut() {
+                as_local(&mut a.target)
+            }
+            if let EffectClockBinding::Animator { target } = &mut binding.clock {
+                as_local(target)
+            }
+            for p in &mut binding.clip_phase_maps {
+                as_local(&mut p.target)
+            }
+        }
+    }
+    let author = PrefabDocument {
+        format: "cell.prefab".into(),
+        schema_version: 4,
+        root: f.entity,
+        scene: f.snapshot.scene.clone(),
+    };
+    author.validate().unwrap();
+    let author_bytes = serde_json::to_vec(&author).unwrap();
+    let provenance = scene_editor::SceneSnapshotProvenance {
+        root_domain: "cell.prefab".into(),
+        author: scene_editor::SceneSourceProvenance::Published {
+            revision: SystemIdGenerator.generate(),
+            content_hash: db::BlobId::for_bytes(&author_bytes),
+        },
+        resources: Default::default(),
+    };
+    assert!(RuntimeSceneState::new(Arc::new(f.snapshot.clone())).is_err());
+    f.snapshot.provenance = Some(provenance.clone());
+    let source = Arc::new(f.snapshot.clone());
+    let mut run = RuntimeSceneState::new(source.clone()).unwrap();
+    run.advance(1.).unwrap();
+    assert!((run.effect_inputs()[0].frame.particles[0].position[0] - 10.09).abs() < 1e-9);
+    assert_eq!(source.scene, author.scene);
+    assert!(source.scene.components.values().any(|c|matches!(&c.kind,SceneComponentKind::Effect(e) if e.anchors.values().all(|a|matches!(a.target,EffectTarget::PrefabLocal{..})))));
+    let mut wrong = f.snapshot;
+    wrong.provenance.as_mut().unwrap().root_domain = "cell.scene".into();
+    assert!(RuntimeSceneState::new(Arc::new(wrong)).is_err());
 }

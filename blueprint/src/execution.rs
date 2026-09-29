@@ -692,6 +692,9 @@ impl<'a> Executor<'a> {
             | NodeKind::Yield
             | NodeKind::CallFunction { .. }
             | NodeKind::CallTask { .. }
+            | NodeKind::PublicCall { .. }
+            | NodeKind::GetPublicProperty { .. }
+            | NodeKind::SubscribePublicSignal { .. }
             | NodeKind::Return { .. } => {
                 Err("typed program node requires ProgramInvocation and Host".into())
             }

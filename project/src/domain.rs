@@ -34,6 +34,9 @@ pub struct ProjectDomainAssetReference {
 /// original owner as well as revision; missing pins never fall back to latest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProjectDocumentIdentityMap {
+    /// Trusted destination identity for qualified interface imports. Legacy
+    /// context-free domain copy cannot guess or rewrite a project identity.
+    pub destination_project: Option<db::ProjectId>,
     pub assets: std::collections::BTreeMap<AssetId, AssetId>,
     pub revisions: std::collections::BTreeMap<(AssetId, db::AssetRevisionId), db::AssetRevisionId>,
 }

@@ -75,3 +75,19 @@ Scene/Prefab v6 提供 `behavior: Option<SceneEmbeddedBehavior>`。它保存纯
 持久身份；Project epoch 8 保护持久发布和旧 writer。新格式严格拒绝未知顶层字段，
 `validate` 检查定义预算、声明关系以及本地实体/组件所属关系。
 资源存在性、精确版本、权限与宿主事件能力由 scene_editor / Project 继续验证。
+
+## Runtime overlays
+
+`project_runtime_scene` applies validated local Transform/Active overrides keyed
+by complete `ProjectedEntityId`, then runs the same hierarchy/draw/Gaussian/light/
+bounds pipeline as `project_static_scene`. Empty overrides preserve the static
+projection exactly. Unknown IDs and invalid candidates return an error; neither
+the author Scene nor Prefab definitions are rewritten. Parent inactivity wins
+for every descendant, while a local override can enable originally inactive
+entities. Outer Run/Owner identity qualification belongs to the caller.
+
+`runtime::AnimatorPlayback` integrates one instance's phase from explicit elapsed
+seconds. Pause retains phase, finite nonnegative speed changes only future time,
+and zero speed is legal. Seek rejects values outside `[0,D]`, samples D exactly,
+and the next positive looping advance wraps. Play/Stop reset cycle count; changing
+loop mode retains phase. These runtime values are never serialized as author data.

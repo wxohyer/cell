@@ -181,6 +181,7 @@ fn package_material_preserves_binding_slots_and_maps_exact_texture_version() {
     let identities = BTreeMap::from([(texture, texture_copy)]);
     let bindings = BTreeMap::new();
     let context = ImportDocumentContext {
+        destination_project: None,
         identity: destination,
         kind: &AssetKind::Material,
         blobs: &[],

@@ -291,6 +291,8 @@ pub struct BlueprintDefinition {
     pub handlers: Vec<EventHandlerDeclaration>,
     #[serde(default)]
     pub bindings: Vec<BindingDeclaration>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imports: Vec<InterfaceImport>,
 }
 impl BlueprintDefinition {
     pub fn new(id: DefinitionId) -> Self {
@@ -302,6 +304,7 @@ impl BlueprintDefinition {
             interfaces: Vec::new(),
             handlers: Vec::new(),
             bindings: Vec::new(),
+            imports: Vec::new(),
         }
     }
 
@@ -349,6 +352,7 @@ impl BlueprintDefinition {
             }
         }
         self.validate_declarations(limits, bytes)?;
+        self.validate_imports(limits)?;
         for graph in &self.graphs {
             for node in &graph.data.nodes {
                 if node.template.has_dynamic_signature()

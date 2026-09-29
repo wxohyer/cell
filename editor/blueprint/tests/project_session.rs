@@ -27,6 +27,13 @@ impl Fixture {
         Self::configured(false, false).await
     }
     async fn configured(definition_authoring: bool, empty: bool) -> Self {
+        Self::configured_mode(definition_authoring, empty, false).await
+    }
+    async fn configured_mode(
+        definition_authoring: bool,
+        empty: bool,
+        public_interfaces: bool,
+    ) -> Self {
         let mut ids = SequenceIdGenerator::new(1_000);
         let project = ids.generate::<ProjectId>();
         let asset = ids.generate();
@@ -88,7 +95,9 @@ impl Fixture {
         .await
         .unwrap();
         session
-            .register_domain_adapter(Arc::new(if definition_authoring {
+            .register_domain_adapter(Arc::new(if public_interfaces {
+                BlueprintProjectAdapter::public_interface_authoring()
+            } else if definition_authoring {
                 BlueprintProjectAdapter::definition_authoring()
             } else {
                 BlueprintProjectAdapter::new()
@@ -1817,6 +1826,311 @@ fn nullable_reference_types_are_discoverable_and_create_through_project_command_
                 .decode_definition(&copy.bytes)
                 .unwrap(),
             before
+        );
+    });
+}
+
+#[test]
+fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_save_reopen() {
+    use blueprint_editor::{
+        behavior::member_ref,
+        public_interface::{public_interface_catalog, signature_value},
+    };
+    pollster::block_on(async {
+        let mut f = Fixture::configured_mode(true, true, true).await;
+        f.execute(ProjectCommand::MigrateDomains { assets: vec![] })
+            .await;
+        for filename in ["Engine.blueprint", "Control.blueprint"] {
+            f.execute(ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project {
+                    id: f.session.state().catalog.project_id,
+                },
+                name: filename.into(),
+                kind: AssetKind::Blueprint,
+            })
+            .await;
+        }
+        let target = *f
+            .session
+            .state()
+            .catalog
+            .assets
+            .iter()
+            .find(|(_, a)| a.path.as_str().ends_with("Engine.blueprint"))
+            .unwrap()
+            .0;
+        let caller = *f
+            .session
+            .state()
+            .catalog
+            .assets
+            .keys()
+            .find(|a| **a != target)
+            .unwrap();
+        let adapter = BlueprintProjectAdapter::public_interface_authoring();
+        f.asset = target;
+        let view = f
+            .session
+            .query_domain(&f.principal, &cell_project::ProjectDomainQuery::new(target))
+            .await
+            .unwrap();
+        let root = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.reference.kind.as_str() == "blueprint.definition")
+            .unwrap()
+            .reference
+            .clone();
+        let create = f.semantic_request(
+            root.clone(),
+            "behavior.variable_create",
+            [
+                (name("behavior.name"), SemanticValue::Text("phase".into())),
+                (name("behavior.type"), SemanticValue::Text("number".into())),
+            ]
+            .into(),
+            0,
+        );
+        f.execute(create).await;
+        let doc = adapter
+            .decode_definition(&f.session.state().working_copies[&target].bytes)
+            .unwrap();
+        let variable = doc.behavior.definition.variables[0].id;
+        let ports = SemanticValue::List(vec![SemanticValue::Object(
+            [
+                (name("behavior.name"), SemanticValue::Text("value".into())),
+                (name("behavior.type"), SemanticValue::Text("number".into())),
+            ]
+            .into(),
+        )]);
+        let create = f.semantic_request(
+            root,
+            "behavior.interface_create",
+            [
+                (name("behavior.name"), SemanticValue::Text("Phase".into())),
+                (
+                    name("behavior.kind"),
+                    SemanticValue::Text("property".into()),
+                ),
+                (
+                    name("behavior.variable"),
+                    SemanticValue::Reference(Box::new(member_ref(
+                        target.into_raw(),
+                        doc.behavior.definition.id,
+                        "variables",
+                        variable,
+                    ))),
+                ),
+                (name("behavior.inputs"), ports.clone()),
+                (name("behavior.outputs"), ports),
+            ]
+            .into(),
+            1,
+        );
+        f.execute(create).await;
+        let source = adapter
+            .decode_definition(&f.session.state().working_copies[&target].bytes)
+            .unwrap();
+        let signature = public_interface_catalog(
+            f.session.state().catalog.project_id.into_raw(),
+            target.into_raw(),
+            &source.behavior.definition,
+        )
+        .into_values()
+        .next()
+        .unwrap();
+        assert!(f.session.state().working_copies[&target].dirty);
+        f.asset = caller;
+        let view = f
+            .session
+            .query_domain(&f.principal, &cell_project::ProjectDomainQuery::new(caller))
+            .await
+            .unwrap();
+        let root = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.reference.kind.as_str() == "blueprint.definition")
+            .unwrap()
+            .reference
+            .clone();
+        let create = f.semantic_request(
+            root.clone(),
+            "behavior.binding_create",
+            [
+                (name("behavior.name"), SemanticValue::Text("engine".into())),
+                (
+                    name("behavior.kind"),
+                    SemanticValue::Text("resource".into()),
+                ),
+            ]
+            .into(),
+            0,
+        );
+        f.execute(create).await;
+        let doc = adapter
+            .decode_definition(&f.session.state().working_copies[&caller].bytes)
+            .unwrap();
+        let binding = doc.behavior.definition.bindings[0].id;
+        let resource = SemanticValue::Object(
+            [
+                (
+                    name("behavior.asset"),
+                    SemanticValue::Text(target.to_string()),
+                ),
+                (
+                    name("behavior.expected_kind"),
+                    SemanticValue::Text("blueprint".into()),
+                ),
+            ]
+            .into(),
+        );
+        let bind = f.semantic_request(
+            member_ref(
+                caller.into_raw(),
+                doc.behavior.definition.id,
+                "bindings",
+                binding,
+            ),
+            "behavior.resource_bind",
+            [(name("behavior.resource"), resource)].into(),
+            1,
+        );
+        f.execute(bind).await;
+        let query = cell_project::ProjectDomainQuery::new(caller);
+        let view = f.session.query_domain(&f.principal, &query).await.unwrap();
+        assert!(
+            view.schema
+                .operations
+                .iter()
+                .any(|o| o.action.operation.as_str() == "behavior.import_create")
+        );
+        let create = f.semantic_request(
+            root.clone(),
+            "behavior.import_create",
+            [
+                (
+                    name("behavior.name"),
+                    SemanticValue::Text("engine phase".into()),
+                ),
+                (
+                    name("behavior.binding"),
+                    SemanticValue::Reference(Box::new(member_ref(
+                        caller.into_raw(),
+                        doc.behavior.definition.id,
+                        "bindings",
+                        binding,
+                    ))),
+                ),
+                (name("behavior.signature"), signature_value(&signature)),
+            ]
+            .into(),
+            2,
+        );
+        let undo_before = f.session.history_state().undo_len;
+        f.execute(create).await;
+        assert_eq!(f.session.history_state().undo_len, undo_before + 1);
+        let body = f.session.state().working_copies[&caller].bytes.clone();
+        let import = adapter
+            .decode_definition(&body)
+            .unwrap()
+            .behavior
+            .definition
+            .imports[0]
+            .id;
+        f.execute(ProjectCommand::Undo).await;
+        assert!(
+            adapter
+                .decode_definition(&f.session.state().working_copies[&caller].bytes)
+                .unwrap()
+                .behavior
+                .definition
+                .imports
+                .is_empty()
+        );
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(f.session.state().working_copies[&caller].bytes, body);
+        let mut forged = signature.clone();
+        forged.outputs[0].name = "forged".into();
+        let revision = f.session.state().working_copies[&caller].revision;
+        let refresh = f.semantic_request(
+            member_ref(
+                caller.into_raw(),
+                doc.behavior.definition.id,
+                "imports",
+                import,
+            ),
+            "behavior.import_refresh",
+            [(name("behavior.signature"), signature_value(&forged))].into(),
+            revision,
+        );
+        let request = f.project_request(refresh);
+        let result = f.session.execute(&request).await;
+        assert_ne!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(f.session.state().working_copies[&caller].bytes, body);
+        f.execute(ProjectCommand::DuplicateAssets {
+            assets: vec![target, caller],
+            destination: ProjectEntryRef::Project {
+                id: f.session.state().catalog.project_id,
+            },
+        })
+        .await;
+        let (copied_caller, copied_doc) = f
+            .session
+            .state()
+            .working_copies
+            .iter()
+            .filter(|(asset, _)| **asset != target && **asset != caller)
+            .filter_map(|(asset, copy)| {
+                let doc = adapter.decode_definition(&copy.bytes).ok()?;
+                (!doc.behavior.definition.imports.is_empty()).then_some((*asset, doc))
+            })
+            .next()
+            .unwrap();
+        let copied_import = &copied_doc.behavior.definition.imports[0];
+        let copied_target = db::AssetId::from_raw(copied_import.signature.qualified.owner_asset);
+        assert_ne!(copied_target, target);
+        assert_ne!(copied_caller, caller);
+        assert_ne!(copied_import.id, import);
+        let copied_source = adapter
+            .decode_definition(&f.session.state().working_copies[&copied_target].bytes)
+            .unwrap();
+        let copied_signature = public_interface_catalog(
+            f.session.state().catalog.project_id.into_raw(),
+            copied_target.into_raw(),
+            &copied_source.behavior.definition,
+        )
+        .into_values()
+        .next()
+        .unwrap();
+        assert_eq!(copied_import.signature, copied_signature);
+        let copied_body = f.session.state().working_copies[&copied_caller]
+            .bytes
+            .clone();
+        f.execute(ProjectCommand::SaveAll).await;
+        let storage = f.session.into_storage();
+        let mut reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(9_800_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened.register_domain_adapter(Arc::new(adapter)).unwrap();
+        assert_eq!(
+            reopened.state().working_copies[&copied_caller].bytes,
+            copied_body
+        );
+        assert_eq!(reopened.state().working_copies[&caller].bytes, body);
+        assert!(!reopened.state().working_copies[&caller].dirty);
+        let view = reopened.query_domain(&f.principal, &query).await.unwrap();
+        assert!(
+            view.snapshot
+                .nodes
+                .iter()
+                .any(|n| n.reference.kind.as_str() == "blueprint.import")
         );
     });
 }

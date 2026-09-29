@@ -118,9 +118,12 @@ impl TransformEditState {
         }) {
             self.draft = None;
         }
-        if owner_changed || !input.inspector_is_editor {
+        if owner_changed {
             self.draft = None;
             self.submitted = None;
+        }
+        if !input.inspector_is_editor {
+            self.draft = None;
         }
         // An accepted preview stays visible through apply and its authoritative read.
         if self.submitted.is_some() && input.current && !input.author_pending {
@@ -229,12 +232,73 @@ impl TransformEditState {
         self.frame = None;
         self.gesture_blocked = true;
     }
+    /// Author surface navigation retires only unconfirmed interaction.
+    /// A sent Command retains its submitted presentation until its receipt arrives.
+    pub fn cancel_author_drafts(&mut self) {
+        self.draft = None;
+        self.frame = None;
+        self.presented = None;
+        self.gesture_blocked = true;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use cell_id::IdGeneratorExt;
+
+    #[test]
+    fn author_surface_cancel_and_hidden_inspector_keep_the_dispatched_transform() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let accepted = TransformDraft::new(
+            (ids.generate(), ids.generate(), ProjectRevision::new(4), 3),
+            ids.generate(),
+            SceneTransform::default(),
+        );
+        let mut state = TransformEditState::default();
+        state.sync(TransformSync {
+            accepted: Some(accepted),
+            version: Some(accepted.version),
+            current: true,
+            author_pending: false,
+            inspector_is_editor: true,
+            pointer_down: false,
+            ready: true,
+        });
+        let mut submitted = accepted;
+        submitted.set_value(0, 12.);
+        let mut draft = accepted;
+        draft.set_value(1, 8.);
+        state.submitted = Some(submitted);
+        state.draft = Some(draft);
+        state.cancel_author_drafts();
+        assert!(state.draft.is_none());
+        assert!(state.frame.is_none());
+        assert_eq!(state.submitted.unwrap().value(0), 12.);
+        let hidden = state.sync(TransformSync {
+            accepted: Some(accepted),
+            version: Some(accepted.version),
+            current: true,
+            author_pending: true,
+            inspector_is_editor: false,
+            pointer_down: false,
+            ready: false,
+        });
+        assert_eq!(hidden.visible.unwrap().value(0), 12.);
+        assert!(state.presented.is_none());
+        assert!(state.submitted.is_some());
+        state.sync(TransformSync {
+            accepted: Some(submitted),
+            version: Some(submitted.version),
+            current: true,
+            author_pending: false,
+            inspector_is_editor: true,
+            pointer_down: false,
+            ready: true,
+        });
+        assert!(state.submitted.is_none());
+        assert_eq!(state.displayed.unwrap().value(0), 12.);
+    }
 
     #[test]
     fn position_and_scale_leave_rotation_untouched_and_reset_restores_exact_quaternion() {

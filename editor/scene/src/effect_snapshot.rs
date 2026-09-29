@@ -28,8 +28,10 @@ fn projected(
     target: &EffectTarget,
     asset: AssetId,
     instance: Option<PrefabInstanceId>,
+    standalone_prefab: bool,
 ) -> Result<(ProjectedEntityId, ProjectedComponentId), Error> {
     let path = match target {
+        EffectTarget::PrefabLocal { .. } if standalone_prefab && instance.is_none() => None,
         EffectTarget::PrefabLocal { .. } => {
             Some(instance.ok_or_else(|| invalid("Prefab-local target outside instance"))?)
         }
@@ -64,8 +66,15 @@ fn projected(
 impl SceneResourceSnapshot {
     /// Complete per-instance identities; an unresolved/stale binding fails the whole query.
     pub fn effect_instances(&self) -> Result<Vec<SceneEffectInstance>, Error> {
+        self.effect_instances_for_projection(&self.projection)
+    }
+    /// Resolve immutable author bindings against a caller's runtime projection.
+    pub fn effect_instances_for_projection(
+        &self,
+        projection: &SceneProjection,
+    ) -> Result<Vec<SceneEffectInstance>, Error> {
         let mut result = vec![];
-        self.append_effects(&self.scene, None, &mut result)?;
+        self.append_effects(&self.scene, None, projection, &mut result)?;
         for component in self.scene.components.values() {
             if let SceneComponentKind::PrefabInstance {
                 prefab, instance, ..
@@ -76,7 +85,12 @@ impl SceneResourceSnapshot {
                     .prefabs
                     .get(&prefab)
                     .ok_or_else(|| invalid("missing Effect Prefab definition"))?;
-                self.append_effects(&definition.document.scene, Some(instance), &mut result)?;
+                self.append_effects(
+                    &definition.document.scene,
+                    Some(instance),
+                    projection,
+                    &mut result,
+                )?;
             }
         }
         let mut particles = 0usize;
@@ -133,8 +147,14 @@ impl SceneResourceSnapshot {
         &self,
         scene: &SceneDocument,
         instance: Option<PrefabInstanceId>,
+        projection: &SceneProjection,
         out: &mut Vec<SceneEffectInstance>,
     ) -> Result<(), Error> {
+        let standalone_prefab = instance.is_none()
+            && self
+                .provenance
+                .as_ref()
+                .is_some_and(|p| p.root_domain == "cell.prefab");
         for c in scene.components.values() {
             let SceneComponentKind::Effect(binding) = &c.kind else {
                 continue;
@@ -156,8 +176,7 @@ impl SceneResourceSnapshot {
                 ),
             };
             if !binding.enabled
-                || !self
-                    .projection
+                || !projection
                     .entities
                     .iter()
                     .any(|e| e.id == entity && e.active)
@@ -187,8 +206,9 @@ impl SceneResourceSnapshot {
                     .anchors
                     .get(&anchor.id)
                     .ok_or_else(|| invalid("Effect anchor missing"))?;
-                let (entity, component) = projected(&bound.target, self.scene_asset, instance)?;
-                if !self.projection.entities.iter().any(|e| e.id == entity) {
+                let (entity, component) =
+                    projected(&bound.target, self.scene_asset, instance, standalone_prefab)?;
+                if !projection.entities.iter().any(|e| e.id == entity) {
                     return Err(invalid("Effect anchor entity missing"));
                 }
                 if let Some(node) = bound.target.model_node() {
@@ -217,7 +237,7 @@ impl SceneResourceSnapshot {
             let animator = match &binding.clock {
                 EffectClockBinding::Scene { .. } => None,
                 EffectClockBinding::Animator { target } => {
-                    Some(projected(target, self.scene_asset, instance)?.1)
+                    Some(projected(target, self.scene_asset, instance, standalone_prefab)?.1)
                 }
             };
             out.push(SceneEffectInstance {
@@ -246,6 +266,15 @@ impl SceneResourceSnapshot {
         &self,
         animator: ProjectedComponentId,
         clip: cell_3d::asset::AssetRef,
+    ) -> Result<SceneAnimatorRenderer, Error> {
+        self.resolve_animator_renderer_for_projection(animator, clip, &self.projection)
+    }
+    /// Same strict identity checks, with runtime world/active state supplied by the caller.
+    pub fn resolve_animator_renderer_for_projection(
+        &self,
+        animator: ProjectedComponentId,
+        clip: cell_3d::asset::AssetRef,
+        projection: &SceneProjection,
     ) -> Result<SceneAnimatorRenderer, Error> {
         let (document, id, instance) = match animator {
             ProjectedComponentId::Author(id) => (&self.scene, id, None),
@@ -304,8 +333,7 @@ impl SceneResourceSnapshot {
                 entity: component.entity,
             })
             .unwrap_or(ProjectedEntityId::Author(component.entity));
-        let parents: BTreeMap<_, _> = self
-            .projection
+        let parents: BTreeMap<_, _> = projection
             .entities
             .iter()
             .map(|e| (e.id, e.parent))
@@ -323,7 +351,7 @@ impl SceneResourceSnapshot {
             false
         };
         let mut renderers = BTreeMap::new();
-        for draw in &self.projection.draws {
+        for draw in &projection.draws {
             if belongs(draw.entity) {
                 renderers
                     .entry(draw.id.component)

@@ -113,7 +113,7 @@ pub struct FrozenResourceRef {
     pub kind: ResourceKind,
     pub version: ResourceVersion,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct LocalSource {
     pub owner: SourceOwner,
     pub kind: ObjectKind,
@@ -156,6 +156,8 @@ pub struct SourceLocation {
 }
 #[derive(Clone, Debug, Default)]
 pub struct SourceMap {
+    pub public_ports:
+        HashMap<(GraphId, NodeId, String), (blueprint_definition::QualifiedInterface, PortId)>,
     pub nodes: HashMap<(GraphId, NodeId), SourceLocation>,
     pub pins: HashMap<(GraphId, NodeId, String), SourceLocation>,
 }
@@ -186,6 +188,30 @@ pub struct CompiledHandler {
     pub host_event: String,
     pub target: Option<blueprint_definition::BindingId>,
 }
+#[derive(Clone, Debug, PartialEq)]
+pub enum CompiledPublicImplementation {
+    Property {
+        variable: VariableId,
+    },
+    Entry {
+        entry: EntryKey,
+    },
+    /// Exported (foreign-visible) port -> callee event's local port.
+    Event {
+        event: EventId,
+        port_map: BTreeMap<PortId, PortId>,
+    },
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompiledPublicInterface {
+    pub signature: blueprint_definition::PublicInterfaceSignature,
+    pub implementation: CompiledPublicImplementation,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompiledInterfaceImport {
+    pub resource: FrozenResourceRef,
+    pub signature: blueprint_definition::PublicInterfaceSignature,
+}
 #[derive(Clone, Debug)]
 pub struct CompiledProgram {
     pub owner: SourceOwner,
@@ -195,6 +221,8 @@ pub struct CompiledProgram {
     pub variables: BTreeMap<VariableId, (ValueType, Value)>,
     pub handlers: Vec<CompiledHandler>,
     pub event_schemas: BTreeMap<EventId, Vec<EntryPort>>,
+    pub public_interfaces: BTreeMap<ExportId, CompiledPublicInterface>,
+    pub imports: BTreeMap<blueprint_definition::ImportId, CompiledInterfaceImport>,
     pub public_events: std::collections::BTreeSet<EventId>,
     pub startup: Vec<EntryKey>,
     pub required_specs: Vec<HostOperationSpec>,
@@ -352,6 +380,175 @@ impl CompiledProgram {
                 return Err("handler signature differs from the frozen event".into());
             }
         }
+        if self
+            .imports
+            .len()
+            .saturating_add(self.public_interfaces.len())
+            > limits.declarations
+        {
+            return Err("public declaration budget exhausted".into());
+        }
+        for (id, public) in &self.public_interfaces {
+            public.signature.validate().map_err(|e| e.to_string())?;
+            let q = public.signature.qualified;
+            if q.export != *id
+                || q.project != self.owner.project
+                || q.owner_asset != self.owner.resource
+                || q.definition != self.owner.definition
+            {
+                return Err("public export qualified identity mismatch".into());
+            }
+            match &public.implementation {
+                CompiledPublicImplementation::Property { variable } => {
+                    if public.signature.kind != blueprint_definition::InterfaceKind::Property
+                        || self.variables.get(variable).map(|v| v.0)
+                            != Some(public_value_type(public.signature.outputs[0].data_type)?)
+                    {
+                        return Err("public property implementation mismatch".into());
+                    }
+                }
+                CompiledPublicImplementation::Entry { entry } => {
+                    let e = self.entries.get(entry).ok_or("public entry missing")?;
+                    if !matches!(
+                        public.signature.kind,
+                        blueprint_definition::InterfaceKind::Command
+                            | blueprint_definition::InterfaceKind::Function
+                    ) || *entry != EntryKey::Function(*id)
+                        || !public_ports_match(&public.signature.inputs, &e.inputs)?
+                        || !public_ports_match(&public.signature.outputs, &e.outputs)?
+                    {
+                        return Err("public entry implementation mismatch".into());
+                    }
+                }
+                CompiledPublicImplementation::Event { event, port_map } => {
+                    let ports = self
+                        .event_schemas
+                        .get(event)
+                        .ok_or("public event missing")?;
+                    if public.signature.kind != blueprint_definition::InterfaceKind::Event
+                        || port_map.len() != public.signature.inputs.len()
+                        || ports.len() != port_map.len()
+                        || public.signature.inputs.iter().any(|p| {
+                            port_map
+                                .get(&p.id)
+                                .and_then(|id| ports.iter().find(|v| v.id == *id))
+                                .is_none_or(|v| {
+                                    v.name != p.name
+                                        || Some(v.ty) != public_value_type(p.data_type).ok()
+                                })
+                        })
+                    {
+                        return Err("public event implementation mismatch".into());
+                    }
+                }
+            }
+        }
+        for import in self.imports.values() {
+            import.signature.validate().map_err(|e| e.to_string())?;
+            if import.resource.project != import.signature.qualified.project
+                || import.resource.resource != import.signature.qualified.owner_asset
+            {
+                return Err("public import frozen source mismatch".into());
+            }
+            bytes = bytes.saturating_add(import.signature.text_bytes());
+        }
+        if bytes > limits.text_bytes {
+            return Err("public interface metadata exceeds text budget".into());
+        }
+        for graph in self.graphs.values() {
+            for node in graph.nodes.values() {
+                let (id, mode) = match &node.kind {
+                    crate::NodeKind::PublicCall { import, .. } => (*import, 0),
+                    crate::NodeKind::GetPublicProperty { import, .. } => (*import, 1),
+                    crate::NodeKind::SubscribePublicSignal { import, .. } => (*import, 2),
+                    _ => continue,
+                };
+                let signature = &self
+                    .imports
+                    .get(&id)
+                    .ok_or("node public import missing")?
+                    .signature;
+                let expected_inputs: BTreeMap<_, _> = signature
+                    .inputs
+                    .iter()
+                    .map(|p| Ok((p.id.to_string(), public_value_type(p.data_type)?)))
+                    .collect::<Result<_, String>>()?;
+                let expected_outputs: BTreeMap<_, _> = signature
+                    .outputs
+                    .iter()
+                    .map(|p| Ok((p.id.to_string(), public_value_type(p.data_type)?)))
+                    .collect::<Result<_, String>>()?;
+                match (&node.kind, mode) {
+                    (
+                        crate::NodeKind::PublicCall {
+                            inputs, outputs, ..
+                        },
+                        0,
+                    ) => {
+                        let mut expected = expected_inputs;
+                        expected.insert("target".into(), ValueType::Handle);
+                        let expected_out =
+                            if signature.kind == blueprint_definition::InterfaceKind::Property {
+                                BTreeMap::new()
+                            } else {
+                                expected_outputs
+                            };
+                        if *inputs != expected
+                            || *outputs != expected_out
+                            || !matches!(
+                                signature.kind,
+                                blueprint_definition::InterfaceKind::Command
+                                    | blueprint_definition::InterfaceKind::Function
+                                    | blueprint_definition::InterfaceKind::Property
+                            )
+                        {
+                            return Err("public call node signature mismatch".into());
+                        }
+                    }
+                    (crate::NodeKind::GetPublicProperty { port, ty, .. }, 1) => {
+                        if signature.kind != blueprint_definition::InterfaceKind::Property
+                            || signature.outputs[0].id != *port
+                            || public_value_type(signature.outputs[0].data_type)? != *ty
+                        {
+                            return Err("public getter node signature mismatch".into());
+                        }
+                    }
+                    (crate::NodeKind::SubscribePublicSignal { event, .. }, 2) => {
+                        let e = self
+                            .event_schemas
+                            .get(event)
+                            .ok_or("signal receiver missing")?;
+                        if signature.kind != blueprint_definition::InterfaceKind::Event
+                            || signature.inputs.len() != e.len()
+                            || signature.inputs.iter().zip(e).any(|(p, e)| {
+                                p.name != e.name
+                                    || Some(e.ty) != public_value_type(p.data_type).ok()
+                            })
+                        {
+                            return Err("signal receiver signature mismatch".into());
+                        }
+                    }
+                    _ => return Err("invalid public node".into()),
+                }
+            }
+        }
+        for ((graph, node, pin), (qualified, port)) in &self.sources.public_ports {
+            if !self
+                .sources
+                .pins
+                .contains_key(&(*graph, node.clone(), pin.clone()))
+                || !self.imports.values().any(|i| {
+                    i.signature.qualified == *qualified
+                        && i.signature
+                            .inputs
+                            .iter()
+                            .chain(&i.signature.outputs)
+                            .any(|p| p.id == *port)
+                })
+            {
+                return Err("foreign public port source map mismatch".into());
+            }
+        }
         let mut specs = std::collections::BTreeSet::new();
         for spec in &self.required_specs {
             spec.validate()?;
@@ -375,6 +572,8 @@ impl CompiledProgram {
             variables: BTreeMap::new(),
             handlers: Vec::new(),
             event_schemas: BTreeMap::new(),
+            public_interfaces: BTreeMap::new(),
+            imports: BTreeMap::new(),
             public_events: std::collections::BTreeSet::new(),
             startup: Vec::new(),
             required_specs: Vec::new(),
@@ -497,6 +696,35 @@ pub struct HostTaskRequest {
 pub trait Host {
     /// A command queued a structural host change. The scheduler must service
     /// that boundary before any subsequent node or invocation can run.
+    fn get_public_property(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _import: blueprint_definition::ImportId,
+        _target: RuntimeHandle,
+    ) -> Result<Value, String> {
+        Err("public property dispatcher unavailable".into())
+    }
+    fn begin_public_call(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _import: blueprint_definition::ImportId,
+        _target: RuntimeHandle,
+        _values: NamedValues,
+    ) -> Result<HostTaskHandle, String> {
+        Err("public call dispatcher unavailable".into())
+    }
+    fn subscribe_public_signal(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _import: blueprint_definition::ImportId,
+        _target: RuntimeHandle,
+        _event: EventId,
+    ) -> Result<(), String> {
+        Err("public signal dispatcher unavailable".into())
+    }
     fn safe_point_required(&self) -> bool {
         false
     }
@@ -607,6 +835,22 @@ pub fn builtin_operation_specs() -> Vec<HostOperationSpec> {
                     vec![resource(), param("scene", ValueType::Handle, None)],
                     vec![param("instance", ValueType::Handle, None)],
                 ),
+                AnimatorGetPhase => (
+                    vec![animator()],
+                    vec![
+                        param("seconds", ValueType::Float, None),
+                        param("phase", ValueType::Float, None),
+                        param("cycles", ValueType::Int, None),
+                    ],
+                ),
+                SceneGetPrefabInstance => (
+                    vec![param(
+                        "target",
+                        ValueType::Handle,
+                        Some(ObjectKind::Component),
+                    )],
+                    vec![param("instance", ValueType::Handle, None)],
+                ),
                 SceneGetTransform => (
                     vec![entity()],
                     vec![
@@ -656,4 +900,34 @@ pub fn builtin_operation_specs() -> Vec<HostOperationSpec> {
             }
         })
         .collect()
+}
+
+fn public_value_type(ty: blueprint_definition::PinType) -> Result<ValueType, String> {
+    use blueprint_definition::PinType as P;
+    Ok(match ty {
+        P::Boolean => ValueType::Bool,
+        P::Integer => ValueType::Int,
+        P::Number => ValueType::Float,
+        P::String => ValueType::Str,
+        P::Text => ValueType::Text,
+        P::Name => ValueType::Name,
+        P::Color => ValueType::Color,
+        P::Vector => ValueType::Vector,
+        P::Handle => ValueType::Handle,
+        _ => return Err("invalid public type".into()),
+    })
+}
+fn public_ports_match(
+    ports: &[blueprint_definition::PortDeclaration],
+    entry: &[EntryPort],
+) -> Result<bool, String> {
+    if ports.len() != entry.len() {
+        return Ok(false);
+    }
+    for (a, b) in ports.iter().zip(entry) {
+        if a.id != b.id || a.name != b.name || public_value_type(a.data_type)? != b.ty {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

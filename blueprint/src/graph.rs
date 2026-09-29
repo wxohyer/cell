@@ -81,6 +81,20 @@ pub enum NodeKind {
         inputs: BTreeMap<String, ValueType>,
         outputs: BTreeMap<String, ValueType>,
     },
+    PublicCall {
+        import: blueprint_definition::ImportId,
+        inputs: BTreeMap<String, ValueType>,
+        outputs: BTreeMap<String, ValueType>,
+    },
+    GetPublicProperty {
+        import: blueprint_definition::ImportId,
+        port: blueprint_definition::PortId,
+        ty: ValueType,
+    },
+    SubscribePublicSignal {
+        import: blueprint_definition::ImportId,
+        event: EventId,
+    },
     Return {
         outputs: BTreeMap<String, ValueType>,
     },
@@ -194,6 +208,15 @@ impl Node {
                 output_types.insert("out".into(), *ty);
                 vec!["out".into()]
             }
+            NodeKind::GetPublicProperty { port, ty, .. } => {
+                input_types.insert("target".into(), ValueType::Handle);
+                output_types.insert(port.to_string(), *ty);
+                vec![port.to_string()]
+            }
+            NodeKind::SubscribePublicSignal { .. } => {
+                input_types.insert("target".into(), ValueType::Handle);
+                vec![]
+            }
             NodeKind::GetVariable { ty, .. } | NodeKind::GetBinding { ty, .. } => {
                 output_types.insert("out".into(), *ty);
                 vec!["out".into()]
@@ -217,6 +240,9 @@ impl Node {
                 inputs, outputs, ..
             }
             | NodeKind::CallFunction {
+                inputs, outputs, ..
+            }
+            | NodeKind::PublicCall {
                 inputs, outputs, ..
             }
             | NodeKind::CallTask {
@@ -509,6 +535,8 @@ impl NodeKind {
                 | Self::Yield
                 | Self::CallFunction { .. }
                 | Self::CallTask { .. }
+                | Self::PublicCall { .. }
+                | Self::SubscribePublicSignal { .. }
                 | Self::Return { .. }
         )
     }
@@ -520,12 +548,14 @@ impl NodeKind {
             Self::Delay
             | Self::HostTask { .. }
             | Self::WaitEvent { .. }
-            | Self::CallTask { .. } => pin == "completed",
+            | Self::CallTask { .. }
+            | Self::PublicCall { .. } => pin == "completed",
             Self::SetVariable { .. }
             | Self::HostCommand { .. }
             | Self::EmitEvent { .. }
             | Self::Yield
-            | Self::CallFunction { .. } => pin == "then",
+            | Self::CallFunction { .. }
+            | Self::SubscribePublicSignal { .. } => pin == "then",
             _ => false,
         }
     }

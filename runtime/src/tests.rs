@@ -1374,6 +1374,877 @@ fn synchronous_close_step_budget_is_shared_and_failure_still_retires() {
 }
 
 #[test]
+fn public_property_exact_source_signature_and_parent_only_preparing_setter() {
+    let mut ids = SequenceIdGenerator::new(74_000_000);
+    let target_source = owner(&mut ids);
+    let variable = ids.generate();
+    let export = ids.generate();
+    let import = ids.generate();
+    let input = ids.generate();
+    let output = ids.generate();
+    let signature = PublicInterfaceSignature {
+        qualified: QualifiedInterface {
+            project: target_source.project,
+            owner_asset: target_source.resource,
+            definition: target_source.definition,
+            export,
+        },
+        kind: InterfaceKind::Property,
+        inputs: vec![PortDeclaration {
+            id: input,
+            name: "value".into(),
+            data_type: PinType::Integer,
+        }],
+        outputs: vec![PortDeclaration {
+            id: output,
+            name: "value".into(),
+            data_type: PinType::Integer,
+        }],
+    };
+    let resource = FrozenResourceRef {
+        project: target_source.project,
+        resource: target_source.resource,
+        kind: ResourceKind::Ui,
+        version: ResourceVersion::Published {
+            revision: ids.generate::<OwnerId>().into_raw(),
+        },
+    };
+    let mut target_program = CompiledProgram::new(target_source);
+    target_program
+        .variables
+        .insert(variable, (ValueType::Int, Value::Int(0)));
+    target_program.public_interfaces.insert(
+        export,
+        CompiledPublicInterface {
+            signature: signature.clone(),
+            implementation: CompiledPublicImplementation::Property { variable },
+        },
+    );
+    let mut caller_program = CompiledProgram::new(owner(&mut ids));
+    caller_program.imports.insert(
+        import,
+        CompiledInterfaceImport {
+            resource,
+            signature: signature.clone(),
+        },
+    );
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    session.freeze_resources(vec![resource]).unwrap();
+    let caller = instance(
+        &mut session,
+        &mut host,
+        OwnerKind::Scene,
+        Arc::new(caller_program),
+    );
+    let candidate = session
+        .create_owner(OwnerKind::Ui, Some(caller.owner))
+        .unwrap();
+    let target = session
+        .register_instance(
+            candidate,
+            Arc::new(target_program.clone()),
+            Default::default(),
+            &host,
+        )
+        .unwrap();
+    session.attach_source_resource(target, resource).unwrap();
+    assert!(
+        session
+            .resolve_public_endpoint(caller, import, RuntimeHandle::Owner(candidate))
+            .is_err()
+    );
+    let lease = session
+        .resolve_public_setter(caller, import, RuntimeHandle::Owner(candidate))
+        .unwrap();
+    assert!(session.get_public_property(&lease).is_err());
+    let caller_scope = InvocationScope {
+        run: session.run_id(),
+        owner: caller.owner,
+        instance: caller,
+        invocation: ids.generate(),
+        task: ids.generate(),
+    };
+    let ticket = session
+        .begin_public_request(
+            caller_scope,
+            lease,
+            BTreeMap::from([(input, Value::Int(7))]),
+        )
+        .unwrap();
+    // Preparing setter is a direct atomic initialization, with a bounded caller receipt.
+    assert!(session.public.requests.is_empty());
+    assert_eq!(session.variable(target, variable).unwrap(), Value::Int(7));
+    let _ = ticket;
+    session.mount_owner(candidate, &mut host).unwrap();
+    let lease = session
+        .resolve_public_endpoint(caller, import, RuntimeHandle::Instance(target))
+        .unwrap();
+    assert_eq!(session.get_public_property(&lease).unwrap(), Value::Int(7));
+    let mut stale_resource = resource;
+    stale_resource.version = ResourceVersion::Published {
+        revision: ids.generate::<OwnerId>().into_raw(),
+    };
+    assert!(session.validate_resource(stale_resource).is_err());
+    let outsider_program = session.instances[&caller.instance].program.clone();
+    let outsider = self::instance(&mut session, &mut host, OwnerKind::Scene, outsider_program);
+    let other = session
+        .create_owner(OwnerKind::Ui, Some(caller.owner))
+        .unwrap();
+    let child = session
+        .register_instance(other, Arc::new(target_program), Default::default(), &host)
+        .unwrap();
+    session.attach_source_resource(child, resource).unwrap();
+    assert!(
+        session
+            .resolve_public_setter(outsider, import, RuntimeHandle::Owner(other))
+            .is_err()
+    );
+    session.close_owner(candidate, &mut host).unwrap();
+    assert!(session.get_public_property(&lease).is_err());
+}
+
+#[test]
+fn vm_public_setter_waits_for_target_fifo_and_resumes_before_mount_without_deadlock() {
+    let mut ids = SequenceIdGenerator::new(74_100_000);
+    let target_source = owner(&mut ids);
+    let export = ids.generate();
+    let import = ids.generate();
+    let input = ids.generate();
+    let output = ids.generate();
+    let variable = ids.generate();
+    let signature = PublicInterfaceSignature {
+        qualified: QualifiedInterface {
+            project: target_source.project,
+            owner_asset: target_source.resource,
+            definition: target_source.definition,
+            export,
+        },
+        kind: InterfaceKind::Property,
+        inputs: vec![PortDeclaration {
+            id: input,
+            name: "value".into(),
+            data_type: PinType::Integer,
+        }],
+        outputs: vec![PortDeclaration {
+            id: output,
+            name: "value".into(),
+            data_type: PinType::Integer,
+        }],
+    };
+    let resource = FrozenResourceRef {
+        project: target_source.project,
+        resource: target_source.resource,
+        kind: ResourceKind::Ui,
+        version: ResourceVersion::Published {
+            revision: ids.generate::<OwnerId>().into_raw(),
+        },
+    };
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    session.freeze_resources(vec![resource]).unwrap();
+    let mut host = NullHost;
+    let caller_owner = session.create_owner(OwnerKind::Scene, None).unwrap();
+    let child = session
+        .create_owner(OwnerKind::Ui, Some(caller_owner))
+        .unwrap();
+    let mut target = CompiledProgram::new(target_source);
+    target
+        .variables
+        .insert(variable, (ValueType::Int, Value::Int(0)));
+    target.public_interfaces.insert(
+        export,
+        CompiledPublicInterface {
+            signature: signature.clone(),
+            implementation: CompiledPublicImplementation::Property { variable },
+        },
+    );
+    let target = session
+        .register_instance(child, Arc::new(target), Default::default(), &host)
+        .unwrap();
+    session.attach_source_resource(target, resource).unwrap();
+    let mut caller = CompiledProgram::new(owner(&mut ids));
+    let finished = ids.generate();
+    caller
+        .variables
+        .insert(finished, (ValueType::Bool, Value::Bool(false)));
+    caller.imports.insert(
+        import,
+        CompiledInterfaceImport {
+            resource,
+            signature,
+        },
+    );
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "target",
+        NodeKind::Const {
+            value: Value::Handle(RuntimeHandle::Owner(child)),
+        },
+    ));
+    graph.add_node(Node::new(
+        "value",
+        NodeKind::Const {
+            value: Value::Int(17),
+        },
+    ));
+    graph.add_node(Node::new(
+        "call",
+        NodeKind::PublicCall {
+            import,
+            inputs: BTreeMap::from([
+                ("target".into(), ValueType::Handle),
+                (input.to_string(), ValueType::Int),
+            ]),
+            outputs: BTreeMap::new(),
+        },
+    ));
+    graph.add_node(Node::new(
+        "done",
+        NodeKind::Const {
+            value: Value::Bool(true),
+        },
+    ));
+    graph.add_node(Node::new(
+        "set",
+        NodeKind::SetVariable {
+            variable: finished,
+            ty: ValueType::Bool,
+        },
+    ));
+    graph.connect("target", "out", "call", "target").unwrap();
+    graph
+        .connect("value", "out", "call", &input.to_string())
+        .unwrap();
+    graph.connect("done", "out", "set", "value").unwrap();
+    graph.connect_execution("begin", "then", "call").unwrap();
+    graph.connect_execution("call", "completed", "set").unwrap();
+    let main = entry(&mut ids, &mut caller, graph, "begin");
+    let caller = session
+        .register_instance(caller_owner, Arc::new(caller), Default::default(), &host)
+        .unwrap();
+    session.mount_owner(caller_owner, &mut host).unwrap();
+    session.start(caller, main, Default::default()).unwrap();
+    drain(&mut session, &mut host);
+    assert_eq!(session.variable(target, variable).unwrap(), Value::Int(17));
+    assert_eq!(
+        session.variable(caller, finished).unwrap(),
+        Value::Bool(true)
+    );
+    assert_eq!(
+        session.owners.records[&child.owner].state,
+        OwnerState::Preparing
+    );
+    assert_eq!(session.observe().waiting, 0);
+}
+
+#[test]
+fn ui_create_public_initialization_then_mount_runs_ready_after_the_injected_value() {
+    #[derive(Default)]
+    struct Host {
+        create: Option<HostTaskHandle>,
+        mount: Option<OwnerHandle>,
+        mounted: usize,
+    }
+    impl HostDispatcher for Host {
+        fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+            builtin_operation_specs()
+                .into_iter()
+                .find(|spec| spec.operation == operation)
+        }
+        fn safe_point_required(&self) -> bool {
+            self.mount.is_some()
+        }
+        fn begin_task(
+            &mut self,
+            scope: &InvocationScope,
+            _: &EffectCallId,
+            _: HostOperation,
+            _: HostValues,
+        ) -> Result<HostTaskHandle, String> {
+            let ticket = HostTaskHandle {
+                instance: scope.instance,
+                task: cell_id::SystemIdGenerator.generate(),
+                generation: 1,
+            };
+            self.create = Some(ticket);
+            Ok(ticket)
+        }
+        fn command(
+            &mut self,
+            _: &InvocationScope,
+            _: &EffectCallId,
+            _: HostOperation,
+            values: HostValues,
+        ) -> Result<HostValues, String> {
+            if let Some(Value::Handle(RuntimeHandle::Owner(owner))) = values.get("instance") {
+                self.mount = Some(*owner);
+                Ok(Default::default())
+            } else {
+                Err("invalid UI instance".into())
+            }
+        }
+        fn mount_owner(&mut self, _: OwnerHandle) -> Result<(), String> {
+            self.mounted += 1;
+            Ok(())
+        }
+    }
+    let mut ids = SequenceIdGenerator::new(74_200_000);
+    let ui_source = owner(&mut ids);
+    let export = ids.generate();
+    let import = ids.generate();
+    let input = ids.generate();
+    let output = ids.generate();
+    let target_variable = ids.generate();
+    let signature = PublicInterfaceSignature {
+        qualified: QualifiedInterface {
+            project: ui_source.project,
+            owner_asset: ui_source.resource,
+            definition: ui_source.definition,
+            export,
+        },
+        kind: InterfaceKind::Property,
+        inputs: vec![PortDeclaration {
+            id: input,
+            name: "engine".into(),
+            data_type: PinType::Handle,
+        }],
+        outputs: vec![PortDeclaration {
+            id: output,
+            name: "engine".into(),
+            data_type: PinType::Handle,
+        }],
+    };
+    let resource = FrozenResourceRef {
+        project: ui_source.project,
+        resource: ui_source.resource,
+        kind: ResourceKind::Ui,
+        version: ResourceVersion::Published {
+            revision: ids.generate::<OwnerId>().into_raw(),
+        },
+    };
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    session.freeze_resources(vec![resource]).unwrap();
+    let caller_owner = session.create_owner(OwnerKind::Scene, None).unwrap();
+    let mut caller_program = CompiledProgram::new(owner(&mut ids));
+    caller_program.imports.insert(
+        import,
+        CompiledInterfaceImport {
+            resource,
+            signature: signature.clone(),
+        },
+    );
+    caller_program.required_specs = builtin_operation_specs()
+        .into_iter()
+        .filter(|spec| {
+            matches!(
+                spec.operation,
+                HostOperation::UiCreate | HostOperation::UiMount
+            )
+        })
+        .collect();
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "resource",
+        NodeKind::Const {
+            value: Value::Resource(resource),
+        },
+    ));
+    graph.add_node(Node::new(
+        "create",
+        NodeKind::HostTask {
+            operation: HostOperation::UiCreate,
+            inputs: BTreeMap::from([("resource".into(), ValueType::Resource)]),
+            outputs: BTreeMap::from([("instance".into(), ValueType::Handle)]),
+        },
+    ));
+    graph.add_node(Node::new("engine", NodeKind::OwnerValue));
+    graph.add_node(Node::new(
+        "inject",
+        NodeKind::PublicCall {
+            import,
+            inputs: BTreeMap::from([
+                ("target".into(), ValueType::Handle),
+                (input.to_string(), ValueType::Handle),
+            ]),
+            outputs: Default::default(),
+        },
+    ));
+    graph.add_node(Node::new(
+        "region",
+        NodeKind::Const {
+            value: Value::Name("main".into()),
+        },
+    ));
+    graph.add_node(Node::new(
+        "mount",
+        NodeKind::HostCommand {
+            operation: HostOperation::UiMount,
+            inputs: BTreeMap::from([
+                ("instance".into(), ValueType::Handle),
+                ("region".into(), ValueType::Name),
+            ]),
+            outputs: Default::default(),
+        },
+    ));
+    for (from, from_port, to, to_port) in [
+        ("resource", "out", "create", "resource"),
+        ("create", "instance", "inject", "target"),
+        ("engine", "out", "inject", &input.to_string()),
+        ("create", "instance", "mount", "instance"),
+        ("region", "out", "mount", "region"),
+    ] {
+        graph.connect(from, from_port, to, to_port).unwrap();
+    }
+    graph.connect_execution("begin", "then", "create").unwrap();
+    graph
+        .connect_execution("create", "completed", "inject")
+        .unwrap();
+    graph
+        .connect_execution("inject", "completed", "mount")
+        .unwrap();
+    let entry = entry(&mut ids, &mut caller_program, graph, "begin");
+    let mut host = Host::default();
+    let caller = session
+        .register_instance(
+            caller_owner,
+            Arc::new(caller_program),
+            Default::default(),
+            &host,
+        )
+        .unwrap();
+    session.mount_owner(caller_owner, &mut host).unwrap();
+    session.start(caller, entry, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    let ticket = host.create.take().unwrap();
+    // UiCreate installation occurs outside the VM borrow and remains Preparing.
+    let child = session
+        .create_owner(OwnerKind::Ui, Some(caller_owner))
+        .unwrap();
+    session.prepare_owner(child, &mut host).unwrap();
+    let mut ui = CompiledProgram::new(ui_source);
+    ui.variables
+        .insert(target_variable, (ValueType::Handle, Value::None));
+    ui.public_interfaces.insert(
+        export,
+        CompiledPublicInterface {
+            signature,
+            implementation: CompiledPublicImplementation::Property {
+                variable: target_variable,
+            },
+        },
+    );
+    let ui = session
+        .register_instance(child, Arc::new(ui), Default::default(), &host)
+        .unwrap();
+    session.attach_source_resource(ui, resource).unwrap();
+    session
+        .complete_host_task(
+            ticket,
+            Ok(BTreeMap::from([(
+                "instance".into(),
+                Value::Handle(RuntimeHandle::Owner(child)),
+            )])),
+        )
+        .unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(
+        session.variable(ui, target_variable).unwrap(),
+        Value::Handle(RuntimeHandle::Owner(caller_owner))
+    );
+    assert_eq!(
+        session.owners.records[&child.owner].state,
+        OwnerState::Preparing
+    );
+    assert_eq!(host.mount, Some(child));
+    host.mount = None;
+    session.mount_owner(child, &mut host).unwrap();
+    assert_eq!(
+        session.variable(ui, target_variable).unwrap(),
+        Value::Handle(RuntimeHandle::Owner(caller_owner))
+    );
+    assert_eq!(
+        session.owners.records[&child.owner].state,
+        OwnerState::Ready
+    );
+    drain(&mut session, &mut host);
+    assert_eq!(session.observe().waiting, 0);
+    assert_eq!(session.observe().tasks, 0);
+}
+
+#[test]
+fn public_signal_uses_exact_source_and_stable_port_mapping_with_fresh_receiver_invocations() {
+    let mut ids = SequenceIdGenerator::new(74_300_000);
+    let source = owner(&mut ids);
+    let export = ids.generate();
+    let import = ids.generate();
+    let source_event = ids.generate();
+    let source_port = ids.generate();
+    let export_port = ids.generate();
+    let receiver_event = ids.generate();
+    let receiver_port = ids.generate();
+    let variable = ids.generate();
+    let signature = PublicInterfaceSignature {
+        qualified: QualifiedInterface {
+            project: source.project,
+            owner_asset: source.resource,
+            definition: source.definition,
+            export,
+        },
+        kind: InterfaceKind::Event,
+        inputs: vec![PortDeclaration {
+            id: export_port,
+            name: "rpm".into(),
+            data_type: PinType::Integer,
+        }],
+        outputs: vec![],
+    };
+    let resource = FrozenResourceRef {
+        project: source.project,
+        resource: source.resource,
+        kind: ResourceKind::Scene,
+        version: ResourceVersion::Published {
+            revision: ids.generate::<OwnerId>().into_raw(),
+        },
+    };
+    let mut sender = CompiledProgram::new(source);
+    sender.event_schemas.insert(
+        source_event,
+        vec![EntryPort {
+            id: source_port,
+            name: "rpm".into(),
+            ty: ValueType::Int,
+        }],
+    );
+    sender.public_interfaces.insert(
+        export,
+        CompiledPublicInterface {
+            signature: signature.clone(),
+            implementation: CompiledPublicImplementation::Event {
+                event: source_event,
+                port_map: BTreeMap::from([(export_port, source_port)]),
+            },
+        },
+    );
+    let mut receiver = CompiledProgram::new(owner(&mut ids));
+    receiver.imports.insert(
+        import,
+        CompiledInterfaceImport {
+            resource,
+            signature,
+        },
+    );
+    receiver
+        .variables
+        .insert(variable, (ValueType::Int, Value::Int(0)));
+    let ports = vec![EntryPort {
+        id: receiver_port,
+        name: "rpm".into(),
+        ty: ValueType::Int,
+    }];
+    receiver.event_schemas.insert(receiver_event, ports.clone());
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "input",
+        NodeKind::Input {
+            name: receiver_port.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    graph.add_node(Node::new(
+        "set",
+        NodeKind::SetVariable {
+            variable,
+            ty: ValueType::Int,
+        },
+    ));
+    graph.connect("input", "out", "set", "value").unwrap();
+    graph.connect_execution("begin", "then", "set").unwrap();
+    let entry = entry(&mut ids, &mut receiver, graph, "begin");
+    receiver.entries.get_mut(&entry).unwrap().inputs = ports;
+    receiver.handlers.push(CompiledHandler {
+        event: receiver_event,
+        entry,
+        order: 0,
+        host_event: "local.signal".into(),
+        target: None,
+    });
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    session.freeze_resources(vec![resource]).unwrap();
+    let mut host = NullHost;
+    let owner = session.create_owner(OwnerKind::Scene, None).unwrap();
+    let sender = session
+        .register_instance(owner, Arc::new(sender), Default::default(), &host)
+        .unwrap();
+    session.attach_source_resource(sender, resource).unwrap();
+    session.mount_owner(owner, &mut host).unwrap();
+    let receiver = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(receiver));
+    let lease = session
+        .resolve_public_endpoint(receiver, import, RuntimeHandle::Owner(owner))
+        .unwrap();
+    session
+        .subscribe_public_signal(lease.clone(), receiver_event)
+        .unwrap();
+    session
+        .subscribe_public_signal(lease, receiver_event)
+        .unwrap();
+    for rpm in [10, 20, 30] {
+        session
+            .emit(
+                sender,
+                source_event,
+                BTreeMap::from([(source_port, Value::Int(rpm))]),
+            )
+            .unwrap();
+    }
+    drain(&mut session, &mut host);
+    assert_eq!(
+        session.variable(receiver, variable).unwrap(),
+        Value::Int(30)
+    );
+    assert_eq!(
+        session.take_completed().len(),
+        3,
+        "signals create new invocations rather than accumulating WaitEvent loop budgets"
+    );
+    let epoch = session.query_epoch;
+    session.close_owner(owner, &mut host).unwrap();
+    assert!(session.query_epoch > epoch);
+    assert!(
+        session
+            .resolve_public_endpoint(receiver, import, RuntimeHandle::Owner(owner))
+            .is_err()
+    );
+    assert_eq!(session.observe().waiting, 0);
+}
+
+#[test]
+fn host_install_failure_is_exact_invocation_and_preserves_independent_scene_owner() {
+    let mut ids = SequenceIdGenerator::new(74_400_000);
+    let (program, var, entry) = boundary_program(&mut ids);
+    let mut host = BoundaryHost::default();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let caller = instance(&mut session, &mut host, OwnerKind::Scene, program);
+    session.start(caller, entry, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    let scope = session.scheduler.tasks.values().next().unwrap().scope;
+    let mut wrong = scope;
+    wrong.invocation = ids.generate();
+    assert!(
+        session
+            .report_host_install_failure(wrong, "late result".into())
+            .is_err()
+    );
+    assert_eq!(session.observe().tasks, 1);
+    session
+        .report_host_install_failure(scope, "mount candidate exceeds memory budget".into())
+        .unwrap();
+    assert_eq!(session.observe().owners, 1);
+    assert_eq!(session.observe().instances, 1);
+    assert_eq!(session.observe().tasks, 0);
+    assert_eq!(session.variable(caller, var).unwrap(), Value::Int(0));
+    assert_eq!(
+        session.observe().diagnostics.last().unwrap().scope,
+        Some(scope)
+    );
+    assert!(
+        session
+            .report_host_install_failure(scope, "duplicate".into())
+            .is_err()
+    );
+    host.pending = false;
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(session.variable(caller, var).unwrap(), Value::Int(0));
+    assert_ne!(session.observe().state, RunState::Stopped);
+}
+
+#[test]
+fn public_function_queued_call_returns_stable_ports_and_selects_exact_historical_source() {
+    let mut ids = SequenceIdGenerator::new(74_500_000);
+    let source = owner(&mut ids);
+    let export = ids.generate();
+    let import = ids.generate();
+    let input = ids.generate();
+    let output = ids.generate();
+    let result_variable = ids.generate();
+    let signature = PublicInterfaceSignature {
+        qualified: QualifiedInterface {
+            project: source.project,
+            owner_asset: source.resource,
+            definition: source.definition,
+            export,
+        },
+        kind: InterfaceKind::Function,
+        inputs: vec![PortDeclaration {
+            id: input,
+            name: "value".into(),
+            data_type: PinType::Integer,
+        }],
+        outputs: vec![PortDeclaration {
+            id: output,
+            name: "result".into(),
+            data_type: PinType::Integer,
+        }],
+    };
+    let old = FrozenResourceRef {
+        project: source.project,
+        resource: source.resource,
+        kind: ResourceKind::Blueprint,
+        version: ResourceVersion::Published {
+            revision: ids.generate::<OwnerId>().into_raw(),
+        },
+    };
+    let mut current = old;
+    current.version = ResourceVersion::Published {
+        revision: ids.generate::<OwnerId>().into_raw(),
+    };
+    let mut target = CompiledProgram::new(source);
+    let graph_id = ids.generate();
+    let entry = EntryKey::Function(export);
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "input",
+        NodeKind::Input {
+            name: input.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    graph.add_node(Node::new(
+        "one",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
+    graph.add_node(Node::new("add", NodeKind::Add));
+    graph.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(output.to_string(), ValueType::Int)]),
+        },
+    ));
+    graph.connect("input", "out", "add", "lhs").unwrap();
+    graph.connect("one", "out", "add", "rhs").unwrap();
+    graph
+        .connect("add", "sum", "return", &output.to_string())
+        .unwrap();
+    graph.connect_execution("begin", "then", "return").unwrap();
+    target.graphs.insert(graph_id, Arc::new(graph));
+    target.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: graph_id,
+            node: "begin".into(),
+            inputs: vec![EntryPort {
+                id: input,
+                name: "value".into(),
+                ty: ValueType::Int,
+            }],
+            outputs: vec![EntryPort {
+                id: output,
+                name: "result".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+    target.public_interfaces.insert(
+        export,
+        CompiledPublicInterface {
+            signature: signature.clone(),
+            implementation: CompiledPublicImplementation::Entry { entry },
+        },
+    );
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    session.freeze_resources(vec![old, current]).unwrap();
+    let mut host = NullHost;
+    let owner = session.create_owner(OwnerKind::Application, None).unwrap();
+    let old_instance = session
+        .register_instance(owner, Arc::new(target.clone()), Default::default(), &host)
+        .unwrap();
+    session.attach_source_resource(old_instance, old).unwrap();
+    let current_instance = session
+        .register_instance(owner, Arc::new(target), Default::default(), &host)
+        .unwrap();
+    session
+        .attach_source_resource(current_instance, current)
+        .unwrap();
+    session.mount_owner(owner, &mut host).unwrap();
+    let mut caller = CompiledProgram::new(self::owner(&mut ids));
+    caller
+        .variables
+        .insert(result_variable, (ValueType::Int, Value::Int(0)));
+    caller.imports.insert(
+        import,
+        CompiledInterfaceImport {
+            resource: old,
+            signature,
+        },
+    );
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "target",
+        NodeKind::Const {
+            value: Value::Handle(RuntimeHandle::Owner(owner)),
+        },
+    ));
+    graph.add_node(Node::new(
+        "value",
+        NodeKind::Const {
+            value: Value::Int(41),
+        },
+    ));
+    graph.add_node(Node::new(
+        "call",
+        NodeKind::PublicCall {
+            import,
+            inputs: BTreeMap::from([
+                ("target".into(), ValueType::Handle),
+                (input.to_string(), ValueType::Int),
+            ]),
+            outputs: BTreeMap::from([(output.to_string(), ValueType::Int)]),
+        },
+    ));
+    graph.add_node(Node::new(
+        "set",
+        NodeKind::SetVariable {
+            variable: result_variable,
+            ty: ValueType::Int,
+        },
+    ));
+    graph.connect("target", "out", "call", "target").unwrap();
+    graph
+        .connect("value", "out", "call", &input.to_string())
+        .unwrap();
+    graph
+        .connect("call", &output.to_string(), "set", "value")
+        .unwrap();
+    graph.connect_execution("begin", "then", "call").unwrap();
+    graph.connect_execution("call", "completed", "set").unwrap();
+    let main = self::entry(&mut ids, &mut caller, graph, "begin");
+    let caller = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(caller));
+    assert!(
+        session
+            .resolve_public_endpoint(caller, import, RuntimeHandle::Instance(current_instance))
+            .is_err()
+    );
+    let lease = session
+        .resolve_public_endpoint(caller, import, RuntimeHandle::Owner(owner))
+        .unwrap();
+    assert_eq!(lease.target_for_test(), old_instance);
+    session.start(caller, main, Default::default()).unwrap();
+    drain(&mut session, &mut host);
+    assert_eq!(
+        session.variable(caller, result_variable).unwrap(),
+        Value::Int(42)
+    );
+    assert_eq!(session.observe().waiting, 0);
+    assert!(session.public.requests.is_empty());
+}
+
+#[test]
 fn frozen_resource_manifest_cannot_be_extended_or_substituted_after_preparation() {
     let mut ids = SequenceIdGenerator::new(72_000_000);
     let source = owner(&mut ids);

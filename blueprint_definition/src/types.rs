@@ -209,6 +209,10 @@ pub enum NodeTemplate {
     CallFunction,
     CallTask,
     Return,
+    PublicCall,
+    GetPublicProperty,
+    SetPublicProperty,
+    SubscribePublicSignal,
 }
 
 impl NodeTemplate {
@@ -232,7 +236,7 @@ impl NodeTemplate {
         Self::Append,
     ];
 
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 41] = [
         Self::BeginPlay,
         Self::Branch,
         Self::Boolean,
@@ -270,6 +274,10 @@ impl NodeTemplate {
         Self::CallFunction,
         Self::CallTask,
         Self::Return,
+        Self::PublicCall,
+        Self::GetPublicProperty,
+        Self::SetPublicProperty,
+        Self::SubscribePublicSignal,
     ];
     pub fn requires_definition_context(self) -> bool {
         !Self::LEGACY_ALL.contains(&self)
@@ -290,6 +298,10 @@ impl NodeTemplate {
                 | Self::CallTask
                 | Self::Return
                 | Self::Convert
+                | Self::PublicCall
+                | Self::GetPublicProperty
+                | Self::SetPublicProperty
+                | Self::SubscribePublicSignal
         )
     }
     pub const fn title(self) -> &'static str {
@@ -331,6 +343,10 @@ impl NodeTemplate {
             Self::CallFunction => "调用函数",
             Self::CallTask => "调用任务",
             Self::Return => "返回",
+            Self::PublicCall => "调用公开接口",
+            Self::GetPublicProperty => "读取公开属性",
+            Self::SetPublicProperty => "写入公开属性",
+            Self::SubscribePublicSignal => "订阅公开信号",
         }
     }
 
@@ -373,20 +389,28 @@ impl NodeTemplate {
             Self::CallFunction => "调用函数；引用声明与注册的类型签名",
             Self::CallTask => "调用任务；引用声明与注册的类型签名",
             Self::Return => "返回；引用声明与注册的类型签名",
+            Self::PublicCall
+            | Self::GetPublicProperty
+            | Self::SetPublicProperty
+            | Self::SubscribePublicSignal => "经授权冻结的公开接口；完整资源、定义、接口和端口身份",
         }
     }
 
     pub const fn category(self) -> NodeCategory {
         match self {
-            Self::BeginPlay | Self::EventParameter | Self::EmitEvent | Self::WaitEvent => {
-                NodeCategory::Events
-            }
+            Self::BeginPlay
+            | Self::EventParameter
+            | Self::EmitEvent
+            | Self::WaitEvent
+            | Self::SubscribePublicSignal => NodeCategory::Events,
             Self::Branch
             | Self::SetVariable
             | Self::Yield
             | Self::CallFunction
             | Self::CallTask
-            | Self::Return => NodeCategory::Flow,
+            | Self::Return
+            | Self::PublicCall
+            | Self::SetPublicProperty => NodeCategory::Flow,
             Self::Boolean
             | Self::Integer
             | Self::Float
@@ -399,7 +423,8 @@ impl NodeTemplate {
             | Self::GetVariable
             | Self::SelfValue
             | Self::OwnerValue
-            | Self::GetBinding => NodeCategory::Data,
+            | Self::GetBinding
+            | Self::GetPublicProperty => NodeCategory::Data,
             Self::Add
             | Self::Multiply
             | Self::Subtract
@@ -586,6 +611,7 @@ pub enum NodeProperty {
     Type(PinType),
     Comparison(CompareMode),
     HostCall(HostCallProperty),
+    PublicInterface(crate::PublicInterfaceProperty),
     None,
 }
 
@@ -706,6 +732,10 @@ impl NodeProperty {
                 .operation
                 .map(|op| format!("{} v{}", op.identifier(), call.version))
                 .unwrap_or_else(|| "未选择宿主操作".into()),
+            Self::PublicInterface(p) => p
+                .import
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "未选择公开接口".into()),
             Self::None => "—".into(),
         }
     }
@@ -732,6 +762,10 @@ impl NodeProperty {
             NodeTemplate::CallFunction | NodeTemplate::CallTask | NodeTemplate::Return => {
                 Self::Export(None)
             }
+            NodeTemplate::PublicCall
+            | NodeTemplate::GetPublicProperty
+            | NodeTemplate::SetPublicProperty
+            | NodeTemplate::SubscribePublicSignal => Self::PublicInterface(Default::default()),
             NodeTemplate::Convert => Self::Type(PinType::String),
             NodeTemplate::Compare => Self::Comparison(CompareMode::Equal),
             NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {

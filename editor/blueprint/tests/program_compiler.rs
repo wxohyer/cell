@@ -667,7 +667,7 @@ fn all_templates_roundtrip_as_definition_preserving_legacy_static_pin_encoding()
         BlueprintProjectAdapter::definition_authoring()
             .minimum_document_epoch(&bytes)
             .unwrap(),
-        9
+        10
     );
 }
 #[test]

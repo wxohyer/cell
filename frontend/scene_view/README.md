@@ -6,3 +6,37 @@ supplies one authorized SceneResourceSnapshot and the Host's GPU frame; no proje
 command, document storage, history or queue submission is owned here. This is a
 low-level reusable view package, not another editor. Validate with
 `cargo test --locked -p scene_view` and Cell Editor Scene/Prefab integration tests.
+
+## Frozen runtime instances
+
+[`RuntimeSceneState`](src/runtime_overrides.rs) owns one immutable source lease,
+local Transform/Active overrides, per-Animator phase integrators, one scene clock,
+and an atomic projection/FX sample. It owns no Project writer or author body.
+Scene execution and application Scene/Prefab owners consume this same driver;
+Run/Owner-qualified handles and lifecycle authorization belong to their Host.
+
+Entity getters return local TRS and the local active flag. Parent inactivity
+suppresses the entire subtree's geometry, Gaussian, light and FX output. Enabling
+an originally inactive entity is supported by rebuilding the projection from
+its immutable source. Enabled unsupported Custom/Controller components, invalid
+clips/targets, failed sampling and resource-budget failures reject the complete
+candidate and retain the previous phase, frame and sample epoch.
+
+Each Animator retains clip, phase, cycle count, speed, loop and playback state.
+Pause/Resume preserves phase; speed is finite and nonnegative (zero is legal),
+and only changes future elapsed integration. Seek accepts `[0, duration]` without
+clamping, preserves cycle count and playback state, and samples the endpoint
+exactly; the next positive looping advance wraps. Play restarts even the same
+clip and resets cycle count; Stop returns to zero while retaining clip/speed/loop.
+Inactive Animator clocks freeze until their hierarchy is re-enabled. The global
+scene pause freezes all simulation clocks while runtime setters can still
+resample a paused frame. Declared scene-clock FX use scene time; Animator-bound FX
+use only their own instance phase/cycles. Runtime Once FX do not silently repeat.
+
+Runtime Prefab children retain `ProjectedEntityId::Prefab { instance, entity }`
+and component equivalents. No internal entity is added to author
+`local_to_entity`. Dynamic Prefab owners use their own frozen driver; mounting,
+namespace remapping and parent composition belong to the application Host.
+Nested Prefab definitions remain unsupported. GPU submission and cameras stay
+outside this module; `sample_epoch` includes paused pose/control changes and
+resident-resource updates so a renderer can invalidate a cached frame.

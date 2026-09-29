@@ -615,6 +615,7 @@ fn schema_three_migration_copy_and_exact_resource_versions_are_preserved() {
     );
     let bytes = adapter.encode_definition(&document).unwrap();
     let mut map = cell_project::ProjectDocumentIdentityMap {
+        destination_project: None,
         assets: [(asset, copy), (resource, new_resource)].into(),
         revisions: Default::default(),
     };
@@ -884,4 +885,59 @@ fn fresh_standalone_mode_advertises_epoch_nine_but_old_images_keep_their_floor()
     let modern_bytes = modern.create_document(asset).unwrap();
     assert_eq!(modern.minimum_document_epoch(&old_bytes).unwrap(), 3);
     assert_eq!(modern.minimum_document_epoch(&modern_bytes).unwrap(), 8);
+}
+
+#[test]
+fn local_reference_create_one_candidate_contains_binding_slot_and_exact_graph_node_and_rejects_foreign()
+ {
+    let mut ids = SequenceIdGenerator::new(9_900_000);
+    let host = Host {
+        owner: ids.next_raw(),
+        live: [7].into(),
+    };
+    let body: EmbeddedBehavior<ProjectDomainAssetReference, u64> = fresh_author_behavior();
+    let graph = body.definition.graphs[0].id;
+    let target = blueprint_editor::graph_semantic_ref(
+        host.owner,
+        GraphTarget::Definition {
+            definition: body.definition.id,
+            graph,
+        },
+    );
+    let request = request(
+        target,
+        "behavior.local_reference_create",
+        [
+            (
+                name("behavior.name"),
+                SemanticValue::Text("Local Widget".into()),
+            ),
+            (
+                name("behavior.target"),
+                SemanticValue::Reference(Box::new(local(host.owner, 7))),
+            ),
+            (name("blueprint.position_x"), SemanticValue::Number(40.)),
+            (name("blueprint.position_y"), SemanticValue::Number(80.)),
+        ]
+        .into(),
+        0,
+    );
+    let result = apply_behavior_request(host.owner, 0, Some(&body), &request, &host).unwrap();
+    let next = result.behavior.as_ref().unwrap();
+    assert_eq!(next.definition.bindings.len(), 1);
+    let binding = next.definition.bindings[0].id;
+    assert_eq!(next.slot.targets[&binding], 7);
+    let node = &next.definition.graphs[0].data.nodes[0];
+    assert_eq!(node.position, [40., 80.]);
+    assert_eq!(node.property, NodeProperty::Binding(Some(binding)));
+    assert_eq!(node.pin(0).unwrap().data_type, PinType::Handle);
+    assert!(!result.diff.changes.is_empty());
+    assert!(body.definition.bindings.is_empty());
+    let mut bad = request.clone();
+    bad.arguments.insert(
+        name("behavior.target"),
+        SemanticValue::Reference(Box::new(local(ids.next_raw(), 7))),
+    );
+    assert!(apply_behavior_request(host.owner, 0, Some(&body), &bad, &host).is_err());
+    assert!(body.slot.targets.is_empty());
 }

@@ -255,6 +255,7 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
             key,
             FrozenRunAsset {
                 key,
+                path: db::AssetPath::new("Scenes/Test.scene").unwrap(),
                 kind: asset_kind,
                 domain: "test".into(),
                 saved_revision: None,

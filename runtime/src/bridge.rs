@@ -77,6 +77,56 @@ impl RuntimeHost<'_> {
     }
 }
 impl Host for RuntimeHost<'_> {
+    fn get_public_property(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        import: blueprint_definition::ImportId,
+        target: RuntimeHandle,
+    ) -> Result<Value, String> {
+        self.scope(scope)?;
+        let lease = self
+            .session
+            .resolve_public_endpoint(scope.instance, import, target)
+            .map_err(|e| e.to_string())?;
+        self.session
+            .get_public_property(&lease)
+            .map_err(|e| e.to_string())
+    }
+    fn begin_public_call(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        import: blueprint_definition::ImportId,
+        target: RuntimeHandle,
+        values: NamedValues,
+    ) -> Result<HostTaskHandle, String> {
+        self.scope(scope)?;
+        let lease = self
+            .session
+            .resolve_public_setter(scope.instance, import, target)
+            .map_err(|e| e.to_string())?;
+        self.session
+            .begin_public_request(*scope, lease, values)
+            .map_err(|e| e.to_string())
+    }
+    fn subscribe_public_signal(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        import: blueprint_definition::ImportId,
+        target: RuntimeHandle,
+        event: EventId,
+    ) -> Result<(), String> {
+        self.scope(scope)?;
+        let lease = self
+            .session
+            .resolve_public_endpoint(scope.instance, import, target)
+            .map_err(|e| e.to_string())?;
+        self.session
+            .subscribe_public_signal(lease, event)
+            .map_err(|e| e.to_string())
+    }
     fn safe_point_required(&self) -> bool {
         self.session.cleanup_owner.is_none() && self.dispatcher.safe_point_required()
     }
@@ -158,11 +208,13 @@ impl Host for RuntimeHost<'_> {
         self.dispatcher.operation_spec(op)
     }
     fn state_epoch(&self, scope: &InvocationScope) -> u64 {
-        self.session
-            .instances
-            .get(&scope.instance.instance)
-            .filter(|i| i.handle == scope.instance)
-            .map_or(0, |i| i.state_epoch)
+        self.session.query_epoch.saturating_add(
+            self.session
+                .instances
+                .get(&scope.instance.instance)
+                .filter(|i| i.handle == scope.instance)
+                .map_or(0, |i| i.state_epoch),
+        )
     }
     fn query(
         &mut self,
@@ -189,6 +241,14 @@ impl Host for RuntimeHost<'_> {
         args: HostValues,
     ) -> Result<HostValues, String> {
         self.scope(scope)?;
+        if self.session.public.requests.values().any(|request| {
+            request.target_scope.invocation == scope.invocation && request.lease.is_function()
+        }) && matches!(
+            op,
+            HostOperation::UiClose | HostOperation::UiMount | HostOperation::SceneReplace
+        ) {
+            return Err("public synchronous function cannot queue a lifecycle boundary".into());
+        }
         if self.session.cleanup_owner.is_some()
             && matches!(
                 op,
@@ -234,6 +294,9 @@ impl Host for RuntimeHost<'_> {
         Ok(ticket)
     }
     fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
+        if self.session.cancel_public_ticket(ticket) {
+            return;
+        }
         self.dispatcher.cancel_task(scope, ticket);
     }
 }

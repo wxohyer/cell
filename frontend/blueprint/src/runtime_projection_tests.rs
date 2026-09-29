@@ -5,7 +5,7 @@ use blueprint_editor::{NodeTemplate, PinType};
 #[test]
 fn legacy_templates_remain_present_and_every_runtime_template_has_visible_paint() {
     assert_eq!(NodeTemplate::LEGACY_ALL.len(), 17);
-    assert_eq!(NodeTemplate::ALL.len(), 37);
+    assert_eq!(NodeTemplate::ALL.len(), 41);
     for template in NodeTemplate::LEGACY_ALL {
         assert!(NodeTemplate::ALL.contains(&template));
     }

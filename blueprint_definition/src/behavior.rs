@@ -159,7 +159,8 @@ impl BlueprintDefinition {
             .saturating_add(self.events.len())
             .saturating_add(self.interfaces.len())
             .saturating_add(self.handlers.len())
-            .saturating_add(self.bindings.len());
+            .saturating_add(self.bindings.len())
+            .saturating_add(self.imports.len());
         if total > limits.declarations {
             return Err(DefinitionError::Budget);
         }
@@ -276,6 +277,9 @@ impl BlueprintDefinition {
                 }
             }
         }
+        for import in &self.imports {
+            identity!(import.id);
+        }
         for handler in &self.handlers {
             identity!(handler.id);
             let graph = self.graph(handler.graph).ok_or_else(|| {
@@ -336,7 +340,11 @@ impl BlueprintDefinition {
 }
 impl BlueprintDefinition {
     pub fn total_text_bytes(&self) -> usize {
-        let mut bytes = 0usize;
+        let mut bytes = self
+            .imports
+            .iter()
+            .map(|i| i.name.len().saturating_add(i.signature.text_bytes()))
+            .fold(0usize, usize::saturating_add);
         for graph in &self.graphs {
             bytes = bytes.saturating_add(graph.name.len());
             for node in &graph.data.nodes {

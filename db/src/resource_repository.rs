@@ -77,7 +77,7 @@ where
                     catalog_hash: BlobId,
                 }
                 let head: Head = serde_json::from_slice(&head_bytes)?;
-                if !(2..=9).contains(&head.schema_version) {
+                if !(2..=10).contains(&head.schema_version) {
                     return Err(ResourceError::InconsistentCatalog(
                         "unsupported managed project Head".into(),
                     ));
@@ -967,9 +967,9 @@ mod tests {
     }
 
     #[test]
-    fn managed_epoch_eight_and_nine_read_back_without_enabling_cached_raw_writers() {
+    fn managed_epochs_eight_to_ten_read_back_without_enabling_cached_raw_writers() {
         pollster::block_on(async {
-            for epoch in [8, 9] {
+            for epoch in [8, 9, 10] {
                 let mut repository = ResourceRepository::create(
                     MemoryStorage::default(),
                     SequenceIdGenerator::new(9_990_000),

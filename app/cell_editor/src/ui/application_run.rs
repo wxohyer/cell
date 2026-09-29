@@ -4,6 +4,7 @@ pub(super) use crate::application_run_control::AuthorStartGate;
 use crate::application_run_control::{LiveApplicationUi, PreparingRun};
 
 use cell_runtime::RunState;
+use eui::UiAction;
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 const RUN_VIEW: &str = "application-run";
 impl CellEditor {
@@ -27,6 +28,8 @@ impl CellEditor {
             || self.author_views.has_unconfirmed_canvas_draft(scene)
             || self.blueprint_inspector_rows.has_unconfirmed_draft(scene)
             || self.blueprint_views.has_unconfirmed_draft(scene)
+            || self.scene_ui.has_unconfirmed_author_draft(scene)
+            || self.editor_documents.scene_draft().is_some()
         {
             AuthorStartGate::DraftActive
         } else {
@@ -79,25 +82,7 @@ impl CellEditor {
             session_generation: generation,
             token,
         });
-        let specs = ::blueprint::builtin_operation_specs()
-            .into_iter()
-            .filter(|spec| {
-                matches!(
-                    spec.operation,
-                    ::blueprint::HostOperation::UiCreate
-                        | ::blueprint::HostOperation::UiMount
-                        | ::blueprint::HostOperation::UiClose
-                        | ::blueprint::HostOperation::UiGetText
-                        | ::blueprint::HostOperation::UiSetText
-                        | ::blueprint::HostOperation::UiGetValue
-                        | ::blueprint::HostOperation::UiSetValue
-                        | ::blueprint::HostOperation::UiSetVisible
-                        | ::blueprint::HostOperation::UiSetEnabled
-                        | ::blueprint::HostOperation::UiFocus
-                        | ::blueprint::HostOperation::RuntimeLog
-                )
-            })
-            .collect::<Vec<_>>();
+        let specs = ::blueprint::builtin_operation_specs();
         let result = self.application_run_ui.tasks.dispatch(move || async move {
             let result = async {
                 let input = crate::run_input::resolve_main(
@@ -110,7 +95,18 @@ impl CellEditor {
                 .await
                 .map_err(|error| error.to_string())?;
                 context.check(0).map_err(|error| error.to_string())?;
-                let prepared = crate::run_compile::prepare_run(Arc::new(input), &specs)?;
+                let mut prepared = crate::run_compile::prepare_run(Arc::new(input), &specs)?;
+                if prepared.entry == crate::run_compile::RunEntryKind::Scene {
+                    let key = prepared.frozen.root;
+                    let scene = crate::frozen_scene_input::prepare_scene(
+                        &prepared.frozen,
+                        session.as_ref(),
+                        key,
+                        context.clone(),
+                    )
+                    .await?;
+                    prepared.scenes.insert(key, Arc::new(scene));
+                }
                 context.check(0).map_err(|error| error.to_string())?;
                 Ok(Arc::new(prepared))
             }
@@ -127,6 +123,7 @@ impl CellEditor {
     pub(super) fn pause_application_run(&mut self) -> Result<(), String> {
         let mut shared = self.application_run_ui.shared.borrow_mut();
         let live = shared.as_mut().ok_or("项目尚未完成运行准备")?;
+        live.scene_presentation.retire_input();
         live.run.pause()?;
         live.host
             .synchronize_gate(RunState::Paused)
@@ -145,11 +142,17 @@ impl CellEditor {
         Ok(())
     }
     pub(super) fn stop_application_run(&mut self) {
+        for (_, request) in self.application_run_ui.scene_read_queue.drain(..) {
+            request.context.cancellation.cancel();
+        }
         if let Some(preparing) = self.application_run_ui.preparing.take() {
             preparing.token.cancel();
         }
         if let Some(mut live) = self.application_run_ui.shared.borrow_mut().take() {
             live.run.stop(&mut live.host);
+            self.application_run_ui
+                .retired_scene_images
+                .push(live.scene_presentation.clear());
         }
         self.application_run_ui.bound_session_generation = None;
         self.application_run_ui.status = "项目运行已终止".into();
@@ -231,6 +234,36 @@ impl CellEditor {
             }
         }
         let source = self.project_controller.application_run_source();
+        if let Some(completion) = self.application_run_ui.scene_tasks.poll() {
+            let active_read = self.application_run_ui.scene_read_active.take();
+            match completion {
+                Ok((run, sequence, result)) => {
+                    if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+                        if live.run.observe().run == run {
+                            if let Err(error) =
+                                live.host.scene_host.deliver_preparation(sequence, result)
+                            {
+                                self.application_run_ui.status =
+                                    format!("场景准备回执失败：{error}");
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    self.application_run_ui.status = format!("场景准备任务失败：{error}");
+                    if let Some((run, sequence)) = active_read {
+                        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+                            if live.run.observe().run == run {
+                                let _ = live
+                                    .host
+                                    .scene_host
+                                    .deliver_preparation(sequence, Err(error.to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let mut authorization_error = None;
         let mut shared = self.application_run_ui.shared.borrow_mut();
         if let Some(live) = shared.as_mut() {
@@ -273,13 +306,27 @@ impl CellEditor {
                 live.flush_input = false;
             }
             if live.authorized && live.run.observe().state == RunState::Running {
-                live.host.pump(live.run.session_mut());
+                if let Err(error) = live.host.pump(live.run.session_mut()) {
+                    self.application_run_ui.status = format!("运行对象安装失败：{error}");
+                    live.run.stop(&mut live.host);
+                }
+                if let Err(error) = live
+                    .host
+                    .scene_host
+                    .advance(live.run.session(), f64::from(delta.max(0.)))
+                {
+                    self.application_run_ui.status = format!("场景采样失败：{error}");
+                    let _ = live.run.pause();
+                }
                 let dt = Duration::try_from_secs_f32(delta.max(0.)).unwrap_or(Duration::ZERO);
                 if let Err(error) = live.run.tick(dt, &mut live.host) {
                     self.application_run_ui.status = format!("项目运行失败：{error}");
                     live.run.stop(&mut live.host);
                 }
-                live.host.pump(live.run.session_mut());
+                if let Err(error) = live.host.pump(live.run.session_mut()) {
+                    self.application_run_ui.status = format!("运行对象安装失败：{error}");
+                    live.run.stop(&mut live.host);
+                }
             }
             self.application_run_ui.status = match live.run.observe().state {
                 RunState::Running if live.run.observe().source_stale => {
@@ -293,8 +340,65 @@ impl CellEditor {
                 RunState::Preparing => "正在准备项目运行",
             }
             .into();
+            for request in live.host.scene_host.take_preparation_requests() {
+                self.application_run_ui
+                    .scene_read_queue
+                    .push_back((live.run.observe().run, request));
+            }
         }
         drop(shared);
+        if !self.application_run_ui.scene_tasks.is_pending() {
+            while let Some((run, request)) = self.application_run_ui.scene_read_queue.pop_front() {
+                if request.context.cancellation.is_cancelled() {
+                    continue;
+                }
+                let input = self
+                    .application_run_ui
+                    .shared
+                    .borrow()
+                    .as_ref()
+                    .filter(|live| live.run.observe().run == run)
+                    .map(|live| live.host.frozen_input().clone());
+                let Some(input) = input else {
+                    request.context.cancellation.cancel();
+                    continue;
+                };
+                let sequence = request.sequence;
+                let result = if let Ok((session, _, _)) = &source {
+                    let session = session.clone();
+                    self.application_run_ui
+                        .scene_tasks
+                        .dispatch(move || async move {
+                            let result = crate::frozen_scene_input::prepare_scene(
+                                &input.frozen,
+                                session.as_ref(),
+                                request.key,
+                                request.context,
+                            )
+                            .await;
+                            (run, sequence, result)
+                        })
+                        .map_err(|e| e.to_string())
+                } else {
+                    Err("场景准备的项目会话已结束".into())
+                };
+                match result {
+                    Ok(_) => self.application_run_ui.scene_read_active = Some((run, sequence)),
+                    Err(error) => {
+                        self.application_run_ui.status = format!("场景准备派发失败：{error}");
+                        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+                            if live.run.observe().run == run {
+                                let _ = live
+                                    .host
+                                    .scene_host
+                                    .deliver_preparation(sequence, Err(error));
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+        }
         self.apply_application_focus_intents();
         if let Some(error) = authorization_error {
             self.stop_application_run();
@@ -315,13 +419,15 @@ impl CellEditor {
         let mut registry = eui::WidgetFactoryRegistry::default();
         eui_components::register_declarative_factories(&mut registry)
             .map_err(|error| error.to_string())?;
-        let mut host = crate::runtime_ui_host::RuntimeUiHost::new(
+        let ui_host = crate::runtime_ui_host::RuntimeUiHost::new(
             input.clone(),
             Arc::new(registry),
             self.declarative.runtime().scene().font_atlas(),
             self.declarative.runtime().scene().image_atlas(),
             self.declarative.theme(),
         );
+        let mut host =
+            crate::application_runtime_host::ApplicationRuntimeHost::new(input.clone(), ui_host)?;
         let bounds = self
             .declarative
             .runtime()
@@ -372,6 +478,8 @@ impl CellEditor {
         *self.application_run_ui.shared.borrow_mut() = Some(LiveApplicationUi {
             run,
             host,
+            scene_presentation: Default::default(),
+            scene_presentation_owner: None,
             bounds,
             regions: BTreeMap::new(),
             focused: None,
@@ -386,6 +494,75 @@ impl CellEditor {
         self.application_run_ui.status = "项目运行中".into();
         self.declarative.runtime_mut().focus_widget(id);
         Ok(())
+    }
+
+    pub(super) fn apply_application_viewport_action(&mut self, action: &UiAction) -> bool {
+        let Some(view) = self.application_run_ui.view else {
+            return false;
+        };
+        if action.source != view {
+            return false;
+        }
+        let mut shared = self.application_run_ui.shared.borrow_mut();
+        let Some(live) = shared.as_mut() else {
+            return false;
+        };
+        if !live.authorized
+            || !live.surface_visible
+            || live.host.scene_host.active_scene().is_none()
+        {
+            return false;
+        }
+        match live.scene_presentation.apply_action(action, view) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.application_run_ui.status = format!("运行视图操作失败：{error}");
+                false
+            }
+        }
+    }
+    pub(super) fn encode_application_scene(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        for image in self.application_run_ui.retired_scene_images.drain(..) {
+            frame.images.unregister(image);
+        }
+        let mut shared = self.application_run_ui.shared.borrow_mut();
+        let Some(live) = shared.as_mut() else {
+            return;
+        };
+        let Some(owner) = live.host.scene_host.active_scene() else {
+            if live.scene_presentation_owner.take().is_some() {
+                live.scene_presentation.release_image(frame);
+            }
+            return;
+        };
+        if !live.authorized || !live.surface_visible {
+            return;
+        }
+        let source = match live.host.scene_host.render_source(owner) {
+            Ok(source) => source,
+            Err(error) => {
+                self.application_run_ui.status = format!("运行场景已失效：{error}");
+                return;
+            }
+        };
+        if live.scene_presentation_owner != Some(owner) {
+            if let Err(error) = live.scene_presentation.arrange(live.bounds).and_then(|_| {
+                let bounds =
+                    scene_editor_frontend::scene_execution::SceneRenderSource::render_snapshot(
+                        &source,
+                    )
+                    .and_then(|snapshot| snapshot.projection.bounds);
+                live.scene_presentation.fit(bounds)
+            }) {
+                self.application_run_ui.status = format!("运行场景观察范围无效：{error}");
+                return;
+            }
+            live.scene_presentation_owner = Some(owner);
+        }
+        if let Err(error) = live.scene_presentation.encode(frame, live.bounds, &source) {
+            self.application_run_ui.status = format!("运行场景绘制失败：{error}");
+            let _ = live.run.pause();
+        }
     }
 }
 

@@ -46,6 +46,7 @@ fn slot(
 fn fixture(enabled: bool) -> Fixture {
     let mut ids = cell_id::SystemIdGenerator;
     let mut snapshot = SceneResourceSnapshot {
+        provenance: None,
         project: ids.generate(),
         project_revision: ProjectRevision::new(1),
         scene_asset: ids.generate(),

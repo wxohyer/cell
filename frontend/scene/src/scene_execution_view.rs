@@ -1,11 +1,12 @@
 //! Disposable runtime rendering, independent of authoring widgets and execution time advancement.
 use crate::{
-    scene_execution::{SceneExecutionSession, SceneRunId},
-    scene_preview::{SnapshotSource, merged_gaussian_cloud},
+    scene_execution::{SceneExecutionSession, SceneRenderSource, SceneRunId},
+    scene_preview::SnapshotSource,
 };
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
 use math::{Rect, Vec2};
+use render::three_d::SceneRenderSource as ResourceSource;
 use render::{
     effects::{EffectCamera, EffectRenderer},
     gaussian::{GaussianCamera, GaussianRenderer},
@@ -27,18 +28,251 @@ struct RuntimeGpu {
     gaussian: GaussianRenderer,
     gaussian_source: Option<Arc<cell_3d::gaussian::GaussianCloud>>,
     sample: Option<cell_3d::runtime::TimeSample>,
+    sample_epoch: Option<u64>,
+    gaussian_projection: Vec<cell_3d::projection::ProjectedGaussian>,
     residency: Option<u64>,
+    source_epochs: Vec<SourceEpoch>,
     deferred_frame: bool,
     plan: ResolvedRenderPlan,
     rendered_target: std::sync::Weak<render::ui::external_image::ExternalImageTarget>,
-    commit_rejection: Option<((u64, u64, Option<u64>), String)>,
+    commit_rejection: Option<((Vec<SourceEpoch>, u64, u64), String)>,
     rendered: Option<(
         u64,
         Option<cell_3d::runtime::TimeSample>,
+        u64,
         StaticCamera,
         (u32, u32),
     )>,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SourceEpoch {
+    project: db::ProjectId,
+    scene: db::AssetId,
+    project_revision: cell_project::ProjectRevision,
+    author_revision: u64,
+    residency: u64,
+    provenance: Option<scene_editor::SceneSnapshotProvenance>,
+}
+struct CompositeResources<'a> {
+    sources: Vec<&'a scene_editor::SceneResourceSnapshot>,
+    adapters: Vec<SnapshotSource<'a>>,
+}
+impl<'a> CompositeResources<'a> {
+    fn new(snapshot: &'a crate::scene_execution::SceneRenderSnapshot<'a>) -> Result<Self, String> {
+        if snapshot.additional_sources.len() > 256 {
+            return Err("运行场景资源层超过256个预算".into());
+        }
+        let mut sources = vec![snapshot.source.as_ref()];
+        for source in &snapshot.additional_sources {
+            if source.project != snapshot.source.project {
+                return Err("运行场景资源层不属于同一冻结项目".into());
+            }
+            sources.push(source.as_ref());
+        }
+        let adapters = sources.iter().map(|s| SnapshotSource(*s)).collect();
+        Ok(Self { sources, adapters })
+    }
+    fn epochs(&self) -> Vec<SourceEpoch> {
+        self.sources
+            .iter()
+            .map(|s| SourceEpoch {
+                project: s.project,
+                scene: s.scene_asset,
+                project_revision: s.project_revision,
+                author_revision: s.author_revision,
+                residency: s.residency_generation,
+                provenance: s.provenance.clone(),
+            })
+            .collect()
+    }
+    fn resolve_exact(
+        &self,
+        reference: &cell_3d::asset::AssetRef,
+    ) -> Result<Option<cell_3d::projection::ResourceVersion>, String> {
+        if let Some(revision) = reference.revision {
+            return Ok(Some(cell_3d::projection::ResourceVersion {
+                asset: reference.asset,
+                revision,
+            }));
+        }
+        let mut resolved = None;
+        for source in &self.sources {
+            if let Some(&version) = source.current_versions.get(&reference.asset) {
+                if resolved.is_some_and(|v| v != version) {
+                    return Err(format!(
+                        "运行资源 {} 在冻结层中有多个浮动版本，请使用精确引用",
+                        reference.asset
+                    ));
+                }
+                resolved = Some(version);
+            }
+        }
+        Ok(resolved)
+    }
+    fn retain_ready_draws(
+        &self,
+        projection: &mut cell_3d::projection::SceneProjection,
+    ) -> Result<(), String> {
+        let mut materials = std::collections::BTreeSet::new();
+        for draw in &projection.draws {
+            if let Some(reference) = draw.material {
+                if let Some(version) = self.resolve_exact(&reference)? {
+                    materials.insert(version);
+                }
+            }
+        }
+        for version in materials {
+            if let Some(material) = self.material(version) {
+                for binding in &material.textures {
+                    self.resolve_exact(&binding.texture)?;
+                }
+            }
+        }
+        projection.draws.retain(|draw| {
+            if !self.sources.iter().any(|s| {
+                SnapshotSource(s).model(draw.geometry.model).is_some()
+                    && s.resource_is_ready(draw.geometry.model)
+            }) {
+                return false;
+            }
+            let Some(reference) = draw.material else {
+                return true;
+            };
+            let Some(version) = self.resolve(&reference) else {
+                return false;
+            };
+            let Some(source) = self
+                .sources
+                .iter()
+                .find(|s| s.materials.contains_key(&version))
+            else {
+                return false;
+            };
+            if !source.resource_is_ready(version) {
+                return false;
+            }
+            let material = &source.materials[&version];
+            material
+                .textures
+                .iter()
+                .filter(|b| source.demand.needs_texture(material, b.usage))
+                .all(|b| {
+                    self.resolve(&b.texture).is_some_and(|v| {
+                        self.sources
+                            .iter()
+                            .any(|s| s.textures.contains_key(&v) && s.resource_is_ready(v))
+                    })
+                })
+        });
+        projection.unique_primitives = projection
+            .draws
+            .iter()
+            .map(|d| &d.geometry)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        Ok(())
+    }
+    fn gaussian_cloud(
+        &self,
+        projection: &cell_3d::projection::SceneProjection,
+    ) -> Result<Option<Arc<cell_3d::gaussian::GaussianCloud>>, String> {
+        if projection.gaussians.is_empty() {
+            return Ok(None);
+        }
+        let mut splats = Vec::new();
+        let mut degree = 0;
+        for instance in &projection.gaussians {
+            let Some(source) = self
+                .sources
+                .iter()
+                .find(|s| s.gaussians.contains_key(&instance.source))
+            else {
+                return Err("运行高斯资源不属于冻结层".into());
+            };
+            if !source.resource_is_ready(instance.source) {
+                continue;
+            }
+            let cloud = &source.gaussians[&instance.source];
+            let total = splats
+                .len()
+                .checked_add(cloud.len())
+                .ok_or("运行高斯数量溢出")?;
+            if total > cell_3d::gaussian::MAX_GAUSSIANS {
+                return Err("运行高斯数量超过预算".into());
+            }
+            degree = degree.max(cloud.sh_degree());
+            let transformed = cloud
+                .transformed(instance.world)
+                .map_err(|e| e.to_string())?;
+            splats.extend_from_slice(transformed.splats());
+        }
+        if splats.is_empty() {
+            return Ok(None);
+        }
+        cell_3d::gaussian::GaussianCloud::new(splats, degree)
+            .map(Arc::new)
+            .map(Some)
+            .map_err(|e| e.to_string())
+    }
+}
+impl render::three_d::SceneRenderSource for CompositeResources<'_> {
+    fn model_owner(&self, v: cell_3d::projection::ResourceVersion) -> Option<SourceModelOwner> {
+        self.adapters.iter().find_map(|s| s.model_owner(v))
+    }
+    fn decoded_primitive(
+        &self,
+        k: &cell_3d::projection::PrimitiveKey,
+    ) -> Option<Arc<cell_3d::asset::VerifiedPrimitive>> {
+        self.adapters.iter().find_map(|s| s.decoded_primitive(k))
+    }
+    fn decoded_mips(
+        &self,
+        v: cell_3d::projection::ResourceVersion,
+    ) -> Option<Arc<cell_3d::asset::VerifiedTextureMips>> {
+        self.adapters.iter().find_map(|s| s.decoded_mips(v))
+    }
+    fn resource_demand(&self) -> cell_3d::display::ResourceDemand {
+        self.sources
+            .iter()
+            .map(|s| s.demand)
+            .reduce(|a, b| cell_3d::display::ResourceDemand {
+                alpha_coverage: a.alpha_coverage && b.alpha_coverage,
+                base_color: a.base_color && b.base_color,
+                pbr_maps: a.pbr_maps && b.pbr_maps,
+                matcap: a.matcap && b.matcap,
+                studio_ibl: a.studio_ibl && b.studio_ibl,
+            })
+            .unwrap_or(cell_3d::display::ResourceDemand::FULL)
+    }
+    fn resolve(
+        &self,
+        r: &cell_3d::asset::AssetRef,
+    ) -> Option<cell_3d::projection::ResourceVersion> {
+        self.resolve_exact(r).ok().flatten()
+    }
+    fn model(
+        &self,
+        v: cell_3d::projection::ResourceVersion,
+    ) -> Option<&cell_3d::asset::ModelAsset> {
+        self.adapters.iter().find_map(|s| s.model(v))
+    }
+    fn material(
+        &self,
+        v: cell_3d::projection::ResourceVersion,
+    ) -> Option<&cell_3d::asset::MaterialAsset> {
+        self.adapters.iter().find_map(|s| s.material(v))
+    }
+    fn texture(
+        &self,
+        v: cell_3d::projection::ResourceVersion,
+    ) -> Option<&cell_3d::asset::TextureAsset> {
+        self.adapters.iter().find_map(|s| s.texture(v))
+    }
+    fn block(&self, b: &cell_3d::asset::DataBlock) -> Option<&[u8]> {
+        self.adapters.iter().find_map(|s| s.block(b))
+    }
+}
+
 impl SceneExecutionView {
     pub fn clear(&mut self) {
         self.gpu = None;
@@ -85,18 +319,32 @@ impl SceneExecutionView {
         bounds: Rect,
         session: &SceneExecutionSession,
     ) -> Result<(), String> {
+        self.encode_source(frame, image, bounds, session, session.observer)
+    }
+
+    /// Encode only the supplied immutable runtime projection. Camera changes do
+    /// not resample animation/FX or read author documents through a Session.
+    pub fn encode_source(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        image: ExternalImageId,
+        bounds: Rect,
+        runtime: &dyn SceneRenderSource,
+        observer: OrbitCamera,
+    ) -> Result<(), String> {
         self.initialization_deferred = false;
-        let Some(source) = session.source() else {
+        let Some(snapshot) = runtime.render_snapshot() else {
             self.clear();
             frame.images.unregister(image);
             return Ok(());
         };
-        let Some(projection) = session.projection() else {
-            return Ok(());
-        };
-        let Some(run) = session.run_id() else {
-            return Ok(());
-        };
+        let source = snapshot.source;
+        let projection = snapshot.projection;
+        let run = snapshot.run;
+        let sample = Some(snapshot.sample);
+        let sample_epoch = snapshot.sample_epoch;
+        let resources = CompositeResources::new(&snapshot)?;
+        let source_epochs = resources.epochs();
         let size = bounds.size();
         if !size.x.is_finite()
             || !size.y.is_finite()
@@ -154,7 +402,7 @@ impl SceneExecutionView {
                 consumer,
             )
             .map_err(|e| e.to_string())?;
-            let gaussian_source = merged_gaussian_cloud(source, projection)?;
+            let gaussian_source = resources.gaussian_cloud(projection)?;
             self.gpu = Some(RuntimeGpu {
                 domain: domain.clone(),
                 run,
@@ -164,7 +412,10 @@ impl SceneExecutionView {
                 gaussian,
                 gaussian_source,
                 sample: None,
+                sample_epoch: None,
+                gaussian_projection: projection.gaussians.clone(),
                 residency: None,
+                source_epochs: Vec::new(),
                 deferred_frame: true,
                 plan,
                 rendered: None,
@@ -173,10 +424,16 @@ impl SceneExecutionView {
             });
         }
         let gpu = self.gpu.as_mut().unwrap();
+        let plan = runtime_plan(projection)?;
+        if gpu.plan != plan {
+            gpu.plan = plan;
+            gpu.rendered = None;
+            gpu.deferred_frame = true;
+        }
         let failure_key = (
-            source.residency_generation,
+            source_epochs.clone(),
             frame.resources.limits().upload_bytes,
-            session.sample().map(|sample| sample.request_generation),
+            sample_epoch,
         );
         if let Some((key, error)) = &gpu.commit_rejection {
             if *key == failure_key {
@@ -184,25 +441,34 @@ impl SceneExecutionView {
             }
             gpu.commit_rejection = None;
         }
-        if gpu.residency != Some(source.residency_generation) {
-            gpu.gaussian_source = merged_gaussian_cloud(source, projection)?;
+        if gpu.source_epochs != source_epochs {
+            gpu.rendered = None;
+        }
+        if gpu.source_epochs != source_epochs || gpu.gaussian_projection != projection.gaussians {
+            gpu.gaussian_source = resources.gaussian_cloud(projection)?;
+            gpu.gaussian_projection = projection.gaussians.clone();
             gpu.gaussian.cancel_streamed();
         }
-        if gpu.sample != session.sample() || gpu.residency != Some(source.residency_generation) {
+        if gpu.sample != sample
+            || gpu.sample_epoch != Some(sample_epoch)
+            || gpu.source_epochs != source_epochs
+        {
             let mut ready_projection = projection.clone();
-            source.retain_ready_draws(&mut ready_projection);
+            resources.retain_ready_draws(&mut ready_projection)?;
             // While animation advances, replace only candidate metadata. The renderer retains
             // packing progress and joins the same immutable upload before retiring its old request.
             if gpu.renderer.streamed_status().pending {
                 gpu.renderer
-                    .update_streamed_projection(&ready_projection, &SnapshotSource(source))
+                    .update_streamed_projection(&ready_projection, &resources)
             } else {
                 gpu.renderer
-                    .begin_streamed_update(&ready_projection, &SnapshotSource(source))
+                    .begin_streamed_update(&ready_projection, &resources)
             }
             .map_err(|e| e.to_string())?;
-            gpu.sample = session.sample();
+            gpu.sample = sample;
+            gpu.sample_epoch = Some(sample_epoch);
             gpu.residency = Some(source.residency_generation);
+            gpu.source_epochs = source_epochs;
             gpu.deferred_frame = true;
         }
         let remaining = frame.resources.cpu_prepare_remaining();
@@ -238,7 +504,9 @@ impl SceneExecutionView {
                 gpu.commit_rejection = Some((failure_key, error.to_string()));
             }
             gpu.sample = None;
+            gpu.sample_epoch = None;
             gpu.residency = None;
+            gpu.source_epochs.clear();
             gpu.deferred_frame = false;
             return Err(error.to_string());
         }
@@ -255,13 +523,13 @@ impl SceneExecutionView {
                 .min(frame.context.device().limits().max_texture_dimension_2d),
             StaticViewLimits::default(),
         )?;
-        let camera = session
-            .observer
+        let camera = observer
             .camera(Vec2::new(width as f32, height as f32))
             .map_err(|e| e.to_string())?;
         let render_key = (
             gpu.renderer.stats().update_generation,
-            session.sample(),
+            sample,
+            sample_epoch,
             camera,
             (width, height),
         );
@@ -298,13 +566,12 @@ impl SceneExecutionView {
             gpu.deferred_frame = true;
             return Ok(());
         }
-        let basis = session.observer.basis();
+        let basis = observer.basis();
         let gaussian_prepared = if let Some(cloud) = &gpu.gaussian_source {
-            let focus = session.observer.focus();
+            let focus = observer.focus();
             let back = basis.back;
             let eye = std::array::from_fn(|axis| {
-                (focus[axis] + back[axis] * session.observer.distance() - camera.origin[axis])
-                    as f32
+                (focus[axis] + back[axis] * observer.distance() - camera.origin[axis]) as f32
             });
             gpu.gaussian
                 .prepare_managed_with_budget(
@@ -325,7 +592,7 @@ impl SceneExecutionView {
         let Some(effects) = gpu
             .effects
             .prepare_managed_with_budget(
-                &session.effect_inputs(),
+                &snapshot.effect_inputs,
                 EffectCamera {
                     scene: camera,
                     right: basis.right,

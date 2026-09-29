@@ -8,12 +8,23 @@ const REGISTRATIONS: [EditorModuleRegistration; 8] = [
     blueprint_editor_frontend::REGISTRATION,
     ui_editor_frontend::REGISTRATION,
     scene_editor_frontend::REGISTRATION,
-    asset_preview::registration::PREFAB,
+    PREFAB_AUTHOR,
     asset_preview::registration::MATERIAL,
     asset_preview::registration::MODEL,
     asset_preview::registration::EFFECT,
     asset_preview::registration::ASSET,
 ];
+
+const PREFAB_AUTHOR: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: EditorDescriptor {
+        kind: EditorKind::Prefab,
+        title: "Prefab 编辑器",
+        summary: "定义资源空间预览与所属资源逻辑",
+    },
+    accepts: |kind, _| matches!(kind, AssetKind::Prefab),
+    inspector: None,
+    sidebar: None,
+};
 
 #[derive(Default)]
 pub struct EditorRegistry;

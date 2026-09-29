@@ -20,8 +20,13 @@ mod hierarchy;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/hierarchy_tests.rs"]
 mod hierarchy_tests;
+#[path = "ui/scene_logic.rs"]
+mod scene_logic;
 #[path = "ui/scene_run.rs"]
 mod scene_run;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/spatial_logic_tests.rs"]
+mod spatial_logic_tests;
 #[path = "ui/titlebar.rs"]
 mod titlebar;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1324,10 +1329,12 @@ impl CellEditor {
                 }
             }
         }
+        let scene_inspector_visible = matches!(self.inspector_owner, InspectorOwner::Editor)
+            && !self.author_surface_is_blueprint();
         self.scene_ui.sync(
             &mut self.declarative,
             &self.project_controller,
-            matches!(self.inspector_owner, InspectorOwner::Editor),
+            scene_inspector_visible,
             self.preview_error.as_deref(),
         );
         self.editor_documents.validate_scene_gestures(
@@ -2885,8 +2892,13 @@ impl EuiApplication for CellEditor {
                 })
                 .unwrap_or(false);
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            let retire_scene_input =
+                (!focused && live.window_focused) || (!run_view_visible && live.surface_visible);
             live.window_focused = focused;
             live.surface_visible = run_view_visible;
+            if retire_scene_input {
+                live.scene_presentation.retire_input();
+            }
             if !focused || !run_view_visible {
                 if let Some(owner) = live.focused.take() {
                     let _ = live.host.blur_owner(owner);
@@ -3336,6 +3348,10 @@ impl EuiApplication for CellEditor {
         }
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if self.apply_application_viewport_action(action) {
+                changed = true;
+                continue;
+            }
             if self.ui_inspector_rows.handle_action(
                 action,
                 &self.author_views,
@@ -3767,6 +3783,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        self.encode_application_scene(frame);
         self.asset_thumbnail_host
             .set_device_resources(frame.context.device_resources().clone());
         if self.encode_scene_run(frame) {

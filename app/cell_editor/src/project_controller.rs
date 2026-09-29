@@ -6,6 +6,7 @@ mod read_tasks;
 mod resource_packages;
 mod scene_edit_queue;
 mod scene_loading;
+pub(crate) use scene_loading::yield_scene_batch;
 mod scoped_invalidation;
 #[cfg(feature = "memory-authoring-test")]
 mod session_recovery_host;
@@ -4162,10 +4163,10 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         Err(error) => return Err(error.to_string()),
     };
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
-        Arc::new(blueprint_editor::BlueprintProjectAdapter::definition_authoring()),
-        Arc::new(ui_editor::UiProjectAdapter::behavior_authoring()),
-        Arc::new(scene_editor::SceneProjectAdapter::new_behavior()),
-        Arc::new(scene_editor::PrefabProjectAdapter::new_behavior()),
+        Arc::new(blueprint_editor::BlueprintProjectAdapter::public_interface_authoring()),
+        Arc::new(ui_editor::UiProjectAdapter::public_interface_authoring()),
+        Arc::new(scene_editor::SceneProjectAdapter::public_interface_authoring()),
+        Arc::new(scene_editor::PrefabProjectAdapter::public_interface_authoring()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),

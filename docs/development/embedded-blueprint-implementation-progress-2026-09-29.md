@@ -10,8 +10,8 @@
 | M1 纯定义与地址 | 已完成 | `8dd812f6` |
 | M2 资源内嵌与持久操作 | 代码与自动门禁完成；原生操控待解锁 | `fc5e5e92` |
 | M3 运行内核与会话 | 无窗口协议与自动门禁完成；实际宿主按 M4/M5 接入 | `90800b23` |
-| M4 UI 交互 | 代码与自动整合门禁完成；原生窗口待解锁 | 本阶段提交 |
-| M5 Scene/Prefab 行为 | 未开始 | — |
+| M4 UI 交互 | 代码与自动整合门禁完成；原生窗口待解锁 | `a9fe2e07` |
+| M5 Scene/Prefab 行为 | 代码与自动整合门禁完成；真实窗口视觉待连接 | 本阶段提交 |
 | M6 三入口与组合 | 未开始 | — |
 | M7 复用与调试 | 未开始 | — |
 
@@ -197,3 +197,31 @@ M3 不宣称 UI/Scene/Animator 已可在真实应用中执行；后续 M4–M7 �
 上述 Native 是真实会话与 CPU EUI/输入整合测试，不是实际窗口/GPU截图。Mac 解锁回复仍待
 到达，UI author/runtime 实际菜单点击、独立 MCP 创作和 Native/Web 视觉门禁尚未闭合；用户
 作品 wcr.cell 未迁移或直写。后续 M5–M7 继续实施，全部需求尚未完成。
+
+
+## M5 实现与证据
+
+- Scene／Prefab 的 Layout／Logic 复用独立作者画布，GraphTarget 指向真实所属资产。就绪入口与局部实体／Animator 引用使用正式原子 Command；切表面仅取消未确认 Draft，保留已提交的写入及回执。局部目标表单使用领域原始身份，不借投影内部 ID。
+- 新增 `SceneSnapshotReadPort` 和 `FrozenSceneReader`，复用原有 SceneLoadPlan 的验证、准备与取消流程。Author／Published 来源、正文 hash、作者 Cursor、真实载荷 pin/role 明确保留；私有投影版本从不送入 Project 发布读取。闭包指纹包含授权路径，编译 ABI 标识更新为 `cell-program-v2`。
+- 唯一 RuntimeSceneState 维护 TRS／Active 覆盖与每 Animator 的相位。静态 Prefab Owner 共享父 Scene 的采样状态；动态实例独立采样并命名空间合成实体、Draw、灯光、Gaussian、bounds、FX 与精确资源层。Pause 保持相位，零速度保持相位，Seek／变速失败保留旧完整帧。Standalone Prefab-local FX 只在明确 `cell.prefab` 来源上下文中解析。
+- 公开接口以 Project／所属资产／Definition／Export／Port 标识；作者候选签名经授权关系读取验证，floating 使用当前已确认作者正文、pin 使用确切发布正文。运行编译目录按 `(FrozenResourceRef, QualifiedInterface)` 区分历史 pin 与当前作者版本。公开同步函数禁止等待、跨调用及生命周期安全点；旧局部函数保持原语义。
+- epoch 10／Intent 8 屏障和正式 opt-in Adapter 接通，旧 basic/program Adapter 门槛仍保持 8／9。资源仓库同步支持 Head 10；旧 writer、失败边界恢复和保存重开有回归。复制包含目的项目与完整 foreign Definition／Export／Port 映射。
+- Composite 是所有 UI／Scene／Prefab 候选安装、挂载与关闭的唯一 Dispatcher。UI Create／Mount／Close 使用一次消费的 FIFO 计划。未发布候选失败静默销毁，已接受对象才发关闭生命周期；同批次替换后再次检查旧调用来源，迟到第二计划不再安装。Mount 安全点失败退该 Invocation，不终止无关场景。
+- SceneRenderSource 只读供既有渲染器消费，包含 sample epoch 和完整资源层来源。暂停时投影修改也刷新 GPU；场景图像在关闭后退休。观察器意图与 UI/HUD 命中分离；命中查询沿真实裁剪、平移、Overlay、禁用、捕获及滚动能力。换 Owner、失焦、取消退旧观察手势，旧 Move 不会影响新场景。
+
+### M5 已完成门禁
+
+- Core Definition／Blueprint／Editor：142 通过；相关五包 wasm 通过。正式导入、dirty-author 签名验证、伪签名拒绝、复制与保存重开覆盖。
+- 3D：176 通过／1 benchmark ignored；SceneView：44 通过／1 GPU ignored；实际独立 GPU epoch 回归通过。Scene 执行渲染 18 项通过，Presentation 6 项真实归一化输入通过。
+- 正式冻结读取：默认 6／memory feature 7 通过，含真实 Desktop Provider、未保存资源、历史 pin、载荷完整性、撤权和作者 state／Head 不变。
+- SceneHost 8 项通过；正式双发动机 Composite 1 项通过：Scene Ready 查询两份实例公开 Owner，创建两份 UI，准备期初始化公开 TargetEngine 属性后挂载；真实按钮经 PublicCall 控制各自相位，Ready／Closed 各一次，作者正文、Revision、dirty、历史保持。
+- UI Host 13 项通过；候选回滚 3 项通过；应用 Control 默认 12／memory 13、原 ApplicationRun 9、Surface 8 通过。
+- 作者界面：Spatial 3 项及完整字节冷重开加强 1 项通过；Blueprint frontend 169／1 ignored；TitleBar 15、布局 14、文档分屏 15 通过。Scene 原 54 组中的现代格式 fixture 断言已更新；其原失败项经 Material 8／Gaussian 1 项重跑闭合，没有放宽旧格式迁移门禁。
+- Project 默认全包 279 通过／1 ignored；memory library 179 通过。Controller 133 通过／6 ignored；初次默认线程数下保存测试触及原 10 秒等待门槛，单独重跑通过，再以 4 线程全组通过，没有放宽超时。
+- Native QA 包与 App wasm 已构建通过；日志为 `/tmp/m5-native-package-final.log`、`/tmp/m5-app-wasm-final.log`。独立 GPU 回归不等于真实窗口场景／HUD 视觉验收。
+
+运行时公共端口最终 35 项通过，wasm 通过；请求、订阅、结果与票据计入预算，队列满保留结果，引用退休转失败且关闭清理完整。最终 135 个受影响 Rust 文件格式检查、379 份文档、依赖政策及 diff 检查通过。主要日志为 `/tmp/m5-*` 与 `/tmp/embedded-m5-*`。Mac 原生窗口验收仍待此前解锁请求；未宣称真实 Native／Web 视觉通过。真实用户 `wcr.cell` 未改写。跨实例 Task、复合值及自定义 UI 资源按 M7 接入；导航的 ApplicationScope 生命周期与公开无源码创作按 M6 验收。
+
+M5 原生连接复核：桌面 inventory 可读，但通过 CUA 打开最新 QA app 返回 `Computer Use server error -10005: timeoutReached`；没有把窗口建立或视觉验收报告为通过。此前的解锁请求仍未收到新答复。
+
+原生进程证据：CUA 尝试确实启动了 QA 包；公开 Bridge `instances/state` 确认实例 `028fda67-67d1-4efc-ad3a-9f946a461a35`、QA Project、session generation 1 与 write_enabled=true。第二次 AX 连接仍 timeout；公开接口可用于 M6 创作，不把 AX／窗口视觉报告为通过。

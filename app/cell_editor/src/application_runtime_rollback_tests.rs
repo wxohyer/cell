@@ -1,0 +1,423 @@
+//! Runtime candidates must retire silently before publication; author bytes stay frozen.
+use crate::{
+    application_run::prepare_runtime_instance,
+    application_runtime_host::ApplicationRuntimeHost,
+    frozen_scene_input::PreparedSceneRuntimeInput,
+    run_compile::{PreparedRunInput, RunEntryKind, frozen_reference},
+    run_input::{FrozenAssetKey, FrozenRunAsset, FrozenRunInput, RunReadPolicy},
+    runtime_ui_host::RuntimeUiHost,
+};
+use blueprint::*;
+use cell_3d::projection::ResourceVersion;
+use cell_3d::{document::*, projection::*};
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use cell_runtime::{HostDispatcher, OwnerKind, RunLimits, RunSession};
+use scene_editor_frontend::scene_execution::SceneRenderSource;
+use std::{collections::BTreeMap, sync::Arc};
+fn asset(key: FrozenAssetKey, kind: db::AssetKind, bytes: Vec<u8>) -> FrozenRunAsset {
+    FrozenRunAsset {
+        key,
+        path: db::AssetPath::new(&format!("{}.json", key.asset.as_raw())).unwrap(),
+        domain: if kind == db::AssetKind::Prefab {
+            "cell.prefab"
+        } else {
+            "cell.scene"
+        }
+        .into(),
+        kind,
+        saved_revision: None,
+        author_revision: Some(1),
+        dirty: false,
+        fingerprint: db::BlobId::for_bytes(&bytes),
+        bytes: Arc::new(bytes),
+        references: vec![],
+        blobs: Default::default(),
+    }
+}
+fn provenance(a: &FrozenRunAsset) -> scene_editor::SceneSourceProvenance {
+    scene_editor::SceneSourceProvenance::Author {
+        project_revision: cell_project::ProjectRevision::new(1),
+        document_revision: 1,
+        fingerprint: a.fingerprint,
+        dirty: false,
+        saved_revision: None,
+        author_cursor: None,
+    }
+}
+fn program(project: db::ProjectId, key: FrozenAssetKey, candidate: bool) -> Arc<CompiledProgram> {
+    let mut ids = SystemIdGenerator;
+    let mut p = CompiledProgram::new(SourceOwner {
+        project: project.into_raw(),
+        resource: key.asset.into_raw(),
+        definition: ids.generate(),
+    });
+    for (label, message, closed) in [
+        ("ready", "candidate ready", false),
+        ("closed", "candidate closed", true),
+    ] {
+        if !candidate && closed {
+            continue;
+        }
+        let graph = ids.generate();
+        let entry = EntryKey::Handler(ids.generate());
+        let mut g = Graph::new();
+        if candidate {
+            g.add_node(Node::new(
+                "value",
+                NodeKind::Const {
+                    value: Value::Str(message.into()),
+                },
+            ));
+            g.add_node(Node::new(
+                "log",
+                NodeKind::HostCommand {
+                    operation: HostOperation::RuntimeLog,
+                    inputs: BTreeMap::from([("value".into(), ValueType::Any)]),
+                    outputs: BTreeMap::new(),
+                },
+            ));
+            g.connect("value", "out", "log", "value").unwrap();
+            p.entries.insert(
+                entry,
+                CompiledEntry {
+                    graph,
+                    node: "log".into(),
+                    inputs: vec![],
+                    outputs: vec![],
+                },
+            );
+        } else {
+            g.add_node(Node::new("hold", NodeKind::Yield));
+            g.connect_execution("hold", "then", "hold").unwrap();
+            p.entries.insert(
+                entry,
+                CompiledEntry {
+                    graph,
+                    node: "hold".into(),
+                    inputs: vec![],
+                    outputs: vec![],
+                },
+            );
+        }
+        p.graphs.insert(graph, Arc::new(g));
+        if candidate && closed {
+            let event = ids.generate();
+            p.event_schemas.insert(event, vec![]);
+            p.handlers.push(CompiledHandler {
+                event,
+                entry,
+                order: 0,
+                host_event: "scene.closed".into(),
+                target: None,
+            });
+        } else if candidate {
+            p.startup.push(entry);
+        }
+        let _ = label;
+    }
+    if candidate {
+        p.required_specs = builtin_operation_specs()
+            .into_iter()
+            .filter(|s| s.operation == HostOperation::RuntimeLog)
+            .collect();
+    }
+    p.validate().unwrap();
+    Arc::new(p)
+}
+struct Fixture {
+    input: Arc<PreparedRunInput>,
+    old: FrozenAssetKey,
+    next: FrozenAssetKey,
+}
+fn fixture(child: bool) -> Fixture {
+    let mut ids = SystemIdGenerator;
+    let project = ids.generate();
+    let old = FrozenAssetKey {
+        asset: ids.generate(),
+        pinned: None,
+    };
+    let next = FrozenAssetKey {
+        asset: ids.generate(),
+        pinned: None,
+    };
+    let prefab = FrozenAssetKey {
+        asset: ids.generate(),
+        pinned: None,
+    };
+    let mut initial = SceneDocument::new("old");
+    initial.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
+    let mut candidate = SceneDocument::new("candidate");
+    candidate.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
+    let mut prefab_doc = PrefabDocument::new(prefab.asset, "child");
+    prefab_doc.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
+    prefab_doc.scene.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
+    let mut resources = SceneProjectionResources::default();
+    let mut versions = BTreeMap::new();
+    if child {
+        candidate
+            .instantiate_prefab(&mut ids, None, prefab.asset, "candidate child")
+            .unwrap();
+        let version = ResourceVersion {
+            asset: prefab.asset,
+            revision: ids.generate(),
+        };
+        resources.prefabs.insert(
+            prefab.asset,
+            Arc::new(Versioned {
+                version,
+                document: prefab_doc.clone(),
+            }),
+        );
+        versions.insert(version, prefab);
+    }
+    let old_asset = asset(
+        old,
+        db::AssetKind::Scene,
+        serde_json::to_vec(&initial).unwrap(),
+    );
+    let next_asset = asset(
+        next,
+        db::AssetKind::Scene,
+        serde_json::to_vec(&candidate).unwrap(),
+    );
+    let prefab_asset = asset(
+        prefab,
+        db::AssetKind::Prefab,
+        serde_json::to_vec(&prefab_doc).unwrap(),
+    );
+    let mut assets = BTreeMap::from([(old, old_asset.clone()), (next, next_asset.clone())]);
+    if child {
+        assets.insert(prefab, prefab_asset.clone());
+    }
+    let snapshot = |a: &FrozenRunAsset,
+                    scene: SceneDocument,
+                    resources: SceneProjectionResources,
+                    versions: &BTreeMap<ResourceVersion, FrozenAssetKey>| {
+        let projection =
+            project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
+        Arc::new(scene_editor::SceneResourceSnapshot {
+            project,
+            project_revision: cell_project::ProjectRevision::new(1),
+            scene_asset: a.key.asset,
+            author_revision: 1,
+            author_dirty: false,
+            provenance: Some(scene_editor::SceneSnapshotProvenance {
+                root_domain: "cell.scene".into(),
+                author: provenance(a),
+                resources: versions
+                    .keys()
+                    .map(|&v| (v, provenance(&prefab_asset)))
+                    .collect(),
+            }),
+            scene,
+            resources,
+            effects: Default::default(),
+            effect_models: Default::default(),
+            materials: Default::default(),
+            textures: Default::default(),
+            animations: Default::default(),
+            gaussians: Default::default(),
+            blocks: Default::default(),
+            current_versions: versions.keys().map(|&v| (v.asset, v)).collect(),
+            projection,
+            stats: Default::default(),
+            demand: cell_3d::display::ResourceDemand::FULL,
+            prepared: Default::default(),
+            residency_generation: 0,
+            readiness: Default::default(),
+        })
+    };
+    let old_source = snapshot(&old_asset, initial, Default::default(), &Default::default());
+    let next_source = snapshot(&next_asset, candidate, resources, &versions);
+    let frozen = Arc::new(FrozenRunInput {
+        project,
+        project_revision: cell_project::ProjectRevision::new(1),
+        root: old,
+        policy: RunReadPolicy::ConfirmedAuthor,
+        fingerprint: db::BlobId::for_bytes(b"runtime rollback"),
+        floating: assets.keys().map(|k| (k.asset, *k)).collect(),
+        assets,
+        payload_bytes_limit: 128 * 1024 * 1024,
+        author_cursor: None,
+    });
+    let refs = frozen
+        .assets
+        .keys()
+        .map(|k| frozen_reference(&frozen, k.asset, k.pinned).unwrap())
+        .collect();
+    let input = Arc::new(PreparedRunInput {
+        entry: RunEntryKind::Scene,
+        programs: BTreeMap::from([
+            (old, program(project, old, false)),
+            (next, program(project, next, true)),
+        ]),
+        resources: refs,
+        compiler_fingerprint: frozen.fingerprint,
+        scenes: BTreeMap::from([
+            (
+                old,
+                Arc::new(PreparedSceneRuntimeInput {
+                    key: old,
+                    source: old_source,
+                    versions: Default::default(),
+                }),
+            ),
+            (
+                next,
+                Arc::new(PreparedSceneRuntimeInput {
+                    key: next,
+                    source: next_source,
+                    versions,
+                }),
+            ),
+        ]),
+        frozen,
+    });
+    Fixture { input, old, next }
+}
+fn prove_silent_failure(child: bool) {
+    let f = fixture(child);
+    let ui = RuntimeUiHost::new(
+        f.input.clone(),
+        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        eui::Theme::default(),
+    );
+    let mut host = ApplicationRuntimeHost::new(f.input.clone(), ui).unwrap();
+    let mut limits = RunLimits::default();
+    if child {
+        limits.owners = 3;
+    } else {
+        limits.tasks = 1;
+    }
+    let mut session = RunSession::new(limits, Default::default()).unwrap();
+    session.freeze_resources(f.input.resources.clone()).unwrap();
+    let app = session.create_owner(OwnerKind::Application, None).unwrap();
+    session.prepare_owner(app, &mut host).unwrap();
+    session.mount_owner(app, &mut host).unwrap();
+    let old = session.create_owner(OwnerKind::Scene, Some(app)).unwrap();
+    let instance = prepare_runtime_instance(&f.input, f.old, &mut session, &mut host, old)
+        .unwrap()
+        .unwrap();
+    session.mount_owner(old, &mut host).unwrap();
+    crate::application_run::ApplicationHost::prepare_runtime_children(&mut host, &mut session, old)
+        .unwrap();
+    host.scene_host.advance(&session, 0.5).unwrap();
+    if !child {
+        let key = *f.input.programs[&f.old].entries.keys().next().unwrap();
+        session.start(instance, key, Default::default()).unwrap();
+    }
+    let (token, time) = {
+        let source = host.scene_host.render_source(old).unwrap();
+        let snapshot = source.render_snapshot().unwrap();
+        (snapshot.run, snapshot.sample)
+    };
+    let counts = session.observe();
+    let scope = InvocationScope {
+        run: old.run,
+        owner: old,
+        instance,
+        invocation: SystemIdGenerator.generate(),
+        task: SystemIdGenerator.generate(),
+    };
+    let call = EffectCallId {
+        invocation: scope.invocation,
+        frame: SystemIdGenerator.generate(),
+        node: "replace".into(),
+        ordinal: 1,
+    };
+    let resource = frozen_reference(&f.input.frozen, f.next.asset, None).unwrap();
+    host.begin_task(
+        &scope,
+        &call,
+        HostOperation::SceneReplace,
+        BTreeMap::from([("resource".into(), Value::Resource(resource))]),
+    )
+    .unwrap();
+    host.pump(&mut session).unwrap();
+    assert_eq!(host.scene_host.active_scene(), Some(old));
+    let source = host.scene_host.render_source(old).unwrap();
+    let after = source.render_snapshot().unwrap();
+    assert_eq!(after.run, token);
+    assert_eq!(after.sample, time);
+    assert_eq!(session.observe().owners, counts.owners);
+    assert_eq!(session.observe().instances, counts.instances);
+    assert_eq!(session.observe().tasks, counts.tasks);
+    assert!(
+        host.logs().next().is_none(),
+        "a failed uncommitted candidate must not run ready or closed"
+    );
+}
+#[test]
+fn scene_candidate_startup_capacity_failure_destroys_silently_and_keeps_old_scene() {
+    prove_silent_failure(false);
+}
+#[test]
+fn scene_candidate_child_capacity_failure_destroys_silently_and_keeps_old_scene() {
+    prove_silent_failure(true);
+}
+
+#[test]
+fn same_batch_second_replace_from_retired_origin_does_not_install_another_candidate() {
+    let f = fixture(false);
+    let ui = RuntimeUiHost::new(
+        f.input.clone(),
+        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        eui::Theme::default(),
+    );
+    let mut host = ApplicationRuntimeHost::new(f.input.clone(), ui).unwrap();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    session.freeze_resources(f.input.resources.clone()).unwrap();
+    let app = session.create_owner(OwnerKind::Application, None).unwrap();
+    session.prepare_owner(app, &mut host).unwrap();
+    session.mount_owner(app, &mut host).unwrap();
+    let old = session.create_owner(OwnerKind::Scene, Some(app)).unwrap();
+    let instance = prepare_runtime_instance(&f.input, f.old, &mut session, &mut host, old)
+        .unwrap()
+        .unwrap();
+    session.mount_owner(old, &mut host).unwrap();
+    crate::application_run::ApplicationHost::prepare_runtime_children(&mut host, &mut session, old)
+        .unwrap();
+    let resource = frozen_reference(&f.input.frozen, f.next.asset, None).unwrap();
+    for ordinal in 1..=2 {
+        let scope = InvocationScope {
+            run: old.run,
+            owner: old,
+            instance,
+            invocation: SystemIdGenerator.generate(),
+            task: SystemIdGenerator.generate(),
+        };
+        let call = EffectCallId {
+            invocation: scope.invocation,
+            frame: SystemIdGenerator.generate(),
+            node: "replace".into(),
+            ordinal,
+        };
+        host.begin_task(
+            &scope,
+            &call,
+            HostOperation::SceneReplace,
+            BTreeMap::from([("resource".into(), Value::Resource(resource))]),
+        )
+        .unwrap();
+    }
+    assert_eq!(host.scene_host.pending_len(), 2);
+    host.pump(&mut session).unwrap();
+    let active = host.scene_host.active_scene().unwrap();
+    assert_ne!(active, old);
+    assert!(session.validate_handle(RuntimeHandle::Owner(old)).is_err());
+    assert_eq!(session.observe().owners, 2);
+    assert_eq!(session.observe().instances, 1);
+    assert_eq!(session.observe().tasks, 1);
+    assert_eq!(host.scene_host.pending_len(), 0);
+    assert!(
+        host.logs().next().is_none(),
+        "second plan must not close the first accepted candidate"
+    );
+    session.tick(std::time::Duration::ZERO, &mut host).unwrap();
+    assert_eq!(host.logs().collect::<Vec<_>>(), vec!["candidate ready"]);
+    assert_eq!(host.scene_host.active_scene(), Some(active));
+}

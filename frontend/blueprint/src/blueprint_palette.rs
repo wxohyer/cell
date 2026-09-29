@@ -194,16 +194,18 @@ fn icon(template: NodeTemplate) -> (IconRef, Color32) {
         | NodeTemplate::WaitEvent
         | NodeTemplate::HostTask
         | NodeTemplate::CallTask => (i::DELAY, muted()),
-        NodeTemplate::EventParameter | NodeTemplate::EmitEvent => {
-            (i::EVENT, Color32::from_rgb(213, 122, 135))
-        }
+        NodeTemplate::EventParameter
+        | NodeTemplate::EmitEvent
+        | NodeTemplate::SubscribePublicSignal => (i::EVENT, Color32::from_rgb(213, 122, 135)),
         NodeTemplate::Compare | NodeTemplate::Not => (i::BRANCH, muted()),
-        NodeTemplate::GetVariable | NodeTemplate::SetVariable => {
-            (i::FUNCTION, Color32::from_rgb(74, 174, 42))
-        }
+        NodeTemplate::GetVariable
+        | NodeTemplate::SetVariable
+        | NodeTemplate::GetPublicProperty
+        | NodeTemplate::SetPublicProperty => (i::FUNCTION, Color32::from_rgb(74, 174, 42)),
         NodeTemplate::SelfValue | NodeTemplate::OwnerValue | NodeTemplate::GetBinding => {
             (i::FUNCTION, Color32::from_rgb(166, 120, 226))
         }
+        NodeTemplate::PublicCall => (i::FUNCTION, Color32::from_rgb(142, 201, 243)),
         _ => (i::FUNCTION, muted()),
     }
 }

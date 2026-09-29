@@ -69,6 +69,8 @@ pub struct RunSession {
     pub(crate) resources: std::collections::BTreeSet<FrozenResourceRef>,
     pub(crate) resources_frozen: bool,
     pub(crate) cleanup_owner: Option<OwnerHandle>,
+    pub(crate) public: crate::public::PublicRegistry,
+    pub(crate) query_epoch: u64,
 }
 impl RunSession {
     pub fn new(limits: RunLimits, execution_limits: ExecutionLimits) -> RuntimeResult<Self> {
@@ -107,6 +109,8 @@ impl RunSession {
             resources: Default::default(),
             resources_frozen: false,
             cleanup_owner: None,
+            public: Default::default(),
+            query_epoch: 0,
         })
     }
     /// The authorized resolver supplies the complete exact resource closure before preparation.
@@ -453,13 +457,38 @@ impl RunSession {
                 "session variable storage exceeded",
             ));
         }
+        let epoch = self.query_epoch.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::Budget, "runtime query epoch exhausted")
+        })?;
         self.instances.get_mut(&instance.instance).unwrap().set(
             id,
             value,
             self.limits.variable_bytes_per_instance,
-        )
+        )?;
+        self.query_epoch = epoch;
+        Ok(())
     }
     pub fn emit(
+        &mut self,
+        instance: InstanceHandle,
+        event: EventId,
+        values: NamedValues,
+    ) -> RuntimeResult<u64> {
+        let before = (
+            self.events.events.len(),
+            self.events.last_sequence,
+            self.events.bytes,
+        );
+        let sequence = self.emit_local(instance, event, values.clone())?;
+        if let Err(error) = self.forward_public_signal(instance, event, &values) {
+            self.events.events.truncate(before.0);
+            self.events.last_sequence = before.1;
+            self.events.bytes = before.2;
+            return Err(error);
+        }
+        Ok(sequence)
+    }
+    pub(crate) fn emit_local(
         &mut self,
         instance: InstanceHandle,
         event: EventId,
@@ -592,6 +621,7 @@ impl RunSession {
             .fold(0usize, usize::saturating_add);
         self.events
             .bytes
+            .saturating_add(self.public_bytes())
             .saturating_add(
                 self.diagnostics
                     .iter()

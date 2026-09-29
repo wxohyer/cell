@@ -52,6 +52,7 @@ pub struct BlueprintAuthorSnapshot {
     pub document_revision: u64,
     pub document: Arc<BlueprintEditor>,
     pub author_definition: Option<Arc<blueprint_editor::BlueprintDefinition>>,
+    pub(crate) spatial_local_choices: Vec<super::author_graph::SpatialLocalChoice>,
     pub dirty: bool,
     #[cfg(feature = "memory-authoring-test")]
     pub edit_cursor: Option<cell_project::ProjectEditCursor>,
@@ -60,6 +61,7 @@ pub struct BlueprintAuthorSnapshot {
 pub(super) struct BlueprintControllerState {
     snapshot: Option<Arc<BlueprintAuthorSnapshot>>,
     graph_targets: BTreeMap<(ProjectId, AssetId), GraphTarget>,
+    owner_graph_requested: std::collections::BTreeSet<(ProjectId, AssetId)>,
     selected: Option<NodeId>,
     selected_nodes: Vec<NodeId>,
     created_selection: Option<(BlueprintEditContext, Vec<NodeId>)>,
@@ -101,6 +103,191 @@ pub(super) enum BlueprintTaskEvent {
     },
 }
 impl ProjectController {
+    /// View-only request to discover the canonical graph from the complete owner body.
+    /// Prefab reads its definition asset, never a projected Scene instance.
+    pub fn request_owned_blueprint_graph(&mut self) {
+        if let Some((project, (asset, EditorKind::Scene | EditorKind::Prefab))) =
+            self.current_project_id().zip(self.active_document())
+        {
+            self.blueprint_author
+                .owner_graph_requested
+                .insert((project, asset));
+        }
+    }
+
+    pub fn ensure_spatial_ready_handler(&mut self) -> ProjectControllerOutcome {
+        let Some((asset, kind @ (EditorKind::Scene | EditorKind::Prefab))) = self.active_document()
+        else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "当前不是 Scene/Prefab 作者资源",
+            );
+        };
+        let host_event = if kind == EditorKind::Prefab {
+            "prefab.ready"
+        } else {
+            "scene.ready"
+        };
+        let existing = self
+            .blueprint_snapshot()
+            .and_then(|snapshot| snapshot.author_definition.as_ref())
+            .and_then(|definition| {
+                definition
+                    .handlers
+                    .iter()
+                    .find(|handler| handler.host_event == host_event && handler.target.is_none())
+                    .map(|handler| GraphTarget::Definition {
+                        definition: definition.id,
+                        graph: handler.graph,
+                    })
+            });
+        if let Some(graph) = existing {
+            self.select_blueprint_graph_target(graph);
+            return outcome("已定位所属资源就绪逻辑");
+        }
+        if !self.can_modify_project() || self.has_pending_author_operation() {
+            return scene_controller_error(ProjectSessionErrorCode::Busy, "请等待当前作者操作完成");
+        }
+        let Some(session) = self.session.clone() else {
+            return outcome("项目未打开");
+        };
+        let Some(revision) = self.document_revision else {
+            return outcome("项目版本未就绪");
+        };
+        let project = session.manifest().project_id;
+        self.request_owned_blueprint_graph();
+        self.dispatch_task(
+            move || async move {
+                let result = async {
+                    let author = session
+                        .read_author_document(
+                            ProjectAuthorDocumentRequest {
+                                project,
+                                asset,
+                                expected_project_revision: revision,
+                                max_bytes: 32 * 1024 * 1024,
+                            },
+                            cell_storage::OperationContext::default(),
+                        )
+                        .await?;
+                    session
+                        .execute_command_at_revision(
+                            cell_project::ProjectCommand::ApplySemanticAction {
+                                asset,
+                                request: SemanticActionRequest {
+                                    request_id: cell_id::SystemIdGenerator.generate(),
+                                    target: blueprint_editor::behavior::behavior_owner_ref(
+                                        asset.into_raw(),
+                                    ),
+                                    operation: blueprint_name("behavior.event_handler_ensure"),
+                                    arguments: BTreeMap::from([(
+                                        blueprint_name("behavior.host_event"),
+                                        SemanticValue::Text(
+                                            if kind == EditorKind::Prefab {
+                                                "prefab.ready"
+                                            } else {
+                                                "scene.ready"
+                                            }
+                                            .into(),
+                                        ),
+                                    )]),
+                                    expected_revision: Some(author.document.revision),
+                                    dry_run: false,
+                                },
+                            },
+                            "创建所属资源就绪逻辑".into(),
+                            revision,
+                        )
+                        .await
+                }
+                .await;
+                match result {
+                    Ok(result) => ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label: "创建所属资源就绪逻辑".into(),
+                        effects: CommandCompletionEffects::default(),
+                    },
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                }
+            },
+            "正在创建所属资源就绪逻辑…".into(),
+        )
+    }
+    pub(crate) fn create_spatial_local_reference(
+        &mut self,
+        context: BlueprintEditContext,
+        name: String,
+        target: cell_semantics::SemanticRef,
+    ) -> ProjectControllerOutcome {
+        if self.blueprint_edit_context() != Some(context)
+            || !matches!(self.active_document(), Some((asset, EditorKind::Scene | EditorKind::Prefab)) if asset == context.asset)
+            || !self.can_modify_project()
+            || self.has_pending_operation()
+            || !self.blueprint_snapshot().is_some_and(|s| {
+                s.spatial_local_choices
+                    .iter()
+                    .any(|c| c.reference == target && c.label == name)
+            })
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "局部引用选择已过期或不可编辑",
+            );
+        }
+        let Some(session) = self.session.clone() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "项目会话已关闭",
+            );
+        };
+        self.dispatch_task(
+            move || async move {
+                let result = session
+                    .execute_command_at_revision(
+                        ProjectCommand::ApplySemanticAction {
+                            asset: context.asset,
+                            request: SemanticActionRequest {
+                                request_id: cell_id::SystemIdGenerator.generate(),
+                                target: blueprint_editor::graph_semantic_ref(
+                                    context.asset.into_raw(),
+                                    context.graph,
+                                ),
+                                operation: blueprint_name("behavior.local_reference_create"),
+                                arguments: BTreeMap::from([
+                                    (blueprint_name("behavior.name"), SemanticValue::Text(name)),
+                                    (
+                                        blueprint_name("behavior.target"),
+                                        SemanticValue::Reference(Box::new(target)),
+                                    ),
+                                    (
+                                        blueprint_name("blueprint.position_x"),
+                                        SemanticValue::Number(80.),
+                                    ),
+                                    (
+                                        blueprint_name("blueprint.position_y"),
+                                        SemanticValue::Number(80.),
+                                    ),
+                                ]),
+                                expected_revision: Some(context.document_revision),
+                                dry_run: false,
+                            },
+                        },
+                        "添加局部目标引用".into(),
+                        context.project_revision,
+                    )
+                    .await;
+                match result {
+                    Ok(result) => ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label: "添加局部目标引用".into(),
+                        effects: CommandCompletionEffects::default(),
+                    },
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                }
+            },
+            "正在添加局部目标引用…".into(),
+        )
+    }
     pub fn blueprint_graph_target(&self) -> GraphTarget {
         self.current_project_id()
             .zip(self.active_document().map(|(asset, _)| asset))
@@ -147,11 +334,15 @@ impl ProjectController {
             && !(matches!(
                 kind,
                 EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab
-            ) && self
+            ) && (self
                 .blueprint_author
                 .graph_targets
                 .get(&(self.current_project_id()?, asset))
-                .is_some_and(|target| matches!(target, GraphTarget::Definition { .. })))
+                .is_some_and(|target| matches!(target, GraphTarget::Definition { .. }))
+                || self
+                    .blueprint_author
+                    .owner_graph_requested
+                    .contains(&(self.current_project_id()?, asset))))
         {
             return None;
         }
@@ -714,6 +905,11 @@ async fn read_blueprint_snapshot(
         document_revision: author.document.revision,
         document: Arc::new(document),
         author_definition: projection.definition,
+        spatial_local_choices: super::author_graph::spatial_local_choices(
+            &author.document.domain,
+            &author.document.bytes,
+            key.1,
+        )?,
         dirty: author.document.dirty,
         #[cfg(feature = "memory-authoring-test")]
         edit_cursor: None,
@@ -768,6 +964,11 @@ async fn read_blueprint_session_snapshot(
                 document_revision: image.document.revision,
                 document: Arc::new(document),
                 author_definition: projection.definition,
+                spatial_local_choices: super::author_graph::spatial_local_choices(
+                    &image.document.domain,
+                    &image.document.bytes,
+                    key.1,
+                )?,
                 dirty: image.document.dirty,
                 edit_cursor: Some(cursor),
             }))
@@ -989,6 +1190,7 @@ fn project_moved_blueprint(
         }
         let document = BlueprintEditor::from_graph_data(&after_data).ok()?;
         return Some(Arc::new(BlueprintAuthorSnapshot {
+            spatial_local_choices: baseline.spatial_local_choices.clone(),
             author_definition: project_definition_metadata(baseline, &document)?,
             document: Arc::new(document),
             project_revision: result.revision,
@@ -1022,6 +1224,7 @@ fn project_moved_blueprint(
         asset: baseline.asset,
         project_revision: result.revision,
         document_revision: *after_author,
+        spatial_local_choices: baseline.spatial_local_choices.clone(),
         author_definition: project_definition_metadata(baseline, &document)?,
         document: Arc::new(document),
         dirty: true,
@@ -1101,6 +1304,7 @@ fn project_property_blueprint(
         asset: baseline.asset,
         project_revision: result.revision,
         document_revision: *after_author,
+        spatial_local_choices: baseline.spatial_local_choices.clone(),
         author_definition: project_definition_metadata(baseline, &document)?,
         document: Arc::new(document),
         dirty: true,
@@ -1522,6 +1726,7 @@ mod tests {
                 document_revision: 0,
                 document: Arc::new(BlueprintEditor::new()),
                 author_definition: None,
+                spatial_local_choices: Vec::new(),
                 dirty: false,
                 #[cfg(feature = "memory-authoring-test")]
                 edit_cursor: None,

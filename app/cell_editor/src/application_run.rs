@@ -29,6 +29,103 @@ pub trait ApplicationHost: HostDispatcher {
         owner: OwnerHandle,
         objects: &[(LocalSource, RuntimeObjectHandle)],
     ) -> Result<(), String>;
+    /// Prepare owned runtime children before the root's Ready invocation can
+    /// observe them. Failure is handled by the same candidate rollback as root
+    /// preparation; this hook receives no author mutation port.
+    fn prepare_runtime_children(
+        &mut self,
+        _session: &mut RunSession,
+        _owner: OwnerHandle,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Install one frozen resource's exact local targets and behavior program. The
+/// caller owns mount/start ordering so sibling interfaces can be prepared before
+/// Ready. All host checks use the application dispatcher, including child UI/FX.
+pub fn prepare_runtime_instance(
+    input: &PreparedRunInput,
+    key: FrozenAssetKey,
+    session: &mut RunSession,
+    host: &mut impl ApplicationHost,
+    owner: OwnerHandle,
+) -> Result<Option<InstanceHandle>, String> {
+    prepare_runtime_instance_with_overrides(input, key, session, host, owner, Default::default())
+}
+
+pub fn prepare_runtime_instance_with_overrides(
+    input: &PreparedRunInput,
+    key: FrozenAssetKey,
+    session: &mut RunSession,
+    host: &mut impl ApplicationHost,
+    owner: OwnerHandle,
+    overrides: BTreeMap<blueprint_editor::VariableId, Value>,
+) -> Result<Option<InstanceHandle>, String> {
+    let asset = input.frozen.assets.get(&key).ok_or("冻结资源缺失")?;
+    let program = input.programs.get(&key).cloned();
+    if program.is_none() && !overrides.is_empty() {
+        return Err("静态资源没有可注入的行为变量".into());
+    }
+    let mut resolved = BTreeMap::new();
+    if asset.kind != db::AssetKind::Blueprint {
+        session
+            .prepare_owner(owner, host)
+            .map_err(|e| e.to_string())?;
+        let sources = host.prepare_asset(owner, asset)?;
+        if sources.len() > session.limits().objects {
+            return Err("宿主局部目标映射超出预算".into());
+        }
+        let mut objects = Vec::new();
+        for source in sources {
+            if source.owner.project != input.frozen.project.into_raw()
+                || source.owner.resource != asset.key.asset.into_raw()
+            {
+                return Err("宿主局部目标来源不匹配".into());
+            }
+            if program
+                .as_ref()
+                .is_some_and(|program| source.owner != program.owner)
+            {
+                return Err("宿主局部目标定义不匹配".into());
+            }
+            if objects.iter().any(|(existing, _)| *existing == source) {
+                return Err("宿主局部目标映射重复".into());
+            }
+            let object = session
+                .register_local_object(owner, source)
+                .map_err(|e| e.to_string())?;
+            objects.push((source, object));
+        }
+        if let Some(program) = &program {
+            for (binding, value) in &program.bindings {
+                if let CompiledBinding::Local(source) = value {
+                    let object = objects
+                        .iter()
+                        .find(|(candidate, _)| candidate == source)
+                        .ok_or("宿主没有创建声明的局部目标")?
+                        .1;
+                    resolved.insert(*binding, Value::Handle(RuntimeHandle::Object(object)));
+                }
+            }
+        }
+        host.bind_objects(owner, &objects)?;
+    }
+    let instance = program
+        .map(|program| {
+            session
+                .register_instance_with_bindings(owner, program, overrides, resolved, host)
+                .map_err(|e| e.to_string())
+        })
+        .transpose()?;
+    if let Some(instance) = instance {
+        let source = crate::run_compile::frozen_reference(&input.frozen, key.asset, key.pinned)?;
+        session
+            .attach_source_resource(instance, source)
+            .map_err(|e| e.to_string())?;
+    }
+    host.bind_instance(owner, instance)?;
+    Ok(instance)
 }
 
 pub struct ApplicationRun {
@@ -55,8 +152,13 @@ impl ApplicationRun {
             .map_err(|e| e.to_string())?;
         let result = (|| {
             session
-                .mount_owner(application, host)
+                .prepare_owner(application, host)
                 .map_err(|e| e.to_string())?;
+            if input.entry != RunEntryKind::Blueprint {
+                session
+                    .mount_owner(application, host)
+                    .map_err(|e| e.to_string())?;
+            }
             let root_owner = match input.entry {
                 RunEntryKind::Blueprint => application,
                 RunEntryKind::Ui => session
@@ -66,75 +168,17 @@ impl ApplicationRun {
                     .create_owner(OwnerKind::Scene, Some(application))
                     .map_err(|e| e.to_string())?,
             };
-            let asset = input
-                .frozen
-                .assets
-                .get(&input.frozen.root)
-                .ok_or("冻结主资源缺失")?;
-            let program = input.programs.get(&input.frozen.root).cloned();
-            let mut resolved = BTreeMap::new();
-            if input.entry != RunEntryKind::Blueprint {
-                session
-                    .prepare_owner(root_owner, host)
-                    .map_err(|e| e.to_string())?;
-                let sources = host.prepare_asset(root_owner, asset)?;
-                if sources.len() > session.limits().objects {
-                    return Err("宿主局部目标映射超出预算".into());
-                }
-                let mut objects = Vec::new();
-                for source in sources {
-                    if source.owner.project != input.frozen.project.into_raw()
-                        || source.owner.resource != asset.key.asset.into_raw()
-                    {
-                        return Err("宿主局部目标来源不匹配".into());
-                    }
-                    if program
-                        .as_ref()
-                        .is_some_and(|program| source.owner != program.owner)
-                    {
-                        return Err("宿主局部目标定义不匹配".into());
-                    }
-                    if objects.iter().any(|(existing, _)| *existing == source) {
-                        return Err("宿主局部目标映射重复".into());
-                    }
-                    let object = session
-                        .register_local_object(root_owner, source)
-                        .map_err(|e| e.to_string())?;
-                    objects.push((source, object));
-                }
-                if let Some(program) = &program {
-                    for (binding, value) in &program.bindings {
-                        if let CompiledBinding::Local(source) = value {
-                            let object = objects
-                                .iter()
-                                .find(|(candidate, _)| candidate == source)
-                                .ok_or("宿主没有创建声明的局部目标")?
-                                .1;
-                            resolved.insert(*binding, Value::Handle(RuntimeHandle::Object(object)));
-                        }
-                    }
-                }
-                host.bind_objects(root_owner, &objects)?;
-            }
-            let root_instance = program
-                .map(|program| {
-                    session
-                        .register_instance_with_bindings(
-                            root_owner,
-                            program,
-                            Default::default(),
-                            resolved,
-                            host,
-                        )
-                        .map_err(|e| e.to_string())
-                })
-                .transpose()?;
-            host.bind_instance(root_owner, root_instance)?;
-            if root_owner != application {
-                session
-                    .mount_owner(root_owner, host)
-                    .map_err(|e| e.to_string())?;
-            }
+            let root_instance = prepare_runtime_instance(
+                &input,
+                input.frozen.root,
+                &mut session,
+                host,
+                root_owner,
+            )?;
+            session
+                .mount_owner(root_owner, host)
+                .map_err(|e| e.to_string())?;
+            host.prepare_runtime_children(&mut session, root_owner)?;
             if let Some(instance) = root_instance {
                 session.start_startup(instance).map_err(|e| e.to_string())?;
             }
@@ -152,6 +196,10 @@ impl ApplicationRun {
                 root_instance,
             }),
             Err(error) => {
+                // No candidate has been published to the application surface.
+                // Retire queued startup work silently; cleanup handlers belong
+                // to owners whose preparation was actually accepted.
+                let _ = session.destroy_owner(application, host);
                 session.stop(host);
                 Err(error)
             }

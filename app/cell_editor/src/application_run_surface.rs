@@ -9,6 +9,7 @@ use eui::{
     UiEventPhase, UiFocusEventKind, UiFrame, UiInput, Widget, WidgetId, WidgetRef, WidgetSemantics,
 };
 use math::{Rect, Vec2};
+use scene_editor_frontend::scene_execution::SceneRenderSource;
 use std::{any::Any, collections::BTreeMap};
 
 fn region_layout(bounds: Rect, names: &[&str]) -> BTreeMap<String, Rect> {
@@ -98,7 +99,7 @@ impl ApplicationRunSurface {
         let Some(live) = shared.as_ref() else {
             return (false, Vec::new());
         };
-        let stamps = live
+        let mut stamps = live
             .host
             .renderables()
             .into_iter()
@@ -111,7 +112,14 @@ impl ApplicationRunSurface {
                 let revision = live.host.driver(entry.owner).ok()?.paint_revision();
                 Some((entry.owner, entry.mount_generation, revision, rect))
             })
-            .collect();
+            .collect::<Vec<_>>();
+        if let Some(owner) = live.host.scene_host.active_scene() {
+            if let Ok(source) = live.host.scene_host.render_source(owner) {
+                if let Some(snapshot) = source.render_snapshot() {
+                    stamps.push((owner, 0, snapshot.sample_epoch, self.bounds));
+                }
+            }
+        }
         (live.surface_visible, stamps)
     }
 
@@ -119,12 +127,15 @@ impl ApplicationRunSurface {
         let mut shared = self.shared.borrow_mut();
         let Some(live) = shared.as_mut() else { return };
         live.bounds = self.bounds;
+        live.scene_presentation
+            .bind_owner(live.host.scene_host.active_scene());
         // Containers may arrange an intermediate zero slot before their final
         // positive pass. Outer visibility/input gates cover actual hidden views;
         // this provisional allocation must not retire a mounted driver's focus.
         if self.bounds.width() <= 0. || self.bounds.height() <= 0. {
             return;
         }
+        let _ = live.scene_presentation.arrange(self.bounds);
         let renderables = live.host.renderables();
         let mounted = renderables
             .iter()
@@ -138,7 +149,25 @@ impl ApplicationRunSurface {
             .iter()
             .map(|entry| entry.region.as_str())
             .collect::<Vec<_>>();
-        let planned = region_layout(self.bounds, &names);
+        let mut planned = region_layout(self.bounds, &names);
+        if live.host.scene_host.active_scene().is_some() {
+            let side = self.bounds.width() * 0.25;
+            planned.insert("main".into(), self.bounds);
+            planned.insert(
+                "left".into(),
+                Rect::from_min_max(
+                    self.bounds.min,
+                    Vec2::new(self.bounds.min.x + side, self.bounds.max.y),
+                ),
+            );
+            planned.insert(
+                "right".into(),
+                Rect::from_min_max(
+                    Vec2::new(self.bounds.max.x - side, self.bounds.min.y),
+                    self.bounds.max,
+                ),
+            );
+        }
         let next = renderables
             .into_iter()
             .filter_map(|entry| {
@@ -345,6 +374,9 @@ impl Widget for ApplicationRunSurface {
         if !live.surface_visible {
             return;
         }
+        if live.host.scene_host.active_scene().is_some() {
+            live.scene_presentation.paint(renderer);
+        }
         for name in ["main", "left", "right"] {
             for entry in live
                 .host
@@ -373,6 +405,9 @@ impl Widget for ApplicationRunSurface {
         let mut shared = self.shared.borrow_mut();
         let Some(live) = shared.as_mut() else { return };
         if matches!(&event.kind,UiEventKind::Focus(focus) if focus.kind==UiFocusEventKind::Out) {
+            let _ = live
+                .scene_presentation
+                .apply_intent(eui_components::ViewportIntent::Cancel);
             Self::blur(live);
             self.capture = None;
             self.pending_commit = None;
@@ -385,9 +420,15 @@ impl Widget for ApplicationRunSurface {
             || !live.surface_visible
             || !live.window_focused
             || !live.authorized
-            || live.run.observe().state != RunState::Running
+            || !matches!(
+                live.run.observe().state,
+                RunState::Running | RunState::Paused
+            )
         {
             Self::blur(live);
+            let _ = live
+                .scene_presentation
+                .apply_intent(eui_components::ViewportIntent::Cancel);
             self.capture = None;
             self.pending_commit = None;
             self.pointers.clear();
@@ -399,6 +440,39 @@ impl Widget for ApplicationRunSurface {
             ..Default::default()
         };
         let mut semantic = None;
+        let region = match &event.kind {
+            UiEventKind::Pointer(pointer) => Self::region_at(live, pointer.position),
+            UiEventKind::Wheel(wheel) => Self::region_at(live, wheel.position),
+            _ => live.focused,
+        };
+        let hud_hit = match &event.kind {
+            UiEventKind::Pointer(pointer) => region.is_some_and(|owner| {
+                live.host.scene(owner).is_ok_and(|scene| {
+                    scene.blocks_host_pointer_at(pointer.position - live.regions[&owner].min)
+                })
+            }),
+            UiEventKind::Wheel(wheel) => region.is_some_and(|owner| {
+                live.host.scene(owner).is_ok_and(|scene| {
+                    scene.blocks_host_wheel_at(wheel.position - live.regions[&owner].min)
+                })
+            }),
+            _ => region.is_some(),
+        };
+        if live.host.scene_host.active_scene().is_some()
+            && live
+                .scene_presentation
+                .handle_event(ctx, event, hud_hit || self.capture.is_some())
+        {
+            if matches!(&event.kind, UiEventKind::Pointer(p) if p.kind == PointerEventKind::Down) {
+                Self::blur(live);
+                ctx.request_focus();
+            }
+            self.dirty = true;
+            return;
+        }
+        if live.run.observe().state != RunState::Running {
+            return;
+        }
         let owner = match &event.kind {
             UiEventKind::Pointer(pointer) => {
                 let captured = self.capture.filter(|(lease, rect)| {
@@ -582,6 +656,7 @@ mod tests {
                 key,
                 FrozenRunAsset {
                     key,
+                    path: db::AssetPath::new("UI/Test.eui").unwrap(),
                     kind: db::AssetKind::Custom("ui".into()),
                     domain: "ui".into(),
                     saved_revision: None,
@@ -601,13 +676,16 @@ mod tests {
         let prepared =
             Arc::new(prepare_run(frozen, &blueprint::builtin_operation_specs()).unwrap());
         let reference = prepared.resources[0];
-        let mut host = RuntimeUiHost::new(
+        let host = RuntimeUiHost::new(
             prepared.clone(),
             Arc::new(eui::WidgetFactoryRegistry::default()),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             eui::Theme::dark(),
         );
+        let mut host =
+            crate::application_runtime_host::ApplicationRuntimeHost::new(prepared.clone(), host)
+                .unwrap();
         let mut run = ApplicationRun::start(prepared, &mut host).unwrap();
         let main = run.root_owner();
         let parent = run.application_owner();
@@ -619,6 +697,8 @@ mod tests {
         let shared = Rc::new(RefCell::new(Some(LiveApplicationUi {
             run,
             host,
+            scene_presentation: Default::default(),
+            scene_presentation_owner: None,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             regions: BTreeMap::new(),
             focused: None,

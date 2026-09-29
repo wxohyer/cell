@@ -6,7 +6,7 @@ use cell_semantics::{SemanticIdentity, SemanticValue};
 fn failure(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
-pub fn configure_node(
+fn configure_node_in_candidate(
     definition: &mut BlueprintDefinition,
     graph: GraphId,
     node: NodeId,
@@ -65,14 +65,33 @@ pub fn configure_node(
         .max(next.template.default_size_array()[1])
         .max(70. + rows as f32 * 26.);
     next.validate().map_err(|e| failure(e.to_string()))?;
-    let mut candidate = definition.clone();
-    let data = &mut candidate
+    let data = &mut definition
         .graphs
         .iter_mut()
         .find(|g| g.id == graph)
         .unwrap()
         .data;
     *data.nodes.iter_mut().find(|n| n.id == node).unwrap() = next;
+    Ok(())
+}
+pub fn configure_node(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    node: NodeId,
+    property: NodeProperty,
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<(), ProjectCommandError> {
+    configure_nodes(definition, &[(graph, node, property)], specs)
+}
+pub fn configure_nodes(
+    definition: &mut BlueprintDefinition,
+    nodes: &[(GraphId, NodeId, NodeProperty)],
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<(), ProjectCommandError> {
+    let mut candidate = definition.clone();
+    for (graph, node, property) in nodes {
+        configure_node_in_candidate(&mut candidate, *graph, *node, property.clone(), specs)?;
+    }
     candidate
         .validate(Default::default())
         .map_err(|e| failure(e.to_string()))?;
@@ -100,6 +119,7 @@ pub fn apply_typed_node_property(
     .map_err(|e| failure(e.to_string()))?;
     let field = match name {
         "blueprint.symbol" => Field::Symbol,
+        "blueprint.receiver_event" => Field::ReceiverEvent,
         "blueprint.host_signature" => Field::HostOperation,
         "blueprint.conversion_type" => Field::ConversionType,
         "blueprint.comparison" => Field::Comparison,
@@ -136,6 +156,16 @@ pub fn apply_typed_node_property(
     };
     let property = if matches!(value, SemanticValue::Null) {
         match current.property {
+            NodeProperty::PublicInterface(ref p) => {
+                let mut p = p.clone();
+                if field == Field::ReceiverEvent {
+                    p.event = None;
+                } else {
+                    p.import = None;
+                    p.event = None;
+                }
+                NodeProperty::PublicInterface(p)
+            }
             NodeProperty::Variable(_) => NodeProperty::Variable(None),
             NodeProperty::Event(_) => NodeProperty::Event(None),
             NodeProperty::Parameter(_) => NodeProperty::Parameter(None),
@@ -146,6 +176,24 @@ pub fn apply_typed_node_property(
         }
     } else {
         match (&current.property, field) {
+            (NodeProperty::PublicInterface(p), Field::Symbol | Field::ReceiverEvent) => {
+                let mut p = p.clone();
+                if field == Field::ReceiverEvent {
+                    p.event = Some(
+                        last()?
+                            .parse()
+                            .map_err(|_| failure("invalid receiver event"))?,
+                    );
+                } else {
+                    p.import = Some(
+                        last()?
+                            .parse()
+                            .map_err(|_| failure("invalid import identity"))?,
+                    );
+                    p.event = None;
+                }
+                NodeProperty::PublicInterface(p)
+            }
             (NodeProperty::Variable(_), Field::Symbol) => NodeProperty::Variable(Some(
                 last()?
                     .parse()

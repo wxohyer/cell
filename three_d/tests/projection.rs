@@ -1295,3 +1295,179 @@ fn effect_anchor_samples_non_mesh_ancestors_without_frame_history() {
         );
     }
 }
+
+#[test]
+fn runtime_empty_overrides_equal_static_and_parent_active_filters_whole_subtree() {
+    let f = PrefabFixture::new(2);
+    let before = f.scene.clone();
+    let baseline = f.project();
+    assert_eq!(
+        project_runtime_scene(
+            &f.scene,
+            &f.resources,
+            &Default::default(),
+            Default::default(),
+            &|| false
+        )
+        .unwrap(),
+        baseline
+    );
+    let a = ProjectedEntityId::Author(f.roots[0]);
+    let b = ProjectedEntityId::Author(f.roots[1]);
+    let mut overrides = RuntimeProjectionOverrides::default();
+    overrides.transforms.insert(
+        a,
+        SceneTransform {
+            translation: [20., 2., 0.],
+            ..Default::default()
+        },
+    );
+    let moved = project_runtime_scene(
+        &f.scene,
+        &f.resources,
+        &overrides,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    for e in &moved.entities {
+        if e.id == a
+            || matches!(e.id,ProjectedEntityId::Prefab{instance,..} if instance==f.instance(f.roots[0]))
+        {
+            near(e.world.transform_point([0.; 3]), [20., 2., 0.]);
+        } else {
+            assert_eq!(
+                e,
+                baseline.entities.iter().find(|old| old.id == e.id).unwrap()
+            );
+        }
+    }
+    overrides.active.insert(a, false);
+    let hidden = project_runtime_scene(
+        &f.scene,
+        &f.resources,
+        &overrides,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    assert!(hidden.entities.iter().filter(|e|e.id==a || matches!(e.id,ProjectedEntityId::Prefab{instance,..} if instance==f.instance(f.roots[0]))).all(|e|!e.active));
+    assert_eq!(hidden.draws.len(), 2);
+    assert!(hidden.entities.iter().find(|e| e.id == b).unwrap().active);
+    assert_eq!(f.scene, before);
+}
+#[test]
+fn runtime_prefab_local_transform_active_and_target_validation_are_instance_scoped() {
+    let mut f = PrefabFixture::new(2);
+    let child = f.definition_child;
+    f.definition_mut()
+        .scene
+        .entities
+        .get_mut(&child)
+        .unwrap()
+        .active = false;
+    let baseline = f.project();
+    let a = ProjectedEntityId::Prefab {
+        instance: f.instance(f.roots[0]),
+        entity: child,
+    };
+    let b = ProjectedEntityId::Prefab {
+        instance: f.instance(f.roots[1]),
+        entity: child,
+    };
+    let mut overrides = RuntimeProjectionOverrides::default();
+    overrides.active.insert(a, true);
+    overrides.transforms.insert(
+        a,
+        SceneTransform {
+            translation: [3., 0., 0.],
+            ..Default::default()
+        },
+    );
+    let p = project_runtime_scene(
+        &f.scene,
+        &f.resources,
+        &overrides,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    near(
+        p.entities
+            .iter()
+            .find(|e| e.id == a)
+            .unwrap()
+            .world
+            .transform_point([0.; 3]),
+        [3., 0., 0.],
+    );
+    assert!(p.entities.iter().find(|e| e.id == a).unwrap().active);
+    assert!(!p.entities.iter().find(|e| e.id == b).unwrap().active);
+    assert_eq!(p.draws.len(), baseline.draws.len() + 1);
+    let mut ids = SequenceIdGenerator::new(999_000);
+    overrides
+        .active
+        .insert(ProjectedEntityId::Author(ids.generate()), true);
+    assert!(matches!(
+        project_runtime_scene(
+            &f.scene,
+            &f.resources,
+            &overrides,
+            Default::default(),
+            &|| false
+        ),
+        Err(ProjectionError::RuntimeTarget(_))
+    ));
+}
+
+#[test]
+fn runtime_transform_and_active_apply_to_gaussians_punctual_lights_and_geometry_together() {
+    let mut f = ModelFixture::new(triangle());
+    f.scene.schema_version = SCENE_GAUSSIAN_SCHEMA_VERSION;
+    let mut ids = SequenceIdGenerator::new(992_000);
+    let gaussian = version(&mut ids);
+    f.resources.gaussians.insert(gaussian.asset, gaussian);
+    f.scene
+        .add_component(
+            &mut ids,
+            f.entity,
+            SceneComponentKind::GaussianRenderer {
+                source: gaussian.asset,
+            },
+        )
+        .unwrap();
+    f.scene
+        .add_component(
+            &mut ids,
+            f.entity,
+            SceneComponentKind::PunctualLight {
+                light: cell_3d::light::PunctualLight::Point {
+                    color_linear: [1.; 3],
+                    intensity_candela: 1.,
+                    range_meters: Some(5.),
+                },
+            },
+        )
+        .unwrap();
+    let key = ProjectedEntityId::Author(f.entity);
+    let mut o = RuntimeProjectionOverrides::default();
+    o.transforms.insert(
+        key,
+        SceneTransform {
+            translation: [6., 7., 8.],
+            ..Default::default()
+        },
+    );
+    let p =
+        project_runtime_scene(&f.scene, &f.resources, &o, Default::default(), &|| false).unwrap();
+    near(p.gaussians[0].world.transform_point([0.; 3]), [6., 7., 8.]);
+    near(p.lights[0].world.transform_point([0.; 3]), [6., 7., 8.]);
+    near(p.draws[0].world.transform_point([0.; 3]), [6., 7., 8.]);
+    o.active.insert(key, false);
+    let p =
+        project_runtime_scene(&f.scene, &f.resources, &o, Default::default(), &|| false).unwrap();
+    assert!(p.gaussians.is_empty());
+    assert!(p.lights.is_empty());
+    assert!(p.draws.is_empty());
+    assert!(p.bounds.is_none());
+}

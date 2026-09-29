@@ -88,6 +88,7 @@ pub struct ImportCandidateGraph {
 /// Fully resolved identities, bounded blob metadata and slots for one candidate document.
 /// The adapter must reject unknown slots, validate all layouts and return canonical author bytes.
 pub struct ImportDocumentContext<'a> {
+    pub destination_project: Option<db::ProjectId>,
     pub identity: ImportAssetIdentity,
     pub kind: &'a AssetKind,
     pub blobs: &'a [BlobReference],

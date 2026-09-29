@@ -262,6 +262,16 @@ impl SceneUi {
         self.components.cancel_for_execution();
         self.cancelled = true;
     }
+    pub fn cancel_author_drafts(&mut self, ui: &mut DeclarativeUi) {
+        self.transform.cancel_author_drafts();
+        self.material.cancel_for_execution();
+        self.components.cancel_for_execution();
+        self.widgets.cancel_author_drafts(ui);
+        self.cancelled = true;
+    }
+    pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
+        self.transform.draft.is_some() || self.widgets.has_unconfirmed_author_draft(scene)
+    }
 
     pub fn begin_input(&mut self, input: SceneFrameInput) {
         // Capture what the user actually saw before asynchronous completion or another action

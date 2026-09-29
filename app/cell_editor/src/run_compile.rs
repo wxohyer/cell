@@ -20,6 +20,9 @@ pub struct PreparedRunInput {
     pub programs: BTreeMap<FrozenAssetKey, Arc<CompiledProgram>>,
     pub resources: Vec<FrozenResourceRef>,
     pub compiler_fingerprint: db::BlobId,
+    /// Prepared runtime sources from the same frozen closure. Payload reads are
+    /// performed by the composition root after compilation, never by the VM.
+    pub scenes: BTreeMap<FrozenAssetKey, Arc<crate::frozen_scene_input::PreparedSceneRuntimeInput>>,
 }
 fn resource_kind(kind: &AssetKind) -> Result<ResourceKind, String> {
     Ok(match kind {
@@ -98,6 +101,7 @@ fn compile<R, L>(
     behavior: &blueprint_editor::EmbeddedBehavior<R, L>,
     module: CompileModuleKind,
     specs: &[HostOperationSpec],
+    interfaces: &blueprint_editor::ResolvedPublicInterfaceCatalog,
     resource: impl Fn(&R) -> (db::AssetId, Option<db::AssetRevisionId>),
     local: impl Fn(&L) -> Result<(ObjectKind, cell_id::CellId), String>,
 ) -> Result<Arc<CompiledProgram>, String> {
@@ -121,18 +125,102 @@ fn compile<R, L>(
             }),
         );
     }
-    blueprint_editor::compile_program(CompileProgramInput {
-        owner: source,
-        definition: &behavior.definition,
-        initial_values: &behavior.slot.initial_values,
-        bindings: &bindings,
-        host_specs: specs,
-        module,
-    })
+    blueprint_editor::compile_program_with_interfaces(
+        CompileProgramInput {
+            owner: source,
+            definition: &behavior.definition,
+            initial_values: &behavior.slot.initial_values,
+            bindings: &bindings,
+            host_specs: specs,
+            module,
+        },
+        interfaces,
+    )
     .map(Arc::new)
     .map_err(|e| e.to_string())
 }
 const MAX_RUN_COMPILED_NODES: usize = 65_536;
+/// Only declarations decoded from exact authorized frozen bodies enter this
+/// catalog. A cached import signature or another version of the same asset is
+/// never used as the target authority.
+fn resolve_public_interfaces(
+    input: &FrozenRunInput,
+) -> Result<blueprint_editor::ResolvedPublicInterfaceCatalog, String> {
+    let mut catalog = BTreeMap::new();
+    for (key, asset) in &input.assets {
+        let definition = match asset.kind {
+            AssetKind::Blueprint => {
+                let header: serde_json::Value =
+                    serde_json::from_slice(&asset.bytes).map_err(|e| e.to_string())?;
+                if header["schema_version"].as_u64() != Some(3) {
+                    None
+                } else {
+                    Some(
+                        blueprint_editor::BlueprintProjectAdapter::definition_authoring()
+                            .decode_definition(&asset.bytes)
+                            .map_err(|e| e.to_string())?
+                            .behavior
+                            .definition,
+                    )
+                }
+            }
+            AssetKind::Custom(ref name) if name == "ui" => {
+                let header: serde_json::Value =
+                    serde_json::from_slice(&asset.bytes).map_err(|e| e.to_string())?;
+                if header["schema_version"].as_u64() == Some(2) {
+                    None
+                } else {
+                    ui_editor::UiProjectAdapter::behavior_authoring()
+                        .decode_layout(&asset.bytes)
+                        .map_err(|e| e.to_string())?
+                        .behavior
+                        .map(|behavior| behavior.definition)
+                }
+            }
+            AssetKind::Scene => scene_editor::SceneProjectAdapter::new_behavior()
+                .decode(&asset.bytes)
+                .map_err(|e| e.to_string())?
+                .behavior
+                .map(|behavior| behavior.definition),
+            AssetKind::Prefab => scene_editor::PrefabProjectAdapter::new_behavior()
+                .decode(&asset.bytes)
+                .map_err(|e| e.to_string())?
+                .scene
+                .behavior
+                .map(|behavior| behavior.definition),
+            _ => None,
+        };
+        if let Some(definition) = definition {
+            let resource = frozen_reference(input, key.asset, key.pinned)?;
+            for export in &definition.interfaces {
+                if export.kind == blueprint_editor::InterfaceKind::Task {
+                    continue;
+                }
+                let qualified = blueprint_editor::QualifiedInterface {
+                    project: input.project.into_raw(),
+                    owner_asset: key.asset.into_raw(),
+                    definition: definition.id,
+                    export: export.id,
+                };
+                // Existing local functions may suspend, and incomplete exports
+                // can still be authored. They are not a synchronous public ABI;
+                // an actual import will fail exact catalog validation below.
+                let Ok(signature) =
+                    blueprint_editor::public_interface_signature(&definition, qualified)
+                else {
+                    continue;
+                };
+                if catalog.insert((resource, qualified), signature).is_some() {
+                    return Err("冻结公开接口身份重复".into());
+                }
+                if catalog.len() > 16_384 {
+                    return Err("运行公开接口目录超出预算".into());
+                }
+            }
+        }
+    }
+    Ok(catalog)
+}
 const MAX_RUN_COMPILED_PINS: usize = 262_144;
 #[derive(Default)]
 struct CompiledClosureBudget {
@@ -171,6 +259,7 @@ pub fn prepare_run(
         _ => return Err("运行入口类型不支持".into()),
     };
     let mut programs = BTreeMap::new();
+    let interfaces = resolve_public_interfaces(&input)?;
     let mut compiled_budget = CompiledClosureBudget::default();
     for (key, asset) in &input.assets {
         let program = match asset.kind {
@@ -185,6 +274,7 @@ pub fn prepare_run(
                             main_graph: document.main_graph,
                         },
                         specs,
+                        &interfaces,
                         |resource| (resource.asset, resource.pinned_revision),
                         |target| match *target {},
                     )?)
@@ -221,6 +311,7 @@ pub fn prepare_run(
                                 behavior,
                                 CompileModuleKind::Ui,
                                 specs,
+                                &interfaces,
                                 |resource| (resource.asset, resource.pinned_revision),
                                 |target| Ok((ObjectKind::UiWidget, target.node().into_raw())),
                             )
@@ -254,6 +345,7 @@ pub fn prepare_run(
                                 CompileModuleKind::Scene
                             },
                             specs,
+                            &interfaces,
                             |resource| (resource.asset, resource.revision),
                             |target| {
                                 Ok(match *target {
@@ -298,7 +390,7 @@ pub fn prepare_run(
         .map(|(key, _)| frozen_reference(&input, key.asset, key.pinned))
         .collect::<Result<Vec<_>, _>>()?;
     let compiler_fingerprint=db::BlobId::for_bytes(&serde_json::to_vec(&serde_json::json!({
-        "input":input.fingerprint,"project_revision":input.project_revision.value(),"compiler":"cell-program-v1","host_specs":format!("{specs:?}"),"resources":format!("{resources:?}"),
+        "input":input.fingerprint,"project_revision":input.project_revision.value(),"compiler":"cell-program-v2","host_specs":format!("{specs:?}"),"resources":format!("{resources:?}"),
     })).map_err(|e|e.to_string())?);
     Ok(PreparedRunInput {
         frozen: input,
@@ -306,6 +398,7 @@ pub fn prepare_run(
         programs,
         resources,
         compiler_fingerprint,
+        scenes: BTreeMap::new(),
     })
 }
 
@@ -313,6 +406,68 @@ pub fn prepare_run(
 mod tests {
     use super::*;
     use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
+    #[test]
+    fn public_catalog_does_not_reject_existing_local_object_exports() {
+        use cell_project::ProjectDomainAdapter;
+        let mut ids = SequenceIdGenerator::new(16_200_000);
+        let project = ids.generate();
+        let asset = ids.generate();
+        let key = FrozenAssetKey {
+            asset,
+            pinned: None,
+        };
+        let adapter = blueprint_editor::BlueprintProjectAdapter::definition_authoring();
+        let mut document = adapter
+            .decode_definition(&adapter.create_document(asset).unwrap())
+            .unwrap();
+        document
+            .behavior
+            .definition
+            .interfaces
+            .push(blueprint_editor::InterfaceDeclaration {
+                id: ids.generate(),
+                name: "Local object function".into(),
+                kind: blueprint_editor::InterfaceKind::Function,
+                graph: Some(document.main_graph),
+                variable: None,
+                event: None,
+                inputs: vec![],
+                outputs: vec![blueprint_editor::PortDeclaration {
+                    id: ids.generate(),
+                    name: "object".into(),
+                    data_type: blueprint_editor::PinType::Object,
+                }],
+            });
+        let bytes = adapter.encode_definition(&document).unwrap();
+        let fingerprint = db::BlobId::for_bytes(&bytes);
+        let input = FrozenRunInput {
+            project,
+            project_revision: cell_project::ProjectRevision::new(1),
+            root: key,
+            policy: crate::run_input::RunReadPolicy::ConfirmedAuthor,
+            assets: BTreeMap::from([(
+                key,
+                FrozenRunAsset {
+                    key,
+                    path: db::AssetPath::new("Blueprints/Main.cellbp").unwrap(),
+                    kind: AssetKind::Blueprint,
+                    domain: "cell.blueprint".into(),
+                    saved_revision: None,
+                    author_revision: Some(1),
+                    dirty: true,
+                    bytes: Arc::new(bytes),
+                    fingerprint,
+                    references: vec![],
+                    blobs: Default::default(),
+                },
+            )]),
+            fingerprint,
+            floating: BTreeMap::from([(asset, key)]),
+            payload_bytes_limit: 1024 * 1024,
+            author_cursor: None,
+        };
+        assert!(resolve_public_interfaces(&input).unwrap().is_empty());
+    }
     #[test]
     fn cumulative_program_nodes_and_pins_have_a_whole_run_budget() {
         let mut ids = SequenceIdGenerator::new(16_000_000);

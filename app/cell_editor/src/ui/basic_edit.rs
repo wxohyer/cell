@@ -124,7 +124,15 @@ impl CellEditor {
         let active = self.project_controller.active_document();
         let embedded_logic = kind == HierarchyKind::Blueprint
             && self.author_surface_is_blueprint()
-            && active == Some((context.asset, crate::editor_registry::EditorKind::Ui));
+            && active.is_some_and(|(asset, kind)| {
+                asset == context.asset
+                    && matches!(
+                        kind,
+                        crate::editor_registry::EditorKind::Ui
+                            | crate::editor_registry::EditorKind::Scene
+                            | crate::editor_registry::EditorKind::Prefab
+                    )
+            });
         if active != Some((context.asset, editor_kind(kind))) && !embedded_logic {
             return None;
         }

@@ -13,6 +13,7 @@ pub(crate) struct BehaviorInstance {
     pub state_epoch: u64,
     pub faulted: bool,
     pub faults: usize,
+    pub source_resource: Option<FrozenResourceRef>,
 }
 impl BehaviorInstance {
     pub fn new(
@@ -79,6 +80,7 @@ impl BehaviorInstance {
             state_epoch: 0,
             faulted: false,
             faults: 0,
+            source_resource: None,
         })
     }
     pub fn get(&self, id: VariableId) -> RuntimeResult<Value> {

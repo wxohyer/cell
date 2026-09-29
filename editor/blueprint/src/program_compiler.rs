@@ -1,7 +1,8 @@
 //! Definition-to-program compiler. No Project, storage, Widget or live host reads.
 use crate::*;
 use blueprint::{
-    CompiledBinding, CompiledEntry, CompiledHandler, CompiledProgram, EntryKey, EntryPort, Graph,
+    CompiledBinding, CompiledEntry, CompiledHandler, CompiledInterfaceImport, CompiledProgram,
+    CompiledPublicImplementation, CompiledPublicInterface, EntryKey, EntryPort, Graph,
     HostOperationSpec, Node, NodeKind, SourceLocation, SourceOwner, Value, ValueType,
 };
 use cell_id::{CellId, NamespacedIdGenerator};
@@ -171,7 +172,11 @@ fn location(
         graph,
         node: Some(node.id),
         pin: index.and_then(|i| node.pins.get(i).copied()),
-        port: index.and_then(|i| node.pin(i)).and_then(|p| p.port),
+        port: if matches!(node.property, NodeProperty::PublicInterface(_)) {
+            None
+        } else {
+            index.and_then(|i| node.pin(i)).and_then(|p| p.port)
+        },
     }
 }
 fn port_maps(
@@ -282,6 +287,44 @@ fn lower(
             inputs,
             outputs,
         },
+        (template, NodeProperty::PublicInterface(property)) => {
+            let import = property
+                .import
+                .ok_or_else(|| error("public import unselected"))?;
+            let declaration = definition
+                .imports
+                .iter()
+                .find(|i| i.id == import)
+                .ok_or_else(|| error("public import missing"))?;
+            match template {
+                NodeTemplate::PublicCall | NodeTemplate::SetPublicProperty => {
+                    NodeKind::PublicCall {
+                        import,
+                        inputs,
+                        outputs,
+                    }
+                }
+                NodeTemplate::GetPublicProperty => {
+                    let p = declaration
+                        .signature
+                        .outputs
+                        .first()
+                        .ok_or_else(|| error("public property output missing"))?;
+                    NodeKind::GetPublicProperty {
+                        import,
+                        port: p.id,
+                        ty: runtime_type(p.data_type)?,
+                    }
+                }
+                NodeTemplate::SubscribePublicSignal => NodeKind::SubscribePublicSignal {
+                    import,
+                    event: property
+                        .event
+                        .ok_or_else(|| error("public signal receiver unselected"))?,
+                },
+                _ => return Err(error("invalid public node kind")),
+            }
+        }
         (NodeTemplate::Return, NodeProperty::Export(Some(_))) => {
             NodeKind::Return { outputs: inputs }
         }
@@ -335,8 +378,22 @@ fn runtime_port(node: &NodeData, index: usize) -> String {
         _ => name.into(),
     }
 }
+pub type ResolvedPublicInterfaceCatalog =
+    BTreeMap<(blueprint::FrozenResourceRef, QualifiedInterface), PublicInterfaceSignature>;
 pub fn compile_program(
     input: CompileProgramInput<'_>,
+) -> Result<CompiledProgram, ProgramCompileError> {
+    compile_program_with_interfaces(input, &BTreeMap::new())
+}
+pub fn compile_program_with_interfaces(
+    input: CompileProgramInput<'_>,
+    catalog: &ResolvedPublicInterfaceCatalog,
+) -> Result<CompiledProgram, ProgramCompileError> {
+    compile_program_checked(input, catalog)
+}
+fn compile_program_checked(
+    input: CompileProgramInput<'_>,
+    catalog: &ResolvedPublicInterfaceCatalog,
 ) -> Result<CompiledProgram, ProgramCompileError> {
     let CompileProgramInput {
         owner,
@@ -378,6 +435,30 @@ pub fn compile_program(
             _ => return Err(error("binding kind or source owner mismatch")),
         };
         program.bindings.insert(*id, binding.clone());
+    }
+    for import in &definition.imports {
+        let Some(CompiledBinding::Resource(resource)) = bindings.get(&import.binding) else {
+            return Err(error("public import requires a resolved frozen resource"));
+        };
+        if resource.project != import.signature.qualified.project
+            || resource.resource != import.signature.qualified.owner_asset
+        {
+            return Err(error(
+                "qualified public import differs from its frozen resource",
+            ));
+        }
+        if catalog.get(&(*resource, import.signature.qualified)) != Some(&import.signature) {
+            return Err(error(
+                "public import signature is not present in the exact authorized frozen catalog",
+            ));
+        }
+        program.imports.insert(
+            import.id,
+            CompiledInterfaceImport {
+                resource: *resource,
+                signature: import.signature.clone(),
+            },
+        );
     }
     for variable in &definition.variables {
         let value = initial_values
@@ -459,6 +540,23 @@ pub fn compile_program(
                     (graph.id, id.clone(), runtime_port(node, i)),
                     location(owner, graph.id, node, Some(i)),
                 );
+                if let NodeProperty::PublicInterface(p) = &node.property {
+                    if let (Some(import), Some(port)) =
+                        (p.import, node.pin(i).and_then(|pin| pin.port))
+                    {
+                        let q = definition
+                            .imports
+                            .iter()
+                            .find(|v| v.id == import)
+                            .unwrap()
+                            .signature
+                            .qualified;
+                        program
+                            .sources
+                            .public_ports
+                            .insert((graph.id, id.clone(), runtime_port(node, i)), (q, port));
+                    }
+                }
             }
             if let NodeProperty::HostCall(call) = &node.property {
                 if let Some(operation) = call.operation {
@@ -666,6 +764,51 @@ pub fn compile_program(
             );
         }
     }
+    for export in &definition.interfaces {
+        let qualified = QualifiedInterface {
+            project: owner.project,
+            owner_asset: owner.resource,
+            definition: definition.id,
+            export: export.id,
+        };
+        // Older/incomplete/unrestricted interfaces remain locally usable; only valid public P0 signatures are exposed.
+        if let Ok(signature) = public_interface_signature(definition, qualified) {
+            let implementation = match export.kind {
+                InterfaceKind::Property => CompiledPublicImplementation::Property {
+                    variable: export.variable.unwrap(),
+                },
+                InterfaceKind::Command | InterfaceKind::Function => {
+                    CompiledPublicImplementation::Entry {
+                        entry: EntryKey::Function(export.id),
+                    }
+                }
+                InterfaceKind::Event => {
+                    let event = definition
+                        .events
+                        .iter()
+                        .find(|e| Some(e.id) == export.event)
+                        .unwrap();
+                    CompiledPublicImplementation::Event {
+                        event: event.id,
+                        port_map: signature
+                            .inputs
+                            .iter()
+                            .zip(&event.parameters)
+                            .map(|(a, b)| (a.id, b.id))
+                            .collect(),
+                    }
+                }
+                InterfaceKind::Task => continue,
+            };
+            program.public_interfaces.insert(
+                export.id,
+                CompiledPublicInterface {
+                    signature,
+                    implementation,
+                },
+            );
+        }
+    }
     if let CompileModuleKind::Blueprint { main_graph } = module {
         if program.startup.is_empty()
             && !definition.handlers.iter().any(|h| h.graph == main_graph)
@@ -761,6 +904,9 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
                     | NodeTemplate::WaitEvent
                     | NodeTemplate::HostTask
                     | NodeTemplate::CallTask
+                    | NodeTemplate::PublicCall
+                    | NodeTemplate::SetPublicProperty
+                    | NodeTemplate::SubscribePublicSignal
             ) {
                 return Err(error("synchronous function cannot suspend or start a task"));
             }

@@ -126,6 +126,11 @@ fn gaussian_resource_drop_is_one_scene_transaction_and_loads_projection() {
         .project_controller
         .scene_drop_target_id()
         .unwrap();
+    let history_before_drop = fixture
+        .app
+        .project_controller
+        .history_state_for_test()
+        .undo_len;
     let dropped = fixture.app.project_controller.scene_drop_resource(
         &target,
         ProjectBrowserEntryRef {
@@ -146,8 +151,8 @@ fn gaussian_resource_drop_is_one_scene_transaction_and_loads_projection() {
             .project_controller
             .history_state_for_test()
             .undo_len,
-        1,
-        "format migration archives old history; Gaussian placement remains one undo step"
+        history_before_drop + 1,
+        "modern project placement adds one undo step and preserves existing history"
     );
     let undo = fixture
         .app

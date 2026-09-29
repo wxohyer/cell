@@ -449,6 +449,7 @@ fn exact_identity_map_never_combines_new_asset_with_old_or_latest_revision() {
     let missing = ids.generate();
     let external = ids.generate();
     let map = ProjectDocumentIdentityMap {
+        destination_project: None,
         assets: BTreeMap::from([(source, target)]),
         revisions: BTreeMap::from([((source, old), new)]),
     };
@@ -525,6 +526,7 @@ fn legacy_package_delegation_checks_source_exact_revision_before_remapping() {
     let new = ids.generate();
     let other = ids.generate();
     let mut map = ProjectDocumentIdentityMap {
+        destination_project: None,
         assets: BTreeMap::from([(owner, target), (asset, copied)]),
         revisions: BTreeMap::from([((asset, old), new)]),
     };
@@ -539,6 +541,7 @@ fn legacy_package_delegation_checks_source_exact_revision_before_remapping() {
     .unwrap();
     let bindings = BTreeMap::new();
     let context = ImportDocumentContext {
+        destination_project: None,
         identity: ImportAssetIdentity {
             asset: target,
             revision: None,

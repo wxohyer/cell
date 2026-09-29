@@ -9,6 +9,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
         revision: SystemIdGenerator.generate(),
     };
     let snapshot = Arc::new(scene_editor::SceneResourceSnapshot {
+        provenance: None,
         residency_generation: 0,
         readiness: Default::default(),
         project: SystemIdGenerator.generate(),
@@ -74,6 +75,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                 root: id,
                 title: "Clock fixture".into(),
                 blueprint_metadata_context: None,
+                spatial: None,
                 surface: Surface::Scene(SceneDocumentView {
                     image: ExternalImageId::new(),
                     ids: SceneCanvasIds {
@@ -161,6 +163,7 @@ fn playback_fixture() -> scene_editor::SceneResourceSnapshot {
     let animations: BTreeMap<_, _> = [make_clip("Cycle_720", 8.), make_clip("Intake", 2.)].into();
     let current_versions = animations.keys().map(|v| (v.asset, *v)).collect();
     scene_editor::SceneResourceSnapshot {
+        provenance: None,
         residency_generation: 0,
         readiness: Default::default(),
         project: SystemIdGenerator.generate(),

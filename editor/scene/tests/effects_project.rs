@@ -651,6 +651,7 @@ fn package_effect_remaps_pinned_revision_and_preserves_floating_reference() {
     let kind = effect_asset_kind();
     let bindings = BTreeMap::new();
     let context = ImportDocumentContext {
+        destination_project: None,
         identity: destination,
         kind: &kind,
         blobs: &[],
@@ -738,6 +739,7 @@ fn package_prefab_remaps_pinned_effect_and_local_anchor_together() {
     let adapter = PrefabProjectAdapter::new_effects();
     let bindings = BTreeMap::new();
     let context = ImportDocumentContext {
+        destination_project: None,
         identity: destination,
         kind: &AssetKind::Prefab,
         blobs: &[],

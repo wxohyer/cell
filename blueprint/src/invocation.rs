@@ -319,6 +319,16 @@ impl ProgramInvocation {
                 },
             ) if *ticket == actual => {
                 let values = result?;
+                if self
+                    .suspended_node
+                    .as_ref()
+                    .and_then(|id| self.frames.last().and_then(|f| f.graph.nodes.get(id)))
+                    .is_some_and(|n| matches!(n.kind, NodeKind::PublicCall { .. }))
+                {
+                    for value in values.values() {
+                        validate_public_value(value)?;
+                    }
+                }
                 validate_parameters(
                     &values,
                     self.suspended_host_outputs
@@ -684,6 +694,65 @@ impl ProgramInvocation {
                     "out".into(),
                     cast(host.binding_get(&self.scope, *binding)?, *ty)?,
                 );
+            }
+            NodeKind::GetPublicProperty { import, port, ty } => {
+                let target = public_target(&evaluation.inputs)?;
+                let value = host.get_public_property(&self.scope, &call, *import, target)?;
+                validate_public_value(&value)?;
+                values.insert(port.to_string(), cast(value, *ty)?);
+            }
+            NodeKind::SubscribePublicSignal { import, event } => {
+                if self.frames[index].function {
+                    return Err("synchronous function cannot subscribe across owners".into());
+                }
+                host.subscribe_public_signal(
+                    &self.scope,
+                    &call,
+                    *import,
+                    public_target(&evaluation.inputs)?,
+                    *event,
+                )?;
+                changed = true;
+            }
+            NodeKind::PublicCall {
+                import,
+                inputs: _,
+                outputs,
+            } => {
+                if self.frames[index].function {
+                    return Err("synchronous function cannot invoke another owner".into());
+                }
+                let target = public_target(&evaluation.inputs)?;
+                let mut args = NamedValues::new();
+                for (name, value) in &evaluation.inputs {
+                    if name != "target" {
+                        validate_public_value(value)?;
+                        args.insert(
+                            name.parse()
+                                .map_err(|_| "public port must have a stable PortId")?,
+                            value.clone(),
+                        );
+                    }
+                }
+                let ticket = host.begin_public_call(&self.scope, &call, *import, target, args)?;
+                if ticket.instance != self.scope.instance {
+                    return Err("public call returned a foreign caller ticket".into());
+                }
+                self.frames[index].next = node.execution_outputs.get("completed").cloned();
+                self.suspended_node = Some(node.id.clone());
+                self.suspended_outputs = outputs.clone();
+                self.suspended_host_outputs = Some(
+                    outputs
+                        .iter()
+                        .map(|(name, ty)| HostParameter {
+                            name: name.clone(),
+                            ty: *ty,
+                            object_kind: None,
+                        })
+                        .collect(),
+                );
+                self.state = InvocationState::Suspended(Suspension::HostTask { ticket });
+                return Ok(());
             }
             NodeKind::HostQuery {
                 operation,
@@ -1114,6 +1183,8 @@ fn requires_asynchronous_execution(kind: &NodeKind) -> bool {
             | NodeKind::WaitEvent { .. }
             | NodeKind::HostTask { .. }
             | NodeKind::CallTask { .. }
+            | NodeKind::PublicCall { .. }
+            | NodeKind::SubscribePublicSignal { .. }
     )
 }
 
@@ -1148,3 +1219,23 @@ fn validate_parameters(
 #[cfg(test)]
 #[path = "invocation_tests.rs"]
 mod tests;
+
+fn public_target(values: &HashMap<String, Value>) -> Result<RuntimeHandle, String> {
+    match values.get("target") {
+        Some(Value::Handle(handle @ (RuntimeHandle::Owner(_) | RuntimeHandle::Instance(_)))) => {
+            Ok(*handle)
+        }
+        _ => Err("public target must be a typed Owner/Instance handle".into()),
+    }
+}
+pub fn validate_public_value(value: &Value) -> Result<(), String> {
+    if matches!(
+        value,
+        Value::Handle(RuntimeHandle::Object(_) | RuntimeHandle::HostTask(_))
+            | Value::Resource(_)
+            | Value::Object(_)
+    ) {
+        return Err("private runtime objects cannot cross public interfaces".into());
+    }
+    Ok(())
+}

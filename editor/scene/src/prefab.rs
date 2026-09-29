@@ -9,21 +9,45 @@ use cell_semantics::*;
 use db::{AssetId, AssetKind};
 use std::collections::BTreeMap;
 
+/// Canonical author references retain the entity portion of component identity.
+pub fn prefab_entity_ref(asset: AssetId, entity: cell_3d::document::SceneEntityId) -> SemanticRef {
+    let mut reference = crate::entity_ref(asset, entity);
+    translate_ref(&mut reference, "scene", "prefab").expect("canonical Scene entity reference");
+    reference
+}
+pub fn prefab_component_ref(
+    asset: AssetId,
+    entity: cell_3d::document::SceneEntityId,
+    component: cell_3d::document::SceneComponentId,
+) -> SemanticRef {
+    let mut reference = crate::component_ref(asset, entity, component);
+    translate_ref(&mut reference, "scene", "prefab").expect("canonical Scene component reference");
+    reference
+}
+
 #[derive(Default)]
 pub struct PrefabProjectAdapter {
     runtime: bool,
     effects: bool,
     gaussian: bool,
     behavior: bool,
+    public_interfaces: bool,
 }
 impl PrefabProjectAdapter {
     /// Opt into schema 6 author behavior; existing adapters retain their migration targets.
+    pub fn public_interface_authoring() -> Self {
+        Self {
+            public_interfaces: true,
+            ..Self::new_behavior()
+        }
+    }
     pub fn new_behavior() -> Self {
         Self {
             runtime: true,
             effects: true,
             gaussian: true,
             behavior: true,
+            public_interfaces: false,
         }
     }
 
@@ -33,6 +57,7 @@ impl PrefabProjectAdapter {
             effects: false,
             gaussian: false,
             behavior: false,
+            public_interfaces: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -41,6 +66,7 @@ impl PrefabProjectAdapter {
             effects: true,
             gaussian: false,
             behavior: false,
+            public_interfaces: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -49,6 +75,7 @@ impl PrefabProjectAdapter {
             effects: false,
             gaussian: false,
             behavior: false,
+            public_interfaces: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -57,6 +84,7 @@ impl PrefabProjectAdapter {
             effects: true,
             gaussian: true,
             behavior: false,
+            public_interfaces: false,
         }
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -137,7 +165,9 @@ impl PrefabProjectAdapter {
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
-        if self.behavior {
+        if self.public_interfaces {
+            10
+        } else if self.behavior {
             9
         } else if self.gaussian {
             7
@@ -162,17 +192,22 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         let scene = self.decode(bytes)?.scene;
         let a = crate::material_bindings::validate(&scene, descriptors)?;
         let b = crate::effect_bindings::validate(asset, &scene, true, descriptors)?;
-        let mut missing = Vec::new();
-        for c in [a, b] {
-            if let cell_project::ProjectDomainRelationCheck::Require(r) = c {
-                missing.extend(r);
-            }
-        }
-        Ok(if missing.is_empty() {
-            cell_project::ProjectDomainRelationCheck::Complete
+        let behavior = if let Some(behavior) = &scene.behavior {
+            blueprint_editor::public_interface::validate_interface_imports(
+                behavior,
+                descriptors,
+                |r| cell_project::ProjectDomainAssetReference {
+                    asset: r.asset,
+                    pinned_revision: r.revision,
+                    expected_kind: Some(r.kind.clone()),
+                },
+            )?
         } else {
-            cell_project::ProjectDomainRelationCheck::Require(missing)
-        })
+            cell_project::ProjectDomainRelationCheck::Complete
+        };
+        Ok(blueprint_editor::public_interface::merge_relation_checks([
+            a, b, behavior,
+        ]))
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         let prefab = self.decode(bytes)?;

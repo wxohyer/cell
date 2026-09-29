@@ -1,0 +1,77 @@
+//! Scene/Prefab face navigation: content projection and author graph share only the owner.
+use super::*;
+use crate::spatial_author_document::SceneAuthorSurface;
+impl CellEditor {
+    pub(super) fn set_spatial_author_surface(
+        &mut self,
+        surface: SceneAuthorSurface,
+    ) -> Result<(), String> {
+        let (project, asset, kind, ..) = self
+            .editor_documents
+            .active_titlebar_document(&self.declarative)
+            .ok_or("活动文档组已改变")?;
+        if !matches!(kind, EditorKind::Scene | EditorKind::Prefab)
+            || self.project_controller.current_project_id() != Some(project)
+            || self.project_controller.active_document() != Some((asset, kind))
+        {
+            return Err("所属 Scene/Prefab 文档已改变".into());
+        }
+        if self.editor_documents.spatial_author_surface() == Some(surface) {
+            return Ok(());
+        }
+        if self
+            .declarative
+            .runtime()
+            .scene()
+            .overlay_manager()
+            .focus_scopes()
+            .next()
+            .is_some()
+        {
+            return Err("请先关闭弹层再切换作者表面".into());
+        }
+        if let Some(views) = self.editor_documents.active_blueprint_views() {
+            self.blueprint_inspector_rows
+                .cancel_focused_draft(&mut self.declarative, &views);
+            views.cancel_input_drafts(self.declarative.runtime_mut().scene_mut());
+        }
+        if kind == EditorKind::Scene {
+            self.scene_ui.cancel_author_drafts(&mut self.declarative);
+        }
+        if !self
+            .editor_documents
+            .set_spatial_author_surface(&mut self.declarative, surface)
+        {
+            return Err("作者表面已经改变".into());
+        }
+        if surface == SceneAuthorSurface::Logic {
+            self.project_controller.request_owned_blueprint_graph();
+        }
+        self.basic_edits.retire_view_offers();
+        self.inspector_owner = InspectorOwner::Editor;
+        self.refresh_scene_ui();
+        self.refresh_inspector_binding();
+        self.show_hierarchy(if surface == SceneAuthorSurface::Logic {
+            EditorKind::Blueprint
+        } else {
+            kind
+        });
+        let focus = if surface == SceneAuthorSurface::Logic {
+            self.editor_documents
+                .active_blueprint_views()
+                .and_then(|views| views.canvas_widget_id(self.declarative.runtime().scene()))
+        } else {
+            self.editor_documents
+                .active_scene_ids()
+                .map(|ids| ids.viewport)
+        };
+        if let Some(focus) = focus {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .request_focus(focus);
+        }
+        self.sync_editor_titlebar();
+        Ok(())
+    }
+}

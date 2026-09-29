@@ -246,6 +246,7 @@ mod tests {
     fn snapshot() -> SceneResourceSnapshot {
         let mut ids = cell_id::SystemIdGenerator;
         SceneResourceSnapshot {
+            provenance: None,
             project: ids.generate(),
             project_revision: cell_project::ProjectRevision::new(1),
             scene_asset: ids.generate(),

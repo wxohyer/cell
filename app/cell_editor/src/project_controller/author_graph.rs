@@ -58,6 +58,17 @@ pub(super) fn decode_owner_graph(
             let behavior = document.behavior.as_ref().ok_or_else(|| {
                 error(ProjectSessionErrorCode::NotFound, "Scene 尚未创建行为定义")
             })?;
+            let requested = requested.or_else(|| {
+                behavior
+                    .definition
+                    .handlers
+                    .iter()
+                    .find(|handler| handler.host_event == "scene.ready" && handler.target.is_none())
+                    .map(|handler| GraphTarget::Definition {
+                        definition: behavior.definition.id,
+                        graph: handler.graph,
+                    })
+            });
             project_definition(&behavior.definition, requested)
         }
         "cell.prefab" => {
@@ -67,6 +78,19 @@ pub(super) fn decode_owner_graph(
             let behavior = document.scene.behavior.as_ref().ok_or_else(|| {
                 error(ProjectSessionErrorCode::NotFound, "Prefab 尚未创建行为定义")
             })?;
+            let requested = requested.or_else(|| {
+                behavior
+                    .definition
+                    .handlers
+                    .iter()
+                    .find(|handler| {
+                        handler.host_event == "prefab.ready" && handler.target.is_none()
+                    })
+                    .map(|handler| GraphTarget::Definition {
+                        definition: behavior.definition.id,
+                        graph: handler.graph,
+                    })
+            });
             project_definition(&behavior.definition, requested)
         }
         _ => Err(error(
@@ -114,4 +138,68 @@ fn project_definition(
         editor,
         definition: Some(Arc::new(definition.clone())),
     })
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SpatialLocalChoice {
+    pub label: String,
+    pub reference: cell_semantics::SemanticRef,
+}
+pub(super) fn spatial_local_choices(
+    domain: &str,
+    bytes: &[u8],
+    asset: db::AssetId,
+) -> Result<Vec<SpatialLocalChoice>, ProjectSessionPortError> {
+    let invalid = |e: cell_project::ProjectCommandError| {
+        error(ProjectSessionErrorCode::InvalidRequest, e.to_string())
+    };
+    let scene = match domain {
+        "cell.scene" => scene_editor::SceneProjectAdapter::new_behavior()
+            .decode(bytes)
+            .map_err(invalid)?,
+        "cell.prefab" => {
+            scene_editor::PrefabProjectAdapter::new_behavior()
+                .decode(bytes)
+                .map_err(invalid)?
+                .scene
+        }
+        _ => return Ok(Vec::new()),
+    };
+    if scene.entities.len() + scene.components.len() > 8192 {
+        return Err(error(
+            ProjectSessionErrorCode::BudgetExceeded,
+            "局部目标选择器超出预算",
+        ));
+    }
+    let mut choices = Vec::new();
+    for entity in scene.entities.values() {
+        choices.push(SpatialLocalChoice {
+            label: format!("实体 · {}", entity.name),
+            reference: if domain == "cell.prefab" {
+                scene_editor::prefab_entity_ref(asset, entity.id)
+            } else {
+                scene_editor::entity_ref(asset, entity.id)
+            },
+        });
+        for component in entity
+            .components
+            .iter()
+            .filter_map(|id| scene.components.get(id))
+        {
+            if matches!(
+                component.kind,
+                cell_3d::document::SceneComponentKind::Animator { .. }
+            ) {
+                choices.push(SpatialLocalChoice {
+                    label: format!("Animator · {}", entity.name),
+                    reference: if domain == "cell.prefab" {
+                        scene_editor::prefab_component_ref(asset, entity.id, component.id)
+                    } else {
+                        scene_editor::component_ref(asset, entity.id, component.id)
+                    },
+                });
+            }
+        }
+    }
+    Ok(choices)
 }

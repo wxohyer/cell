@@ -288,39 +288,134 @@ impl CellEditor {
                     actions,
                 )
             }
-            EditorKind::Scene => (
-                "cell/resources/scene-3d",
-                String::new(),
-                vec![
+            EditorKind::Scene | EditorKind::Prefab => {
+                use crate::spatial_author_document::SceneAuthorSurface;
+                let logic = self.editor_documents.spatial_author_surface()
+                    == Some(SceneAuthorSurface::Logic);
+                let writable = visible
+                    && self.project_controller.can_modify_project()
+                    && !self.project_controller.has_pending_operation();
+                let mut actions = vec![
                     action(
-                        PrimaryAction::SceneRun,
-                        "运行",
+                        PrimaryAction::SpatialLayout,
+                        if kind == EditorKind::Scene {
+                            "场景"
+                        } else {
+                            "预览"
+                        },
+                        "cell/resources/scene-3d",
+                        visible,
+                        !logic,
+                    ),
+                    action(
+                        PrimaryAction::SpatialLogic,
+                        "逻辑",
+                        "cell/resources/blueprint-scene",
+                        visible,
+                        logic,
+                    ),
+                ];
+                if logic {
+                    actions.push(action(
+                        PrimaryAction::SpatialEnsure,
+                        "就绪逻辑",
                         "cell/actions/play",
-                        visible
-                            && self.preview_error.is_none()
-                            && !self.project_controller.has_pending_author_operation()
-                            && self
-                                .project_controller
-                                .scene_snapshot()
-                                .is_some_and(|s| s.project == project && s.scene_asset == asset),
+                        writable,
                         false,
-                    ),
-                    action(
-                        PrimaryAction::ScenePause,
-                        "暂停",
-                        "cell/actions/pause",
-                        false,
-                        false,
-                    ),
-                    action(
-                        PrimaryAction::SceneStop,
-                        "终止",
-                        "cell/actions/stop",
-                        false,
-                        false,
-                    ),
-                ],
-            ),
+                    ));
+                    for (id, label, icon, enabled, group) in [
+                        (
+                            PrimaryAction::BlueprintSave,
+                            "保存所属资源",
+                            "cell/actions/save",
+                            writable
+                                && self
+                                    .project_controller
+                                    .blueprint_snapshot()
+                                    .is_some_and(|s| s.dirty),
+                            ToolbarGroup::History,
+                        ),
+                        (
+                            PrimaryAction::BlueprintUndo,
+                            "撤销",
+                            "cell/actions/undo",
+                            writable && self.project_controller.can_undo(),
+                            ToolbarGroup::History,
+                        ),
+                        (
+                            PrimaryAction::BlueprintRedo,
+                            "重做",
+                            "cell/actions/redo",
+                            writable && self.project_controller.can_redo(),
+                            ToolbarGroup::History,
+                        ),
+                        (
+                            PrimaryAction::BlueprintZoomOut,
+                            "缩小",
+                            "cell/navigation/zoom-out",
+                            visible,
+                            ToolbarGroup::View,
+                        ),
+                        (
+                            PrimaryAction::BlueprintZoomIn,
+                            "放大",
+                            "cell/navigation/zoom-in",
+                            visible,
+                            ToolbarGroup::View,
+                        ),
+                        (
+                            PrimaryAction::BlueprintFit,
+                            "适应视图",
+                            "cell/navigation/fit-view",
+                            visible,
+                            ToolbarGroup::View,
+                        ),
+                    ] {
+                        let mut item = action(id, label, icon, enabled, false);
+                        item.icon_only = true;
+                        item.group = group;
+                        actions.push(item);
+                    }
+                } else if kind == EditorKind::Scene {
+                    actions.extend([
+                        action(
+                            PrimaryAction::SceneRun,
+                            "场景预演",
+                            "cell/actions/play",
+                            visible
+                                && self.preview_error.is_none()
+                                && !self.project_controller.has_pending_author_operation()
+                                && self.project_controller.scene_snapshot().is_some_and(|s| {
+                                    s.project == project && s.scene_asset == asset
+                                }),
+                            false,
+                        ),
+                        action(
+                            PrimaryAction::ScenePause,
+                            "暂停",
+                            "cell/actions/pause",
+                            false,
+                            false,
+                        ),
+                        action(
+                            PrimaryAction::SceneStop,
+                            "终止",
+                            "cell/actions/stop",
+                            false,
+                            false,
+                        ),
+                    ]);
+                }
+                (
+                    "cell/resources/scene-3d",
+                    if logic {
+                        self.project_controller.blueprint_status()
+                    } else {
+                        String::new()
+                    },
+                    actions,
+                )
+            }
             _ => return None,
         };
         Some(ToolbarModel {
@@ -333,6 +428,12 @@ impl CellEditor {
                     },
                     enabled: visible && !blocked,
                 }),
+                EditorKind::Scene | EditorKind::Prefab if self.author_surface_is_blueprint() => {
+                    Some(ZoomPresentation {
+                        factor: self.blueprint_views.zoom_factor(),
+                        enabled: visible && !blocked,
+                    })
+                }
                 EditorKind::Blueprint => Some(ZoomPresentation {
                     factor: self.blueprint_views.zoom_factor(),
                     enabled: visible && !blocked,
@@ -344,6 +445,7 @@ impl CellEditor {
                     .author_surface_is_blueprint()
                     .then(|| self.project_controller.blueprint_graph_target()),
                 ui_surface: self.ui_author_surface(),
+                spatial_surface: self.editor_documents.spatial_author_surface(),
                 project,
                 asset,
                 kind,
@@ -450,7 +552,9 @@ impl CellEditor {
                         views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                     }
                 }
-                Some(EditorKind::Blueprint | EditorKind::Ui) => {
+                Some(
+                    EditorKind::Blueprint | EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab,
+                ) => {
                     self.blueprint_views.set_zoom_factor(factor);
                     self.blueprint_views
                         .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
@@ -471,6 +575,23 @@ impl CellEditor {
             return true;
         }
         let result = match command {
+            PrimaryAction::SpatialLayout => self.set_spatial_author_surface(
+                crate::spatial_author_document::SceneAuthorSurface::Layout,
+            ),
+            PrimaryAction::SpatialLogic => self.set_spatial_author_surface(
+                crate::spatial_author_document::SceneAuthorSurface::Logic,
+            ),
+            PrimaryAction::SpatialEnsure => {
+                if let Some(views) = self.editor_documents.active_blueprint_views() {
+                    self.blueprint_inspector_rows
+                        .cancel_focused_draft(&mut self.declarative, &views);
+                    views.cancel_input_drafts(self.declarative.runtime_mut().scene_mut());
+                }
+                self.scene_ui.cancel_author_drafts(&mut self.declarative);
+                let outcome = self.project_controller.ensure_spatial_ready_handler();
+                self.apply_project_outcome(outcome);
+                Ok(())
+            }
             PrimaryAction::BlueprintRun => {
                 self.handle_blueprint_command("blueprint-run");
                 Ok(())
@@ -608,7 +729,7 @@ impl CellEditor {
             if matches!(
                 current.owner,
                 ToolbarOwner::Document {
-                    kind: EditorKind::Ui,
+                    kind: EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab,
                     ..
                 }
             ) {

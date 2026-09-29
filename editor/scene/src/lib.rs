@@ -11,7 +11,7 @@ pub use material_slots::SceneMaterialSlot;
 mod prefab;
 mod project_adapter;
 
-pub use prefab::PrefabProjectAdapter;
+pub use prefab::{PrefabProjectAdapter, prefab_component_ref, prefab_entity_ref};
 pub use project_adapter::{SceneProjectAdapter, component_ref, entity_ref, scene_root_ref};
 
 mod resource_adapter;
@@ -25,9 +25,14 @@ mod asset_resource_snapshot;
 pub use asset_resource_snapshot::AssetResourceSnapshot;
 pub use editor_resources::{PreparedResources, resource_cache};
 mod resource_snapshot;
+mod scene_read_port;
 pub use resource_snapshot::{
     SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness,
     SceneResourceSnapshot, SceneSnapshotLimits, SceneSnapshotStats,
+};
+pub use scene_read_port::{
+    ProjectSceneReadPort, SceneAuthorInput, SceneProjectionCatalog, SceneReadBlob,
+    SceneSnapshotProvenance, SceneSnapshotReadPort, SceneSourceProvenance,
 };
 mod picking;
 pub use picking::SnapshotPickGeometry;

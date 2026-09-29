@@ -182,6 +182,79 @@ pub fn node_signature(
                 result.extend(ports(&export.outputs, PinDirection::Output));
             }
         }
+        NodeProperty::PublicInterface(property) => {
+            if property.event.is_some()
+                && (property.import.is_none()
+                    || node.template != NodeTemplate::SubscribePublicSignal)
+            {
+                return Err(missing());
+            }
+            if let Some(id) = property.import {
+                let import = definition
+                    .imports
+                    .iter()
+                    .find(|i| i.id == id)
+                    .ok_or_else(missing)?;
+                let signature = &import.signature;
+                signature.validate()?;
+                let expected_kind = match node.template {
+                    NodeTemplate::PublicCall => matches!(
+                        signature.kind,
+                        InterfaceKind::Command | InterfaceKind::Function
+                    ),
+                    NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => {
+                        signature.kind == InterfaceKind::Property
+                    }
+                    NodeTemplate::SubscribePublicSignal => signature.kind == InterfaceKind::Event,
+                    _ => false,
+                };
+                if !expected_kind {
+                    return Err(missing());
+                }
+                if node.template != NodeTemplate::GetPublicProperty {
+                    result.push(exec());
+                }
+                result.push(pin(
+                    "target",
+                    "公开实例",
+                    PinType::Handle,
+                    PinDirection::Input,
+                    None,
+                ));
+                if node.template == NodeTemplate::SubscribePublicSignal {
+                    if let Some(event) = property.event {
+                        let event = definition
+                            .events
+                            .iter()
+                            .find(|e| e.id == event)
+                            .ok_or_else(missing)?;
+                        if event.parameters.len() != signature.inputs.len()
+                            || event
+                                .parameters
+                                .iter()
+                                .zip(&signature.inputs)
+                                .any(|(a, b)| a.name != b.name || a.data_type != b.data_type)
+                        {
+                            return Err(missing());
+                        }
+                    }
+                    result.push(then("then"));
+                } else {
+                    if node.template != NodeTemplate::GetPublicProperty {
+                        result.extend(ports(&signature.inputs, PinDirection::Input));
+                        result.push(then("completed"));
+                    }
+                    if node.template != NodeTemplate::SetPublicProperty {
+                        result.extend(ports(&signature.outputs, PinDirection::Output));
+                    }
+                    if node.template == NodeTemplate::SetPublicProperty
+                        && signature.inputs.len() != 1
+                    {
+                        return Err(missing());
+                    }
+                }
+            }
+        }
         NodeProperty::Type(ty) => {
             if matches!(ty, PinType::Flow | PinType::Handle | PinType::Resource) {
                 return Err(DefinitionError::InvalidValue);
@@ -254,7 +327,9 @@ pub fn uses_program_features(definition: &BlueprintDefinition) -> bool {
             .any(|i| matches!(i.kind, InterfaceKind::Function | InterfaceKind::Task))
 }
 pub fn required_behavior_epoch(definition: &BlueprintDefinition) -> u32 {
-    if uses_program_features(definition) {
+    if uses_public_interface_features(definition) {
+        10
+    } else if uses_program_features(definition) {
         9
     } else {
         8

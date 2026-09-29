@@ -202,6 +202,7 @@ pub fn member_ref(
         "interfaces" => "blueprint.interface",
         "bindings" => "blueprint.binding",
         "handlers" => "blueprint.handler",
+        "imports" => "blueprint.import",
         _ => unreachable!(),
     };
     SemanticRef::document_path(
@@ -448,6 +449,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                 "behavior.event_create",
                 "behavior.interface_create",
                 "behavior.binding_create",
+                "behavior.import_create",
             ],
         );
         root.properties.insert(
@@ -503,8 +505,12 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                             .operations
                             .into_iter()
                             .filter(|op| {
-                                ["behavior.graph_delete", "behavior.graph_rename"]
-                                    .contains(&op.action.operation.as_str())
+                                [
+                                    "behavior.graph_delete",
+                                    "behavior.graph_rename",
+                                    "behavior.local_reference_create",
+                                ]
+                                .contains(&op.action.operation.as_str())
                             })
                             .map(|op| op.action),
                     );
@@ -640,6 +646,38 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                     port,
                 )?);
             }
+        }
+        for import in &definition.imports {
+            let mut node = semantic_node(
+                member_ref(document, definition.id, "imports", import.id),
+                import.name.clone(),
+                &["behavior.import_refresh", "behavior.import_remove"],
+            );
+            node.properties
+                .insert(name("behavior.declaration"), property(metadata(import)?));
+            node.properties.insert(
+                name("behavior.signature"),
+                property(crate::public_interface::signature_value(&import.signature)),
+            );
+            node.properties.insert(
+                name("behavior.id"),
+                property(SemanticValue::Text(import.id.to_string())),
+            );
+            node.properties.insert(
+                name("behavior.name"),
+                property(SemanticValue::Text(import.name.clone())),
+            );
+            node.properties.insert(
+                name("behavior.binding"),
+                property(SemanticValue::Reference(Box::new(member_ref(
+                    document,
+                    definition.id,
+                    "bindings",
+                    import.binding,
+                )))),
+            );
+            contained(&mut node, definition_ref(document, definition.id));
+            snapshot.nodes.push(node);
         }
         for binding in &definition.bindings {
             let mut node = semantic_node(
@@ -811,6 +849,51 @@ pub fn behavior_operation_schema() -> ProjectDomainSchema {
     let specifications: Vec<(&str, &str, Vec<SemanticParameter>)> = vec![
         ("behavior.ensure", "behavior.owner", vec![]),
         ("behavior.remove", "behavior.owner", vec![]),
+        (
+            "behavior.local_reference_create",
+            "blueprint.graph",
+            vec![
+                text_parameter("behavior.name", true),
+                reference_parameter("behavior.target"),
+                parameter(
+                    "blueprint.position_x",
+                    SemanticValueKind::Number,
+                    true,
+                    "Finite canvas X coordinate",
+                ),
+                parameter(
+                    "blueprint.position_y",
+                    SemanticValueKind::Number,
+                    true,
+                    "Finite canvas Y coordinate",
+                ),
+            ],
+        ),
+        (
+            "behavior.import_create",
+            "blueprint.definition",
+            vec![
+                text_parameter("behavior.name", true),
+                reference_parameter("behavior.binding"),
+                parameter(
+                    "behavior.signature",
+                    SemanticValueKind::Object,
+                    true,
+                    "Candidate signature: behavior.project/asset/definition/export typed Text IDs, behavior.kind property/command/function/event, behavior.inputs/outputs List of {behavior.id:PortId Text,behavior.name:Text,behavior.type:Text}. Exact trusted source is validated at prepare/apply/save/reopen; this is not authority.",
+                ),
+            ],
+        ),
+        (
+            "behavior.import_refresh",
+            "blueprint.import",
+            vec![parameter(
+                "behavior.signature",
+                SemanticValueKind::Object,
+                true,
+                "Exact candidate signature, verified against the currently authorized source; connected stale pins require removal before refresh.",
+            )],
+        ),
+        ("behavior.import_remove", "blueprint.import", vec![]),
         (
             "behavior.event_handler_ensure",
             "behavior.owner",
@@ -1427,6 +1510,111 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
 ) -> Result<(), ProjectCommandError> {
     let definition_id = behavior.definition.id;
     match request.operation.as_str() {
+        "behavior.local_reference_create" => {
+            let Some((owner, GraphTarget::Definition { definition, graph })) =
+                parse_graph_target(&request.target)
+            else {
+                return Err(failure("complete embedded graph target required"));
+            };
+            if owner != document || definition != definition_id {
+                return Err(failure("foreign local-reference graph"));
+            }
+            let target = reference_argument(request, "behavior.target")?
+                .ok_or_else(|| failure("complete local target required"))?;
+            let local = host.local_from_reference(target)?;
+            host.validate_local(&local)?;
+            let position = |key: &str| -> Result<f32, ProjectCommandError> {
+                let value = match argument(request, key)? {
+                    SemanticValue::Number(v) => *v,
+                    SemanticValue::Integer(v) => *v as f64,
+                    _ => return Err(failure("numeric position required")),
+                };
+                if !value.is_finite() || value.abs() > 10_000_000. {
+                    return Err(failure("position out of bounds"));
+                }
+                Ok(value as f32)
+            };
+            let label = required_text(request, "behavior.name")?.to_owned();
+            let binding = SystemIdGenerator.generate();
+            let node = SystemIdGenerator.generate();
+            let mut data = NodeData::new(
+                node,
+                NodeTemplate::GetBinding,
+                [
+                    position("blueprint.position_x")?,
+                    position("blueprint.position_y")?,
+                ],
+            );
+            data.title = label.clone();
+            behavior.definition.bindings.push(BindingDeclaration {
+                id: binding,
+                name: label,
+                kind: BindingKind::LocalTarget,
+            });
+            behavior.slot.targets.insert(binding, local);
+            behavior
+                .definition
+                .graphs
+                .iter_mut()
+                .find(|g| g.id == graph)
+                .ok_or_else(|| failure("graph missing"))?
+                .data
+                .nodes
+                .push(data);
+            crate::author_signature::configure_node(
+                &mut behavior.definition,
+                graph,
+                node,
+                NodeProperty::Binding(Some(binding)),
+                &host.host_operation_specs(),
+            )?;
+        }
+        "behavior.import_create" => {
+            let reference = reference_argument(request, "behavior.binding")?
+                .ok_or_else(|| failure("resource binding reference required"))?;
+            let binding = member_id::<BindingId>(reference, document, definition_id, "bindings")?;
+            let signature = crate::public_interface::parse_signature_value(argument(
+                request,
+                "behavior.signature",
+            )?)?;
+            behavior.definition.imports.push(InterfaceImport {
+                id: SystemIdGenerator.generate(),
+                name: required_text(request, "behavior.name")?.into(),
+                binding,
+                signature,
+            });
+        }
+        "behavior.import_refresh" => {
+            let id = member_id::<ImportId>(&request.target, document, definition_id, "imports")?;
+            let signature = crate::public_interface::parse_signature_value(argument(
+                request,
+                "behavior.signature",
+            )?)?;
+            let import = behavior
+                .definition
+                .imports
+                .iter_mut()
+                .find(|i| i.id == id)
+                .ok_or_else(|| failure("import missing"))?;
+            if import.signature.qualified != signature.qualified {
+                return Err(failure("refresh cannot replace qualified source identity"));
+            }
+            import.signature = signature;
+            let users:Vec<_>=behavior.definition.graphs.iter().flat_map(|g|g.data.nodes.iter().filter(|n|matches!(&n.property,NodeProperty::PublicInterface(p) if p.import==Some(id))).map(move |n|(g.id,n.id,n.property.clone()))).collect();
+            crate::author_signature::configure_nodes(
+                &mut behavior.definition,
+                &users,
+                &host.host_operation_specs(),
+            )?;
+        }
+        "behavior.import_remove" => {
+            let id = member_id::<ImportId>(&request.target, document, definition_id, "imports")?;
+            if behavior.definition.graphs.iter().flat_map(|g|&g.data.nodes).any(|n|matches!(&n.property,NodeProperty::PublicInterface(p) if p.import==Some(id))){return Err(failure("NeedsRebind: clear node imports before removing declaration"));}
+            if !behavior.definition.imports.iter().any(|i| i.id == id) {
+                return Err(failure("stale import reference"));
+            }
+            behavior.definition.imports.retain(|i| i.id != id);
+        }
         "behavior.graph_create" => behavior.definition.graphs.push(GraphDefinition {
             id: SystemIdGenerator.generate(),
             name: required_text(request, "behavior.name")?.into(),
@@ -1666,6 +1854,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 if matches!(
                     property,
                     "blueprint.symbol"
+                        | "blueprint.receiver_event"
                         | "blueprint.host_signature"
                         | "blueprint.conversion_type"
                         | "blueprint.comparison"

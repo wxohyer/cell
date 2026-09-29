@@ -12,6 +12,12 @@
 `SceneResourceSnapshot` 从授权端口读取作者草稿与固定资源版本，展开静态实例并复用不可变几何块，
 见[静态场景快照](docs/static-scene-snapshot.md)。
 `SceneLoadPlan` 提供完整 descriptor 验证后的有界资源批次与独立就绪度，见[渐进场景读取](docs/progressive-scene-loading.md)。
+`SceneSnapshotReadPort` 是同一读取器的窄输入边界：正式 `ProjectSceneReadPort` 转发绑定
+Project 查询，运行输入可用 `describe_with_reader`／`step_with_reader` 与对等 yielding 入口。
+投影索引明确带 `SceneSourceProvenance`；私有 Author view ID 只作为缓存键，不传回 Project，
+dirty／从未保存资源不会冒充 Published。描述和载荷继续校验长度、摘要、类型、角色与预算。
+`SceneResourceSnapshot.provenance` 正式读取时为 Some，保留确切 root_domain、作者来源和
+已授权读取的资源来源；None 仅表示没有作者来源证明的纯投影 fixture，不能作为运行输入。
 已完成的计划可在 Host 证明连续的无关作者 Diff 后调用
 `rebase_unrelated_project_revision`：计划自身再核对 Catalog 依赖、Scene 作者
 资源与每个描述版本，才衔接新项目修订。未完成计划或来源变化必须重新读取。

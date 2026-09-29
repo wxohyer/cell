@@ -95,3 +95,9 @@ retained Inspector instead of a UUID text popover.
 The legacy graph-trial runner remains compatible. Project `RunSession`, frozen input
 resolution and runtime instances are owned by the composition root and runtime crates;
 the frontend does not read a Widget to resolve execution state.
+
+Public-interface nodes (`PublicCall`, `GetPublicProperty`, `SetPublicProperty`,
+`SubscribePublicSignal`) use the owning definition's validated imports as typed
+Inspector choices. The subscriber's receiving event is constrained by the import
+signature; UUID text is not an authoring input. Their palette and painting share
+the existing function/property/event visual groups (41 runtime templates).

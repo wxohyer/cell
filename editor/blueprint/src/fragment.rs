@@ -220,13 +220,8 @@ fn decode_fragment(payload: &str) -> Result<BlueprintEditor, ProjectCommandError
     let mut graph = BlueprintEditor::from_document_parts(CanvasView::default(), nodes, Vec::new());
     crate::project_adapter::validate_identities(&graph)?;
     let mut targets = BTreeSet::new();
+    let mut sources = BTreeSet::new();
     for edge in fragment.connections {
-        // connect() replaces existing input edges; a fragment must instead reject ambiguity.
-        if !targets.insert((edge.to_node, edge.to_pin)) {
-            return Err(invalid(
-                "Blueprint fragment contains duplicate input connections",
-            ));
-        }
         let from = graph
             .node(edge.from_node)
             .and_then(|node| node.pin_index(edge.from_pin))
@@ -235,6 +230,19 @@ fn decode_fragment(payload: &str) -> Result<BlueprintEditor, ProjectCommandError
             .node(edge.to_node)
             .and_then(|node| node.pin_index(edge.to_pin))
             .ok_or_else(|| invalid("Blueprint fragment target pin is missing or external"))?;
+        // Loading must reject replacement rather than silently discard author edges.
+        let flow = graph
+            .node(edge.from_node)
+            .unwrap()
+            .pin(from)
+            .unwrap()
+            .data_type
+            == crate::PinType::Flow;
+        if (flow && !sources.insert((edge.from_node, edge.from_pin)))
+            || (!flow && !targets.insert((edge.to_node, edge.to_pin)))
+        {
+            return Err(invalid("Blueprint fragment contains ambiguous connections"));
+        }
         graph
             .connect(edge.from_node, from, edge.to_node, to)
             .map_err(|error| {

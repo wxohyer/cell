@@ -1383,6 +1383,9 @@ fn public_property_exact_source_signature_and_parent_only_preparing_setter() {
     let input = ids.generate();
     let output = ids.generate();
     let signature = PublicInterfaceSignature {
+        declaration_source: None,
+        required_types: Default::default(),
+        required_import_types: Default::default(),
         qualified: QualifiedInterface {
             project: target_source.project,
             owner_asset: target_source.resource,
@@ -1420,6 +1423,24 @@ fn public_property_exact_source_signature_and_parent_only_preparing_setter() {
             implementation: CompiledPublicImplementation::Property { variable },
         },
     );
+    target_program.definition_source = Some(DefinitionSourceKey {
+        resource,
+        definition: target_source.definition,
+    });
+    target_program
+        .public_interfaces
+        .get_mut(&export)
+        .unwrap()
+        .signature
+        .declaration_source = Some(blueprint_definition::DeclarationSource {
+        project: resource.project,
+        asset: resource.resource,
+        definition: target_source.definition,
+        pinned_revision: match resource.version {
+            ResourceVersion::Published { revision } => Some(revision),
+            _ => None,
+        },
+    });
     let mut caller_program = CompiledProgram::new(owner(&mut ids));
     caller_program.imports.insert(
         import,
@@ -1514,6 +1535,9 @@ fn vm_public_setter_waits_for_target_fifo_and_resumes_before_mount_without_deadl
     let output = ids.generate();
     let variable = ids.generate();
     let signature = PublicInterfaceSignature {
+        declaration_source: None,
+        required_types: Default::default(),
+        required_import_types: Default::default(),
         qualified: QualifiedInterface {
             project: target_source.project,
             owner_asset: target_source.resource,
@@ -1697,6 +1721,9 @@ fn ui_create_public_initialization_then_mount_runs_ready_after_the_injected_valu
     let output = ids.generate();
     let target_variable = ids.generate();
     let signature = PublicInterfaceSignature {
+        declaration_source: None,
+        required_types: Default::default(),
+        required_import_types: Default::default(),
         qualified: QualifiedInterface {
             project: ui_source.project,
             owner_asset: ui_source.resource,
@@ -1886,6 +1913,9 @@ fn public_signal_uses_exact_source_and_stable_port_mapping_with_fresh_receiver_i
     let receiver_port = ids.generate();
     let variable = ids.generate();
     let signature = PublicInterfaceSignature {
+        declaration_source: None,
+        required_types: Default::default(),
+        required_import_types: Default::default(),
         qualified: QualifiedInterface {
             project: source.project,
             owner_asset: source.resource,
@@ -2070,6 +2100,9 @@ fn public_function_queued_call_returns_stable_ports_and_selects_exact_historical
     let output = ids.generate();
     let result_variable = ids.generate();
     let signature = PublicInterfaceSignature {
+        declaration_source: None,
+        required_types: Default::default(),
+        required_import_types: Default::default(),
         qualified: QualifiedInterface {
             project: source.project,
             owner_asset: source.resource,
@@ -2572,6 +2605,9 @@ fn runtime_directory_lists_exact_owners_and_only_explicit_public_properties() {
         export,
         CompiledPublicInterface {
             signature: PublicInterfaceSignature {
+                declaration_source: None,
+                required_types: Default::default(),
+                required_import_types: Default::default(),
                 qualified: QualifiedInterface {
                     project: program.owner.project,
                     owner_asset: program.owner.resource,
@@ -3031,4 +3067,737 @@ fn retired_message_scope_is_rejected_and_debug_never_discloses_text_or_key() {
     };
     assert!(Host::publish_messages(&mut bridge, &scope, &call, messages).is_err());
     assert!(host.batches.is_empty());
+}
+
+#[test]
+fn debug_stop_world_single_task_step_preserves_other_owner_fifo_and_clock() {
+    let mut ids = SequenceIdGenerator::new(98_000_000);
+    let (program, var, _, key) = counter(&mut ids);
+    let mut limits = RunLimits::default();
+    limits.owner_slice_steps = 1;
+    let mut session = RunSession::new(limits, Default::default()).unwrap();
+    let mut host = NullHost;
+    let a = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    let b = instance(&mut session, &mut host, OwnerKind::Ui, program);
+    let task = session.start(a, key, Default::default()).unwrap();
+    session.start(b, key, Default::default()).unwrap();
+    let mut lease = session
+        .debug_pause(
+            TaskHandle {
+                instance: a,
+                task,
+                generation: 1,
+            },
+            42,
+        )
+        .unwrap();
+    for _ in 0..100 {
+        let report = session.debug_advance(&lease, &mut host).unwrap();
+        lease = report.lease.unwrap();
+        if matches!(report.state, DebugTargetState::Paused) {
+            break;
+        }
+    }
+    let snapshot = session.debug_frames(&lease, Default::default()).unwrap();
+    assert_eq!(snapshot.scope.instance, a);
+    assert!(!snapshot.frames.is_empty());
+    let original = lease.clone();
+    let mut finished = false;
+    for _ in 0..200 {
+        let report = if lease.core_pause_generation.is_some() {
+            session
+                .debug_control(&lease, DebugCommand::StepInto, &mut host)
+                .unwrap()
+        } else {
+            session.debug_advance(&lease, &mut host).unwrap()
+        };
+        if let Some(next) = report.lease {
+            lease = next;
+        } else {
+            finished = true;
+            break;
+        }
+        assert_eq!(session.variable(b, var).unwrap(), Value::Int(0));
+        assert_eq!(session.observe().state, RunState::Paused);
+    }
+    assert!(finished);
+    assert_eq!(session.variable(a, var).unwrap(), Value::Int(1));
+    assert_eq!(session.variable(b, var).unwrap(), Value::Int(0));
+    assert_eq!(session.observe().active_time, Duration::ZERO);
+    assert!(session.debug_frames(&original, Default::default()).is_err());
+    session.resume().unwrap();
+    drain(&mut session, &mut host);
+    assert_eq!(session.variable(b, var).unwrap(), Value::Int(1));
+}
+
+#[test]
+fn debug_variable_snapshots_are_readonly_bounded_and_stale_after_epoch_or_owner_retirement() {
+    let mut ids = SequenceIdGenerator::new(98_010_000);
+    let (program, var, _, key) = counter(&mut ids);
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    let a = instance(&mut session, &mut host, OwnerKind::Ui, program);
+    let task = session.start(a, key, Default::default()).unwrap();
+    let mut lease = session
+        .debug_pause(
+            TaskHandle {
+                instance: a,
+                task,
+                generation: 1,
+            },
+            42,
+        )
+        .unwrap();
+    for _ in 0..100 {
+        let report = session.debug_advance(&lease, &mut host).unwrap();
+        lease = report.lease.unwrap();
+        if lease.core_pause_generation.is_some() {
+            break;
+        }
+    }
+    let before = session.query_epoch;
+    let steps = session.scheduler.tasks[&task].vm.steps_used();
+    let vars = session.debug_variables(&lease, 0, 16, 65536).unwrap();
+    assert_eq!(vars.values[0].value, Some(Value::Int(0)));
+    assert_eq!(session.query_epoch, before);
+    assert_eq!(session.scheduler.tasks[&task].vm.steps_used(), steps);
+    session.set_variable(a, var, Value::Int(7)).unwrap();
+    assert!(session.debug_variables(&lease, 0, 16, 65536).is_err());
+    let fresh = session.debug_selection().unwrap();
+    assert_eq!(
+        session
+            .debug_variables(&fresh, 0, 16, 65536)
+            .unwrap()
+            .values[0]
+            .value,
+        Some(Value::Int(7))
+    );
+    session.close_owner(a.owner, &mut host).unwrap();
+    assert!(session.debug_variables(&fresh, 0, 16, 65536).is_err());
+}
+
+fn public_task_fixture(
+    ids: &mut SequenceIdGenerator,
+) -> (
+    RunSession,
+    NullHost,
+    InstanceHandle,
+    InstanceHandle,
+    VariableId,
+    VariableId,
+    EntryKey,
+) {
+    let mut host = NullHost;
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let target_owner = owner(ids);
+    let caller_owner = owner(ids);
+    let export = ids.generate();
+    let import = ids.generate();
+    let in_a = ids.generate();
+    let in_b = ids.generate();
+    let out_a = ids.generate();
+    let out_b = ids.generate();
+    let target_var = ids.generate();
+    let caller_var = ids.generate();
+    let signature = PublicInterfaceSignature {
+        declaration_source: None,
+        required_types: vec![],
+        required_import_types: vec![],
+        qualified: QualifiedInterface {
+            project: target_owner.project,
+            owner_asset: target_owner.resource,
+            definition: target_owner.definition,
+            export,
+        },
+        kind: InterfaceKind::Task,
+        inputs: vec![
+            PortDeclaration {
+                id: in_a,
+                name: "a".into(),
+                data_type: PinType::Integer,
+            },
+            PortDeclaration {
+                id: in_b,
+                name: "b".into(),
+                data_type: PinType::Integer,
+            },
+        ],
+        outputs: vec![
+            PortDeclaration {
+                id: out_a,
+                name: "sum".into(),
+                data_type: PinType::Integer,
+            },
+            PortDeclaration {
+                id: out_b,
+                name: "other".into(),
+                data_type: PinType::Integer,
+            },
+        ],
+    };
+    let mut target = CompiledProgram::new(target_owner);
+    target
+        .variables
+        .insert(target_var, (ValueType::Int, Value::Int(0)));
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "a",
+        NodeKind::Input {
+            name: in_a.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    graph.add_node(Node::new(
+        "b",
+        NodeKind::Input {
+            name: in_b.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    graph.add_node(Node::new("sum", NodeKind::Add));
+    graph.add_node(Node::new("delay", NodeKind::Delay));
+    graph.add_node(Node::new(
+        "duration",
+        NodeKind::Const {
+            value: Value::Float(0.5),
+        },
+    ));
+    graph
+        .connect("duration", "out", "delay", "duration")
+        .unwrap();
+    graph.add_node(Node::new(
+        "set",
+        NodeKind::SetVariable {
+            variable: target_var,
+            ty: ValueType::Int,
+        },
+    ));
+    graph.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: [
+                (out_a.to_string(), ValueType::Int),
+                (out_b.to_string(), ValueType::Int),
+            ]
+            .into(),
+        },
+    ));
+    graph.connect("a", "out", "sum", "lhs").unwrap();
+    graph.connect("b", "out", "sum", "rhs").unwrap();
+    graph.connect("sum", "sum", "set", "value").unwrap();
+    graph
+        .connect("sum", "sum", "return", &out_a.to_string())
+        .unwrap();
+    graph
+        .connect("b", "out", "return", &out_b.to_string())
+        .unwrap();
+    graph.connect_execution("begin", "then", "delay").unwrap();
+    graph
+        .connect_execution("delay", "completed", "set")
+        .unwrap();
+    graph.connect_execution("set", "then", "return").unwrap();
+    let graph_id = ids.generate();
+    let task_key = EntryKey::Task(export);
+    target.graphs.insert(graph_id, Arc::new(graph));
+    target.entries.insert(
+        task_key,
+        CompiledEntry {
+            graph: graph_id,
+            node: "begin".into(),
+            inputs: signature
+                .inputs
+                .iter()
+                .map(|p| EntryPort {
+                    id: p.id,
+                    name: p.name.clone(),
+                    ty: ValueType::Int,
+                })
+                .collect(),
+            outputs: signature
+                .outputs
+                .iter()
+                .map(|p| EntryPort {
+                    id: p.id,
+                    name: p.name.clone(),
+                    ty: ValueType::Int,
+                })
+                .collect(),
+        },
+    );
+    target.public_interfaces.insert(
+        export,
+        CompiledPublicInterface {
+            signature: signature.clone(),
+            implementation: CompiledPublicImplementation::Entry { entry: task_key },
+        },
+    );
+    let resource = FrozenResourceRef {
+        project: target_owner.project,
+        resource: target_owner.resource,
+        kind: ResourceKind::Ui,
+        version: ResourceVersion::Published {
+            revision: ids.generate::<OwnerId>().into_raw(),
+        },
+    };
+    session.freeze_resources(vec![resource]).unwrap();
+    let target_handle = session.create_owner(OwnerKind::Ui, None).unwrap();
+    let target_instance = session
+        .register_instance(target_handle, Arc::new(target), Default::default(), &host)
+        .unwrap();
+    session
+        .attach_source_resource(target_instance, resource)
+        .unwrap();
+    session.mount_owner(target_handle, &mut host).unwrap();
+    let mut caller = CompiledProgram::new(caller_owner);
+    caller
+        .variables
+        .insert(caller_var, (ValueType::Int, Value::Int(0)));
+    caller.imports.insert(
+        import,
+        CompiledInterfaceImport {
+            resource,
+            signature,
+        },
+    );
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "target",
+        NodeKind::Const {
+            value: Value::Handle(RuntimeHandle::Instance(target_instance)),
+        },
+    ));
+    graph.add_node(Node::new(
+        "a",
+        NodeKind::Const {
+            value: Value::Int(2),
+        },
+    ));
+    graph.add_node(Node::new(
+        "b",
+        NodeKind::Const {
+            value: Value::Int(3),
+        },
+    ));
+    graph.add_node(Node::new(
+        "call",
+        NodeKind::PublicCall {
+            import,
+            inputs: [
+                ("target".into(), ValueType::Handle),
+                (in_a.to_string(), ValueType::Int),
+                (in_b.to_string(), ValueType::Int),
+            ]
+            .into(),
+            outputs: [
+                (out_a.to_string(), ValueType::Int),
+                (out_b.to_string(), ValueType::Int),
+            ]
+            .into(),
+        },
+    ));
+    graph.add_node(Node::new(
+        "set",
+        NodeKind::SetVariable {
+            variable: caller_var,
+            ty: ValueType::Int,
+        },
+    ));
+    graph.connect("target", "out", "call", "target").unwrap();
+    graph
+        .connect("a", "out", "call", &in_a.to_string())
+        .unwrap();
+    graph
+        .connect("b", "out", "call", &in_b.to_string())
+        .unwrap();
+    graph
+        .connect("call", &out_a.to_string(), "set", "value")
+        .unwrap();
+    graph.connect_execution("begin", "then", "call").unwrap();
+    graph.connect_execution("call", "completed", "set").unwrap();
+    let caller_entry = entry(ids, &mut caller, graph, "begin");
+    let caller_instance = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(caller));
+    (
+        session,
+        host,
+        caller_instance,
+        target_instance,
+        caller_var,
+        target_var,
+        caller_entry,
+    )
+}
+#[test]
+fn async_public_task_uses_target_fifo_stable_multiports_pause_and_real_causal_link() {
+    let mut ids = SequenceIdGenerator::new(98_100_000);
+    let (mut session, mut host, caller, target, caller_var, target_var, key) =
+        public_task_fixture(&mut ids);
+    session.start(caller, key, Default::default()).unwrap();
+    for _ in 0..10 {
+        session.tick(Duration::ZERO, &mut host).unwrap();
+        if session.scheduler.timers.len() == 1 {
+            break;
+        }
+    }
+    let links = session.observe_public_calls();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].caller.instance, caller);
+    assert_eq!(links[0].target.instance, target);
+    assert!(links[0].caller_effect.is_some());
+    assert_ne!(links[0].caller.invocation, links[0].target.invocation);
+    session.pause().unwrap();
+    session.tick(Duration::from_secs(2), &mut host).unwrap();
+    assert_eq!(session.variable(target, target_var).unwrap(), Value::Int(0));
+    session.resume().unwrap();
+    session
+        .tick(Duration::from_secs_f64(0.6), &mut host)
+        .unwrap();
+    drain(&mut session, &mut host);
+    assert_eq!(session.variable(caller, caller_var).unwrap(), Value::Int(5));
+    assert_eq!(session.variable(target, target_var).unwrap(), Value::Int(5));
+    assert!(session.observe_public_calls().is_empty());
+    assert!(session.scheduler.host_tickets.is_empty());
+    assert!(
+        session.observe().diagnostics.is_empty(),
+        "{:?}",
+        session.observe().diagnostics
+    );
+}
+#[test]
+fn closing_public_task_caller_cancels_foreign_callee_timer_without_running_it() {
+    let mut ids = SequenceIdGenerator::new(98_110_000);
+    let (mut session, mut host, caller, target, _, target_var, key) = public_task_fixture(&mut ids);
+    session.start(caller, key, Default::default()).unwrap();
+    for _ in 0..10 {
+        session.tick(Duration::ZERO, &mut host).unwrap();
+        if session.scheduler.timers.len() == 1 {
+            break;
+        }
+    }
+    session.close_owner(caller.owner, &mut host).unwrap();
+    assert!(session.observe_public_calls().is_empty());
+    assert!(session.scheduler.timers.is_empty());
+    assert!(session.scheduler.host_tickets.is_empty());
+    session.tick(Duration::from_secs(1), &mut host).unwrap();
+    assert_eq!(session.variable(target, target_var).unwrap(), Value::Int(0));
+}
+
+#[derive(Default)]
+struct DebugInstallHost {
+    pending: Option<DebugInstallIdentity>,
+    commands: usize,
+    mounts: usize,
+}
+impl HostDispatcher for DebugInstallHost {
+    fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+        builtin_operation_specs()
+            .into_iter()
+            .find(|spec| spec.operation == operation)
+    }
+    fn command(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostValues, String> {
+        self.commands += 1;
+        self.pending = Some(DebugInstallIdentity {
+            scope: *scope,
+            call: call.clone(),
+            ticket: None,
+        });
+        Ok(Default::default())
+    }
+    fn safe_point_required(&self) -> bool {
+        self.pending.is_some()
+    }
+    fn debug_install_identity(
+        &self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+    ) -> Result<Option<DebugInstallIdentity>, String> {
+        Ok(self
+            .pending
+            .as_ref()
+            .filter(|pending| pending.scope == *scope && pending.call == *call)
+            .cloned())
+    }
+    fn mount_owner(&mut self, _: OwnerHandle) -> Result<(), String> {
+        self.mounts += 1;
+        Ok(())
+    }
+}
+fn debug_install_fixture() -> (
+    RunSession,
+    DebugInstallHost,
+    InstanceHandle,
+    TaskId,
+    DebugTaskLease,
+    DebugInstallPermit,
+) {
+    let mut ids = SequenceIdGenerator::new(98_120_000);
+    let mut program = CompiledProgram::new(owner(&mut ids));
+    let spec = builtin_operation_specs()
+        .into_iter()
+        .find(|spec| spec.operation == HostOperation::RuntimeLog)
+        .unwrap();
+    program.required_specs.push(spec.clone());
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "text",
+        NodeKind::Const {
+            value: Value::Str("test-only".into()),
+        },
+    ));
+    graph.add_node(Node::new(
+        "effect",
+        NodeKind::HostCommand {
+            operation: HostOperation::RuntimeLog,
+            inputs: spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            outputs: Default::default(),
+        },
+    ));
+    graph.connect("text", "out", "effect", "value").unwrap();
+    graph.connect_execution("begin", "then", "effect").unwrap();
+    let key = entry(&mut ids, &mut program, graph, "begin");
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = DebugInstallHost::default();
+    let instance = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(program));
+    let task = session.start(instance, key, Default::default()).unwrap();
+    let mut lease = session
+        .debug_pause(
+            TaskHandle {
+                instance,
+                task,
+                generation: 1,
+            },
+            91,
+        )
+        .unwrap();
+    let mut permit = None;
+    for _ in 0..32 {
+        let report = if lease.core_pause_generation.is_some() {
+            session
+                .debug_control(&lease, DebugCommand::StepInto, &mut host)
+                .unwrap()
+        } else {
+            session.debug_advance(&lease, &mut host).unwrap()
+        };
+        lease = report.lease.unwrap();
+        if report.install.is_some() {
+            permit = report.install;
+            break;
+        }
+    }
+    let permit = permit.expect("actual accepted effect must issue sealed permit");
+    (session, host, instance, task, lease, permit)
+}
+#[test]
+fn debug_install_permit_is_exact_single_use_and_never_resumes_other_tasks() {
+    let (mut session, mut host, instance, task, lease, permit) = debug_install_fixture();
+    assert_eq!(host.commands, 1);
+    assert_eq!(permit.identity().scope.instance, instance);
+    assert_eq!(permit.lease().host_generation, 91);
+    let before = session.scheduler.tasks[&task].vm.steps_used();
+    assert!(
+        session
+            .debug_pause(
+                TaskHandle {
+                    instance,
+                    task,
+                    generation: 1
+                },
+                92
+            )
+            .is_err()
+    );
+    assert!(
+        session
+            .set_debug_policy(instance, DebugPolicy::default())
+            .is_err()
+    );
+    assert!(session.resume().is_err());
+    assert!(
+        session
+            .debug_control(&lease, DebugCommand::StepInto, &mut host)
+            .is_err()
+    );
+    assert_eq!(session.scheduler.tasks[&task].vm.steps_used(), before);
+    let candidate = session
+        .create_owner(OwnerKind::Ui, Some(instance.owner))
+        .unwrap();
+    assert!(session.mount_owner(candidate, &mut host).is_err());
+    let original_mounts = host.mounts;
+    session
+        .with_debug_install(permit, |session| {
+            session.mount_owner(candidate, &mut host)?;
+            host.pending = None;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(session.observe().state, RunState::Paused);
+    assert_eq!(host.mounts, original_mounts + 1);
+    assert_eq!(host.commands, 1);
+    let fresh = session.debug_selection().unwrap();
+    for _ in 0..32 {
+        let report = if fresh.core_pause_generation.is_some() {
+            session
+                .debug_control(
+                    &session.debug_selection().unwrap(),
+                    DebugCommand::StepInto,
+                    &mut host,
+                )
+                .unwrap()
+        } else {
+            session
+                .debug_advance(&session.debug_selection().unwrap(), &mut host)
+                .unwrap()
+        };
+        if report.lease.is_none() {
+            break;
+        }
+    }
+    assert_eq!(host.commands, 1);
+    assert_eq!(session.observe().state, RunState::Paused);
+}
+
+#[test]
+fn failed_selected_install_retires_only_selected_invocation_and_keeps_run_paused() {
+    let (mut session, mut host, instance, task, _, permit) = debug_install_fixture();
+    let identity = permit.identity().clone();
+    assert!(!session.debug_is_installing(&identity));
+    let failure = session
+        .with_debug_install(permit, |session| {
+            assert!(session.debug_is_installing(&identity));
+            Err::<(), _>(RuntimeError::new(
+                RuntimeErrorKind::Host,
+                "candidate install refused",
+            ))
+        })
+        .unwrap_err();
+    assert_eq!(failure.kind, RuntimeErrorKind::Host);
+    assert!(!session.debug_is_installing(&identity));
+    assert_eq!(session.observe().state, RunState::Paused);
+    assert!(!session.scheduler.tasks.contains_key(&task));
+    assert!(session.debug_selection().is_none());
+    assert!(session.instance(instance).is_ok());
+    host.pending = None;
+    session.resume().unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(host.commands, 1);
+}
+#[test]
+fn debug_waiting_keeps_real_delay_and_frame_lease_without_advancing_clock() {
+    let mut ids = SequenceIdGenerator::new(98_130_000);
+    let (mut session, mut host, caller, target, _, target_var, key) = public_task_fixture(&mut ids);
+    session.start(caller, key, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    let task = session
+        .scheduler
+        .tasks
+        .values()
+        .find(|task| task.scope.instance == target)
+        .unwrap()
+        .scope
+        .task;
+    let lease = session
+        .debug_pause(
+            TaskHandle {
+                instance: target,
+                task,
+                generation: 1,
+            },
+            123,
+        )
+        .unwrap();
+    let snapshot = session.debug_frames(&lease, Default::default()).unwrap();
+    assert!(!snapshot.frames.is_empty());
+    let frame = DebugFrameLease {
+        task: lease.clone(),
+        frame: snapshot.frames[0].frame,
+    };
+    assert_eq!(
+        session
+            .debug_frame(&frame, Default::default())
+            .unwrap()
+            .frame,
+        frame.frame
+    );
+    let forged = DebugFrameLease {
+        frame: ids.generate(),
+        ..frame.clone()
+    };
+    assert!(session.debug_frame(&forged, Default::default()).is_err());
+    let before = session.observe().active_time;
+    let report = session
+        .debug_control(&lease, DebugCommand::StepInto, &mut host)
+        .unwrap();
+    assert!(matches!(report.state, DebugTargetState::Waiting));
+    assert_eq!(report.steps, 0);
+    assert_eq!(session.observe().active_time, before);
+    assert_eq!(session.variable(target, target_var).unwrap(), Value::Int(0));
+    assert!(session.debug_frame(&frame, Default::default()).is_err());
+    let fresh = session.debug_selection().unwrap();
+    assert!(
+        !session
+            .debug_frames(&fresh, Default::default())
+            .unwrap()
+            .frames
+            .is_empty()
+    );
+    session
+        .debug_control(&fresh, DebugCommand::Continue, &mut host)
+        .unwrap();
+    session.tick(Duration::from_secs(1), &mut host).unwrap();
+    assert_eq!(session.variable(target, target_var).unwrap(), Value::Int(5));
+}
+
+#[test]
+fn panicking_selected_install_clears_temporary_capability_without_replaying_effect() {
+    let (mut session, mut host, instance, task, _, permit) = debug_install_fixture();
+    let identity = permit.identity().clone();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = session.with_debug_install::<()>(permit, |session| {
+            assert!(session.debug_is_installing(&identity));
+            panic!("fixture installation panic");
+        });
+    }));
+    assert!(failed.is_err());
+    assert!(!session.debug_is_installing(&identity));
+    assert_eq!(session.observe().state, RunState::Paused);
+    assert!(!session.scheduler.tasks.contains_key(&task));
+    assert!(session.instance(instance).is_ok());
+    host.pending = None;
+    session.resume().unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(host.commands, 1);
+}
+
+#[test]
+fn closing_foreign_public_task_target_returns_failure_and_reclaims_waiting_caller() {
+    let mut ids = SequenceIdGenerator::new(98_140_000);
+    let (mut session, mut host, caller, target, caller_var, _, key) = public_task_fixture(&mut ids);
+    session.start(caller, key, Default::default()).unwrap();
+    for _ in 0..10 {
+        session.tick(Duration::ZERO, &mut host).unwrap();
+        if !session.scheduler.timers.is_empty() {
+            break;
+        }
+    }
+    session.close_owner(target.owner, &mut host).unwrap();
+    drain(&mut session, &mut host);
+    assert_eq!(session.variable(caller, caller_var).unwrap(), Value::Int(0));
+    assert!(session.observe_public_calls().is_empty());
+    assert!(session.scheduler.timers.is_empty());
+    assert!(session.scheduler.host_tickets.is_empty());
+    assert!(
+        session
+            .observe()
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("public target closed"))
+    );
 }

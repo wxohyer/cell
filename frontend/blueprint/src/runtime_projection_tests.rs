@@ -5,7 +5,7 @@ use blueprint_editor::{NodeTemplate, PinType};
 #[test]
 fn legacy_templates_remain_present_and_every_runtime_template_has_visible_paint() {
     assert_eq!(NodeTemplate::LEGACY_ALL.len(), 17);
-    assert_eq!(NodeTemplate::ALL.len(), 41);
+    assert_eq!(NodeTemplate::ALL.len(), 52);
     for template in NodeTemplate::LEGACY_ALL {
         assert!(NodeTemplate::ALL.contains(&template));
     }
@@ -63,6 +63,7 @@ fn dynamic_pin_names_types_and_port_identity_survive_real_author_projection() {
         ],
     }];
     definition.graphs = vec![GraphDefinition {
+        locals: Vec::new(),
         id: graph,
         name: "main".into(),
         data: GraphData {

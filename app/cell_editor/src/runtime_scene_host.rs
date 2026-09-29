@@ -151,25 +151,47 @@ enum StagedOwner {
         prefix: Option<PrefabInstanceId>,
     },
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RuntimePrefabClosePlan {
     pub target: OwnerHandle,
+    pub scope: InvocationScope,
+    pub call: EffectCallId,
 }
 pub(crate) struct RuntimeInstallPlan {
     pub sequence: u64,
     /// Work belongs to this live owner; scope is only the original return address.
     pub service_owner: OwnerHandle,
     pub scope: InvocationScope,
+    pub call: EffectCallId,
     pub ticket: HostTaskHandle,
     pub key: FrozenAssetKey,
     pub kind: TaskKind,
     pub context: OperationContext,
     pub error: Option<String>,
 }
+impl RuntimeInstallPlan {
+    pub(crate) fn effect_identity(&self) -> DebugInstallIdentity {
+        DebugInstallIdentity {
+            scope: self.scope,
+            call: self.call.clone(),
+            ticket: Some(self.ticket),
+        }
+    }
+}
+impl RuntimePrefabClosePlan {
+    pub(crate) fn effect_identity(&self) -> DebugInstallIdentity {
+        DebugInstallIdentity {
+            scope: self.scope,
+            call: self.call.clone(),
+            ticket: None,
+        }
+    }
+}
 struct Pending {
     sequence: u64,
     service_owner: OwnerHandle,
     scope: InvocationScope,
+    call: EffectCallId,
     ticket: HostTaskHandle,
     key: FrozenAssetKey,
     kind: TaskKind,
@@ -187,6 +209,7 @@ pub(crate) struct RuntimeSceneHost {
     closing_prefabs: VecDeque<RuntimePrefabClosePlan>,
     next_sequence: u64,
     paused: bool,
+    debug_scope: Option<InvocationScope>,
     candidate: bool,
     diagnostics: VecDeque<String>,
     staged: BTreeMap<OwnerHandle, StagedOwner>,
@@ -207,6 +230,7 @@ impl RuntimeSceneHost {
             closing_prefabs: VecDeque::new(),
             next_sequence: 0,
             paused: false,
+            debug_scope: None,
             candidate: false,
             diagnostics: VecDeque::new(),
             staged: BTreeMap::new(),
@@ -657,9 +681,14 @@ impl RuntimeSceneHost {
     ) -> Result<(SourceOwner, BTreeMap<LocalSource, Target>)> {
         let source = self
             .input
-            .programs
+            .binding_plans
             .get(&key)
-            .map(|program| program.owner)
+            .map(|plan| SourceOwner {
+                project: plan.binding_owner.project,
+                resource: plan.binding_owner.asset,
+                definition: plan.definition_source.definition,
+            })
+            .or_else(|| self.input.programs.get(&key).map(|program| program.owner))
             .unwrap_or_else(|| SourceOwner {
                 project: self.input.frozen.project.into_raw(),
                 resource: key.asset.into_raw(),
@@ -846,6 +875,124 @@ impl RuntimeSceneHost {
             .children_prepared = true;
         Ok(())
     }
+    pub(crate) fn debug_install_ready(
+        &self,
+        session: &RunSession,
+        identity: &DebugInstallIdentity,
+    ) -> std::result::Result<bool, String> {
+        if identity.scope.run != session.run_id() {
+            return Err("Scene调试计划来自旧Run".into());
+        }
+        if let Some(pending) = self.pending.iter().find(|pending| {
+            pending.scope == identity.scope
+                && pending.call == identity.call
+                && identity.ticket == Some(pending.ticket)
+        }) {
+            self.install_service_live(session, pending.kind, pending.ticket, pending.service_owner)
+                .map_err(|error| error.to_string())?;
+            return Ok(pending.failed.is_some()
+                || pending.context.cancellation.is_cancelled()
+                || self.prepared.contains_key(&pending.key));
+        }
+        Ok(self
+            .closing_prefabs
+            .iter()
+            .any(|plan| plan.effect_identity() == *identity))
+    }
+    pub(crate) fn take_install_plans_for_debug(
+        &mut self,
+        session: &RunSession,
+        identity: &DebugInstallIdentity,
+    ) -> Vec<RuntimeInstallPlan> {
+        if !session.debug_is_installing(identity) {
+            return Vec::new();
+        }
+        let mut ready = Vec::new();
+        let mut waiting = VecDeque::new();
+        while let Some(pending) = self.pending.pop_front() {
+            let matches = pending.scope == identity.scope
+                && pending.call == identity.call
+                && identity.ticket == Some(pending.ticket);
+            if !matches {
+                waiting.push_back(pending);
+                continue;
+            }
+            if self
+                .install_service_live(session, pending.kind, pending.ticket, pending.service_owner)
+                .is_err()
+            {
+                pending.context.cancellation.cancel();
+                continue;
+            }
+            let error = pending.failed.clone().or_else(|| {
+                pending
+                    .context
+                    .cancellation
+                    .is_cancelled()
+                    .then(|| "navigation preparation cancelled".to_owned())
+            });
+            if error.is_none() && !self.prepared.contains_key(&pending.key) {
+                waiting.push_back(pending);
+                continue;
+            }
+            ready.push(RuntimeInstallPlan {
+                sequence: pending.sequence,
+                service_owner: pending.service_owner,
+                scope: pending.scope,
+                call: pending.call,
+                ticket: pending.ticket,
+                key: pending.key,
+                kind: pending.kind,
+                context: pending.context,
+                error,
+            });
+        }
+        self.pending = waiting;
+        ready
+    }
+    pub(crate) fn take_prefab_close_plans_for_debug(
+        &mut self,
+        session: &RunSession,
+        identity: &DebugInstallIdentity,
+    ) -> Vec<RuntimePrefabClosePlan> {
+        if !session.debug_is_installing(identity) {
+            return Vec::new();
+        }
+        let mut ready = Vec::new();
+        let mut waiting = VecDeque::new();
+        while let Some(plan) = self.closing_prefabs.pop_front() {
+            if plan.effect_identity() == *identity {
+                ready.push(plan);
+            } else {
+                waiting.push_back(plan);
+            }
+        }
+        self.closing_prefabs = waiting;
+        ready
+    }
+    /// Reject only the external work accepted by this actual VM effect. A
+    /// caller's other application-lifetime requests keep their independent FIFO.
+    pub(crate) fn cancel_debug_install(
+        &mut self,
+        identity: &DebugInstallIdentity,
+    ) -> Vec<(TaskKind, HostTaskHandle)> {
+        let mut rejected = Vec::new();
+        self.pending.retain(|pending| {
+            if pending.scope == identity.scope
+                && pending.call == identity.call
+                && identity.ticket == Some(pending.ticket)
+            {
+                pending.context.cancellation.cancel();
+                rejected.push((pending.kind, pending.ticket));
+                false
+            } else {
+                true
+            }
+        });
+        self.closing_prefabs
+            .retain(|plan| plan.effect_identity() != *identity);
+        rejected
+    }
     pub(crate) fn take_install_plans(&mut self, session: &RunSession) -> Vec<RuntimeInstallPlan> {
         if session.observe().state != RunState::Running {
             return Vec::new();
@@ -874,6 +1021,7 @@ impl RuntimeSceneHost {
                     sequence: pending.sequence,
                     service_owner: pending.service_owner,
                     scope: pending.scope,
+                    call: pending.call,
                     ticket: pending.ticket,
                     key: pending.key,
                     kind: pending.kind,
@@ -887,6 +1035,7 @@ impl RuntimeSceneHost {
                     sequence: pending.sequence,
                     service_owner: pending.service_owner,
                     scope: pending.scope,
+                    call: pending.call,
                     ticket: pending.ticket,
                     key: pending.key,
                     kind: pending.kind,
@@ -905,7 +1054,8 @@ impl RuntimeSceneHost {
         session: &RunSession,
         plan: &RuntimeInstallPlan,
     ) -> Result<()> {
-        if session.observe().state != RunState::Running
+        if (session.observe().state != RunState::Running
+            && !session.debug_is_installing(&plan.effect_identity()))
             || (plan.context.cancellation.is_cancelled() && plan.error.is_none())
         {
             return Err(RuntimeSceneHostError::Paused);
@@ -1124,6 +1274,68 @@ impl ApplicationHost for RuntimeSceneHost {
         })()
         .map_err(|error| error.to_string())
     }
+    fn prepare_binding_asset(
+        &mut self,
+        owner: OwnerHandle,
+        asset: &FrozenRunAsset,
+        site: BindingOwner,
+    ) -> std::result::Result<Vec<OwnerLocalSource>, String> {
+        let plan = self
+            .input
+            .binding_plans
+            .get(&asset.key)
+            .ok_or("Scene正式绑定计划缺失")?;
+        if plan.binding_owner != site
+            || site.project != self.input.frozen.project.into_raw()
+            || site.asset != asset.key.asset.into_raw()
+        {
+            return Err("Scene宿主绑定来源不匹配".into());
+        }
+        let document = decode_scene(asset).map_err(|error| error.to_string())?;
+        if document
+            .attachment
+            .as_ref()
+            .map(|attachment| attachment.slot_id)
+            != Some(site.slot)
+        {
+            return Err("Scene宿主绑定Slot与冻结作者资源不匹配".into());
+        }
+        let sources = self.prepare_asset(owner, asset)?;
+        Ok(sources
+            .into_iter()
+            .map(|source| OwnerLocalSource {
+                owner: site,
+                kind: source.kind,
+                object: source.object,
+            })
+            .collect())
+    }
+    fn bind_binding_objects(
+        &mut self,
+        owner: OwnerHandle,
+        objects: &[(OwnerLocalSource, RuntimeObjectHandle)],
+    ) -> std::result::Result<(), String> {
+        let record = self.records.get(&owner).ok_or("Scene宿主记录不存在")?;
+        let site = self
+            .input
+            .binding_plans
+            .get(&record.key)
+            .ok_or("Scene正式绑定计划缺失")?
+            .binding_owner;
+        let mut legacy = Vec::new();
+        for (source, object) in objects {
+            if source.owner != site {
+                return Err("Scene局部对象位点不匹配".into());
+            }
+            let actual = record
+                .targets
+                .keys()
+                .find(|actual| actual.kind == source.kind && actual.object == source.object)
+                .ok_or("Scene真实目标未准备")?;
+            legacy.push((*actual, *object));
+        }
+        self.bind_objects(owner, &legacy)
+    }
     fn bind_objects(
         &mut self,
         owner: OwnerHandle,
@@ -1172,6 +1384,42 @@ impl ApplicationHost for RuntimeSceneHost {
     }
 }
 impl HostDispatcher for RuntimeSceneHost {
+    fn debug_step_enter(&mut self, scope: &InvocationScope) -> std::result::Result<(), String> {
+        if self.debug_scope.is_some() {
+            return Err("重复Scene调试步作用域".into());
+        }
+        self.caller(scope).map_err(|error| error.to_string())?;
+        self.debug_scope = Some(*scope);
+        Ok(())
+    }
+    fn debug_step_leave(&mut self, scope: &InvocationScope) {
+        if self.debug_scope == Some(*scope) {
+            self.debug_scope = None;
+        }
+    }
+    fn debug_install_identity(
+        &self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+    ) -> std::result::Result<Option<DebugInstallIdentity>, String> {
+        if let Some(pending) = self
+            .pending
+            .iter()
+            .find(|pending| pending.scope == *scope && pending.call == *call)
+        {
+            return Ok(Some(DebugInstallIdentity {
+                scope: *scope,
+                call: call.clone(),
+                ticket: Some(pending.ticket),
+            }));
+        }
+        Ok(self
+            .closing_prefabs
+            .iter()
+            .find(|plan| plan.scope == *scope && plan.call == *call)
+            .map(RuntimePrefabClosePlan::effect_identity))
+    }
+
     fn safe_point_required(&self) -> bool {
         !self.pending.is_empty() || !self.closing_prefabs.is_empty()
     }
@@ -1390,12 +1638,12 @@ impl HostDispatcher for RuntimeSceneHost {
     fn command(
         &mut self,
         scope: &InvocationScope,
-        _: &EffectCallId,
+        call: &EffectCallId,
         operation: HostOperation,
         args: HostValues,
     ) -> std::result::Result<HostValues, String> {
         (|| -> Result<_> {
-            if self.paused {
+            if self.paused && self.debug_scope != Some(*scope) {
                 return Err(RuntimeSceneHostError::Paused);
             }
             let spec = self
@@ -1415,8 +1663,11 @@ impl HostDispatcher for RuntimeSceneHost {
                     .iter()
                     .any(|plan| plan.target == target)
                 {
-                    self.closing_prefabs
-                        .push_back(RuntimePrefabClosePlan { target });
+                    self.closing_prefabs.push_back(RuntimePrefabClosePlan {
+                        target,
+                        scope: *scope,
+                        call: call.clone(),
+                    });
                 }
                 return Ok(BTreeMap::new());
             }
@@ -1490,12 +1741,12 @@ impl HostDispatcher for RuntimeSceneHost {
     fn begin_task(
         &mut self,
         scope: &InvocationScope,
-        _: &EffectCallId,
+        call: &EffectCallId,
         operation: HostOperation,
         args: HostValues,
     ) -> std::result::Result<HostTaskHandle, String> {
         (|| -> Result<_> {
-            if self.paused {
+            if self.paused && self.debug_scope != Some(*scope) {
                 return Err(RuntimeSceneHostError::Paused);
             }
             self.caller(scope)?;
@@ -1551,6 +1802,7 @@ impl HostDispatcher for RuntimeSceneHost {
                 sequence: self.next_sequence,
                 service_owner,
                 scope: *scope,
+                call: call.clone(),
                 ticket,
                 key,
                 kind,

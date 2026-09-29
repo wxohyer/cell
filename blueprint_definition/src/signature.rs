@@ -73,6 +73,167 @@ pub fn node_signature(
 ) -> Result<Vec<PinDefinition>, DefinitionError> {
     let mut result = Vec::new();
     match &node.property {
+        NodeProperty::Collection(p) => {
+            let Some(ty) = p.ty else {
+                return Ok(result);
+            };
+            if !matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. }) {
+                return Err(missing());
+            }
+            let declaration = definition.type_declaration(ty)?;
+            let qualify = |child| match (ty, child) {
+                (PinType::ImportedType { import, .. }, PinType::NamedType(type_id)) => {
+                    PinType::ImportedType { import, type_id }
+                }
+                _ => child,
+            };
+            let input = |id: &str, t| pin(id, id, t, PinDirection::Input, None);
+            let output = |id: String, t| pin(id.clone(), id, t, PinDirection::Output, None);
+            match (&node.template, &declaration.body) {
+                (NodeTemplate::ArrayMake, TypeDeclarationKind::Array { element, max_items }) => {
+                    if p.count > 256 || p.count > *max_items {
+                        return Err(DefinitionError::Budget);
+                    }
+                    for i in 0..p.count {
+                        result.push(input(&format!("item{i}"), qualify(*element)));
+                    }
+                    result.push(output("out".into(), ty));
+                }
+                (
+                    NodeTemplate::ArrayGet | NodeTemplate::ArraySet,
+                    TypeDeclarationKind::Array { element, .. },
+                ) => {
+                    result.push(input("array", ty));
+                    result.push(input("index", PinType::Integer));
+                    if node.template == NodeTemplate::ArraySet {
+                        result.push(input("value", qualify(*element)));
+                    }
+                    result.push(output(
+                        "out".into(),
+                        if node.template == NodeTemplate::ArraySet {
+                            ty
+                        } else {
+                            qualify(*element)
+                        },
+                    ));
+                }
+                (NodeTemplate::StructMake, TypeDeclarationKind::Struct { fields }) => {
+                    for f in fields {
+                        result.push(input(&f.id.to_string(), qualify(f.data_type)));
+                    }
+                    result.push(output("out".into(), ty));
+                }
+                (
+                    NodeTemplate::StructGet | NodeTemplate::StructSet,
+                    TypeDeclarationKind::Struct { fields },
+                ) => {
+                    let Some(field) = p.field else {
+                        return Ok(vec![]);
+                    };
+                    let field = fields.iter().find(|f| f.id == field).ok_or_else(missing)?;
+                    result.push(input("struct", ty));
+                    if node.template == NodeTemplate::StructSet {
+                        result.push(input("value", qualify(field.data_type)));
+                    }
+                    result.push(output(
+                        "out".into(),
+                        if node.template == NodeTemplate::StructSet {
+                            ty
+                        } else {
+                            qualify(field.data_type)
+                        },
+                    ));
+                }
+                (
+                    NodeTemplate::EnumConst | NodeTemplate::EnumIs,
+                    TypeDeclarationKind::Enum { variants },
+                ) => {
+                    let Some(variant) = p.variant else {
+                        return Ok(vec![]);
+                    };
+                    if !variants.iter().any(|v| v.id == variant) {
+                        return Err(missing());
+                    }
+                    if node.template == NodeTemplate::EnumIs {
+                        result.push(input("in", ty));
+                    }
+                    result.push(output(
+                        "out".into(),
+                        if node.template == NodeTemplate::EnumIs {
+                            PinType::Boolean
+                        } else {
+                            ty
+                        },
+                    ));
+                }
+                (NodeTemplate::ForEach, TypeDeclarationKind::Array { element, .. }) => {
+                    let Some(body) = p.body else {
+                        return Ok(vec![]);
+                    };
+                    let entry = definition
+                        .interfaces
+                        .iter()
+                        .find(|i| i.id == body)
+                        .ok_or_else(missing)?;
+                    if !matches!(entry.kind, InterfaceKind::Function | InterfaceKind::Task)
+                        || entry.inputs.len() != 2
+                        || !entry.outputs.is_empty()
+                        || entry.inputs[0].name != "item"
+                        || entry.inputs[0].data_type != qualify(*element)
+                        || entry.inputs[1].name != "index"
+                        || entry.inputs[1].data_type != PinType::Integer
+                    {
+                        return Err(missing());
+                    }
+                    result.push(exec());
+                    result.push(input("array", ty));
+                    result.push(then("completed"));
+                    result.push(output("count".into(), PinType::Integer));
+                }
+                _ => return Err(missing()),
+            }
+            if (p.field.is_some()
+                && !matches!(
+                    node.template,
+                    NodeTemplate::StructGet | NodeTemplate::StructSet
+                ))
+                || (p.variant.is_some()
+                    && !matches!(
+                        node.template,
+                        NodeTemplate::EnumConst | NodeTemplate::EnumIs
+                    ))
+                || (p.body.is_some() && node.template != NodeTemplate::ForEach)
+                || (p.count != 0 && node.template != NodeTemplate::ArrayMake)
+            {
+                return Err(missing());
+            }
+        }
+        NodeProperty::Local(Some(id)) => {
+            let local = definition
+                .graphs
+                .iter()
+                .find(|g| g.id == graph)
+                .and_then(|g| g.locals.iter().find(|v| v.id == *id))
+                .ok_or_else(missing)?;
+            if node.template == NodeTemplate::SetLocal {
+                result.push(exec());
+                result.push(pin(
+                    "value",
+                    "值",
+                    local.data_type,
+                    PinDirection::Input,
+                    None,
+                ));
+                result.push(then("then"));
+            }
+            result.push(pin(
+                "out",
+                "值",
+                local.data_type,
+                PinDirection::Output,
+                None,
+            ));
+        }
         NodeProperty::Variable(Some(id)) => {
             let variable = definition
                 .variables
@@ -196,11 +357,20 @@ pub fn node_signature(
                     .find(|i| i.id == id)
                     .ok_or_else(missing)?;
                 let signature = &import.signature;
+                let imported = |ty| match ty {
+                    PinType::NamedType(type_id) | PinType::ImportedType { type_id, .. } => {
+                        PinType::ImportedType {
+                            import: id,
+                            type_id,
+                        }
+                    }
+                    _ => ty,
+                };
                 signature.validate()?;
                 let expected_kind = match node.template {
                     NodeTemplate::PublicCall => matches!(
                         signature.kind,
-                        InterfaceKind::Command | InterfaceKind::Function
+                        InterfaceKind::Command | InterfaceKind::Function | InterfaceKind::Task
                     ),
                     NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => {
                         signature.kind == InterfaceKind::Property
@@ -233,7 +403,9 @@ pub fn node_signature(
                                 .parameters
                                 .iter()
                                 .zip(&signature.inputs)
-                                .any(|(a, b)| a.name != b.name || a.data_type != b.data_type)
+                                .any(|(a, b)| {
+                                    a.name != b.name || a.data_type != imported(b.data_type)
+                                })
                         {
                             return Err(missing());
                         }
@@ -252,6 +424,9 @@ pub fn node_signature(
                     {
                         return Err(missing());
                     }
+                }
+                for pin in &mut result {
+                    pin.data_type = imported(pin.data_type);
                 }
             }
         }
@@ -327,11 +502,71 @@ pub fn uses_program_features(definition: &BlueprintDefinition) -> bool {
             .any(|i| matches!(i.kind, InterfaceKind::Function | InterfaceKind::Task))
 }
 pub fn required_behavior_epoch(definition: &BlueprintDefinition) -> u32 {
-    if uses_public_interface_features(definition) {
+    if uses_reuse_features(definition) {
+        11
+    } else if uses_public_interface_features(definition) {
         10
     } else if uses_program_features(definition) {
         9
     } else {
         8
     }
+}
+
+/// M7 reuse/compound/public-task features require the explicit new owner codec.
+/// Existing local Function/Task declarations and their old many-port signatures
+/// remain M3; only cross-owner imports/new nominal facts raise this floor.
+pub fn uses_reuse_features(definition: &BlueprintDefinition) -> bool {
+    if definition.graphs.iter().any(|g| {
+        !g.locals.is_empty()
+            || g.data.nodes.iter().any(|n| {
+                matches!(
+                    n.property,
+                    NodeProperty::Collection(_) | NodeProperty::Local(_)
+                ) || matches!(&n.property,NodeProperty::HostCall(p) if matches!(p.operation,Some(HostOperation::UiGetSlot|HostOperation::UiGetResourceInstance)))
+            })
+    }) {
+        return true;
+    }
+    let nominal = |ty| matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. });
+    !definition.types.is_empty()
+        || definition.variables.iter().any(|v| {
+            nominal(v.data_type)
+                || matches!(
+                    v.default,
+                    AuthorValue::Array { .. }
+                        | AuthorValue::Struct { .. }
+                        | AuthorValue::Enum { .. }
+                )
+        })
+        || definition
+            .events
+            .iter()
+            .flat_map(|e| &e.parameters)
+            .chain(
+                definition
+                    .interfaces
+                    .iter()
+                    .flat_map(|e| e.inputs.iter().chain(&e.outputs)),
+            )
+            .any(|p| nominal(p.data_type))
+        || definition
+            .graphs
+            .iter()
+            .flat_map(|g| &g.data.nodes)
+            .flat_map(|n| &n.dynamic_pins)
+            .any(|p| nominal(p.data_type))
+        || definition.imports.iter().any(|i| {
+            i.signature.declaration_source.is_some()
+                || !i.signature.required_types.is_empty()
+                || !i.signature.required_import_types.is_empty()
+                || i.signature.kind == InterfaceKind::Task
+                || i.signature.inputs.len() > 1
+                || i.signature.outputs.len() > 1
+                || i.signature
+                    .inputs
+                    .iter()
+                    .chain(&i.signature.outputs)
+                    .any(|p| nominal(p.data_type))
+        })
 }

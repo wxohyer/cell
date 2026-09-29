@@ -48,7 +48,8 @@ pub use graph_address::{
 pub use blueprint_definition::{
     AuthorValue, BehaviorIdentityMap, BindingDeclaration, BindingKind, EmbeddedBehavior,
     EventDeclaration, EventHandlerDeclaration, EventId, EventParameterSpec, ExportId, HandlerId,
-    InterfaceDeclaration, InterfaceKind, PortDeclaration, PortId, VariableDeclaration, VariableId,
+    InterfaceDeclaration, InterfaceKind, LocalVariableDeclaration, LocalVariableId,
+    PortDeclaration, PortId, VariableDeclaration, VariableId,
 };
 
 pub use definition_document::{
@@ -62,8 +63,48 @@ pub use blueprint_definition::{
 };
 
 pub use blueprint_definition::{
-    ImportId, InterfaceImport, InterfaceImportId, PublicInterfaceProperty,
+    ImportId, ImportedTypeContract, InterfaceImport, InterfaceImportId, PublicInterfaceProperty,
     PublicInterfaceSignature, QualifiedInterface, public_interface_signature,
     uses_public_interface_features,
 };
 pub mod public_interface;
+
+pub use blueprint_definition::{
+    BehaviorAttachment, BehaviorContent, BehaviorSlotId, BehaviorSource, BindingRequirement,
+    CollectionProperty, EnumVariantDeclaration, FieldId, LibraryHostKind, LibraryRequirements,
+    ObjectKind, ResourceKind, StructFieldDeclaration, TypeDeclaration, TypeDeclarationKind, TypeId,
+    VariantId, validate_type_table,
+};
+
+pub use blueprint_definition::{
+    BlueprintLibraryDocument, ExtractedBehavior, extract_inline_attachment,
+};
+pub mod library_document;
+
+pub use blueprint_definition::DeclarationSource;
+pub mod attachment_resolution;
+
+pub mod typed_compiler;
+
+pub use program_compiler::{
+    CompileDefinitionInput, compile_definition, compile_definition_with_types,
+    compiled_import_sources, normalize_compiled_signature,
+};
+
+pub mod attachment_authoring;
+
+pub use blueprint_definition::uses_reuse_features;
+
+mod library_project_adapter;
+pub use library_project_adapter::BlueprintLibraryProjectAdapter;
+
+pub mod local_authoring;
+
+pub mod program_document;
+pub use program_document::{BlueprintProgramDocument, decode_program, encode_program};
+
+mod program_adapter;
+
+pub mod type_authoring;
+
+pub mod library_authoring;

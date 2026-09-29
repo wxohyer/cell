@@ -29,6 +29,12 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
 
 ## 当前入口
 
+- `ProjectCommand::ExtractDomainArtifact`：由领域 Adapter 准备不可改写的双资源提取候选，
+  一次事务创建新资源并更新来源宿主。宿主已保存镜像与当前作者镜像分别保留，完整来源
+  读取和创建权限在发布前复核；Undo/Redo 复用已分配身份。领域地址迁移映射由 Preview
+  返回，不自动重写其它消费者。内存作者会话的 durable 提取仍要求先显式保存已有编辑。
+  实现见 `src/domain_extraction.rs` 与 `src/extraction_prepare.rs`。
+
 - [资源包导入与导出](docs/resource-package.md)：选中资源和传递依赖打包为 `.cellpack`；
   导入按领域重映射新身份，复用正式候选图并一次事务发布，Desktop/Web 共用协议。
 

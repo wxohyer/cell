@@ -368,3 +368,102 @@ fn confirmed_property_skips_full_delivery_and_matches_author_read() {
     assert_eq!(saved.title, displayed.title);
     assert_eq!(saved.enabled, displayed.enabled);
 }
+
+#[test]
+fn attachment_receipt_rejects_changed_slot_other_graph_and_owner_before_local_replay() {
+    use cell_id::{IdGenerator, IdGeneratorExt};
+    use cell_project::ProjectDomainAdapter;
+    let (_tmp, mut controller, asset) = fixture();
+    let node = create(&mut controller, blueprint_editor::NodeTemplate::Float);
+    let baseline = controller.blueprint_snapshot().unwrap().clone();
+    let session = controller.session.as_ref().unwrap();
+    let source = pollster::block_on(session.read_author_document(
+        ProjectAuthorDocumentRequest {
+            project: baseline.project,
+            asset,
+            expected_project_revision: baseline.project_revision,
+            max_bytes: 8 * 1024 * 1024,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap();
+    let mut ids = cell_id::SequenceIdGenerator::new(107_410_000);
+    let plan = blueprint_editor::author_commands::BlueprintAuthorPlan::from_kind_for_graph(
+        asset,
+        baseline.graph,
+        baseline.document.as_ref(),
+        BlueprintEditKind::SetProperty {
+            node,
+            name: "blueprint.value".into(),
+            value: SemanticValue::Number(52.),
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let request = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: plan.target,
+        operation: plan.operation.parse().unwrap(),
+        arguments: plan.arguments,
+        expected_revision: Some(baseline.document_revision),
+        dry_run: false,
+    };
+    let applied = BlueprintProjectAdapter::reuse_authoring()
+        .apply_action(
+            asset,
+            &source.document.bytes,
+            baseline.document_revision,
+            &request,
+        )
+        .unwrap();
+    let (_, after) = graph_attachment_receipt(&baseline, &applied.diff).unwrap();
+    assert!(after.is_some());
+    for mutation in ["slot", "other_graph", "owner"] {
+        let mut forged = applied.diff.clone();
+        let change=forged.changes.iter_mut().find(|c|matches!(c,SemanticChange::PropertyChanged{property,..} if property.as_str()=="behavior.attachment_record")).unwrap();
+        let SemanticChange::PropertyChanged {
+            target,
+            after: Some(SemanticValue::Text(record)),
+            ..
+        } = change
+        else {
+            unreachable!()
+        };
+        if mutation == "owner" {
+            let mut other = target.clone();
+            if let cell_semantics::SemanticIdentity::DocumentPath { document, .. } =
+                &mut other.identity
+            {
+                *document = ids.next_raw();
+            }
+            *target = other;
+        } else {
+            let mut value: serde_json::Value = serde_json::from_str(record).unwrap();
+            if mutation == "slot" {
+                value["slot"]["initial_values"] = serde_json::json!({"unexpected":1});
+            } else {
+                value["source"]["definition"]["graphs"][0]["name"] =
+                    "unrelated renamed graph".into();
+            }
+            *record = serde_json::to_string(&value).unwrap();
+        }
+        assert!(
+            graph_attachment_receipt(&baseline, &forged).is_none(),
+            "{mutation} must use a complete author delivery"
+        );
+    }
+    assert_eq!(
+        controller.blueprint_snapshot().unwrap().document_revision,
+        baseline.document_revision
+    );
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .property,
+        baseline.document.node(node).unwrap().property
+    );
+}

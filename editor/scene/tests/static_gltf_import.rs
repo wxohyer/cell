@@ -316,10 +316,55 @@ fn package_roundtrip_animated_pbr_dependencies_preview_undo_save_reopen() {
                 assert!(catalog.assets.contains_key(&reference.asset));
                 assert!(!before.assets.contains_key(&reference.asset));
                 if let Some(revision) = reference.pinned_revision {
+                    let exact = catalog
+                        .revisions
+                        .get(&revision)
+                        .expect("mapped exact revision exists");
                     assert_eq!(
-                        catalog.assets[&reference.asset].current_revision,
-                        Some(revision)
+                        exact.asset_id, reference.asset,
+                        "an exact pin stays owned by its mapped asset"
                     );
+                    let current = &catalog.revisions
+                        [&catalog.assets[&reference.asset].current_revision.unwrap()];
+                    assert_eq!(
+                        exact.id, current.id,
+                        "this clean generated source has one proven saved/current image and must retain its exact active baseline"
+                    );
+                    let roles = |record: &db::AssetRevision| {
+                        record
+                            .blobs
+                            .iter()
+                            .map(|b| (b.role.clone(), (b.blob, b.len)))
+                            .collect::<BTreeMap<_, _>>()
+                    };
+                    // This fixture packages unchanged generated resources. Package v2 may
+                    // reuse an identity only after proving all canonical content/aux roles match.
+                    assert_eq!(
+                        roles(exact),
+                        roles(current),
+                        "clean source pin retains the exact canonical image, not an arbitrary history entry"
+                    );
+                    for block in &exact.blobs {
+                        let read = target
+                            .read_resource_blob(
+                                ProjectResourceBlobRequest {
+                                    project: catalog.project_id,
+                                    asset: reference.asset,
+                                    revision,
+                                    role: block.role.clone(),
+                                    max_bytes: block.len,
+                                    expected_project_revision: Some(target.revision()),
+                                },
+                                OperationContext::default(),
+                            )
+                            .await
+                            .unwrap();
+                        assert_eq!(read.bytes.len() as u64, block.len);
+                        assert_eq!(BlobId::for_bytes(&read.bytes), block.blob);
+                        if block.role == "content" {
+                            assert_eq!(read.bytes, contents[&reference.asset]);
+                        }
+                    }
                 }
             }
         }

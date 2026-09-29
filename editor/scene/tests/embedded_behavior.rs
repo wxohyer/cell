@@ -123,6 +123,9 @@ impl Fixture {
             "project.checkpoint",
             "project.domain.edit",
             "project.domain.commit",
+            "project.resource.create",
+            "project.resource.delete",
+            "project.resource.restore",
         ] {
             catalog
                 .policies
@@ -572,6 +575,428 @@ fn explicit_migration_keeps_saved_and_dirty_images_distinct_with_the_same_local_
                 f.scene().entities.keys().collect::<Vec<_>>()
             );
             assert!(!f.session.state().catalog.checkpoints.is_empty());
+        }
+    });
+}
+
+#[test]
+fn reuse_migration_extraction_query_copy_and_reopen_preserve_real_sources() {
+    pollster::block_on(async {
+        for prefab in [false, true] {
+            let mut f = Fixture::new(prefab).await;
+            let ensure = f.action(
+                behavior_owner_ref(f.asset.into_raw()),
+                "behavior.ensure",
+                Default::default(),
+            );
+            assert_eq!(
+                f.execute(ensure).await.status,
+                ProjectCommandStatus::Applied
+            );
+            let definition = f.scene().behavior.unwrap().definition.id;
+            let create = f.action(
+                blueprint_editor::behavior::definition_ref(f.asset.into_raw(), definition),
+                "behavior.variable_create",
+                [
+                    (
+                        "behavior.name".parse().unwrap(),
+                        SemanticValue::Text("counter".into()),
+                    ),
+                    (
+                        "behavior.type".parse().unwrap(),
+                        SemanticValue::Text("integer".into()),
+                    ),
+                ]
+                .into(),
+            );
+            assert_eq!(
+                f.execute(create).await.status,
+                ProjectCommandStatus::Applied
+            );
+            let variable = f.scene().behavior.as_ref().unwrap().definition.variables[0].id;
+            let graph = f.scene().behavior.as_ref().unwrap().definition.graphs[0].id;
+            let local_ref = if prefab {
+                scene_editor::prefab_entity_ref(f.asset, f.entity)
+            } else {
+                scene_editor::entity_ref(f.asset, f.entity)
+            };
+            let local = f.action(
+                blueprint_editor::graph_semantic_ref(
+                    f.asset.into_raw(),
+                    blueprint_editor::GraphTarget::Definition { definition, graph },
+                ),
+                "behavior.local_reference_create",
+                [
+                    (
+                        "behavior.name".parse().unwrap(),
+                        SemanticValue::Text("host".into()),
+                    ),
+                    (
+                        "behavior.target".parse().unwrap(),
+                        SemanticValue::Reference(Box::new(local_ref.clone())),
+                    ),
+                    (
+                        "blueprint.position_x".parse().unwrap(),
+                        SemanticValue::Number(20.),
+                    ),
+                    (
+                        "blueprint.position_y".parse().unwrap(),
+                        SemanticValue::Number(30.),
+                    ),
+                ]
+                .into(),
+            );
+            assert_eq!(f.execute(local).await.status, ProjectCommandStatus::Applied);
+            let binding = f.scene().behavior.as_ref().unwrap().definition.bindings[0].id;
+
+            let old_definition = f.scene().behavior.unwrap().definition.id;
+            let save = f.command(ProjectCommand::CommitWorkingCopy {
+                asset: f.asset,
+                message: "old6 baseline".into(),
+            });
+            assert_eq!(f.execute(save).await.status, ProjectCommandStatus::Applied);
+            let before_bytes = f.session.state().working_copies[&f.asset].bytes.clone();
+            let adapter: Arc<dyn ProjectDomainAdapter> = if prefab {
+                Arc::new(PrefabProjectAdapter::reuse_authoring())
+            } else {
+                Arc::new(SceneProjectAdapter::reuse_authoring())
+            };
+            assert_eq!(adapter.minimum_document_epoch(&before_bytes).unwrap(), 9);
+            assert_eq!(
+                adapter
+                    .migrate_document(f.asset, &before_bytes)
+                    .unwrap()
+                    .unwrap()
+                    .to_schema,
+                7
+            );
+            f.session.configure_domain_adapter(adapter.clone()).unwrap();
+            f.session
+                .register_domain_adapter(Arc::new(
+                    blueprint_editor::BlueprintLibraryProjectAdapter::new(),
+                ))
+                .unwrap();
+            let plan = f
+                .session
+                .prepare_domain_migration(f.principal.clone(), &[f.asset])
+                .await
+                .unwrap();
+            assert_eq!(plan.target_epoch(), 11);
+            assert_eq!(
+                f.session.apply_domain_migration(plan).await.status,
+                ProjectCommandStatus::Applied
+            );
+            let attachment = f.scene().attachment.unwrap();
+            assert_eq!(attachment.source.definition_id(), old_definition);
+            let saved_owner = f.session.state().catalog.assets[&f.asset].current_revision;
+            let rev = f.session.state().working_copies[&f.asset].revision;
+            let action = SemanticActionRequest {
+                request_id: f.ids.generate(),
+                target: blueprint_editor::attachment_authoring::attachment_ref(
+                    f.asset.into_raw(),
+                    attachment.slot_id,
+                ),
+                operation: "behavior.extract_shared".parse().unwrap(),
+                arguments: Default::default(),
+                expected_revision: Some(rev),
+                dry_run: false,
+            };
+            let request = f.command(ProjectCommand::ExtractDomainArtifact {
+                asset: f.asset,
+                request: action,
+                destination: ProjectEntryRef::Project {
+                    id: f.session.state().catalog.project_id,
+                },
+                name: "Reusable.blueprint_library".into(),
+                pin_new_reference: true,
+            });
+            let before = f.session.state().clone();
+            let history = f.session.history_state();
+            let plan = f.session.prepare_command(&request).await.unwrap();
+            assert_eq!(f.session.state(), &before);
+            let result = f.session.apply_prepared(plan).await;
+            assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+            assert_eq!(result.history.undo_len, history.undo_len + 1);
+            assert_eq!(
+                f.session.state().catalog.assets[&f.asset].current_revision,
+                saved_owner
+            );
+            let shared = f.scene().attachment.unwrap();
+            assert_eq!(shared.slot_id, attachment.slot_id);
+            let blueprint_definition::BehaviorSource::Shared {
+                resource,
+                definition,
+            } = shared.source
+            else {
+                panic!("expected actual Shared source")
+            };
+            assert_eq!(definition, old_definition);
+            assert!(resource.revision.is_some());
+            assert_eq!(
+                resource.kind,
+                blueprint_editor::library_document::library_asset_kind()
+            );
+            assert!(f.session.state().working_copies[&f.asset].dirty);
+            let view = f
+                .session
+                .query_domain(&f.principal, &ProjectDomainQuery::new(f.asset))
+                .await
+                .unwrap();
+            assert!(
+                view.snapshot
+                    .nodes
+                    .iter()
+                    .any(|n| n.kind.as_str() == "behavior.slot_variable")
+            );
+            assert!(
+                !view
+                    .snapshot
+                    .nodes
+                    .iter()
+                    .any(|n| n.kind.as_str() == "blueprint.graph")
+            );
+            let set = f.action(
+                blueprint_editor::attachment_authoring::slot_member_ref(
+                    f.asset.into_raw(),
+                    attachment.slot_id,
+                    "variables",
+                    variable,
+                ),
+                "behavior.slot_initial_set",
+                [(
+                    "behavior.value".parse().unwrap(),
+                    SemanticValue::Object(
+                        [
+                            (
+                                "behavior.kind".parse().unwrap(),
+                                SemanticValue::Text("integer".into()),
+                            ),
+                            (
+                                "behavior.value".parse().unwrap(),
+                                SemanticValue::Integer(12),
+                            ),
+                        ]
+                        .into(),
+                    ),
+                )]
+                .into(),
+            );
+            assert_eq!(f.execute(set).await.status, ProjectCommandStatus::Applied);
+            assert_eq!(
+                f.scene().attachment.as_ref().unwrap().slot.initial_values[&variable],
+                blueprint_definition::AuthorValue::Integer(12)
+            );
+            // A host with no attachment cannot publish an invalid intermediate slot.
+            let remove = f.action(
+                blueprint_editor::attachment_authoring::attachment_ref(
+                    f.asset.into_raw(),
+                    attachment.slot_id,
+                ),
+                "behavior.remove",
+                Default::default(),
+            );
+            assert_eq!(
+                f.execute(remove).await.status,
+                ProjectCommandStatus::Applied
+            );
+            let source_args: BTreeMap<_, _> = [
+                (
+                    "behavior.resource".parse().unwrap(),
+                    SemanticValue::Object(
+                        [
+                            (
+                                "behavior.asset".parse().unwrap(),
+                                SemanticValue::Text(resource.asset.to_string()),
+                            ),
+                            (
+                                "behavior.expected_kind".parse().unwrap(),
+                                SemanticValue::Text("blueprint_library".into()),
+                            ),
+                            (
+                                "behavior.pinned_revision".parse().unwrap(),
+                                SemanticValue::Text(resource.revision.unwrap().to_string()),
+                            ),
+                        ]
+                        .into(),
+                    ),
+                ),
+                (
+                    "behavior.definition".parse().unwrap(),
+                    SemanticValue::Reference(Box::new(blueprint_editor::behavior::definition_ref(
+                        resource.asset.into_raw(),
+                        definition,
+                    ))),
+                ),
+            ]
+            .into();
+            let before = f.session.state().clone();
+            let history = f.session.history_state();
+            let invalid = f.action(
+                behavior_owner_ref(f.asset.into_raw()),
+                "behavior.source_set",
+                source_args.clone(),
+            );
+            assert_eq!(
+                f.execute(invalid).await.status,
+                ProjectCommandStatus::Rejected
+            );
+            assert_eq!(f.session.state(), &before);
+            assert_eq!(f.session.history_state(), history);
+            let mut source_args = source_args;
+            source_args.insert(
+                "behavior.targets".parse().unwrap(),
+                SemanticValue::List(vec![SemanticValue::Object(
+                    [
+                        (
+                            "behavior.binding".parse().unwrap(),
+                            SemanticValue::Reference(Box::new(
+                                blueprint_editor::behavior::member_ref(
+                                    resource.asset.into_raw(),
+                                    definition,
+                                    "bindings",
+                                    binding,
+                                ),
+                            )),
+                        ),
+                        (
+                            "behavior.target".parse().unwrap(),
+                            SemanticValue::Reference(Box::new(local_ref)),
+                        ),
+                    ]
+                    .into(),
+                )]),
+            );
+            source_args.insert(
+                "behavior.initial_values".parse().unwrap(),
+                SemanticValue::List(vec![SemanticValue::Object(
+                    [
+                        (
+                            "behavior.variable".parse().unwrap(),
+                            SemanticValue::Reference(Box::new(
+                                blueprint_editor::behavior::member_ref(
+                                    resource.asset.into_raw(),
+                                    definition,
+                                    "variables",
+                                    variable,
+                                ),
+                            )),
+                        ),
+                        (
+                            "behavior.value".parse().unwrap(),
+                            blueprint_editor::behavior::author_value_semantic(
+                                &blueprint_definition::AuthorValue::Integer(12),
+                            ),
+                        ),
+                    ]
+                    .into(),
+                )]),
+            );
+            let attach = f.action(
+                behavior_owner_ref(f.asset.into_raw()),
+                "behavior.source_set",
+                source_args,
+            );
+            let result = f.execute(attach).await;
+            assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+            assert_eq!(result.history.undo_len, history.undo_len + 1);
+            assert_ne!(
+                f.scene().attachment.as_ref().unwrap().slot_id,
+                attachment.slot_id
+            );
+            assert_eq!(
+                f.scene().attachment.as_ref().unwrap().slot.targets[&binding],
+                SceneBehaviorTarget::Entity { entity: f.entity }
+            );
+            let owner_body = f.session.state().working_copies[&f.asset].bytes.clone();
+            let destination = f.ids.generate();
+            let copied = adapter
+                .duplicate_document_with_identities(
+                    f.asset,
+                    destination,
+                    &owner_body,
+                    &ProjectDocumentIdentityMap::default(),
+                )
+                .unwrap();
+            let copied_scene = if prefab {
+                PrefabProjectAdapter::reuse_authoring()
+                    .decode(&copied)
+                    .unwrap()
+                    .scene
+            } else {
+                SceneProjectAdapter::reuse_authoring()
+                    .decode(&copied)
+                    .unwrap()
+            };
+            let copied_attachment = copied_scene.attachment.unwrap();
+            assert_ne!(copied_attachment.slot_id, attachment.slot_id);
+            assert_eq!(copied_attachment.source.definition_id(), definition);
+            let mut missing = ProjectDocumentIdentityMap::default();
+            missing.assets.insert(resource.asset, f.ids.generate());
+            assert!(
+                adapter
+                    .duplicate_document_with_identities(f.asset, destination, &owner_body, &missing)
+                    .is_err()
+            );
+            let mapped_revision = f.ids.generate();
+            missing.revisions.insert(
+                (resource.asset, resource.revision.unwrap()),
+                mapped_revision,
+            );
+            missing.destination_project = Some(f.session.state().catalog.project_id);
+            let remapped = adapter
+                .duplicate_document_with_identities(f.asset, destination, &owner_body, &missing)
+                .unwrap();
+            let remapped = if prefab {
+                PrefabProjectAdapter::reuse_authoring()
+                    .decode(&remapped)
+                    .unwrap()
+                    .scene
+            } else {
+                SceneProjectAdapter::reuse_authoring()
+                    .decode(&remapped)
+                    .unwrap()
+            };
+            let remapped = remapped.attachment.unwrap();
+            let blueprint_definition::BehaviorSource::Shared {
+                resource: copied_resource,
+                definition: copied_definition,
+            } = remapped.source
+            else {
+                panic!("Shared retained")
+            };
+            assert_eq!(copied_resource.asset, missing.assets[&resource.asset]);
+            assert_eq!(copied_resource.revision, Some(mapped_revision));
+            assert_eq!(
+                copied_definition,
+                blueprint_definition::copied_behavior_identity(
+                    missing.assets[&resource.asset].into_raw(),
+                    "definition",
+                    definition
+                )
+            );
+            let copied_variable = blueprint_definition::copied_behavior_identity(
+                missing.assets[&resource.asset].into_raw(),
+                "variable",
+                variable,
+            );
+            assert_eq!(
+                remapped.slot.initial_values[&copied_variable],
+                blueprint_definition::AuthorValue::Integer(12)
+            );
+            let save = f.command(ProjectCommand::SaveAll);
+            assert_eq!(f.execute(save).await.status, ProjectCommandStatus::Applied);
+            let storage = f.session.into_storage();
+            let reopened = Session::open(
+                storage,
+                ProjectAccessMode::ReadOnly,
+                f.ids,
+                HistoryLimits::default(),
+            )
+            .await
+            .unwrap();
+            let body = &reopened.state().working_copies[&f.asset].bytes;
+            assert_eq!(body.as_ref(), owner_body.as_ref());
+            assert_eq!(adapter.minimum_document_epoch(body).unwrap(), 11);
         }
     });
 }

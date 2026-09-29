@@ -32,8 +32,10 @@ fn fixture() -> (crate::UiProjectAdapter, AssetId, LayoutDocument, UiNodeId) {
     let variable: VariableId = ids.generate();
     document.behavior = Some(UiEmbeddedBehavior {
         definition: BlueprintDefinition {
+            types: Vec::new(),
             id: ids.generate(),
             graphs: vec![GraphDefinition {
+                locals: Vec::new(),
                 id: ids.generate(),
                 name: "main".into(),
                 data: GraphData {

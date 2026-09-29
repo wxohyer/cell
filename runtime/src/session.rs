@@ -50,9 +50,12 @@ pub struct TickReport {
 pub(crate) struct ObjectRecord {
     pub handle: RuntimeObjectHandle,
     pub source: Option<LocalSource>,
+    pub binding_source: Option<OwnerLocalSource>,
 }
 
 pub struct RunSession {
+    pub(crate) debug: crate::debug::RuntimeDebug,
+    pub(crate) public_slots: crate::public_slot::PublicSlots,
     pub(crate) run: RunId,
     pub(crate) state: RunState,
     pub(crate) limits: RunLimits,
@@ -97,6 +100,8 @@ impl RunSession {
             ));
         }
         Ok(Self {
+            debug: Default::default(),
+            public_slots: Default::default(),
             run: SystemIdGenerator.generate(),
             state: RunState::Preparing,
             limits,
@@ -195,7 +200,7 @@ impl RunSession {
         owner: OwnerHandle,
         host: &mut dyn HostDispatcher,
     ) -> RuntimeResult<()> {
-        if self.state == RunState::Paused {
+        if self.state == RunState::Paused && self.debug.installing.is_none() {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::Paused,
                 "mount is deferred while the run is paused",
@@ -214,7 +219,9 @@ impl RunSession {
             return Err(RuntimeError::new(RuntimeErrorKind::Host, message));
         }
         self.owners.records.get_mut(&owner.owner).unwrap().state = OwnerState::Ready;
-        self.state = RunState::Running;
+        if self.debug.installing.is_none() {
+            self.state = RunState::Running;
+        }
         Ok(())
     }
     pub fn register_object(
@@ -241,6 +248,7 @@ impl RunSession {
             ObjectRecord {
                 handle,
                 source: None,
+                binding_source: None,
             },
         );
         Ok(handle)
@@ -283,6 +291,7 @@ impl RunSession {
                     ));
                 }
             }
+            RuntimeHandle::PublicSlot(handle) => self.validate_public_slot(handle)?,
             RuntimeHandle::HostTask(_) => {
                 return Err(RuntimeError::new(
                     RuntimeErrorKind::InvalidHandle,
@@ -410,12 +419,7 @@ impl RunSession {
             self.limits.variable_bytes_per_instance,
         )?;
         for value in instance.variables.values() {
-            if let Value::Resource(resource) = value {
-                self.validate_resource(*resource)?;
-            }
-            if let Value::Handle(handle) = value {
-                self.validate_handle(*handle)?;
-            }
+            self.validate_value_references(value)?;
         }
         if self
             .live_bytes()
@@ -440,12 +444,7 @@ impl RunSession {
         value: Value,
     ) -> RuntimeResult<()> {
         let record = self.instance(instance)?;
-        if let Value::Resource(resource) = &value {
-            self.validate_resource(*resource)?;
-        }
-        if let Value::Handle(handle) = &value {
-            self.validate_handle(*handle)?;
-        }
+        self.validate_value_references(&value)?;
         let old = record.variables.get(&id).ok_or_else(|| {
             RuntimeError::new(
                 RuntimeErrorKind::TypeMismatch,
@@ -502,7 +501,7 @@ impl RunSession {
         values: NamedValues,
     ) -> RuntimeResult<u64> {
         self.ensure_open()?;
-        if self.state == RunState::Paused {
+        if self.state == RunState::Paused && self.debug.stepping.is_none() {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::Paused,
                 "business input is paused",
@@ -521,14 +520,9 @@ impl RunSession {
                 "event is not declared by target instance",
             )
         })?;
-        validate_arguments(schema, &values)?;
+        validate_program_arguments(&record.program, schema, &values, self.value_limits())?;
         for value in values.values() {
-            if let Value::Resource(resource) = value {
-                self.validate_resource(*resource)?;
-            }
-            if let Value::Handle(handle) = value {
-                self.validate_handle(*handle)?;
-            }
+            self.validate_value_references(value)?;
         }
         self.events.enqueue(
             instance,
@@ -555,6 +549,22 @@ impl RunSession {
                 "session is not paused",
             ));
         }
+        if self.debug.installing.is_some() || !self.debug.permits.is_empty() {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::NotReady,
+                "exact debug installation is pending",
+            ));
+        }
+        if let Some(selected) = &self.debug.selected {
+            if let Some(task) = self.scheduler.tasks.get_mut(&selected.scope.task) {
+                if let Some(pause) = task.vm.debug_pause() {
+                    task.vm
+                        .debug_resume(pause.generation, DebugCommand::Continue)
+                        .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
+                }
+            }
+        }
+        self.clear_debug_selection();
         self.state = RunState::Running;
         Ok(())
     }
@@ -630,6 +640,14 @@ impl RunSession {
             .bytes
             .saturating_add(self.public_bytes())
             .saturating_add(self.service_bytes())
+            .saturating_add(self.debug_bytes())
+            .saturating_add(
+                self.public_slots.slots.len() * std::mem::size_of::<RuntimePublicSlotHandle>(),
+            )
+            .saturating_add(
+                self.public_slots.sources.len()
+                    * std::mem::size_of::<(OwnerHandle, FrozenResourceRef)>(),
+            )
             .saturating_add(
                 self.diagnostics
                     .iter()
@@ -642,12 +660,14 @@ impl RunSession {
                 self.instances
                     .values()
                     .map(|i| {
-                        i.variable_bytes.saturating_add(
-                            i.bindings
-                                .values()
-                                .map(|v| value_bytes(v).unwrap_or(usize::MAX))
-                                .fold(0usize, usize::saturating_add),
-                        )
+                        i.variable_bytes
+                            .saturating_add(i.plan_bytes)
+                            .saturating_add(
+                                i.bindings
+                                    .values()
+                                    .map(|v| value_bytes(v).unwrap_or(usize::MAX))
+                                    .fold(0usize, usize::saturating_add),
+                            )
                     })
                     .fold(0usize, usize::saturating_add),
             )
@@ -703,6 +723,23 @@ pub(crate) fn validate_arguments(schema: &[EntryPort], values: &NamedValues) -> 
             RuntimeError::new(RuntimeErrorKind::TypeMismatch, "entry parameter missing")
         })?;
         checked_value(port.ty, value.clone())?;
+    }
+    Ok(())
+}
+
+/// Receiver-owned nominal declarations are authoritative, not the table used by the sender factory.
+pub(crate) fn validate_program_arguments(
+    program: &CompiledProgram,
+    schema: &[EntryPort],
+    values: &NamedValues,
+    limits: ValueVisitLimits,
+) -> RuntimeResult<()> {
+    validate_arguments(schema, values)?;
+    for port in schema {
+        if matches!(port.ty, ValueType::Typed(_)) {
+            validate_typed_value(&program.types, port.ty, &values[&port.id], limits)
+                .map_err(|message| RuntimeError::new(RuntimeErrorKind::TypeMismatch, message))?;
+        }
     }
     Ok(())
 }

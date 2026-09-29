@@ -49,6 +49,11 @@ pub enum ImportAssetTarget {
         key: CandidateAssetKey,
         pinned: bool,
     },
+    /// A package-only exact historical version of the same candidate asset.
+    CandidateRevision {
+        key: CandidateAssetKey,
+        source_revision: AssetRevisionId,
+    },
     Existing(ImportAssetIdentity),
 }
 impl ImportAssetTarget {
@@ -83,6 +88,16 @@ pub struct ImportCandidateGraph {
     /// Present only for portable author-resource packages. Source identities never become
     /// destination identities; registered domain adapters perform the remapping.
     pub package_sources: BTreeMap<CandidateAssetKey, ImportAssetIdentity>,
+    pub package_project: Option<db::ProjectId>,
+    /// Source current saved and older exact images, independent of author body.
+    pub package_saved_images: BTreeMap<CandidateAssetKey, Vec<ImportPackageSavedImage>>,
+}
+#[derive(Clone, Debug)]
+pub struct ImportPackageSavedImage {
+    pub revision: AssetRevisionId,
+    pub hash: db::BlobId,
+    pub document: Vec<u8>,
+    pub blobs: Vec<ImportCandidateBlob>,
 }
 
 /// Fully resolved identities, bounded blob metadata and slots for one candidate document.

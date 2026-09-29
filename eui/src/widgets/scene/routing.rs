@@ -479,7 +479,8 @@ pub(super) fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEv
     match &mut local.kind {
         UiEventKind::Pointer(pointer) => pointer.position -= translation,
         UiEventKind::Wheel(wheel) => wheel.position -= translation,
-        UiEventKind::Key(_)
+        UiEventKind::FocusNavigation(_)
+        | UiEventKind::Key(_)
         | UiEventKind::Text(_)
         | UiEventKind::Ime(_)
         | UiEventKind::Focus(_)

@@ -240,7 +240,13 @@ impl UiProjectAdapter {
             if !super::layout_adapter::is_layout(bytes)? {
                 return Ok(None);
             }
-            let root = Arc::new(Root::from_document(self.decode_layout(bytes)?)?);
+            let document = self.decode_layout(bytes)?;
+            // The sparse cache emits the legacy node wire representation. Use
+            // the full schema-5 adapter until that cache can preserve typed nodes.
+            if document.schema_version == 5 {
+                return Ok(None);
+            }
+            let root = Arc::new(Root::from_document(document)?);
             if let Ok(mut cache) = self.font_cache.state.lock() {
                 cache.stats.full_decodes += 1;
             }
@@ -379,6 +385,7 @@ mod tests {
                 .unwrap()
                 .children
                 .push(ChildLink {
+                    public_slot: None,
                     child: node.id,
                     slot: eui::OverlaySlot::default().into(),
                 });

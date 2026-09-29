@@ -47,3 +47,5 @@ pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
 
 pub mod prepared_scene;
 pub mod runtime_instance;
+
+pub mod resource_proxy;

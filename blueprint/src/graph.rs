@@ -10,6 +10,55 @@ pub type NodeId = String;
 /// 节点类型定义。
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeKind {
+    GetLocal {
+        variable: blueprint_definition::LocalVariableId,
+        ty: ValueType,
+    },
+    SetLocal {
+        variable: blueprint_definition::LocalVariableId,
+        ty: ValueType,
+    },
+
+    ArrayMake {
+        ty: crate::TypeKey,
+        element: ValueType,
+        count: u32,
+    },
+    ArrayGet {
+        ty: crate::TypeKey,
+        element: ValueType,
+    },
+    ArraySet {
+        ty: crate::TypeKey,
+        element: ValueType,
+    },
+    StructMake {
+        ty: crate::TypeKey,
+        fields: BTreeMap<blueprint_definition::FieldId, ValueType>,
+    },
+    StructGet {
+        ty: crate::TypeKey,
+        field: blueprint_definition::FieldId,
+        field_type: ValueType,
+    },
+    StructSet {
+        ty: crate::TypeKey,
+        field: blueprint_definition::FieldId,
+        field_type: ValueType,
+    },
+    EnumConst {
+        ty: crate::TypeKey,
+        variant: blueprint_definition::VariantId,
+    },
+    EnumIs {
+        ty: crate::TypeKey,
+        variant: blueprint_definition::VariantId,
+    },
+    ForEach {
+        ty: crate::TypeKey,
+        body: crate::EntryKey,
+    },
+
     BeginPlay,
     Branch,
     Delay,
@@ -149,6 +198,59 @@ impl Node {
         let mut input_types = HashMap::new();
         let mut output_types = HashMap::new();
         let outputs: Vec<String> = match &kind {
+            NodeKind::ArrayMake { ty, element, count } => {
+                for index in 0..(*count).min(256) {
+                    input_types.insert(format!("item{index}"), *element);
+                }
+                output_types.insert("out".into(), ValueType::Typed(*ty));
+                vec!["out".into()]
+            }
+            NodeKind::ArrayGet { ty, element } => {
+                input_types.insert("array".into(), ValueType::Typed(*ty));
+                input_types.insert("index".into(), ValueType::Int);
+                output_types.insert("out".into(), *element);
+                vec!["out".into()]
+            }
+            NodeKind::ArraySet { ty, element } => {
+                input_types.insert("array".into(), ValueType::Typed(*ty));
+                input_types.insert("index".into(), ValueType::Int);
+                input_types.insert("value".into(), *element);
+                output_types.insert("out".into(), ValueType::Typed(*ty));
+                vec!["out".into()]
+            }
+            NodeKind::StructMake { ty, fields } => {
+                for (field, field_type) in fields.iter().take(256) {
+                    input_types.insert(field.to_string(), *field_type);
+                }
+                output_types.insert("out".into(), ValueType::Typed(*ty));
+                vec!["out".into()]
+            }
+            NodeKind::StructGet { ty, field_type, .. } => {
+                input_types.insert("struct".into(), ValueType::Typed(*ty));
+                output_types.insert("out".into(), *field_type);
+                vec!["out".into()]
+            }
+            NodeKind::StructSet { ty, field_type, .. } => {
+                input_types.insert("struct".into(), ValueType::Typed(*ty));
+                input_types.insert("value".into(), *field_type);
+                output_types.insert("out".into(), ValueType::Typed(*ty));
+                vec!["out".into()]
+            }
+            NodeKind::EnumConst { ty, .. } => {
+                output_types.insert("out".into(), ValueType::Typed(*ty));
+                vec!["out".into()]
+            }
+            NodeKind::EnumIs { ty, .. } => {
+                input_types.insert("in".into(), ValueType::Typed(*ty));
+                output_types.insert("out".into(), ValueType::Bool);
+                vec!["out".into()]
+            }
+            NodeKind::ForEach { ty, .. } => {
+                input_types.insert("array".into(), ValueType::Typed(*ty));
+                output_types.insert("count".into(), ValueType::Int);
+                vec!["count".into()]
+            }
+
             NodeKind::BeginPlay => vec![],
             NodeKind::Branch => {
                 input_types.insert("condition".into(), ValueType::Bool);
@@ -217,11 +319,13 @@ impl Node {
                 input_types.insert("target".into(), ValueType::Handle);
                 vec![]
             }
-            NodeKind::GetVariable { ty, .. } | NodeKind::GetBinding { ty, .. } => {
+            NodeKind::GetVariable { ty, .. }
+            | NodeKind::GetBinding { ty, .. }
+            | NodeKind::GetLocal { ty, .. } => {
                 output_types.insert("out".into(), *ty);
                 vec!["out".into()]
             }
-            NodeKind::SetVariable { ty, .. } => {
+            NodeKind::SetVariable { ty, .. } | NodeKind::SetLocal { ty, .. } => {
                 input_types.insert("value".into(), *ty);
                 output_types.insert("out".into(), *ty);
                 vec!["out".into()]
@@ -524,9 +628,11 @@ impl NodeKind {
         matches!(
             self,
             Self::Branch
+                | Self::ForEach { .. }
                 | Self::Delay
                 | Self::ConsoleLog { .. }
                 | Self::PrintString
+                | Self::SetLocal { .. }
                 | Self::SetVariable { .. }
                 | Self::HostCommand { .. }
                 | Self::HostTask { .. }
@@ -546,11 +652,13 @@ impl NodeKind {
             Self::BeginPlay | Self::ConsoleLog { .. } | Self::PrintString => pin == "then",
             Self::Branch => matches!(pin, "true" | "false"),
             Self::Delay
+            | Self::ForEach { .. }
             | Self::HostTask { .. }
             | Self::WaitEvent { .. }
             | Self::CallTask { .. }
             | Self::PublicCall { .. } => pin == "completed",
             Self::SetVariable { .. }
+            | Self::SetLocal { .. }
             | Self::HostCommand { .. }
             | Self::EmitEvent { .. }
             | Self::Yield

@@ -31,6 +31,7 @@ pub struct ProjectChangeSet {
     reverse_requirements: Vec<crate::AuthorizationRequirement>,
     pub(crate) external_inputs: Option<Arc<crate::staging::ExternalPublicationInputs>>,
     pub(crate) relation_evidence: crate::domain_relations::ProjectRelationEvidence,
+    semantic_mapping: Vec<(cell_semantics::SemanticRef, cell_semantics::SemanticRef)>,
 }
 
 impl ProjectChangeSet {
@@ -93,6 +94,7 @@ impl ProjectChangeSet {
             staged_objects: Arc::new(BTreeMap::new()),
             external_inputs: None,
             relation_evidence: Default::default(),
+            semantic_mapping: Vec::new(),
         }
     }
 
@@ -285,6 +287,7 @@ impl ProjectChangeSet {
             staged_objects: Arc::new(BTreeMap::new()),
             external_inputs: None,
             relation_evidence: Default::default(),
+            semantic_mapping: Vec::new(),
         }
     }
 
@@ -318,6 +321,22 @@ impl ProjectChangeSet {
             reverse,
         )
     }
+    pub(crate) fn with_semantic_mapping(
+        mut self,
+        mapping: std::collections::BTreeMap<
+            cell_semantics::SemanticRef,
+            cell_semantics::SemanticRef,
+        >,
+    ) -> Self {
+        self.semantic_mapping = mapping.into_iter().collect();
+        self
+    }
+    pub(crate) fn semantic_mapping(
+        &self,
+    ) -> &[(cell_semantics::SemanticRef, cell_semantics::SemanticRef)] {
+        &self.semantic_mapping
+    }
+
     pub(crate) fn with_source_reads(
         mut self,
         catalog: &db::ResourceCatalog,
@@ -417,6 +436,18 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
 
     fn estimated_bytes(&self) -> usize {
         self.operations.estimated_bytes()
+            + self
+                .semantic_mapping
+                .iter()
+                .map(|(before, after)| {
+                    before.to_string().len()
+                        + after.to_string().len()
+                        + std::mem::size_of::<(
+                            cell_semantics::SemanticRef,
+                            cell_semantics::SemanticRef,
+                        )>()
+                })
+                .sum::<usize>()
             + self
                 .forward_changes
                 .iter()

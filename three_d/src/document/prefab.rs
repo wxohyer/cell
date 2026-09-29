@@ -96,9 +96,24 @@ impl PrefabDocument {
         Ok(Some(upgraded))
     }
 
+    pub fn migrate_reuse(
+        &self,
+        slot: blueprint_definition::BehaviorSlotId,
+    ) -> Result<Option<Self>, PrefabDocumentError> {
+        self.validate()?;
+        let Some(scene) = self.scene.migrate_reuse(slot)? else {
+            return Ok(None);
+        };
+        let mut result = self.clone();
+        result.schema_version = scene.schema_version;
+        result.scene = scene;
+        result.validate()?;
+        Ok(Some(result))
+    }
+
     pub fn validate(&self) -> Result<(), PrefabDocumentError> {
         if self.format != "cell.prefab"
-            || !matches!(self.schema_version, 1..=6)
+            || !matches!(self.schema_version, 1..=7)
             || self.schema_version != self.scene.schema_version
         {
             return Err(PrefabDocumentError::UnsupportedFormat);

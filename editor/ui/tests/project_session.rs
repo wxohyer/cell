@@ -521,17 +521,54 @@ fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
         assert_eq!(fixture.session.history_state(), history);
         assert!(!first.dirty);
         assert!(!first.read_only);
-        // The original schema-2 UI operations remain available; shared behavior
-        // discovery is additive for schema-4 images handled by the same adapter.
-        assert_eq!(
-            first
+        // Legacy author operations remain available. Schema-wide UI5 discovery
+        // describes migration capabilities, while legacy nodes cannot offer them as current actions.
+        for operation in [
+            "ui.widget_create",
+            "ui.widget_delete",
+            "ui.widget_reparent",
+            "ui.widget_paste",
+            "ui.widget_reorder",
+            "ui.property_set",
+            "ui.binding_set",
+        ] {
+            assert!(
+                first
+                    .schema
+                    .operations
+                    .iter()
+                    .any(|candidate| candidate.action.operation.as_str() == operation)
+            );
+        }
+        for operation in [
+            "ui.resource_instance_create",
+            "ui.resource_instance_rebind",
+            "ui.constructor_property_set",
+            "ui.public_slot_declare",
+            "ui.public_slot_remove",
+            "ui.slot_content_attach",
+            "ui.slot_content_detach",
+        ] {
+            let descriptor = first
                 .schema
                 .operations
                 .iter()
-                .filter(|operation| operation.action.operation.as_str().starts_with("ui."))
-                .count(),
-            7
-        );
+                .find(|candidate| candidate.action.operation.as_str() == operation)
+                .unwrap();
+            assert!(
+                descriptor
+                    .action
+                    .description
+                    .as_deref()
+                    .unwrap()
+                    .starts_with("UI5:")
+            );
+            assert!(first.snapshot.nodes.iter().all(|node| {
+                node.affordances
+                    .iter()
+                    .all(|action| action.operation.as_str() != operation)
+            }));
+        }
         for operation in blueprint_editor::behavior::behavior_operation_schema().operations {
             assert!(
                 first

@@ -157,6 +157,7 @@ impl EventState {
                 interaction.focus_visible =
                     interaction.focus && focus.origin == FocusOrigin::Keyboard;
             }
+            UiEventKind::FocusNavigation(_) => return None,
             UiEventKind::Wheel(_) => {}
         }
         Some(interaction)

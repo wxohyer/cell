@@ -97,7 +97,7 @@ HostDispatcher 在异步效果开始前用 `task_lifetime` 声明 Invocation 或
 实例在 Preparing 期间通过 `attach_source_resource` 一次登记完整 FrozenResourceRef。
 `resolve_public_endpoint` 同时匹配调用方已编译的 import、完整 QualifiedInterface、稳定端口签名、
 目标实例代际和精确冻结版本。历史 pin 与 current 同时在场时不会仅凭作者 DefinitionId 误选实例。
-接口值只允许声明的标量和公开 Owner／Instance 句柄；私有对象、HostTask、动态 Object 与 Resource
+接口值允许声明的标量、受控集合及公开 Owner／Instance／Slot 句柄；私有对象、HostTask、动态 Object 与 Resource
 不跨越该边界。
 
 Getter 只读取目标公开的 variable-backed Property。Function／Command 在目标 Owner FIFO 中
@@ -114,6 +114,48 @@ Getter、Function、Command、Signal 均不开放。跨 Owner Task 仍属于后�
 `report_host_install_failure(scope, message)` 只匹配确切安全点 Yielded 的 InvocationScope，
 以当前节点 SourceLocation 记录 Host 故障并退休该调用，保留已经挂载的其他 Owner。
 重复、退休或不匹配的 scope 返回 InvalidHandle，不能故障到另一调用。
+
+## 共享代码与实例端点
+
+`register_instance_plan` 接受冻结 `InstanceBindingPlan`，将代码的
+`DefinitionSourceKey` 与宿主的 `BindingOwner {project,asset,slot}`、endpoint source 分开。
+同一 `Arc<CompiledProgram>` 可用于多个 UI／Scene／Prefab 实例；局部对象和变量默认、覆盖、
+公共 import 都由各实例计划精确解析。代码和端点的版本、类别、完整 slot 身份分别核验；
+不改共享程序的 SourceOwner，也不把宿主 ID 伪装成蓝图库源码。
+`observe_public_interfaces` 返回宿主端点 qualified 身份，`declaration_source` 保留代码声明来源。
+
+跨 Owner Task 经原目标 ready FIFO 和 HostTask 回执运行，参数与结果使用多个稳定 PortId。
+每个 callee 是独立真实 Invocation，不把它的图压入 caller 的 VM 栈；
+`observe_public_calls` 只提供 caller effect、target 和 ticket 因果关系。
+关闭 caller 取消 foreign callee 等待；关闭 target 给存活 caller 失败回执。
+暂停保留完成结果，容量不足有界等待，不执行或重复提交宿主效果。
+
+受控 Array／Struct／Enum 值按完整冻结 TypeKey 验证；每个接收实例以自己的 TypeTable
+复核结构。所有 Handle／Resource 边界递归检查深度、节点数、逻辑字节、冻结清单与生命周期，
+共享 Arc 不减免载荷预算。公开接口递归禁止私有对象、动态 Object、HostTask 和 Resource。
+公开 UI Slot 是单独登记的能力：Preparing UI 用 `declare_public_slots` 登记真实 frozen UI 源，
+Ready 后 `public_slot` 才可取用；猜测 slot、不同来源、旧 generation 或关闭 Owner 一律拒绝。
+
+## 真实 VM 调试
+
+调试复用唯一 Scheduler 与 ProgramInvocation。`debug_pause` 产生完整 scope、暂停代际、
+查询 epoch、Host generation 的 `DebugTaskLease`；`debug_targets` 返回有界任务目录。
+`debug_control` 支持 Continue／StepInto／StepOver／StepOut／Cancel，
+`debug_advance` 仅推进所选真实 VM，保持 Run Paused，不派发其他 Owner、输入或计时器。
+CPU Yield 保留同步段；异步 Waiting 保留原 Delay／Event／HostTask 与真实暂停游标。
+Continue 才恢复普通调度。另一个任务占用同 Owner 同步段时不允许调试重排。
+
+`debug_frames`、`debug_frame` 和 `debug_variables` 只读选定暂停现场，按显式条数和字节
+预算返回真实参数、栈、临时值、lexical locals、实例变量；不为观察重新求值。
+帧租约不得跨 Invocation；代际／query epoch／Owner 改变后旧租约拒绝。
+这些私有接口供已授权调试适配器使用，不能拼入公开 observe；适配器必须对受保护文本脱敏。
+
+所选 effect 执行时，`HostDispatcher::debug_step_enter/leave` 只临时放行完整选定 scope；
+不得切换整个 Run 到 Running。实际 Host plan 经 `debug_install_identity` 返回完整
+scope／EffectCallId／可选 ticket，Kernel 产生不可构造、不可克隆的 `DebugInstallPermit`。
+`with_debug_install` 单次消费许可，安装期间 `debug_is_installing` 只匹配该身份；
+完成后只确认原 VM effect，不推进后继节点。Run 保持 Paused，其他 plan 不能混入该许可。
+未安装前拒绝继续，安装失败仅故障该调用；异常路径清理临时授权。
 
 ## 预算与观察
 

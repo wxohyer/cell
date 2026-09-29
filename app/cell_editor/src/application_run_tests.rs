@@ -111,6 +111,7 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
         default: AuthorValue::Number(0.),
     });
     definition.graphs.push(GraphDefinition {
+        locals: vec![],
         id: graph,
         name: "Ready".into(),
         data: GraphData {
@@ -326,6 +327,52 @@ fn pure_blueprint_completes_without_mutating_author_input() {
     run.stop(&mut host);
     assert_eq!(run.observe().owners, 0);
     assert_eq!(run.observe().instances, 0);
+}
+
+#[test]
+fn debug_start_captures_short_blueprint_before_first_effect_and_runs_startup_once() {
+    let f = fixture(RunEntryKind::Blueprint, false);
+    let mut host = TestHost::default();
+    let mut run = ApplicationRun::start(f.input.clone(), &mut host).unwrap();
+    let instance = run.root_instance().unwrap();
+    let mut lease = run.debug_on_start(51, &mut host).unwrap().unwrap();
+    assert_eq!(lease.scope.instance, instance);
+    assert_eq!(run.observe().state, RunState::Paused);
+    assert_eq!(
+        run.session().variable(instance, f.variable).unwrap(),
+        Value::Float(0.)
+    );
+    let snapshot = run
+        .session()
+        .debug_frames(&lease, Default::default())
+        .unwrap();
+    assert!(!snapshot.frames.is_empty());
+    assert_eq!(snapshot.scope, lease.scope);
+    let scope = lease.scope;
+    for _ in 0..32 {
+        let report = run
+            .session_mut()
+            .debug_control(&lease, blueprint::DebugCommand::StepInto, &mut host)
+            .unwrap();
+        if matches!(report.state, cell_runtime::DebugTargetState::Completed) {
+            break;
+        }
+        lease = report.lease.unwrap();
+        assert_eq!(lease.scope, scope);
+    }
+    assert_eq!(
+        run.session().variable(instance, f.variable).unwrap(),
+        Value::Float(42.)
+    );
+    assert!(run.session().debug_targets(16).unwrap().is_empty());
+    run.resume().unwrap();
+    run.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(run.observe().state, RunState::Completed);
+    assert!(run.debug_on_start(51, &mut host).is_err());
+    assert_eq!(
+        run.frozen_input().assets[&run.root_key()].bytes.as_slice(),
+        f.bytes
+    );
 }
 #[test]
 fn static_ui_scene_mount_before_ready_and_stay_alive_when_idle() {

@@ -96,8 +96,53 @@ impl ApplicationRuntimeHost {
         }
         Ok(())
     }
+    pub(crate) fn debug_install_ready(
+        &self,
+        session: &RunSession,
+        identity: &DebugInstallIdentity,
+    ) -> Result<bool, String> {
+        let ui = self
+            .ui
+            .debug_install_identity(&identity.scope, &identity.call)?;
+        if ui.as_ref() == Some(identity) {
+            return Ok(true);
+        }
+        self.scene_host.debug_install_ready(session, identity)
+    }
+    pub(crate) fn pump_debug_install(
+        &mut self,
+        session: &mut RunSession,
+        identity: &DebugInstallIdentity,
+    ) -> Result<(), String> {
+        if !session.debug_is_installing(identity) || !self.debug_install_ready(session, identity)? {
+            return Err("调试安装许可或准备状态不匹配".into());
+        }
+        let result = self.pump_selected(session, Some(identity));
+        if let Err(error) = &result {
+            for (kind, ticket) in self.scene_host.cancel_debug_install(identity) {
+                let _ = self.complete_scene_task(session, kind, ticket, Err(error.clone()));
+            }
+            for candidate in self.ui.cancel_debug_install(identity) {
+                let _ = session.destroy_owner(candidate, self);
+            }
+        }
+        result
+    }
     pub(crate) fn pump(&mut self, session: &mut RunSession) -> Result<(), String> {
-        for plan in self.ui.take_plans(session) {
+        self.synchronize_gate(session.observe().state)
+            .map_err(|error| error.to_string())?;
+        self.pump_selected(session, None)
+    }
+    fn pump_selected(
+        &mut self,
+        session: &mut RunSession,
+        identity: Option<&DebugInstallIdentity>,
+    ) -> Result<(), String> {
+        let ui_plans = match identity {
+            Some(identity) => self.ui.take_plans_for_debug(session, identity),
+            None => self.ui.take_plans(session),
+        };
+        for plan in ui_plans {
             let scope = plan.scope();
             if session
                 .validate_handle(RuntimeHandle::Instance(scope.instance))
@@ -150,6 +195,7 @@ impl ApplicationRuntimeHost {
                             session
                                 .mount_owner(plan.owner, self)
                                 .map_err(|e| e.to_string())?;
+                            self.prepare_runtime_children(session, plan.owner)?;
                             if let Some(instance) = self
                                 .ui
                                 .behavior_instance(plan.owner)
@@ -176,15 +222,25 @@ impl ApplicationRuntimeHost {
             }
         }
         self.synchronize_ui_owners()?;
-        for plan in self.scene_host.take_install_plans(session) {
-            if self
+        let scene_plans = match identity {
+            Some(identity) => self
                 .scene_host
-                .validate_install_plan(session, &plan)
-                .is_err()
-            {
+                .take_install_plans_for_debug(session, identity),
+            None => self.scene_host.take_install_plans(session),
+        };
+        for plan in scene_plans {
+            if let Err(error) = self.scene_host.validate_install_plan(session, &plan) {
+                plan.context.cancellation.cancel();
+                let _ = self.complete_scene_task(
+                    session,
+                    plan.kind,
+                    plan.ticket,
+                    Err(error.to_string()),
+                );
                 continue;
             }
             if let Some(error) = &plan.error {
+                plan.context.cancellation.cancel();
                 let _ =
                     self.complete_scene_task(session, plan.kind, plan.ticket, Err(error.clone()));
                 continue;
@@ -256,12 +312,19 @@ impl ApplicationRuntimeHost {
                     let _ = self.complete_scene_task(session, plan.kind, plan.ticket, Ok(values));
                 }
                 Err(error) => {
+                    plan.context.cancellation.cancel();
                     let _ = session.destroy_owner(owner, self);
                     let _ = self.complete_scene_task(session, plan.kind, plan.ticket, Err(error));
                 }
             }
         }
-        for plan in self.scene_host.take_prefab_close_plans(session) {
+        let close_plans = match identity {
+            Some(identity) => self
+                .scene_host
+                .take_prefab_close_plans_for_debug(session, identity),
+            None => self.scene_host.take_prefab_close_plans(session),
+        };
+        for plan in close_plans {
             session
                 .close_owner(plan.target, self)
                 .map_err(|e| e.to_string())?;
@@ -286,6 +349,73 @@ impl ApplicationRuntimeHost {
         }
     }
 }
+fn constructor_overrides(
+    input: &PreparedRunInput,
+    key: crate::run_input::FrozenAssetKey,
+    properties: &BTreeMap<
+        blueprint_editor::ExportId,
+        ui_editor::resource_instance::UiConstructorProperty,
+    >,
+) -> Result<BTreeMap<blueprint_editor::VariableId, Value>, String> {
+    if properties.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let program = input.programs.get(&key).ok_or("资源构造属性缺少行为程序")?;
+    let mut overrides = BTreeMap::new();
+    for (export, property) in properties {
+        let actual = program
+            .public_interfaces
+            .get(export)
+            .ok_or("构造属性不是目标资源公开接口")?;
+        let CompiledPublicImplementation::Property { variable } = actual.implementation else {
+            return Err("构造属性仅允许声明的变量公开Property".into());
+        };
+        let mut projected = actual.signature.clone();
+        projected.qualified.owner_asset = key.asset.into_raw();
+        if projected != property.signature
+            || projected.kind != blueprint_editor::InterfaceKind::Property
+            || projected.inputs.len() != 1
+            || projected.outputs.len() != 1
+        {
+            return Err("构造属性的冻结公开签名或可写能力不匹配".into());
+        }
+        let expected = program
+            .variables
+            .get(&variable)
+            .ok_or("构造属性变量不存在")?
+            .0;
+        let value = if let Some(signature) = program.public_signatures.get(export) {
+            blueprint_editor::typed_compiler::compile_public_literal(
+                &program.types,
+                signature,
+                &property.value,
+                expected,
+            )
+            .map_err(|error| error.to_string())?
+        } else {
+            let value = match &property.value {
+                blueprint_editor::AuthorValue::Integer(v) => Value::Int(*v),
+                blueprint_editor::AuthorValue::Number(v) => Value::Float(*v),
+                blueprint_editor::AuthorValue::Boolean(v) => Value::Bool(*v),
+                blueprint_editor::AuthorValue::String(v) => Value::Str(v.clone()),
+                blueprint_editor::AuthorValue::Text(v) => Value::Text(v.clone()),
+                blueprint_editor::AuthorValue::Name(v) => Value::Name(v.clone()),
+                blueprint_editor::AuthorValue::Color(v) => Value::Color(*v),
+                blueprint_editor::AuthorValue::Vector(v) => Value::Vector(*v),
+                blueprint_editor::AuthorValue::None => Value::None,
+                _ => return Err("旧构造接口不接受绑定或名义复合值".into()),
+            };
+            if !expected.can_cast_from(value.value_type()) {
+                return Err("构造字面值类型不匹配".into());
+            }
+            value.cast_to(expected).ok_or("构造字面值转换无效")?
+        };
+        if overrides.insert(variable, value).is_some() {
+            return Err("多个构造属性覆盖相同变量".into());
+        }
+    }
+    Ok(overrides)
+}
 impl ApplicationHost for ApplicationRuntimeHost {
     fn prepare_asset(
         &mut self,
@@ -298,6 +428,57 @@ impl ApplicationHost for ApplicationRuntimeHost {
             }
             _ => self.ui.prepare_asset(owner, asset),
         }
+    }
+    fn prepare_binding_asset(
+        &mut self,
+        owner: OwnerHandle,
+        asset: &FrozenRunAsset,
+        site: BindingOwner,
+    ) -> Result<Vec<OwnerLocalSource>, String> {
+        match asset.kind {
+            db::AssetKind::Scene | db::AssetKind::Prefab => {
+                self.scene_host.prepare_binding_asset(owner, asset, site)
+            }
+            _ => self.ui.prepare_binding_asset(owner, asset, site),
+        }
+    }
+    fn bind_binding_objects(
+        &mut self,
+        owner: OwnerHandle,
+        objects: &[(OwnerLocalSource, RuntimeObjectHandle)],
+    ) -> Result<(), String> {
+        if self
+            .owners
+            .get(&owner)
+            .is_some_and(|(kind, _)| matches!(kind, OwnerKind::Scene | OwnerKind::Prefab))
+        {
+            self.scene_host.bind_binding_objects(owner, objects)
+        } else {
+            self.ui.bind_binding_objects(owner, objects)
+        }
+    }
+    fn declare_ui_slots(
+        &mut self,
+        session: &mut RunSession,
+        owner: OwnerHandle,
+    ) -> Result<(), String> {
+        if self
+            .owners
+            .get(&owner)
+            .is_some_and(|(kind, _)| *kind == OwnerKind::Ui)
+        {
+            let (source, slots) = self
+                .ui
+                .public_slot_declarations(owner)
+                .map_err(|error| error.to_string())?;
+            let handles = session
+                .declare_public_slots(owner, source, slots)
+                .map_err(|error| error.to_string())?;
+            self.ui
+                .bind_public_slots(owner, &handles)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
     fn bind_objects(
         &mut self,
@@ -334,11 +515,51 @@ impl ApplicationHost for ApplicationRuntimeHost {
         session: &mut RunSession,
         owner: OwnerHandle,
     ) -> Result<(), String> {
-        if !self
+        let kind = self
             .owners
             .get(&owner)
-            .is_some_and(|(kind, _)| matches!(kind, OwnerKind::Scene | OwnerKind::Prefab))
-        {
+            .map(|(kind, _)| *kind)
+            .ok_or("运行Owner不存在")?;
+        if kind == OwnerKind::Ui {
+            let input = self.input.clone();
+            for plan in self
+                .ui
+                .static_child_plans(owner)
+                .map_err(|error| error.to_string())?
+            {
+                let overrides = constructor_overrides(&input, plan.key, &plan.properties)?;
+                let child = session
+                    .create_owner(OwnerKind::Ui, Some(owner))
+                    .map_err(|error| error.to_string())?;
+                let result = (|| {
+                    self.ui
+                        .stage_static_child(child, owner, &plan)
+                        .map_err(|error| error.to_string())?;
+                    let instance = prepare_runtime_instance_with_overrides(
+                        &input, plan.key, session, self, child, overrides,
+                    )?;
+                    session
+                        .mount_owner(child, self)
+                        .map_err(|error| error.to_string())?;
+                    self.prepare_runtime_children(session, child)?;
+                    if let Some(instance) = instance {
+                        session
+                            .start_startup(instance)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    Ok::<(), String>(())
+                })();
+                if let Err(error) = result {
+                    let _ = session.destroy_owner(child, self);
+                    return Err(error);
+                }
+            }
+            return self
+                .ui
+                .children_ready(owner)
+                .map_err(|error| error.to_string());
+        }
+        if !matches!(kind, OwnerKind::Scene | OwnerKind::Prefab) {
             return Ok(());
         }
         let input = self.input.clone();
@@ -367,6 +588,29 @@ impl ApplicationHost for ApplicationRuntimeHost {
     }
 }
 impl HostDispatcher for ApplicationRuntimeHost {
+    fn debug_step_enter(&mut self, scope: &InvocationScope) -> Result<(), String> {
+        self.ui.debug_step_enter(scope)?;
+        if let Err(error) = self.scene_host.debug_step_enter(scope) {
+            self.ui.debug_step_leave(scope);
+            return Err(error);
+        }
+        Ok(())
+    }
+    fn debug_step_leave(&mut self, scope: &InvocationScope) {
+        self.ui.debug_step_leave(scope);
+        self.scene_host.debug_step_leave(scope);
+    }
+    fn debug_install_identity(
+        &self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+    ) -> Result<Option<DebugInstallIdentity>, String> {
+        match self.ui.debug_install_identity(scope, call)? {
+            Some(identity) => Ok(Some(identity)),
+            None => self.scene_host.debug_install_identity(scope, call),
+        }
+    }
+
     fn publish_messages(
         &mut self,
         scope: &InvocationScope,

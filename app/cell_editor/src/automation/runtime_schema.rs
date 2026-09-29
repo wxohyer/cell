@@ -13,6 +13,28 @@ pub fn instance() -> Value {
         &["owner", "instance", "generation"],
     )
 }
+pub fn region() -> Value {
+    object(
+        json!({
+            "run":typed_id::<blueprint::RunId>(),
+            "name":{"type":"string","minLength":1},
+            "generation":{"type":"integer","minimum":0},
+            "size":object(json!({"width":{"type":"number","minimum":0},"height":{"type":"number","minimum":0}}), &["width","height"]),
+            "available":{"type":"boolean","description":"Currently neither occupied nor reserved; not a mount lease."},
+            "occupant":{"oneOf":[owner(),{"type":"null"}]},
+            "reserved":{"oneOf":[owner(),{"type":"null"}]},
+        }),
+        &[
+            "run",
+            "name",
+            "generation",
+            "size",
+            "available",
+            "occupant",
+            "reserved",
+        ],
+    )
+}
 pub fn target() -> Value {
     object(
         json!({"owner":owner(),"kind":{"const":"ui_widget"},"object":typed_id::<super::runtime_protocol::RuntimeObjectId>(),"generation":{"type":"integer","minimum":1}}),
@@ -25,7 +47,7 @@ pub fn action() -> Value {
 }
 pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
     let run = typed_id::<blueprint::RunId>();
-    vec![
+    let mut tools = vec![
         (
             "run.cancel_start",
             "Cancel only the exact observed preparation sequence. Does not restart or cancel an unrelated run. Start still reports its original cancellation result; ack is never cancellation. Write grant required.",
@@ -37,9 +59,9 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
         ),
         (
             "run.start",
-            "Freeze and run the project's main entry at the exact author baseline, independently of the active tab. Write grant required. Receipt remains Pending until preparation and installation succeed or fail; then observe the returned run. Never replay Unknown.",
+            "Freeze and run the project's main entry at the exact author baseline, independently of the active tab. Write grant required. Optional debug=true stops on actual startup entry before its first effect, using the same GUI startup path. Receipt remains Pending until preparation and installation succeed or fail; then observe the returned run. Never replay Unknown.",
             object(
-                json!({"expected_revision":{"type":"integer","minimum":0}}),
+                json!({"expected_revision":{"type":"integer","minimum":0},"debug":{"type":"boolean","default":false}}),
                 &["expected_revision"],
             ),
             false,
@@ -64,19 +86,19 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
         ),
         (
             "run.observe",
-            "Discover exact run state and typed owners/instances. Null run discovers the current run or preparation state. Every request reauthorizes the full frozen resource closure. No private variables or payload logs.",
+            "Discover exact run state, typed owners/instances and the live registered UI regions, including empty and reserved regions before any UI mounts. Each region reports run, name, generation, size, available, occupant and reserved typed Owners. available means neither occupied nor reserved; it is an observation, not a mount lease. Reobserve after resize, mount or retirement. Null run discovers the current run or preparation state. Every request reauthorizes the full frozen resource closure. No private variables or payload logs.",
             object(json!({"run":{"oneOf":[run,{"type":"null"}]}}), &["run"]),
             true,
         ),
         (
             "run.ui.observe",
-            "Observe an exact mounted UI owner, with source hierarchy, roles, labels, geometry and supported semantic actions. Returns an opaque generation and typed targets; password value/selection are redacted. Reobserve after every action, pause, resize or rebuild.",
+            "Observe an exact mounted UI owner, with source hierarchy, roles, labels, geometry and supported semantic actions. Each node includes opaque input_generation for that exact target, unaffected by unrelated widget display updates. The owner generation remains a strict complete observation lease. Password value/selection are redacted. Reobserve after every action, pause, resize or rebuild.",
             object(json!({"owner":owner()}), &["owner"]),
             true,
         ),
         (
             "run.ui.perform",
-            "Perform a declared semantic action on a target returned by run.ui.observe. Exact owner/target/generation required; write grant required. Input follows runtime model and event FIFO, not author properties. Values never echoed. Rejects paused, hidden, disabled, protected selection and stale targets.",
+            "Perform a declared semantic action on a target returned by run.ui.observe. Use that node's input_generation as expected_generation for controls in a changing display, or the strict owner generation for compatibility. Target semantics, value, geometry, action availability, mounting and driver/view/focus identity must still match. Exact owner/target required; write grant required. Input follows runtime model and event FIFO, not author properties. Values never echoed. Rejects paused, hidden, disabled, protected selection and stale targets.",
             object(
                 json!({"owner":owner(),"expected_generation":{"type":"string","minLength":1,"maxLength":1024},"target":target(),"action":action()}),
                 &["owner", "expected_generation", "target", "action"],
@@ -89,10 +111,12 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
             object(json!({"instance":instance()}), &["instance"]),
             true,
         ),
-    ]
+    ];
+    tools.extend(super::debug_schema::inputs());
+    tools
 }
 pub fn bundle() -> Value {
-    json!({"owner":owner(),"instance":instance(),"target":target(),"tools":inputs().into_iter().map(|(name,description,schema,read_only)|json!({"name":name,"description":description,"inputSchema":schema,"read_only":read_only})).collect::<Vec<_>>(),"receipt":"Every tool returns an operation; wait/get then ack only definite terminal results. Start waits for actual installation; later runtime faults are observed separately.","authority":"Runtime controls never produce author history. Grants and exact resource closure permission are rechecked per request. Private variable writes and arbitrary Host RPC are unavailable."})
+    json!({"owner":owner(),"instance":instance(),"target":target(),"region":region(),"tools":inputs().into_iter().map(|(name,description,schema,read_only)|json!({"name":name,"description":description,"inputSchema":schema,"read_only":read_only})).collect::<Vec<_>>(),"receipt":"Every tool returns an operation; wait/get then ack only definite terminal results. Start waits for actual installation; later runtime faults are observed separately.","authority":"Runtime controls never produce author history. Grants and exact resource closure permission are rechecked per request. Private variable writes and arbitrary Host RPC are unavailable."})
 }
 
 #[cfg(test)]
@@ -181,6 +205,9 @@ mod tests {
                 .unwrap()
                 .starts_with("^bprun:")
         );
+        assert_eq!(bundle()["region"], region());
+        assert!(region()["properties"]["name"].get("enum").is_none());
+        assert_eq!(region()["properties"]["generation"]["minimum"], 0);
         assert!(
             target()["properties"]["object"]["pattern"]
                 .as_str()

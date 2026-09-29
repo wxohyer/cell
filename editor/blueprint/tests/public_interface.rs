@@ -63,6 +63,7 @@ fn fixture() -> (
     let graph = ids.generate();
     let entry = NodeData::new(ids.generate(), NodeTemplate::BeginPlay, [0., 0.]);
     caller.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: graph,
         name: "main".into(),
         data: GraphData {
@@ -447,6 +448,7 @@ fn public_sync_signature_rejects_transitive_yield_and_structural_host_boundary()
     call.property = NodeProperty::Export(Some(b));
     d.graphs = vec![
         GraphDefinition {
+            locals: Vec::new(),
             id: ga,
             name: "A".into(),
             data: GraphData {
@@ -455,6 +457,7 @@ fn public_sync_signature_rejects_transitive_yield_and_structural_host_boundary()
             },
         },
         GraphDefinition {
+            locals: Vec::new(),
             id: gb,
             name: "B".into(),
             data: GraphData {
@@ -506,6 +509,7 @@ fn destroy_prefab_typed_spec_is_discoverable_compiles_and_requires_epoch_ten() {
     let node = NodeData::new(ids.generate(), NodeTemplate::HostCommand, [20., 0.]);
     let node_id = node.id;
     d.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: graph,
         name: "Destroy child".into(),
         data: GraphData {

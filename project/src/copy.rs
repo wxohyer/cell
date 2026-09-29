@@ -180,6 +180,8 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
         assets: mapping.clone(),
         revisions: revision_map.clone(),
     };
+    let mut source_reads = selected.clone();
+    let mut source_budget = 0usize;
     let mut new_objects = BTreeMap::new();
     let mut baselines = BTreeMap::new();
     for (source, old_revision) in &needed {
@@ -199,7 +201,21 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             .ok_or_else(|| invalid("copy revision has no primary content"))?;
         let bytes = &images[&(*source, *old_revision)];
         let adapter = adapter_for(&state.catalog.assets[source].kind, adapters, false)?;
-        let bytes = remap(adapter, *source, mapping[source], bytes, &identities, true)?;
+        let bytes = remap(
+            storage,
+            state,
+            request,
+            adapters,
+            adapter,
+            *source,
+            mapping[source],
+            bytes,
+            &identities,
+            true,
+            &mut source_reads,
+            &mut source_budget,
+        )
+        .await?;
         let new_hash = BlobId::for_bytes(&bytes);
         if new_hash != primary.blob {
             new_objects.insert(new_hash, bytes.clone());
@@ -240,13 +256,20 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             .unwrap_or_else(|| "cell.import".into());
         let copy = if let Some(copy) = state.working_copies.get(source) {
             let bytes = remap(
+                storage,
+                state,
+                request,
+                adapters,
                 adapter,
                 *source,
                 *target,
                 &copy.bytes,
                 &identities,
                 !copy.dirty && original.current_revision.is_some(),
-            )?;
+                &mut source_reads,
+                &mut source_budget,
+            )
+            .await?;
             Some(ProjectWorkingCopy {
                 domain,
                 revision: 0,
@@ -266,13 +289,20 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
                 domain,
                 revision: 0,
                 bytes: remap(
+                    storage,
+                    state,
+                    request,
+                    adapters,
                     Some(adapter),
                     *source,
                     *target,
                     source_bytes,
                     &identities,
                     false,
-                )?
+                    &mut source_reads,
+                    &mut source_budget,
+                )
+                .await?
                 .into(),
                 dirty: true,
             })
@@ -332,7 +362,7 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             blocking_dependents: Vec::new(),
         },
     )
-    .with_source_reads(&state.catalog, selected)
+    .with_source_reads(&state.catalog, source_reads)
     .with_new_objects(new_objects))
 }
 fn adapter_for<'a>(
@@ -358,13 +388,19 @@ fn adapter_for<'a>(
     }
     Ok(None)
 }
-fn remap(
+async fn remap<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    request: &ProjectCommandRequest,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
     adapter: Option<&dyn ProjectDomainAdapter>,
     source: AssetId,
     destination: AssetId,
     bytes: &[u8],
     identities: &ProjectDocumentIdentityMap,
     saved: bool,
+    reads: &mut BTreeSet<AssetId>,
+    source_budget: &mut usize,
 ) -> Result<Vec<u8>, ProjectCommandError> {
     if let Some(adapter) = adapter {
         for reference in adapter.referenced_assets(bytes)? {
@@ -373,8 +409,26 @@ fn remap(
                 revision: reference.pinned_revision,
             })?;
         }
-        let copied =
-            adapter.duplicate_document_with_identities(source, destination, bytes, identities)?;
+        let sources = crate::domain_relations::resolve_query_sources(
+            storage,
+            state,
+            &request.principal,
+            adapters,
+            adapter,
+            source,
+            bytes,
+            &OperationContext::default().with_budget(64 * 1024 * 1024),
+        )
+        .await?;
+        *source_budget = checked_budget(*source_budget, sources.retained_bytes() as u64)?;
+        reads.extend(sources.asset_ids());
+        let copied = adapter.duplicate_document_with_sources(
+            source,
+            destination,
+            bytes,
+            identities,
+            &sources,
+        )?;
         if saved {
             adapter.validate_commit(&copied)?;
         } else {

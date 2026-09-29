@@ -291,6 +291,7 @@ fn fixture(child: bool) -> Fixture {
         .collect();
     let navigation = navigation_program(&frozen, old, next);
     let input = Arc::new(PreparedRunInput {
+        binding_plans: Default::default(),
         trial_graph: None,
         entry: RunEntryKind::Scene,
         programs: BTreeMap::from([(old, navigation), (next, program(project, next, true))]),
@@ -431,4 +432,165 @@ fn queued_same_owner_replacement_is_cancelled_when_first_service_retires_its_ori
     session.tick(std::time::Duration::ZERO, &mut host).unwrap();
     assert_eq!(host.logs().collect::<Vec<_>>(), vec!["candidate ready"]);
     assert_eq!(host.scene_host.active_scene(), Some(active));
+}
+
+fn prove_debug_async_scene_install(fail_preparation: bool, another_accepted_service: bool) {
+    let f = fixture(false);
+    let mut input = Arc::try_unwrap(f.input).ok().unwrap();
+    let prepared = input.scenes.remove(&f.next).unwrap();
+    let input = Arc::new(input);
+    let before = input
+        .frozen
+        .assets
+        .iter()
+        .map(|(key, asset)| (*key, asset.bytes.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let ui = RuntimeUiHost::new(
+        input.clone(),
+        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        eui::Theme::default(),
+    );
+    let mut host = ApplicationRuntimeHost::new(input.clone(), ui).unwrap();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    session.freeze_resources(input.resources.clone()).unwrap();
+    let app = session.create_owner(OwnerKind::Application, None).unwrap();
+    session.prepare_owner(app, &mut host).unwrap();
+    session.mount_owner(app, &mut host).unwrap();
+    let old = session.create_owner(OwnerKind::Scene, Some(app)).unwrap();
+    let instance = prepare_runtime_instance(&input, f.old, &mut session, &mut host, old)
+        .unwrap()
+        .unwrap();
+    session.mount_owner(old, &mut host).unwrap();
+    let entry = *input.programs[&f.old].entries.keys().next().unwrap();
+    if another_accepted_service {
+        session.start(instance, entry, Default::default()).unwrap();
+        session.tick(std::time::Duration::ZERO, &mut host).unwrap();
+        assert_eq!(host.scene_host.pending_len(), 1);
+    }
+    let task = session.start(instance, entry, Default::default()).unwrap();
+    let mut lease = session
+        .debug_pause(
+            TaskHandle {
+                instance,
+                task,
+                generation: 1,
+            },
+            44,
+        )
+        .unwrap();
+    host.synchronize_gate(cell_runtime::RunState::Paused)
+        .unwrap();
+    let mut permit = None;
+    for _ in 0..32 {
+        let report = if lease.core_pause_generation.is_some() {
+            session
+                .debug_control(&lease, DebugCommand::StepInto, &mut host)
+                .unwrap()
+        } else {
+            session.debug_advance(&lease, &mut host).unwrap()
+        };
+        if let Some(new_lease) = report.lease {
+            lease = new_lease;
+        }
+        if report.install.is_some() {
+            permit = report.install;
+            break;
+        }
+    }
+    let permit = permit.expect("real SceneReplace must mint an exact sealed installation permit");
+    let identity = permit.identity().clone();
+    let pending = 1 + usize::from(another_accepted_service);
+    assert_eq!(host.scene_host.pending_len(), pending);
+    assert!(!host.debug_install_ready(&session, &identity).unwrap());
+    let requests = host.scene_host.take_preparation_requests();
+    let request = requests.last().unwrap();
+    // Pending polling retains the original move-only permit and old render owner.
+    for _ in 0..3 {
+        assert!(!host.debug_install_ready(&session, &identity).unwrap());
+        assert_eq!(host.scene_host.active_scene(), Some(old));
+        assert_eq!(session.observe().state, cell_runtime::RunState::Paused);
+        host.pump(&mut session).unwrap();
+        assert_eq!(host.scene_host.pending_len(), pending);
+    }
+    let delivered = if fail_preparation {
+        Err("verified asynchronous source failure".into())
+    } else {
+        Ok(prepared.as_ref().clone())
+    };
+    assert!(
+        host.scene_host
+            .deliver_preparation(request.sequence, delivered)
+            .unwrap()
+    );
+    assert!(host.debug_install_ready(&session, &identity).unwrap());
+    session
+        .with_debug_install(permit, |session| {
+            host.pump_debug_install(session, &identity)
+                .map_err(cell_runtime::RuntimeError::host_failure)
+        })
+        .unwrap();
+    assert_eq!(session.observe().state, cell_runtime::RunState::Paused);
+    assert_eq!(
+        host.scene_host.pending_len(),
+        usize::from(another_accepted_service)
+    );
+    assert!(
+        !host
+            .scene_host
+            .deliver_preparation(request.sequence, Err("late duplicate".into()))
+            .unwrap()
+    );
+    if fail_preparation {
+        assert!(
+            session
+                .service_wait(identity.ticket.unwrap())
+                .unwrap()
+                .reply_pending
+        );
+        assert_eq!(host.scene_host.active_scene(), Some(old));
+        assert!(session.validate_handle(RuntimeHandle::Owner(old)).is_ok());
+        assert_eq!(session.observe().owners, 2);
+        let selected = session.debug_selection().unwrap();
+        let result = session.debug_control(&selected, DebugCommand::StepInto, &mut host);
+        assert!(
+            result.is_err()
+                || matches!(
+                    result.unwrap().state,
+                    cell_runtime::DebugTargetState::Faulted
+                )
+        );
+        assert_eq!(session.observe().service_waits, 0);
+        assert!(session.debug_targets(16).unwrap().is_empty());
+        assert_eq!(session.observe().state, cell_runtime::RunState::Paused);
+    } else {
+        assert_eq!(
+            session.observe().service_waits,
+            usize::from(another_accepted_service)
+        );
+        assert_ne!(host.scene_host.active_scene(), Some(old));
+        assert!(session.validate_handle(RuntimeHandle::Owner(old)).is_err());
+        // Ready is queued, but no nonselected VM runs while the Run stays paused.
+        assert!(host.logs().next().is_none());
+    }
+    for (key, bytes) in before {
+        assert_eq!(input.frozen.assets[&key].bytes, bytes);
+    }
+    session.stop(&mut host);
+    assert_eq!(host.scene_host.pending_len(), 0);
+}
+
+#[test]
+fn debug_async_scene_pending_retains_permit_then_installs_exactly_once_without_resuming_run() {
+    prove_debug_async_scene_install(false, false);
+}
+#[test]
+fn debug_async_scene_failure_drains_receipt_and_keeps_previous_scene() {
+    prove_debug_async_scene_install(true, false);
+}
+
+#[test]
+fn debug_async_scene_exact_permit_preserves_another_accepted_application_request() {
+    prove_debug_async_scene_install(false, true);
 }

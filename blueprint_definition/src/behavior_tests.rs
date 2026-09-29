@@ -10,6 +10,7 @@ fn all_behavior_identities_and_literal_references_remap_deterministically() {
     let entry = node.id;
     let pin = node.pins[0];
     definition.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: graph,
         name: "main".into(),
         data: GraphData {
@@ -170,6 +171,7 @@ fn dangling_interface_handler_and_wrong_binding_categories_never_pass_structure_
     let mut definition = BlueprintDefinition::new(ids.generate());
     let graph = ids.generate();
     definition.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: graph,
         name: "unfinished".into(),
         data: GraphData::default(),

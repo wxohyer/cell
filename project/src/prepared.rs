@@ -52,6 +52,10 @@ pub struct ProjectCommandPreview {
     pub expected_revision: ProjectRevision,
     pub changes: Vec<ProjectChange>,
     pub affected_assets: Vec<db::AssetId>,
+    /// Stable declaration address migration for reviewed multi-resource extraction.
+    /// This is informational and never rewrites another resource implicitly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub semantic_mapping: Vec<(cell_semantics::SemanticRef, cell_semantics::SemanticRef)>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub imported_assets:
         std::collections::BTreeMap<crate::CandidateAssetKey, crate::ImportAssetIdentity>,
@@ -99,6 +103,7 @@ impl ProjectPreparedCommand {
                 changes: plan.changes().to_vec(),
                 affected_assets: plan.affected_assets().to_vec(),
                 imported_assets: plan.imported_assets(),
+                semantic_mapping: plan.change.semantic_mapping().to_vec(),
             },
             body: PreparedCommandBody::Local(Box::new(plan)),
         }

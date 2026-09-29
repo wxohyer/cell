@@ -265,7 +265,12 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 component,
                 "Renderer model/material or Animator controller/clip slot.",
                 vec![
-                    p("scene.asset_slot", Some(Text), true, "Typed slot name"),
+                    p(
+                        "scene.asset_slot",
+                        Some(Text),
+                        true,
+                        "Choose an exact allowed value from this target node affordance. Read its scene.asset_slots (Prefab: prefab.asset_slots) property for slot.name, expected kind, current assets, full owner and write mode. No indices or inferred delimiters; list slots replace the entire list with one asset.",
+                    ),
                     p("scene.asset", Some(Text), true, "AssetId string"),
                 ],
             ),

@@ -52,9 +52,28 @@ pub struct BlueprintAuthorSnapshot {
     pub document_revision: u64,
     pub document: Arc<BlueprintEditor>,
     pub author_definition: Option<Arc<blueprint_editor::BlueprintDefinition>>,
+    pub(crate) attachment_slot: Option<blueprint_editor::BehaviorSlotId>,
     pub(crate) spatial_local_choices: Vec<super::author_graph::SpatialLocalChoice>,
     pub dirty: bool,
     #[cfg(feature = "memory-authoring-test")]
+    pub edit_cursor: Option<cell_project::ProjectEditCursor>,
+}
+/// Optional author cursor is part of a source lease on memory author sessions.
+/// Platforms without that feature retain the published ProjectRevision guard.
+pub(crate) fn behavior_source_edit_cursor(
+    session: &dyn ProjectSessionPort,
+) -> Option<cell_project::ProjectEditCursor> {
+    session.author_cursor().ok().flatten()
+}
+/// Exact lease for a host attachment even when it has no editable inline graph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BehaviorSourceContext {
+    pub project: ProjectId,
+    pub asset: AssetId,
+    pub project_revision: ProjectRevision,
+    pub document_revision: u64,
+    pub target: cell_semantics::SemanticRef,
+    pub attachment_target: Option<cell_semantics::SemanticRef>,
     pub edit_cursor: Option<cell_project::ProjectEditCursor>,
 }
 #[derive(Default)]
@@ -904,6 +923,7 @@ async fn read_blueprint_snapshot(
         project_revision: author.project_revision,
         document_revision: author.document.revision,
         document: Arc::new(document),
+        attachment_slot: projection.attachment_slot,
         author_definition: projection.definition,
         spatial_local_choices: super::author_graph::spatial_local_choices(
             &author.document.domain,
@@ -963,6 +983,7 @@ async fn read_blueprint_session_snapshot(
                 project_revision: revision,
                 document_revision: image.document.revision,
                 document: Arc::new(document),
+                attachment_slot: projection.attachment_slot,
                 author_definition: projection.definition,
                 spatial_local_choices: super::author_graph::spatial_local_choices(
                     &image.document.domain,
@@ -1033,6 +1054,100 @@ fn blueprint_failure(
 ) -> ProjectSessionPortError {
     ProjectSessionPortError::new(code, "Blueprint author", message)
 }
+/// BP4 adds a complete attachment record to the authoritative diff. Verify
+/// that its only persistent difference is this graph, then keep the existing
+/// strict graph/property replay comparison. No author read or partial acceptance.
+fn graph_attachment_receipt(
+    baseline: &BlueprintAuthorSnapshot,
+    confirmed: &cell_semantics::SemanticDiff,
+) -> Option<(
+    cell_semantics::SemanticDiff,
+    Option<blueprint_editor::BlueprintDefinition>,
+)> {
+    let mut graph_diff = confirmed.clone();
+    let mut after_definition = None;
+    for change in &confirmed.changes {
+        let SemanticChange::PropertyChanged {
+            target,
+            property,
+            before: Some(SemanticValue::Text(before)),
+            after: Some(SemanticValue::Text(after)),
+        } = change
+        else {
+            continue;
+        };
+        if property.as_str() != "behavior.attachment_record" {
+            continue;
+        }
+        if after_definition.is_some() {
+            return None;
+        }
+        let slot = baseline.attachment_slot?;
+        if *target
+            != blueprint_editor::attachment_authoring::attachment_ref(
+                baseline.asset.into_raw(),
+                slot,
+            )
+        {
+            return None;
+        }
+        let before_value: serde_json::Value = serde_json::from_str(before).ok()?;
+        let after_value: serde_json::Value = serde_json::from_str(after).ok()?;
+        if before_value["slot_id"].as_str() != Some(slot.to_string().as_str())
+            || before_value["source"]["kind"] != "inline"
+        {
+            return None;
+        }
+        let before_def: blueprint_editor::BlueprintDefinition =
+            serde_json::from_value(before_value["source"]["definition"].clone()).ok()?;
+        let after_def: blueprint_editor::BlueprintDefinition =
+            serde_json::from_value(after_value["source"]["definition"].clone()).ok()?;
+        let cached = baseline.author_definition.as_ref()?;
+        if serde_json::to_string(&before_def).ok()?
+            != serde_json::to_string(cached.as_ref()).ok()?
+        {
+            return None;
+        }
+        let GraphTarget::Definition { definition, graph } = baseline.graph else {
+            return None;
+        };
+        if before_def.id != definition || after_def.id != definition {
+            return None;
+        }
+        after_def.validate(Default::default()).ok()?;
+        let mut without_graph = after_def.clone();
+        without_graph
+            .graphs
+            .iter_mut()
+            .find(|g| g.id == graph)?
+            .data = before_def.graph(graph)?.clone();
+        if serde_json::to_string(&without_graph).ok()? != serde_json::to_string(&before_def).ok()? {
+            return None;
+        }
+        let mut expected = before_value;
+        expected["source"]["definition"] = serde_json::to_value(&after_def).ok()?;
+        if serde_json::to_string(&expected).ok()? != serde_json::to_string(&after_value).ok()? {
+            return None;
+        }
+        after_definition = Some(after_def);
+    }
+    graph_diff.changes.retain(|change|!matches!(change,SemanticChange::PropertyChanged{property,..} if property.as_str()=="behavior.attachment_record"));
+    Some((graph_diff, after_definition))
+}
+fn attachment_receipt_matches(
+    baseline: &BlueprintAuthorSnapshot,
+    document: &BlueprintEditor,
+    expected: Option<&blueprint_editor::BlueprintDefinition>,
+) -> bool {
+    let Some(expected) = expected else {
+        return true;
+    };
+    project_definition_metadata(baseline, document)
+        .and_then(|d| d)
+        .is_some_and(|actual| {
+            serde_json::to_string(actual.as_ref()).ok() == serde_json::to_string(expected).ok()
+        })
+}
 /// Reconcile only a confirmed position change. All other project changes still
 /// use the authoritative full read. The Project result, not the GUI action, is
 /// the source of both the values and author/project revisions.
@@ -1066,6 +1181,8 @@ fn project_moved_blueprint(
     {
         return None;
     }
+    let (graph_diff, attachment_definition) = graph_attachment_receipt(baseline, diff)?;
+    let diff = &graph_diff;
     #[derive(Default, PartialEq)]
     struct Coordinates {
         x: Option<(f32, f32)>,
@@ -1189,8 +1306,12 @@ fn project_moved_blueprint(
             return None;
         }
         let document = BlueprintEditor::from_graph_data(&after_data).ok()?;
+        if !attachment_receipt_matches(baseline, &document, attachment_definition.as_ref()) {
+            return None;
+        }
         return Some(Arc::new(BlueprintAuthorSnapshot {
             spatial_local_choices: baseline.spatial_local_choices.clone(),
+            attachment_slot: baseline.attachment_slot,
             author_definition: project_definition_metadata(baseline, &document)?,
             document: Arc::new(document),
             project_revision: result.revision,
@@ -1218,6 +1339,9 @@ fn project_moved_blueprint(
             node.position.y = y;
         }
     }
+    if !attachment_receipt_matches(baseline, &document, attachment_definition.as_ref()) {
+        return None;
+    }
     Some(Arc::new(BlueprintAuthorSnapshot {
         graph: baseline.graph,
         project: baseline.project,
@@ -1225,6 +1349,7 @@ fn project_moved_blueprint(
         project_revision: result.revision,
         document_revision: *after_author,
         spatial_local_choices: baseline.spatial_local_choices.clone(),
+        attachment_slot: baseline.attachment_slot,
         author_definition: project_definition_metadata(baseline, &document)?,
         document: Arc::new(document),
         dirty: true,
@@ -1290,14 +1415,18 @@ fn project_property_blueprint(
     {
         return None;
     }
+    let (graph_diff, attachment_definition) = graph_attachment_receipt(baseline, diff)?;
     let document = BlueprintProjectAdapter::new().replay_confirmed_property_for_graph(
         *asset,
         baseline.graph,
         *before_author,
         &baseline.document,
         request,
-        diff,
+        &graph_diff,
     )?;
+    if !attachment_receipt_matches(baseline, &document, attachment_definition.as_ref()) {
+        return None;
+    }
     Some(Arc::new(BlueprintAuthorSnapshot {
         graph: baseline.graph,
         project: baseline.project,
@@ -1305,6 +1434,7 @@ fn project_property_blueprint(
         project_revision: result.revision,
         document_revision: *after_author,
         spatial_local_choices: baseline.spatial_local_choices.clone(),
+        attachment_slot: baseline.attachment_slot,
         author_definition: project_definition_metadata(baseline, &document)?,
         document: Arc::new(document),
         dirty: true,
@@ -1322,6 +1452,349 @@ impl ProjectController {
             document_revision: s.document_revision,
         })
     }
+    /// Platform-neutral source for an internal readonly author form. Asset bytes
+    /// and descriptors still pass through the bound, authorized Query Port.
+    pub(crate) fn behavior_author_source(
+        &self,
+    ) -> Result<(ProjectSessionHandle, ProjectRevision, u64), ProjectSessionPortError> {
+        let session = self
+            .session
+            .as_ref()
+            .ok_or_else(|| blueprint_failure(ProjectSessionErrorCode::NotFound, "项目已关闭"))?;
+        let current = session.current_explorer_snapshot()?;
+        if current.project_id != session.manifest().project_id {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::RevisionConflict,
+                "行为来源会话身份已变化",
+            ));
+        }
+        Ok((
+            session.clone(),
+            ProjectRevision::new(current.generation),
+            self.application_session_generation(),
+        ))
+    }
+
+    pub(crate) fn behavior_source_owner(&self) -> Option<(ProjectId, AssetId, ProjectRevision)> {
+        self.behavior_source_owner_result().ok().flatten()
+    }
+    /// Distinguish a resource without a host attachment from a temporarily busy
+    /// authoritative reader, so a readonly refresh never discards a valid Draft.
+    pub(crate) fn behavior_source_owner_result(
+        &self,
+    ) -> Result<Option<(ProjectId, AssetId, ProjectRevision)>, ProjectSessionPortError> {
+        let Some((asset, kind)) = self.active_document() else {
+            return Ok(None);
+        };
+        if !matches!(
+            kind,
+            EditorKind::Blueprint | EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab
+        ) {
+            return Ok(None);
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Ok(None);
+        };
+        let current = session.current_explorer_snapshot()?;
+        let catalog = session.current_catalog()?;
+        if catalog.project_id != current.project_id {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::RevisionConflict,
+                "行为来源查询的项目身份已变化",
+            ));
+        }
+        let Some(record) = catalog.assets.get(&asset) else {
+            return Ok(None);
+        };
+        if !matches!(
+            record.kind,
+            AssetKind::Blueprint | AssetKind::Scene | AssetKind::Prefab
+        ) && record.kind != AssetKind::Custom("ui".into())
+        {
+            return Ok(None);
+        }
+        Ok(Some((
+            catalog.project_id,
+            asset,
+            ProjectRevision::new(current.generation),
+        )))
+    }
+
+    pub(crate) fn behavior_source_context(&self) -> Option<BehaviorSourceContext> {
+        let (asset, kind) = self.active_document()?;
+        self.behavior_source_owner()?;
+        let (project, project_revision, document_revision, slot) = match kind {
+            EditorKind::Ui => {
+                let snapshot = self.ui_snapshot()?;
+                let document = snapshot.document.as_ref()?;
+                (
+                    snapshot.project,
+                    snapshot.project_revision,
+                    snapshot.document_revision,
+                    document.attachment.as_ref().map(|a| a.slot_id),
+                )
+            }
+            EditorKind::Scene | EditorKind::Prefab => {
+                let snapshot = self.scene_snapshot()?;
+                if snapshot.scene_asset != asset {
+                    return None;
+                }
+                (
+                    snapshot.project,
+                    snapshot.project_revision,
+                    snapshot.author_revision,
+                    snapshot.scene.attachment.as_ref().map(|a| a.slot_id),
+                )
+            }
+            EditorKind::Blueprint => {
+                let snapshot = self.blueprint_snapshot()?;
+                if snapshot.asset != asset {
+                    return None;
+                }
+                (
+                    snapshot.project,
+                    snapshot.project_revision,
+                    snapshot.document_revision,
+                    snapshot.attachment_slot,
+                )
+            }
+            _ => return None,
+        };
+        let current = self.session.as_ref()?.current_explorer_snapshot().ok()?;
+        if current.project_id != project || current.generation != project_revision.value() {
+            return None;
+        }
+        let attachment_target = slot
+            .map(|id| blueprint_editor::attachment_authoring::attachment_ref(asset.into_raw(), id));
+        Some(BehaviorSourceContext {
+            project,
+            asset,
+            project_revision,
+            document_revision,
+            target: attachment_target.clone().unwrap_or_else(|| {
+                blueprint_editor::behavior::behavior_owner_ref(asset.into_raw())
+            }),
+            attachment_target,
+            edit_cursor: behavior_source_edit_cursor(self.session.as_ref()?.as_ref()),
+        })
+    }
+
+    pub(crate) fn behavior_extraction_context(
+        &self,
+    ) -> Option<(BlueprintEditContext, cell_semantics::SemanticRef)> {
+        let context = self.blueprint_edit_context()?;
+        let owner = self.behavior_source_context()?;
+        if context.project != owner.project
+            || context.asset != owner.asset
+            || context.project_revision != owner.project_revision
+            || context.document_revision != owner.document_revision
+        {
+            return None;
+        }
+        Some((context, owner.attachment_target?))
+    }
+
+    pub(crate) fn apply_behavior_slot_request(
+        &mut self,
+        context: BehaviorSourceContext,
+        request: SemanticActionRequest,
+    ) -> ProjectControllerOutcome {
+        let owns_target = matches!(&request.target.identity,
+            cell_semantics::SemanticIdentity::DocumentPath { document, .. }
+                if *document == context.asset.into_raw());
+        if !owns_target
+            || !matches!(
+                request.operation.as_str(),
+                "behavior.slot_initial_set"
+                    | "behavior.slot_initial_remove"
+                    | "behavior.resource_bind"
+                    | "behavior.local_bind"
+            )
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "实例参数表单的操作或完整目标身份无效",
+            );
+        }
+        self.apply_behavior_owner_request(context, request, "修改蓝图实例参数")
+    }
+
+    pub(crate) fn apply_behavior_source_request(
+        &mut self,
+        context: BehaviorSourceContext,
+        request: SemanticActionRequest,
+    ) -> ProjectControllerOutcome {
+        if request.target != context.target || request.operation.as_str() != "behavior.source_set" {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "共享来源表单的操作或完整目标身份无效",
+            );
+        }
+        self.apply_behavior_owner_request(context, request, "选择共享蓝图来源")
+    }
+
+    fn apply_behavior_owner_request(
+        &mut self,
+        context: BehaviorSourceContext,
+        request: SemanticActionRequest,
+        label: &str,
+    ) -> ProjectControllerOutcome {
+        if self.behavior_source_owner()
+            != Some((context.project, context.asset, context.project_revision))
+            || request.expected_revision != Some(context.document_revision)
+            || context.edit_cursor
+                != self
+                    .session
+                    .as_ref()
+                    .and_then(|s| behavior_source_edit_cursor(s.as_ref()))
+            || request.dry_run
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "行为实例表单来源已过期，请重新读取",
+            );
+        }
+        let label = label.to_string();
+        if self.has_pending_author_operation() || !self.can_modify_project() {
+            return scene_controller_error(ProjectSessionErrorCode::Busy, "项目未就绪或没有写权限");
+        }
+        let Some(session) = self.session.clone() else {
+            return scene_controller_error(ProjectSessionErrorCode::InvalidTarget, "项目已关闭");
+        };
+        self.dispatch_task(
+            move || async move {
+                let result = async {
+                    if behavior_source_edit_cursor(session.as_ref()) != context.edit_cursor {
+                        return Err(blueprint_failure(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "行为实例来源读取后，作者会话已变化",
+                        ));
+                    }
+                    let prepared = session
+                        .prepare_command(
+                            ProjectCommand::ApplySemanticAction {
+                                asset: context.asset,
+                                request,
+                            },
+                            label.clone(),
+                            context.project_revision,
+                        )
+                        .await?;
+                    if session.author_cursor()? != context.edit_cursor {
+                        return Err(blueprint_failure(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "行为实例准备期间作者会话已变化",
+                        ));
+                    }
+                    session.apply_prepared(prepared).await
+                }
+                .await;
+                match result {
+                    Ok(result) => ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label: label.clone(),
+                        effects: CommandCompletionEffects::default(),
+                    },
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                }
+            },
+            "正在校验并选择共享蓝图来源…".into(),
+        )
+    }
+
+    /// Declaration/Slot forms share the same exact-context author command path
+    /// as graph edits. The form owns only a Draft and never publishes a body.
+    pub(crate) fn apply_behavior_author_request(
+        &mut self,
+        context: BlueprintEditContext,
+        request: SemanticActionRequest,
+        label: &str,
+    ) -> ProjectControllerOutcome {
+        if self.blueprint_edit_context() != Some(context)
+            || request.expected_revision != Some(context.document_revision)
+            || request.dry_run
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "行为作者表单来源已过期，请重新读取",
+            );
+        }
+        if !request.operation.as_str().starts_with("behavior.") {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Unsupported,
+                "行为表单只能提交正式行为作者命令",
+            );
+        }
+        self.execute_blueprint_command(
+            ProjectCommand::ApplySemanticAction {
+                asset: context.asset,
+                request,
+            },
+            label,
+        )
+    }
+
+    /// The Project port prepares a sealed two-resource candidate and applies it
+    /// once. Late Applied still flows through the normal project consumer.
+    pub(crate) fn extract_behavior_to_library(
+        &mut self,
+        context: BlueprintEditContext,
+        request: SemanticActionRequest,
+        destination: cell_project::ProjectEntryRef,
+        name: String,
+        pin_new_reference: bool,
+    ) -> ProjectControllerOutcome {
+        if self.blueprint_edit_context() != Some(context)
+            || request.expected_revision != Some(context.document_revision)
+            || request.dry_run
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "共享提取来源已过期，请重新读取",
+            );
+        }
+        if self.has_pending_operation() || !self.can_modify_project() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作未就绪或没有写权限",
+            );
+        }
+        let Some(session) = self.session.clone() else {
+            return scene_controller_error(ProjectSessionErrorCode::InvalidTarget, "项目已关闭");
+        };
+        let generation = self.session_binding_generation;
+        self.dispatch_task(
+            move || async move {
+                let result = async {
+                    let prepared = session
+                        .prepare_command(
+                            ProjectCommand::ExtractDomainArtifact {
+                                asset: context.asset,
+                                request,
+                                destination,
+                                name,
+                                pin_new_reference,
+                            },
+                            "提取共享蓝图".into(),
+                            context.project_revision,
+                        )
+                        .await?;
+                    session.apply_prepared(prepared).await
+                }
+                .await;
+                match result {
+                    Ok(result) => ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label: "提取共享蓝图".into(),
+                        effects: CommandCompletionEffects::default(),
+                    },
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                }
+            },
+            format!("正在准备共享蓝图提取 · 会话{generation}…"),
+        )
+    }
+
     pub fn apply_blueprint_edit(
         &mut self,
         action: BlueprintEditAction,
@@ -1725,6 +2198,7 @@ mod tests {
                 project_revision: ProjectRevision::new(4),
                 document_revision: 0,
                 document: Arc::new(BlueprintEditor::new()),
+                attachment_slot: None,
                 author_definition: None,
                 spatial_local_choices: Vec::new(),
                 dirty: false,

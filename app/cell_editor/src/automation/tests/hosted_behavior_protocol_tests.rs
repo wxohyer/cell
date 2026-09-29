@@ -2,7 +2,7 @@ use super::*;
 use cell_id::IdGeneratorExt;
 use cell_project::{ProjectCommand, ProjectStoreProvider};
 use cell_semantics::{SemanticRef, SemanticValue};
-fn context(session: &ProjectSessionHandle) -> HostContext<'_> {
+pub(super) fn context(session: &ProjectSessionHandle) -> HostContext<'_> {
     HostContext {
         session: Some(session.clone()),
         session_generation: 0,
@@ -25,7 +25,7 @@ fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Reque
         &mut |_| Ok(json!({})),
     )
 }
-fn run(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Value {
+pub(super) fn run(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Value {
     let start = dispatch(app, session, request).unwrap();
     let id = start["operation"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -56,7 +56,7 @@ fn run(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -
         std::thread::yield_now();
     }
 }
-fn query(
+pub(super) fn query(
     app: &mut Automation,
     session: &ProjectSessionHandle,
     asset: db::AssetId,
@@ -70,7 +70,7 @@ fn query(
     ))
     .unwrap()
 }
-fn author(
+pub(super) fn author(
     app: &mut Automation,
     session: &ProjectSessionHandle,
     view: &cell_project::ProjectDomainView,

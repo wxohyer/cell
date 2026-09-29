@@ -123,8 +123,10 @@ impl AssetResourceSnapshot {
         let mut loader = Loader::new(port, project, revision, limits, context.clone());
         loader.cache = cache.clone();
         loader.check()?;
-        check_generation(port, project, revision)?;
-        let catalog = port.catalog(project, revision)?;
+        check_generation(port, project, revision, context.clone()).await?;
+        let catalog = port
+            .catalog_async(project, revision, context.clone())
+            .await?;
         if catalog.project_id != project {
             return Err(error(
                 Code::InvalidTarget,
@@ -132,7 +134,7 @@ impl AssetResourceSnapshot {
             ));
         }
         catalog.validate_at(project, revision)?;
-        check_generation(port, project, revision)?;
+        check_generation(port, project, revision, context.clone()).await?;
         let mut pending = Pending::new(&catalog, limits.max_resources);
         pending.push(
             AssetRef {
@@ -262,7 +264,7 @@ impl AssetResourceSnapshot {
         loader
             .header_from_catalog(root, MAX_DESCRIPTOR_BYTES as u64, &catalog)
             .await?;
-        check_generation(port, project, revision)?;
+        check_generation(port, project, revision, context.clone()).await?;
         loader.check()?;
         result.stats = loader.stats();
         Ok(result)

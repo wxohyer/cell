@@ -22,6 +22,11 @@ pub enum Field {
     HostVersion,
     ConversionType,
     Comparison,
+    CollectionType,
+    CollectionField,
+    CollectionVariant,
+    CollectionBody,
+    CollectionCount,
 }
 
 impl Field {
@@ -46,6 +51,11 @@ impl Field {
             Self::HostVersion => "host.version",
             Self::ConversionType => "conversion.type",
             Self::Comparison => "comparison",
+            Self::CollectionType => "collection.type",
+            Self::CollectionField => "collection.field",
+            Self::CollectionVariant => "collection.variant",
+            Self::CollectionBody => "collection.body",
+            Self::CollectionCount => "collection.count",
         }
     }
 }
@@ -79,10 +89,14 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
         | Field::HostOperation
         | Field::HostVersion
         | Field::ConversionType
-        | Field::Comparison => FieldEditorKind::Reference,
+        | Field::Comparison
+        | Field::CollectionType
+        | Field::CollectionField
+        | Field::CollectionVariant
+        | Field::CollectionBody => FieldEditorKind::Reference,
         Field::Enabled | Field::PrintScreen | Field::PrintLog => FieldEditorKind::Boolean,
         Field::PrintColor => FieldEditorKind::Choice,
-        Field::Arguments => FieldEditorKind::Integer,
+        Field::Arguments | Field::CollectionCount => FieldEditorKind::Integer,
         Field::X | Field::Y | Field::PrintDuration => FieldEditorKind::Decimal,
         Field::Value => match node.property {
             P::Boolean(_) => FieldEditorKind::Boolean,
@@ -127,6 +141,41 @@ fn field_values(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
         ));
     }
     match &node.property {
+        crate::NodeProperty::Collection(p) => {
+            result.push((
+                Field::CollectionType,
+                "受控类型",
+                p.ty.map(|t| t.label().to_owned())
+                    .unwrap_or_else(|| "未选择".into()),
+            ));
+            match node.template {
+                crate::NodeTemplate::StructGet | crate::NodeTemplate::StructSet => result.push((
+                    Field::CollectionField,
+                    "字段",
+                    p.field
+                        .map(|id| id.to_string())
+                        .unwrap_or_else(|| "未选择".into()),
+                )),
+                crate::NodeTemplate::EnumConst | crate::NodeTemplate::EnumIs => result.push((
+                    Field::CollectionVariant,
+                    "枚举标签",
+                    p.variant
+                        .map(|id| id.to_string())
+                        .unwrap_or_else(|| "未选择".into()),
+                )),
+                crate::NodeTemplate::ForEach => result.push((
+                    Field::CollectionBody,
+                    "遍历函数或任务",
+                    p.body
+                        .map(|id| id.to_string())
+                        .unwrap_or_else(|| "未选择".into()),
+                )),
+                crate::NodeTemplate::ArrayMake => {
+                    result.push((Field::CollectionCount, "元素数量", p.count.to_string()))
+                }
+                _ => {}
+            }
+        }
         crate::NodeProperty::PublicInterface(p) => {
             result.push((Field::Symbol, "公开接口", node.property.display_value()));
             if node.template == crate::NodeTemplate::SubscribePublicSignal {
@@ -139,7 +188,8 @@ fn field_values(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
                 ));
             }
         }
-        crate::NodeProperty::Variable(_)
+        crate::NodeProperty::Local(_)
+        | crate::NodeProperty::Variable(_)
         | crate::NodeProperty::Event(_)
         | crate::NodeProperty::Parameter(_)
         | crate::NodeProperty::Binding(_)
@@ -225,12 +275,23 @@ pub fn parse_field(
         | Field::HostOperation
         | Field::HostVersion
         | Field::ConversionType
-        | Field::Comparison => return Err("请选择当前声明或签名；不接受文本 UUID".into()),
+        | Field::Comparison
+        | Field::CollectionType
+        | Field::CollectionField
+        | Field::CollectionVariant
+        | Field::CollectionBody => return Err("请选择当前声明或签名；不接受文本 UUID".into()),
         Field::Title => {
             if value.trim().is_empty() {
                 return Err("名称不能为空".into());
             }
             ("blueprint.title", V::Text(value.into()))
+        }
+        Field::CollectionCount => {
+            let count = value.trim().parse::<i64>().map_err(|_| error())?;
+            if !(0..=256).contains(&count) {
+                return Err(error());
+            }
+            ("blueprint.collection_count", V::Integer(count))
         }
         Field::Enabled => ("blueprint.enabled", V::Bool(boolean(value)?)),
         Field::X | Field::Y => {
@@ -487,6 +548,135 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                 }
             }
         }
+        Field::CollectionType
+        | Field::CollectionField
+        | Field::CollectionVariant
+        | Field::CollectionBody => {
+            result.push(ReferenceChoice {
+                label: "未选择".into(),
+                value: V::Null,
+            });
+            let P::Collection(p) = &node.property else {
+                return result;
+            };
+            if field == Field::CollectionType {
+                let accepts = |body: &crate::TypeDeclarationKind| match node.template {
+                    T::ArrayMake | T::ArrayGet | T::ArraySet | T::ForEach => {
+                        matches!(body, crate::TypeDeclarationKind::Array { .. })
+                    }
+                    T::StructMake | T::StructGet | T::StructSet => {
+                        matches!(body, crate::TypeDeclarationKind::Struct { .. })
+                    }
+                    _ => matches!(body, crate::TypeDeclarationKind::Enum { .. }),
+                };
+                result.extend(d.types.iter().filter(|t| accepts(&t.body)).map(|t| {
+                    ReferenceChoice {
+                        label: t.name.clone(),
+                        value: crate::public_interface::pin_type_semantic(
+                            crate::PinType::NamedType(t.id),
+                        ),
+                    }
+                }));
+                for import in &d.imports {
+                    result.extend(
+                        import
+                            .signature
+                            .required_types
+                            .iter()
+                            .filter(|t| accepts(&t.body))
+                            .map(|t| ReferenceChoice {
+                                label: format!("{} / {}", import.name, t.name),
+                                value: crate::public_interface::pin_type_semantic(
+                                    crate::PinType::ImportedType {
+                                        import: import.id,
+                                        type_id: t.id,
+                                    },
+                                ),
+                            }),
+                    );
+                }
+            } else if field == Field::CollectionBody {
+                if let Some(ty) = p.ty {
+                    if let Ok(crate::TypeDeclaration {
+                        body: crate::TypeDeclarationKind::Array { element, .. },
+                        ..
+                    }) = d.type_declaration(ty)
+                    {
+                        let element = match (ty, *element) {
+                            (
+                                crate::PinType::ImportedType { import, .. },
+                                crate::PinType::NamedType(type_id),
+                            ) => crate::PinType::ImportedType { import, type_id },
+                            _ => *element,
+                        };
+                        result.extend(
+                            d.interfaces
+                                .iter()
+                                .filter(|e| {
+                                    matches!(
+                                        e.kind,
+                                        crate::InterfaceKind::Function | crate::InterfaceKind::Task
+                                    ) && e.inputs.len() == 2
+                                        && e.outputs.is_empty()
+                                        && e.inputs[0].name == "item"
+                                        && e.inputs[0].data_type == element
+                                        && e.inputs[1].name == "index"
+                                        && e.inputs[1].data_type == crate::PinType::Integer
+                                })
+                                .map(|e| ReferenceChoice {
+                                    label: e.name.clone(),
+                                    value: member("interfaces", &e.id),
+                                }),
+                        );
+                    }
+                }
+            } else if let Some(ty) = p.ty {
+                if let Ok(declaration) = d.type_declaration(ty) {
+                    let (asset, definition) = match ty {
+                        crate::PinType::ImportedType { import, .. } => {
+                            let Some(source) = d
+                                .imports
+                                .iter()
+                                .find(|i| i.id == import)
+                                .and_then(|i| i.signature.declaration_source)
+                            else {
+                                return result;
+                            };
+                            (source.asset, source.definition)
+                        }
+                        _ => (ctx.document, d.id),
+                    };
+                    match (&declaration.body, field) {
+                        (crate::TypeDeclarationKind::Struct { fields }, Field::CollectionField) => {
+                            result.extend(fields.iter().map(|f| ReferenceChoice {
+                                label: f.name.clone(),
+                                value: V::Reference(Box::new(crate::type_authoring::member_ref(
+                                    asset,
+                                    definition,
+                                    declaration.id,
+                                    "fields",
+                                    f.id,
+                                ))),
+                            }))
+                        }
+                        (
+                            crate::TypeDeclarationKind::Enum { variants },
+                            Field::CollectionVariant,
+                        ) => result.extend(variants.iter().map(|v| ReferenceChoice {
+                            label: v.name.clone(),
+                            value: V::Reference(Box::new(crate::type_authoring::member_ref(
+                                asset,
+                                definition,
+                                declaration.id,
+                                "variants",
+                                v.id,
+                            ))),
+                        })),
+                        _ => {}
+                    }
+                }
+            }
+        }
         Field::Symbol => match node.property {
             P::PublicInterface(_) => result.extend(
                 d.imports
@@ -494,7 +684,9 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                     .filter(|i| match node.template {
                         T::PublicCall => matches!(
                             i.signature.kind,
-                            crate::InterfaceKind::Command | crate::InterfaceKind::Function
+                            crate::InterfaceKind::Command
+                                | crate::InterfaceKind::Function
+                                | crate::InterfaceKind::Task
                         ),
                         T::GetPublicProperty => i.signature.kind == crate::InterfaceKind::Property,
                         T::SetPublicProperty => {
@@ -509,6 +701,21 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                         value: member("imports", &i.id),
                     }),
             ),
+            P::Local(_) => {
+                if let crate::GraphTarget::Definition { definition, graph } = ctx.graph {
+                    if let Some(g) = d.graphs.iter().find(|g| g.id == graph) {
+                        result.extend(g.locals.iter().map(|v| ReferenceChoice {
+                            label: v.name.clone(),
+                            value: V::Reference(Box::new(crate::local_authoring::local_ref(
+                                ctx.document,
+                                definition,
+                                graph,
+                                v.id,
+                            ))),
+                        }));
+                    }
+                }
+            }
             P::Variable(_) => result.extend(d.variables.iter().map(|v| ReferenceChoice {
                 label: v.name.clone(),
                 value: member("variables", &v.id),
@@ -643,6 +850,25 @@ pub fn field_value(
     }
     match field {
         Field::Symbol => {
+            if let P::Local(local) = node.property {
+                return Some(
+                    local
+                        .and_then(|id| {
+                            if let crate::GraphTarget::Definition { definition, graph } = ctx.graph
+                            {
+                                Some(V::Reference(Box::new(crate::local_authoring::local_ref(
+                                    ctx.document,
+                                    definition,
+                                    graph,
+                                    id,
+                                ))))
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(V::Null),
+                );
+            }
             let group_id:Option<(&str,String)>=match &node.property{P::PublicInterface(p) if p.import.is_some()=>Some(("imports",p.import.unwrap().to_string())),P::Variable(Some(id))=>Some(("variables",id.to_string())),P::Event(Some(id))=>Some(("events",id.to_string())),P::Binding(Some(id))=>Some(("bindings",id.to_string())),P::Export(Some(id))=>Some(("interfaces",id.to_string())),P::Parameter(Some(id))=>return choices(node,field,ctx).into_iter().find(|c|match &c.value{V::Reference(r)=>matches!(&r.identity,cell_semantics::SemanticIdentity::DocumentPath{path,..} if path.as_str().ends_with(&format!("/ports/{id}"))),_=>false}).map(|c|c.value),_=>None};
             Some(
                 group_id
@@ -656,6 +882,33 @@ pub fn field_value(
                     })
                     .unwrap_or(V::Null),
             )
+        }
+        Field::CollectionType
+        | Field::CollectionField
+        | Field::CollectionVariant
+        | Field::CollectionBody => {
+            let P::Collection(p) = &node.property else {
+                return None;
+            };
+            if field == Field::CollectionType {
+                return Some(
+                    p.ty.map(crate::public_interface::pin_type_semantic)
+                        .unwrap_or(V::Null),
+                );
+            }
+            let id = match field {
+                Field::CollectionField => p.field.map(|id| id.to_string()),
+                Field::CollectionVariant => p.variant.map(|id| id.to_string()),
+                _ => p.body.map(|id| id.to_string()),
+            };
+            Some(id.and_then(|id|choices(node,field,ctx).into_iter().find(|c|matches!(&c.value,V::Reference(r) if matches!(&r.identity,cell_semantics::SemanticIdentity::DocumentPath{path,..} if path.as_str().ends_with(&format!("/{id}"))))).map(|c|c.value)).unwrap_or(V::Null))
+        }
+        Field::CollectionCount => {
+            if let P::Collection(p) = &node.property {
+                Some(V::Integer(p.count as i64))
+            } else {
+                None
+            }
         }
         Field::ReceiverEvent => {
             if let P::PublicInterface(p) = &node.property {
@@ -736,6 +989,10 @@ pub fn parse_typed_field(
         Field::HostOperation => "blueprint.host_signature",
         Field::ConversionType => "blueprint.conversion_type",
         Field::Comparison => "blueprint.comparison",
+        Field::CollectionType => "blueprint.collection_type",
+        Field::CollectionField => "blueprint.collection_field",
+        Field::CollectionVariant => "blueprint.collection_variant",
+        Field::CollectionBody => "blueprint.collection_body",
         _ => return Err("字段不支持类型化选择".into()),
     };
     Ok(BlueprintEditKind::SetProperty {

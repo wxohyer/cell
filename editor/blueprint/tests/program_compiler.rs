@@ -80,6 +80,255 @@ fn compile(
         module,
     })
 }
+fn formal_widget_handler_fixture() -> (
+    BlueprintDefinition,
+    SourceOwner,
+    DefinitionSourceKey,
+    BindingId,
+) {
+    let (mut ids, mut definition, owner) = fixture();
+    let graph = ids.generate();
+    definition.graphs.push(GraphDefinition {
+        locals: vec![],
+        id: graph,
+        name: "Widget handler".into(),
+        data: GraphData::default(),
+    });
+    let entry = add(&mut ids, &mut definition, graph, T::BeginPlay);
+    let binding = ids.generate();
+    definition.bindings.push(BindingDeclaration {
+        id: binding,
+        name: "Widget target".into(),
+        kind: BindingKind::LocalTarget,
+    });
+    let event = ids.generate();
+    definition.events.push(EventDeclaration {
+        id: event,
+        name: "Activate".into(),
+        parameters: vec![],
+    });
+    definition.handlers.push(EventHandlerDeclaration {
+        id: ids.generate(),
+        event,
+        graph,
+        entry,
+        target: Some(binding),
+        host_event: "ui.activate".into(),
+    });
+    let source = DefinitionSourceKey {
+        resource: FrozenResourceRef {
+            project: owner.project,
+            resource: owner.resource,
+            kind: ResourceKind::Ui,
+            version: ResourceVersion::Author {
+                project_revision: 1,
+                document_revision: 0,
+                fingerprint: [3; 32],
+            },
+        },
+        definition: owner.definition,
+    };
+    (definition, owner, source, binding)
+}
+
+#[test]
+fn formal_ui_targeted_handler_keeps_abstract_widget_contract_without_resolved_objects() {
+    let (definition, owner, source, binding) = formal_widget_handler_fixture();
+    let required = BTreeMap::from([(
+        binding,
+        CompiledBindingRequirement::Local {
+            object_kind: ObjectKind::UiWidget,
+        },
+    )]);
+    let program = compile_definition(CompileDefinitionInput {
+        owner,
+        source,
+        definition: &definition,
+        required_bindings: &required,
+        host_specs: &[],
+        imports: &BTreeMap::new(),
+        module: CompileModuleKind::Ui,
+    })
+    .unwrap();
+    assert!(program.bindings.is_empty());
+    assert_eq!(program.required_bindings, required);
+    assert_eq!(program.definition_source, Some(source));
+    assert_eq!(program.handlers[0].target, Some(binding));
+    assert_eq!(program.handlers[0].host_event, "ui.activate");
+    assert!(
+        program
+            .sources
+            .nodes
+            .values()
+            .any(|location| location.owner == owner
+                && location.graph == definition.handlers[0].graph
+                && location.node == Some(definition.handlers[0].entry))
+    );
+    program.validate().unwrap();
+}
+
+#[test]
+fn formal_ui_targeted_handler_rejects_missing_category_and_foreign_source_contracts() {
+    let (definition, owner, source, binding) = formal_widget_handler_fixture();
+    let compile = |source, required: &BTreeMap<BindingId, CompiledBindingRequirement>| {
+        compile_definition(CompileDefinitionInput {
+            owner,
+            source,
+            definition: &definition,
+            required_bindings: required,
+            host_specs: &[],
+            imports: &BTreeMap::new(),
+            module: CompileModuleKind::Ui,
+        })
+    };
+    assert!(
+        compile(source, &BTreeMap::new())
+            .unwrap_err()
+            .message
+            .contains("static required binding set")
+    );
+    let mut ids = cell_id::SystemIdGenerator;
+    let wrong_identity = BTreeMap::from([(
+        ids.generate(),
+        CompiledBindingRequirement::Local {
+            object_kind: ObjectKind::UiWidget,
+        },
+    )]);
+    assert!(
+        compile(source, &wrong_identity)
+            .unwrap_err()
+            .message
+            .contains("static binding contract missing")
+    );
+    let wrong_kind = BTreeMap::from([(
+        binding,
+        CompiledBindingRequirement::Resource {
+            resource_kind: ResourceKind::Ui,
+        },
+    )]);
+    assert!(
+        compile(source, &wrong_kind)
+            .unwrap_err()
+            .message
+            .contains("static binding contract kind mismatch")
+    );
+    for object_kind in [
+        ObjectKind::Entity,
+        ObjectKind::UiInstance,
+        ObjectKind::Animator,
+    ] {
+        let wrong_category =
+            BTreeMap::from([(binding, CompiledBindingRequirement::Local { object_kind })]);
+        assert_eq!(
+            compile(source, &wrong_category).unwrap_err().message,
+            "handler target binding category mismatch"
+        );
+    }
+    let required = BTreeMap::from([(
+        binding,
+        CompiledBindingRequirement::Local {
+            object_kind: ObjectKind::UiWidget,
+        },
+    )]);
+    for foreign in [
+        DefinitionSourceKey {
+            definition: ids.generate(),
+            ..source
+        },
+        DefinitionSourceKey {
+            resource: FrozenResourceRef {
+                project: ids.next_raw(),
+                ..source.resource
+            },
+            ..source
+        },
+        DefinitionSourceKey {
+            resource: FrozenResourceRef {
+                resource: ids.next_raw(),
+                ..source.resource
+            },
+            ..source
+        },
+    ] {
+        assert!(compile(foreign, &required).is_err());
+    }
+    let mut undeclared = definition.clone();
+    undeclared.handlers[0].target = Some(ids.generate());
+    assert!(
+        compile_definition(CompileDefinitionInput {
+            owner,
+            source,
+            definition: &undeclared,
+            required_bindings: &required,
+            host_specs: &[],
+            imports: &BTreeMap::new(),
+            module: CompileModuleKind::Ui,
+        })
+        .unwrap_err()
+        .message
+        .contains("invalid event handler references")
+    );
+}
+
+#[test]
+fn legacy_ui_targeted_handler_still_requires_resolved_binding_with_exact_owner_and_kind() {
+    let (definition, owner, _, binding) = formal_widget_handler_fixture();
+    let compile = |bindings: &BTreeMap<BindingId, CompiledBinding>| {
+        compile_program(CompileProgramInput {
+            owner,
+            definition: &definition,
+            initial_values: &BTreeMap::new(),
+            bindings,
+            host_specs: &[],
+            module: CompileModuleKind::Ui,
+        })
+    };
+    assert_eq!(
+        compile(&BTreeMap::new()).unwrap_err().message,
+        "handler target binding is unresolved"
+    );
+    let mut ids = cell_id::SystemIdGenerator;
+    let local = LocalSource {
+        owner,
+        kind: ObjectKind::UiWidget,
+        object: ids.next_raw(),
+    };
+    let resolved = BTreeMap::from([(binding, CompiledBinding::Local(local))]);
+    let program = compile(&resolved).unwrap();
+    assert_eq!(program.bindings, resolved);
+    assert!(program.required_bindings.is_empty());
+    assert!(program.definition_source.is_none());
+    assert_eq!(program.handlers[0].target, Some(binding));
+    let foreign = BTreeMap::from([(
+        binding,
+        CompiledBinding::Local(LocalSource {
+            owner: SourceOwner {
+                resource: ids.next_raw(),
+                ..owner
+            },
+            ..local
+        }),
+    )]);
+    assert_eq!(
+        compile(&foreign).unwrap_err().message,
+        "binding kind or source owner mismatch"
+    );
+    let resource = BTreeMap::from([(
+        binding,
+        CompiledBinding::Resource(FrozenResourceRef {
+            project: owner.project,
+            resource: ids.next_raw(),
+            kind: ResourceKind::Ui,
+            version: ResourceVersion::Published {
+                revision: ids.next_raw(),
+            },
+        }),
+    )]);
+    assert_eq!(
+        compile(&resource).unwrap_err().message,
+        "binding kind or source owner mismatch"
+    );
+}
 fn scope(ids: &mut SequenceIdGenerator) -> InvocationScope {
     let run = ids.generate();
     let owner = OwnerHandle {
@@ -105,8 +354,18 @@ struct FakeHost {
     bindings: BTreeMap<BindingId, Value>,
     queries: usize,
     epoch: u64,
+    messages: Vec<RuntimeMessage>,
 }
 impl Host for FakeHost {
+    fn publish_messages(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        messages: Vec<RuntimeMessage>,
+    ) -> Result<(), String> {
+        self.messages.extend(messages);
+        Ok(())
+    }
     fn variable_get(&mut self, _: &InvocationScope, id: VariableId) -> Result<Value, String> {
         self.variables
             .get(&id)
@@ -189,6 +448,7 @@ fn two_event_entries_compile_and_execute_shared_instance_counter_with_full_sourc
     for index in 0..2 {
         let g = ids.generate();
         def.graphs.push(GraphDefinition {
+            locals: Vec::new(),
             id: g,
             name: format!("event{index}"),
             data: GraphData::default(),
@@ -281,6 +541,7 @@ fn typed_signature_changes_reject_connected_removed_pin_and_stale_symbol() {
     let (mut ids, mut def, owner) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: g,
         name: "main".into(),
         data: GraphData::default(),
@@ -318,6 +579,7 @@ fn incomplete_program_is_saveable_but_not_executable_and_new_floor_is_nine() {
     let (mut ids, mut def, owner) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: g,
         name: "main".into(),
         data: GraphData::default(),
@@ -376,6 +638,7 @@ fn functions_reject_transitive_waits_and_recursive_calls() {
     let b = ids.generate();
     for g in [a, b] {
         def.graphs.push(GraphDefinition {
+            locals: Vec::new(),
             id: g,
             name: g.to_string(),
             data: GraphData::default(),
@@ -428,6 +691,7 @@ fn host_catalog_is_typed_and_dynamic_geometry_scales_to_actual_ports() {
     let (mut ids, mut def, owner) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: g,
         name: "host".into(),
         data: GraphData::default(),
@@ -486,6 +750,7 @@ fn function_returns_all_named_outputs_and_maps_parameter_and_defaults_to_author_
     let (mut ids, mut def, owner) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: g,
         name: "function".into(),
         data: GraphData::default(),
@@ -560,6 +825,7 @@ fn legacy_writer_and_fragment_reject_implicit_program_symbol_transfer() {
     let (mut ids, mut def, _) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: g,
         name: "symbols".into(),
         data: GraphData::default(),
@@ -638,6 +904,7 @@ fn all_templates_roundtrip_as_definition_preserving_legacy_static_pin_encoding()
     let (mut ids, mut def, _) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: g,
         name: "templates".into(),
         data: GraphData::default(),
@@ -645,36 +912,89 @@ fn all_templates_roundtrip_as_definition_preserving_legacy_static_pin_encoding()
     for template in T::ALL {
         add(&mut ids, &mut def, g, template);
     }
-    let document = StandaloneBlueprintDocument {
+    let mut legacy_def = def.clone();
+    legacy_def.graphs[0].data.nodes.retain(|node| {
+        !matches!(
+            node.property,
+            NodeProperty::Collection(_) | NodeProperty::Local(_)
+        )
+    });
+    let legacy = StandaloneBlueprintDocument {
         schema_version: 3,
         behavior: EmbeddedBehavior {
-            definition: def,
+            definition: legacy_def,
             slot: BehaviorSlot::default(),
         },
         main_graph: g,
         legacy_view: None,
     };
-    let bytes = encode_definition(&document).unwrap();
-    assert_eq!(decode_definition(&bytes).unwrap(), document);
-    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let legacy_bytes = encode_definition(&legacy).unwrap();
+    assert_eq!(decode_definition(&legacy_bytes).unwrap(), legacy);
+    assert_eq!(
+        encode_definition(&decode_definition(&legacy_bytes).unwrap()).unwrap(),
+        legacy_bytes,
+        "ordinary old format save must not upgrade or alter bytes"
+    );
+    let json: serde_json::Value = serde_json::from_slice(&legacy_bytes).unwrap();
     let nodes = json["behavior"]["definition"]["graphs"][0]["data"]["nodes"]
         .as_array()
         .unwrap();
-    for n in nodes.iter().take(17) {
-        assert!(n.get("dynamic_pins").is_none());
+    for node in nodes.iter().take(T::LEGACY_ALL.len()) {
+        assert!(node.get("dynamic_pins").is_none());
     }
     assert_eq!(
         BlueprintProjectAdapter::definition_authoring()
-            .minimum_document_epoch(&bytes)
+            .minimum_document_epoch(&legacy_bytes)
             .unwrap(),
         10
     );
+    let illegal = StandaloneBlueprintDocument {
+        behavior: EmbeddedBehavior {
+            definition: def.clone(),
+            slot: BehaviorSlot::default(),
+        },
+        ..legacy
+    };
+    assert!(
+        encode_definition(&illegal)
+            .unwrap_err()
+            .message
+            .contains("NeedsMigration")
+    );
+    let modern = BlueprintProgramDocument {
+        schema_version: 4,
+        attachment: BehaviorAttachment {
+            slot_id: ids.generate(),
+            source: BehaviorSource::Inline { definition: def },
+            slot: BehaviorSlot::default(),
+        },
+        main_graph: g,
+        legacy_view: None,
+    };
+    let bytes = encode_program(&modern).unwrap();
+    assert_eq!(decode_program(&bytes).unwrap(), modern);
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let nodes = json["attachment"]["source"]["definition"]["graphs"][0]["data"]["nodes"]
+        .as_array()
+        .unwrap();
+    assert_eq!(nodes.len(), T::ALL.len());
+    for node in nodes.iter().take(T::LEGACY_ALL.len()) {
+        assert!(node.get("dynamic_pins").is_none());
+    }
+    assert_eq!(
+        BlueprintProjectAdapter::reuse_authoring()
+            .minimum_document_epoch(&bytes)
+            .unwrap(),
+        11
+    );
 }
+
 #[test]
 fn actual_host_three_outputs_reuse_one_query_and_bindings_keep_owner_identity() {
     let (mut ids, mut def, owner) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: g,
         name: "query".into(),
         data: GraphData::default(),
@@ -815,6 +1135,7 @@ fn explicit_ready_in_other_graph_supersedes_empty_legacy_main_startup() {
     let ready = ids.generate();
     for g in [main, ready] {
         def.graphs.push(GraphDefinition {
+            locals: Vec::new(),
             id: g,
             name: g.to_string(),
             data: GraphData::default(),
@@ -862,6 +1183,7 @@ fn maximum_interface_signature_supports_both_256_port_groups_and_rejects_clipped
     let caller = ids.generate();
     for g in [callee, caller] {
         def.graphs.push(GraphDefinition {
+            locals: Vec::new(),
             id: g,
             name: g.to_string(),
             data: GraphData::default(),
@@ -910,6 +1232,7 @@ fn nullable_handle_resource_defaults_roundtrip_without_minting_objects_and_allow
         let (mut ids, mut def, owner) = fixture();
         let g = ids.generate();
         def.graphs.push(GraphDefinition {
+            locals: Vec::new(),
             id: g,
             name: "nullable".into(),
             data: GraphData::default(),
@@ -999,6 +1322,7 @@ fn copied_maximum_signature_remaps_port_text_and_symbols_then_reopens_without_ne
     let caller = ids.generate();
     for g in [callee, caller] {
         def.graphs.push(GraphDefinition {
+            locals: Vec::new(),
             id: g,
             name: g.to_string(),
             data: GraphData::default(),
@@ -1070,6 +1394,7 @@ fn compile_initial_value_aggregate_is_checked_before_materializing_runtime_defau
     let (mut ids, mut def, owner) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: g,
         name: "budget".into(),
         data: GraphData::default(),
@@ -1102,6 +1427,7 @@ fn synthetic_property_defaults_have_exact_author_node_and_pin_sources() {
     let (mut ids, mut def, owner) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: g,
         name: "defaults".into(),
         data: GraphData::default(),
@@ -1118,4 +1444,68 @@ fn synthetic_property_defaults_have_exact_author_node_and_pin_sources() {
     assert_eq!(source.pin, Some(pin(&def, g, print, "duration")));
     assert_eq!(program.sources.pins[&(g, id, "out".into())], *source);
     assert_eq!(program.sources.nodes.len(), 8);
+}
+
+#[test]
+fn branch_fan_in_and_delay_back_edge_compile_and_suspend_each_cycle() {
+    let (mut ids, mut def, owner) = fixture();
+    let g = ids.generate();
+    def.graphs.push(GraphDefinition {
+        id: g,
+        name: "Cycle".into(),
+        locals: vec![],
+        data: GraphData::default(),
+    });
+    let begin = add(&mut ids, &mut def, g, T::BeginPlay);
+    let branch = add(&mut ids, &mut def, g, T::Branch);
+    let a = add(&mut ids, &mut def, g, T::PrintString);
+    let b = add(&mut ids, &mut def, g, T::PrintString);
+    let delay = add(&mut ids, &mut def, g, T::Delay);
+    wire(&mut def, g, begin, "then", branch, "exec");
+    wire(&mut def, g, branch, "true", a, "exec");
+    wire(&mut def, g, branch, "false", b, "exec");
+    wire(&mut def, g, a, "then", delay, "exec");
+    wire(&mut def, g, b, "then", delay, "exec");
+    wire(&mut def, g, delay, "completed", branch, "exec");
+    for condition in [false, true] {
+        def.graphs[0]
+            .data
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == branch)
+            .unwrap()
+            .property = NodeProperty::Boolean(condition);
+        let program =
+            Arc::new(compile(&def, owner, CompileModuleKind::Blueprint { main_graph: g }).unwrap());
+        let mut invocation = ProgramInvocation::new(
+            program.clone(),
+            program.startup[0],
+            scope(&mut ids),
+            NamedValues::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let mut host = FakeHost::default();
+        for _ in 0..3 {
+            assert!(matches!(
+                invocation.step(&mut host, 1024).state,
+                InvocationState::Suspended(Suspension::Delay(_))
+            ));
+            invocation.resume(ResumePayload::DelayElapsed).unwrap();
+        }
+        let executed = if condition { a } else { b };
+        assert!(!host.messages.is_empty());
+        assert!(
+            host.messages
+                .iter()
+                .all(|message| message.source.node == Some(executed))
+        );
+        assert_eq!(
+            host.messages
+                .iter()
+                .filter(|m| m.channel == RuntimeMessageChannel::Screen)
+                .count(),
+            3
+        );
+    }
 }

@@ -1183,7 +1183,11 @@ mod tests {
             .get_mut(&document.root)
             .unwrap()
             .children
-            .push(ChildLink { child: node, slot });
+            .push(ChildLink {
+                public_slot: None,
+                child: node,
+                slot,
+            });
         let document = Arc::new(document);
         views.set_document(Some(document.clone()), 7);
         views.set_selection(Some(node));
@@ -1376,6 +1380,7 @@ mod tests {
             .unwrap()
             .children
             .push(ChildLink {
+                public_slot: None,
                 child: other_id,
                 slot,
             });
@@ -1948,6 +1953,7 @@ mod tests {
             .unwrap()
             .children
             .push(ChildLink {
+                public_slot: None,
                 child: second_id,
                 slot: StoredSlot::Overlay {
                     item: StoredItemLayout {

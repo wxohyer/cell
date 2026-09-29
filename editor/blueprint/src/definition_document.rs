@@ -67,6 +67,12 @@ impl StandaloneBlueprintDocument {
                 "unsupported standalone Blueprint schema",
             ));
         }
+        if crate::uses_reuse_features(&self.behavior.definition) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "NeedsMigration: Blueprint4 required for M7 reuse/compound facts",
+            ));
+        }
         validate_behavior_content(&self.behavior, &StandaloneBehaviorHost)?;
         if self.behavior.definition.graph(self.main_graph).is_none() {
             return Err(ProjectCommandError::new(

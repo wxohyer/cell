@@ -50,6 +50,7 @@ pub fn prepare_tags() -> &'static [&'static str] {
         "delete_entries",
         "set_entrypoint",
         "apply_semantic_action",
+        "extract_domain_artifact",
         "commit_working_copy",
         "save_all",
     ]
@@ -73,6 +74,21 @@ fn defs() -> Map<String, Value> {
     d.insert("EventId".into(), typed_id::<blueprint_editor::EventId>());
     d.insert("ExportId".into(), typed_id::<blueprint_editor::ExportId>());
     d.insert("PortId".into(), typed_id::<blueprint_editor::PortId>());
+    d.insert("TypeId".into(), typed_id::<blueprint_editor::TypeId>());
+    d.insert("FieldId".into(), typed_id::<blueprint_editor::FieldId>());
+    d.insert(
+        "VariantId".into(),
+        typed_id::<blueprint_editor::VariantId>(),
+    );
+    d.insert(
+        "LocalVariableId".into(),
+        typed_id::<blueprint_editor::LocalVariableId>(),
+    );
+    d.insert(
+        "BehaviorSlotId".into(),
+        typed_id::<blueprint_editor::BehaviorSlotId>(),
+    );
+    d.insert("UiSlotId".into(), typed_id::<ui_editor::UiPublicSlotId>());
     d.insert(
         "HandlerId".into(),
         typed_id::<blueprint_editor::HandlerId>(),
@@ -181,6 +197,17 @@ fn defs() -> Map<String, Value> {
             &["asset", "request"],
         ),
         command(
+            "extract_domain_artifact",
+            json!({"asset":reference("AssetId"),"request":reference("SemanticActionRequest"),"destination":reference("ProjectEntryRef"),"name":{"type":"string","minLength":1},"pin_new_reference":{"type":"boolean"}}),
+            &[
+                "asset",
+                "request",
+                "destination",
+                "name",
+                "pin_new_reference",
+            ],
+        ),
+        command(
             "commit_working_copy",
             json!({"asset":reference("AssetId"),"message":{"type":"string"}}),
             &["asset", "message"],
@@ -213,6 +240,13 @@ fn defs() -> Map<String, Value> {
     let mut bridge_action = d["SemanticActionRequest"].clone();
     bridge_action["properties"]["expected_revision"] = reference("ProjectRevision");
     bridge_action["properties"]["dry_run"] = json!({"const":false});
+    let mut extraction_action = bridge_action.clone();
+    extraction_action["properties"]["operation"] = json!({"const":"behavior.extract_shared"});
+    extraction_action["properties"]["arguments"] = object(json!({}), &[]);
+    extraction_action["properties"]["target"]["description"] = json!(
+        "Complete current behavior.attachment reference from query; caller never supplies Library body bytes."
+    );
+    d.insert("BridgeExtractionActionRequest".into(), extraction_action);
     d.insert("BridgeSemanticActionRequest".into(), bridge_action);
     let prepared: Vec<_> = commands
         .iter()
@@ -221,6 +255,9 @@ fn defs() -> Map<String, Value> {
         .map(|mut command| {
             if command["properties"]["command"]["const"] == "apply_semantic_action" {
                 command["properties"]["request"] = reference("BridgeSemanticActionRequest");
+            }
+            if command["properties"]["command"]["const"] == "extract_domain_artifact" {
+                command["properties"]["request"] = reference("BridgeExtractionActionRequest");
             }
             command
         })
@@ -235,10 +272,18 @@ fn behavior_object(properties: Value, required: &[&str]) -> Value {
     scalar("object", object(properties, required))
 }
 fn behavior_arguments(d: &mut Map<String, Value>) {
-    let ty = scalar(
-        "text",
-        json!({"type":"string","enum":["boolean","integer","number","string","text","name","color","vector","object","any"]}),
+    d.insert("ImportId".into(), typed_id::<blueprint_editor::ImportId>());
+    let named = behavior_object(
+        json!({"behavior.named_type":scalar("text",reference("TypeId"))}),
+        &["behavior.named_type"],
     );
+    let imported = behavior_object(
+        json!({"behavior.imported_type":behavior_object(json!({"behavior.import":scalar("text",reference("ImportId")),"behavior.type_id":scalar("text",reference("TypeId"))}),&["behavior.import","behavior.type_id"])}),
+        &["behavior.imported_type"],
+    );
+    d.insert("BehaviorNominalTypeArgument".into(),json!({"oneOf":[named.clone(),imported.clone()],"description":"Namespaced PinType serialization from trusted formal query. Retain complete declaration/import ownership; don't invent IDs."}));
+    d.insert("BehaviorTypeArgument".into(),json!({"oneOf":[scalar("text",json!({"enum":["boolean","integer","number","string","text","name","color","vector","object","handle","resource","any"]})),named,imported]}));
+    let ty = reference("BehaviorTypeArgument");
     let kind = |name: &str| scalar("text", json!({"const":name}));
     let leaf = |name: &str, value: Value| {
         behavior_object(
@@ -252,10 +297,13 @@ fn behavior_arguments(d: &mut Map<String, Value>) {
         leaf("number",number.clone()),leaf("boolean",scalar("bool",json!({"type":"boolean"}))),
         leaf("string",scalar("text",json!({"type":"string"}))),leaf("text",scalar("text",json!({"type":"string"}))),leaf("name",scalar("text",json!({"type":"string"}))),
         leaf("color",scalar("list",vector(number.clone(),4))),leaf("vector",scalar("list",vector(number,3))),
+        leaf("array",behavior_object(json!({"behavior.type":reference("BehaviorNominalTypeArgument"),"behavior.items":scalar("list",json!({"type":"array","maxItems":4096,"items":reference("BehaviorAuthorValueArgument")}))}),&["behavior.type","behavior.items"])),
+        leaf("struct",behavior_object(json!({"behavior.type":reference("BehaviorNominalTypeArgument"),"behavior.fields":scalar("list",json!({"type":"array","maxItems":256,"items":behavior_object(json!({"behavior.id":scalar("text",reference("FieldId")),"behavior.value":reference("BehaviorAuthorValueArgument")}),&["behavior.id","behavior.value"])}))}),&["behavior.type","behavior.fields"])),
+        leaf("enum",behavior_object(json!({"behavior.type":reference("BehaviorNominalTypeArgument"),"behavior.variant":scalar("text",reference("VariantId"))}),&["behavior.type","behavior.variant"])),
         leaf("binding",scalar("text",reference("BindingId"))),behavior_object(json!({"behavior.kind":kind("none"),"behavior.value":variant("kind","null",json!({}),&[])}),&["behavior.kind"])
     ],"description":"Formal namespaced SemanticValue argument, not the raw internal AuthorValue kind/value serde DTO. Binding must already be declared in the same Definition."}));
-    d.insert("BehaviorPortArguments".into(),scalar("list",json!({"type":"array","maxItems":256,"items":behavior_object(json!({"behavior.name":scalar("text",json!({"type":"string"})),"behavior.type":ty}),&["behavior.name","behavior.type"])})));
-    d.insert("BehaviorResourceArgument".into(),behavior_object(json!({"behavior.asset":scalar("text",reference("AssetId")),"behavior.pinned_revision":scalar("text",reference("AssetRevisionId")),"behavior.expected_kind":scalar("text",json!({"type":"string","enum":["binary","blueprint","ui","scene","prefab","animation","model","material","texture","cell.effect","gaussian-splat"]}))}),&["behavior.asset"]));
+    d.insert("BehaviorPortArguments".into(),scalar("list",json!({"type":"array","maxItems":256,"items":behavior_object(json!({"behavior.name":scalar("text",json!({"type":"string"})),"behavior.type":ty,"behavior.port":scalar("reference",reference("SemanticRef"))}),&["behavior.name","behavior.type"])})));
+    d.insert("BehaviorResourceArgument".into(),behavior_object(json!({"behavior.asset":scalar("text",reference("AssetId")),"behavior.pinned_revision":scalar("text",reference("AssetRevisionId")),"behavior.expected_kind":scalar("text",json!({"type":"string","enum":["binary","blueprint","blueprint_library","ui","scene","prefab","animation","model","material","texture","cell.effect","gaussian-splat"]}))}),&["behavior.asset"]));
     for request in ["SemanticActionRequest", "BridgeSemanticActionRequest"] {
         for (argument, definition) in [
             ("behavior.value", "BehaviorAuthorValueArgument"),
@@ -357,15 +405,17 @@ fn program_inventory() -> Value {
     let registry = blueprint_editor::BlueprintNodeRegistry::new();
     let templates: Vec<_> = registry.definitions().iter().map(|d| {
         let configuration = match d.template {
-            NodeTemplate::GetVariable | NodeTemplate::SetVariable | NodeTemplate::EventParameter
+            NodeTemplate::GetVariable | NodeTemplate::SetVariable | NodeTemplate::GetLocal | NodeTemplate::SetLocal | NodeTemplate::EventParameter
             | NodeTemplate::GetBinding | NodeTemplate::EmitEvent | NodeTemplate::WaitEvent
             | NodeTemplate::CallFunction | NodeTemplate::CallTask => Some(json!({
                 "property":"blueprint.symbol", "value_kind":"reference",
                 "discovery":"Read the node blueprint.symbol_schema, query the referenced definition/entry graph and choose a matching complete SemanticRef. Never construct a choice from UUID text."})),
+            NodeTemplate::PublicCall | NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty | NodeTemplate::SubscribePublicSignal => Some(json!({"property":"blueprint.symbol","value_kind":"reference","discovery":"Select a complete imported public interface reference from blueprint.symbol_schema. Host endpoint comes from the instance Slot binding; code declaration remains qualified to the Library. SubscribePublicSignal additionally selects blueprint.receiver_event from its formal choices."})),
             NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => Some(json!({
                 "property":"blueprint.host_signature", "value_kind":"object",
                 "discovery":"Read blueprint.host_signature_schema then the referenced behavior.host_operations catalog. Select matching kind and exact operation/version.",
                 "example":{"kind":"object","value":{"blueprint.host_operation":{"kind":"text","value":"runtime.log"},"blueprint.host_version":{"kind":"integer","value":1}}}})),
+            NodeTemplate::ArrayMake | NodeTemplate::ArrayGet | NodeTemplate::ArraySet | NodeTemplate::StructMake | NodeTemplate::StructGet | NodeTemplate::StructSet | NodeTemplate::EnumConst | NodeTemplate::EnumIs | NodeTemplate::ForEach => Some(json!({"properties":["blueprint.collection_type","blueprint.collection_field","blueprint.collection_variant","blueprint.collection_body","blueprint.collection_count"],"discovery":"Use the node's formal parameter affordance and complete type/field/variant/entry references returned by query; selected member IDs and stable pins belong to the frozen type/graph. Refresh query after configuration; no raw UUID strings."})),
             NodeTemplate::Convert => Some(json!({"property":"blueprint.conversion_type", "value_kind":"text", "choices_property":"blueprint.conversion_choices"})),
             NodeTemplate::Compare => Some(json!({"property":"blueprint.comparison", "value_kind":"text", "choices_property":"blueprint.comparison_choices"})),
             NodeTemplate::Return => Some(json!({"discovery":"Output pins derive from the current entry interface. Query current node pins after interface changes."})),
@@ -393,6 +443,7 @@ fn program_inventory() -> Value {
             T::Resource => "resource",
             T::None => "none",
             T::Any => "any",
+            T::Typed(_) => "nominal",
         };
         let kind = p.object_kind.map(|k| match k {
             K::UiInstance => "ui_instance",
@@ -403,7 +454,13 @@ fn program_inventory() -> Value {
             K::Component => "component",
             K::Animator => "animator",
         });
-        json!({"name":p.name,"type":ty,"object_kind":kind})
+        let nominal = match p.ty {
+            T::Typed(key) => Some(
+                json!({"project":key.source.resource.project,"resource":key.source.resource.resource,"definition":key.source.definition,"type":key.id,"version":format!("{:?}",key.source.resource.version)}),
+            ),
+            _ => None,
+        };
+        json!({"name":p.name,"type":ty,"object_kind":kind,"nominal_type":nominal})
     };
     let budget = blueprint::ExecutionLimits::default();
     json!({
@@ -411,9 +468,9 @@ fn program_inventory() -> Value {
         "author_templates":templates,
         "builtin_host_operation_specs":specs.iter().map(|s|json!({"operation":s.operation.identifier(),"version":s.version,"kind":s.kind,"inputs":s.inputs.iter().map(&parameter).collect::<Vec<_>>(),"outputs":s.outputs.iter().map(&parameter).collect::<Vec<_>>()})).collect::<Vec<_>>(),
         "host_author_inventory":blueprint_editor::behavior::host_operation_inventory(&specs).expect("formal built-in Host signatures"),
-        "host_support":{"catalog_is_runtime_availability":false,"status":"declaration_only", "requirement":"Compiler and runtime must validate the exact typed operation/version/kind/signature against the actual registered Host. UI/Scene/Animator business Hosts are implemented in subsequent M4-M6 stages; a declared ABI is not an implemented operation."},
+        "host_support":{"catalog_is_runtime_availability":false,"status":"registered_host_required", "requirement":"M4-M6 UI/Scene/Animator Hosts are installed by the application; compiler/runtime still validate exact operation/version/kind/signature against the selected registered Host. Use current document behavior.host_operations; a static ABI alone does not guarantee availability."},
         "author_route":{"create":"ApplySemanticAction / blueprint.node_create using the discovered graph affordance and template kind", "configure":"ApplySemanticAction / blueprint.property_set with blueprint.property_name: Text and blueprint.property_value: SemanticValue on the complete node reference", "refresh":"After successful configuration, query new pins and complete identities before blueprint.connect; dynamic signatures are authoritative and incompatible existing edges cause NeedsRebind, never silently removed.", "receipt":"prepare, review, apply then operation.ack for each determinate terminal receipt"},
-        "compatibility":{"program_features_minimum_project_epoch":9,"embedded_behavior_minimum_project_epoch":8,"ui_schema_version":4,"blueprint_schema_version":3,"scene_schema_version":6,"legacy":"The original 17 templates retain LegacyMain support. Definition declarations and M3 program templates require definition context; no silent format upgrade. Use formal domain migration review when NeedsMigration is returned."},
+        "compatibility":{"program_features_minimum_project_epoch":9,"embedded_behavior_minimum_project_epoch":8,"reuse_features_minimum_project_epoch":11,"reuse_operation_intent_version":9,"ui_schema_version":5,"blueprint_schema_version":4,"scene_schema_version":7,"prefab_schema_version":7,"legacy":"The original 17 templates retain LegacyMain support. Definition declarations and M3 program templates require definition context; no silent format upgrade. Use formal domain migration review when NeedsMigration is returned."},
         "execution_budget":{"steps_per_invocation":budget.steps,"call_depth":budget.depth,"retained_bytes_per_invocation":budget.retained_bytes,"single_value_bytes":budget.value_bytes,"scope":"Shared across Yield, suspension, resume and child calls; scheduler slices never reset these limits."},
         "value_identity":"Live object handles carry run/owner/object category/generation; resource values carry frozen project/resource/version identity. Object or UUID strings are not live handles. Bindings resolve inside the registered instance.",
         "runtime_contract":"Effects require flow activation; query and variable reads invalidate on state epoch. Functions may Yield but cannot suspend; tasks/handlers may wait. Private variables and lifecycle events are owner scoped, cross-instance events require an exported interface. No runtime author document mutation."
@@ -425,6 +482,7 @@ pub fn bundle() -> Value {
     bundle["import3d"] = json!({"tools":super::import_protocol::inputs().into_iter().map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["project_lifecycle"] = json!({"tools":super::lifecycle_protocol::inputs().into_iter().map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["runtime"] = super::runtime_schema::bundle();
+    bundle["m7_authoring"] = m7_inventory();
     bundle["blueprint_program"] = program_inventory();
     bundle["behavior_operation_schema"] =
         serde_json::to_value(blueprint_editor::behavior::behavior_operation_schema())
@@ -475,7 +533,8 @@ mod tests {
             .iter()
             .map(|v| v["properties"]["command"]["const"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 21);
+        assert_eq!(names.len(), 22);
+        assert!(names.contains("extract_domain_artifact"));
         assert_eq!(
             definitions["BridgePreparedCommand"]["oneOf"]
                 .as_array()
@@ -548,7 +607,7 @@ mod tests {
                 destination: parent.clone(),
             },
             ProjectCommand::ImportFiles {
-                destination: parent,
+                destination: parent.clone(),
                 files: vec![cell_project::ProjectImportFile {
                     name: "bytes".into(),
                     bytes: vec![0, 255],
@@ -565,7 +624,17 @@ mod tests {
             },
             ProjectCommand::ApplySemanticAction {
                 asset,
-                request: semantic,
+                request: semantic.clone(),
+            },
+            ProjectCommand::ExtractDomainArtifact {
+                asset,
+                request: cell_semantics::SemanticActionRequest {
+                    operation: "behavior.extract_shared".parse().unwrap(),
+                    ..semantic
+                },
+                destination: parent.clone(),
+                name: "Shared Library".into(),
+                pin_new_reference: true,
             },
             ProjectCommand::CommitWorkingCopy {
                 asset,
@@ -787,7 +856,10 @@ mod program_inventory_tests {
             inventory["host_support"]["catalog_is_runtime_availability"],
             false
         );
-        assert_eq!(inventory["host_support"]["status"], "declaration_only");
+        assert_eq!(
+            inventory["host_support"]["status"],
+            "registered_host_required"
+        );
         assert_eq!(
             inventory["runtime_id_prefixes"]["run"],
             blueprint::RunId::PREFIX
@@ -879,4 +951,17 @@ mod program_inventory_tests {
                 .any(|p| p["type"] == "resource")
         );
     }
+}
+
+fn m7_inventory() -> Value {
+    json!({
+        "authority":"All listed edits use the current formal domain adapter, command.prepare original revisions, opaque apply and operation.ack; no body/source/clipboard/file-writing path. Per-asset document.discover schema and current node affordances decide availability, complete identities and literal constraints.",
+        "library":{"create_kind":blueprint_editor::library_document::library_asset_kind(),"domain":"cell.blueprint_library","query":"Query the real Library definition before behavior.source_set; code Definition/Graph/Type IDs belong to Library, while BindingOwner/Slot/local objects belong to the concrete UI/Scene/Prefab host.","extraction":{"command":"extract_domain_artifact","request_operation":"behavior.extract_shared","request_target":"current behavior.attachment reference","request_arguments":{},"fields":["asset","request","destination","name","pin_new_reference"],"atomic":"Review complete source update plus new Library in one Project prepared Diff; ordinary apply_semantic_action cannot extract."}},
+        "attachment_operation_schema":blueprint_editor::attachment_authoring::attachment_operation_schema(),
+        "type_operation_schema":blueprint_editor::type_authoring::schema(),
+        "local_operation_schema":blueprint_editor::local_authoring::schema(),
+        "composition":{"domain":"cell.ui","discover":"Query source root and target Slot/public exports; ui.resource_instance_create/rebind and ui.layout_set use complete returned references. Discover the exact ui.resource schema, overrides and declared Public Slot capabilities. ResourceInstance is an opaque derived subtree; inherited children are not editable outer author nodes. Public runtime slot handles are declared capabilities, never private widget strings."},
+        "typed_values":"Nominal array/struct/enum and local type members are selected using complete SemanticRef; imported types include qualified code source/version. Compound AuthorValue uses the namespaced behavior.kind/value formal schema. Use adapter discovery for current fields/variants and bounded literals; no Any↔nominal cast.",
+        "public_tasks":"InterfaceKind task accepts multiple stable typed input/output ports; configure imports from trusted actual public_signature query and select code symbol separately from endpoint Slot. Cross-owner task executes on target FIFO with causal HostTask receipt, cancellation and bounded recursion; never embeds a foreign graph into caller VM.",
+        "debug":"Private run.debug.* tools require independent explicit write/debug grant even for frames/variables. Full frozen closure permissions and exact run/session/lease are rechecked. Runtime reads never write author history."})
 }

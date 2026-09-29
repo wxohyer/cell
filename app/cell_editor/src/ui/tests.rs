@@ -307,6 +307,16 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                 ActivityTarget::PrimarySideBar
             ),
             (
+                "ui-resource-author".into(),
+                ActivityGroup::Primary,
+                ActivityTarget::PrimarySideBar,
+            ),
+            (
+                "behavior-reuse".into(),
+                ActivityGroup::Primary,
+                ActivityTarget::PrimarySideBar,
+            ),
+            (
                 "project".into(),
                 ActivityGroup::Primary,
                 ActivityTarget::Panel,
@@ -352,7 +362,9 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
         vec![
             "scene-hierarchy-view",
             "ui-hierarchy-view",
-            "blueprint-hierarchy-view"
+            "blueprint-hierarchy-view",
+            "ui-resource-author",
+            "behavior-reuse",
         ]
     );
     assert_eq!(secondary, vec!["properties".to_owned()]);
@@ -384,7 +396,7 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                         host.pages()
                             .iter()
                             .map(|page| page.key.as_str())
-                            .eq(["project"])
+                            .eq(["project", "debugger"])
                             && host.page_is_movable("project")
                     })
             })

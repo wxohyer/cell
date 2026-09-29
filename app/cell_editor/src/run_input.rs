@@ -77,13 +77,71 @@ impl Default for RunInputLimits {
 fn error(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSessionPortError {
     ProjectSessionPortError::new(code, "resolve run input", message)
 }
+/// Retry only one immutable read stage. Requests, cancellation and caller baseline
+/// stay unchanged; successfully read closure members are never replayed.
+pub(crate) async fn read_with_backoff<T, F, Fut>(
+    context: &OperationContext,
+    mut read: F,
+) -> Result<T, ProjectSessionPortError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, ProjectSessionPortError>>,
+{
+    for attempt in 0..=8 {
+        context
+            .check(0)
+            .map_err(|e| error(ProjectSessionErrorCode::Cancelled, e.to_string()))?;
+        match read().await {
+            Err(cause) if cause.code() == ProjectSessionErrorCode::Busy && attempt < 8 => {
+                let milliseconds = 16u32 << attempt.min(3);
+                #[cfg(not(target_arch = "wasm32"))]
+                std::thread::sleep(std::time::Duration::from_millis(milliseconds as u64));
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let promise = js_sys::Promise::new(&mut |resolve, reject| {
+                        if let Some(window) = web_sys::window() {
+                            if let Err(cause) = window
+                                .set_timeout_with_callback_and_timeout_and_arguments_0(
+                                    &resolve,
+                                    milliseconds as i32,
+                                )
+                            {
+                                let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &cause);
+                            }
+                        } else {
+                            let _ = reject.call1(
+                                &wasm_bindgen::JsValue::UNDEFINED,
+                                &wasm_bindgen::JsValue::from_str(
+                                    "runtime read backoff requires a browser window",
+                                ),
+                            );
+                        }
+                    });
+                    wasm_bindgen_futures::JsFuture::from(promise)
+                        .await
+                        .map_err(|_| {
+                            error(
+                                ProjectSessionErrorCode::Unsupported,
+                                "runtime read backoff timer unavailable",
+                            )
+                        })?;
+                }
+            }
+            result => return result,
+        }
+    }
+    unreachable!("bounded immutable read returns on the last attempt")
+}
 fn domain_adapter(kind: &AssetKind) -> Option<Box<dyn ProjectDomainAdapter>> {
     Some(match kind {
         AssetKind::Blueprint => {
-            Box::new(blueprint_editor::BlueprintProjectAdapter::definition_authoring())
+            Box::new(blueprint_editor::BlueprintProjectAdapter::reuse_authoring())
         }
         AssetKind::Scene => Box::new(scene_editor::SceneProjectAdapter::new_behavior()),
         AssetKind::Prefab => Box::new(scene_editor::PrefabProjectAdapter::new_behavior()),
+        AssetKind::Custom(name) if name == "blueprint_library" => {
+            Box::new(blueprint_editor::BlueprintLibraryProjectAdapter::new())
+        }
         AssetKind::Custom(name) if name == "ui" => {
             Box::new(ui_editor::UiProjectAdapter::behavior_authoring())
         }
@@ -104,13 +162,14 @@ pub async fn resolve_main(
     context: OperationContext,
 ) -> Result<FrozenRunInput, ProjectSessionPortError> {
     let project = session.manifest().project_id;
-    let entry = session
-        .query_entrypoint(ProjectEntrypointQuery {
-            project,
-            expected_revision: expected,
-            role: "main".into(),
-        })
-        .await?;
+    let cursor =
+        read_with_backoff(&context, || std::future::ready(session.author_cursor())).await?;
+    let query = ProjectEntrypointQuery {
+        project,
+        expected_revision: expected,
+        role: "main".into(),
+    };
+    let entry = read_with_backoff(&context, || session.query_entrypoint(query.clone())).await?;
     let main = entry
         .entry
         .ok_or_else(|| error(ProjectSessionErrorCode::NotFound, "项目没有 main 入口"))?;
@@ -122,7 +181,14 @@ pub async fn resolve_main(
             "main 入口类型未实现",
         ));
     }
-    resolve_asset(session, main.asset, expected, policy, limits, context).await
+    let input = resolve_asset(session, main.asset, expected, policy, limits, context).await?;
+    if input.author_cursor != cursor {
+        return Err(error(
+            ProjectSessionErrorCode::RevisionConflict,
+            "main 读取期间作者游标已变化",
+        ));
+    }
+    Ok(input)
 }
 pub async fn resolve_asset(
     session: &dyn ProjectSessionPort,
@@ -149,8 +215,14 @@ pub async fn resolve_asset(
         ));
     }
     let project = session.manifest().project_id;
-    let catalog = session.current_catalog()?;
-    let current = session.current_explorer_snapshot()?;
+    let author_cursor =
+        read_with_backoff(&context, || std::future::ready(session.author_cursor())).await?;
+    let catalog =
+        read_with_backoff(&context, || std::future::ready(session.current_catalog())).await?;
+    let current = read_with_backoff(&context, || {
+        std::future::ready(session.current_explorer_snapshot())
+    })
+    .await?;
     if current.project_id != project
         || current.generation != expected.value()
         || catalog.project_id != project
@@ -160,8 +232,10 @@ pub async fn resolve_asset(
             "运行读取开始时项目版本已变化",
         ));
     }
-    let author_cursor = session.author_cursor()?;
-    let root_meta = session.read_asset_metadata(project, root, expected).await?;
+    let root_meta = read_with_backoff(&context, || {
+        session.read_asset_metadata(project, root, expected)
+    })
+    .await?;
     let root_key = FrozenAssetKey {
         asset: root,
         pinned: if policy == RunReadPolicy::SavedPublished {
@@ -202,9 +276,10 @@ pub async fn resolve_asset(
                 "运行依赖闭包超出预算",
             ));
         }
-        let metadata = session
-            .read_asset_metadata(project, key.asset, expected)
-            .await?;
+        let metadata = read_with_backoff(&context, || {
+            session.read_asset_metadata(project, key.asset, expected)
+        })
+        .await?;
         if required_kind
             .as_ref()
             .is_some_and(|kind| kind != &metadata.kind)
@@ -224,19 +299,18 @@ pub async fn resolve_asset(
         });
         let (bytes, domain, author_revision, dirty, references, saved_revision) =
             if let Some(revision) = published {
-                let blob = session
-                    .read_resource_blob(
-                        ProjectResourceBlobRequest {
-                            project,
-                            asset: key.asset,
-                            revision,
-                            role: "content".into(),
-                            max_bytes: limits.document_bytes,
-                            expected_project_revision: Some(expected),
-                        },
-                        context.clone(),
-                    )
-                    .await?;
+                let request = ProjectResourceBlobRequest {
+                    project,
+                    asset: key.asset,
+                    revision,
+                    role: "content".into(),
+                    max_bytes: limits.document_bytes,
+                    expected_project_revision: Some(expected),
+                };
+                let blob = read_with_backoff(&context, || {
+                    session.read_resource_blob(request.clone(), context.clone())
+                })
+                .await?;
                 let (domain, references) = if let Some(adapter) = adapter.as_ref() {
                     adapter.validate_document(&blob.bytes).map_err(|e| {
                         error(ProjectSessionErrorCode::InvalidRequest, e.to_string())
@@ -252,17 +326,16 @@ pub async fn resolve_asset(
                 };
                 (blob.bytes, domain, None, false, references, Some(revision))
             } else {
-                let author = session
-                    .read_author_document(
-                        ProjectAuthorDocumentRequest {
-                            project,
-                            asset: key.asset,
-                            expected_project_revision: expected,
-                            max_bytes: limits.document_bytes,
-                        },
-                        context.clone(),
-                    )
-                    .await?;
+                let request = ProjectAuthorDocumentRequest {
+                    project,
+                    asset: key.asset,
+                    expected_project_revision: expected,
+                    max_bytes: limits.document_bytes,
+                };
+                let author = read_with_backoff(&context, || {
+                    session.read_author_document(request.clone(), context.clone())
+                })
+                .await?;
                 if author.project != project
                     || author.asset != key.asset
                     || author.project_revision != expected
@@ -359,13 +432,14 @@ pub async fn resolve_asset(
             let pinned =
                 if policy == RunReadPolicy::SavedPublished && reference.pinned_revision.is_none() {
                     Some(
-                        session
-                            .read_asset_metadata(project, reference.asset, expected)
-                            .await?
-                            .saved_revision
-                            .ok_or_else(|| {
-                                error(ProjectSessionErrorCode::InvalidRequest, "发布依赖尚未保存")
-                            })?,
+                        read_with_backoff(&context, || {
+                            session.read_asset_metadata(project, reference.asset, expected)
+                        })
+                        .await?
+                        .saved_revision
+                        .ok_or_else(|| {
+                            error(ProjectSessionErrorCode::InvalidRequest, "发布依赖尚未保存")
+                        })?,
                     )
                 } else {
                     reference.pinned_revision
@@ -397,20 +471,23 @@ pub async fn resolve_asset(
             },
         );
     }
-    let current = session.current_explorer_snapshot()?;
+    let current = read_with_backoff(&context, || {
+        std::future::ready(session.current_explorer_snapshot())
+    })
+    .await?;
     if current.project_id != project || current.generation != expected.value() {
         return Err(error(
             ProjectSessionErrorCode::RevisionConflict,
             "运行读取期间项目已变化，候选已丢弃",
         ));
     }
-    if let Some(cursor) = author_cursor {
-        if session.author_cursor()? != Some(cursor) {
-            return Err(error(
-                ProjectSessionErrorCode::RevisionConflict,
-                "运行读取期间作者游标已变化",
-            ));
-        }
+    if read_with_backoff(&context, || std::future::ready(session.author_cursor())).await?
+        != author_cursor
+    {
+        return Err(error(
+            ProjectSessionErrorCode::RevisionConflict,
+            "运行读取期间作者游标已变化",
+        ));
     }
     let summary:Vec<_>=assets.iter().map(|(key,asset)| {
         let blobs:Vec<_> = asset.blobs.iter().map(|(role,blob)|serde_json::json!({"role":role,"hash":blob.hash,"bytes":blob.bytes})).collect();
@@ -474,19 +551,18 @@ impl FrozenRunInput {
                 "运行单份载荷超出冻结预算",
             ));
         }
-        let blob = session
-            .read_resource_blob(
-                ProjectResourceBlobRequest {
-                    project: self.project,
-                    asset: key.asset,
-                    revision,
-                    role: role.into(),
-                    max_bytes: expected.bytes,
-                    expected_project_revision: None,
-                },
-                context,
-            )
-            .await?;
+        let request = ProjectResourceBlobRequest {
+            project: self.project,
+            asset: key.asset,
+            revision,
+            role: role.into(),
+            max_bytes: expected.bytes,
+            expected_project_revision: None,
+        };
+        let blob = read_with_backoff(&context, || {
+            session.read_resource_blob(request.clone(), context.clone())
+        })
+        .await?;
         if blob.project != self.project
             || blob.asset != key.asset
             || blob.revision != revision

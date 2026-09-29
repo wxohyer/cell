@@ -14,17 +14,17 @@ pub const SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION: u32 = 2;
 pub const SCENE_RUNTIME_SCHEMA_VERSION: u32 = 3;
 pub const SCENE_GAUSSIAN_SCHEMA_VERSION: u32 = 5;
 pub const SCENE_BEHAVIOR_SCHEMA_VERSION: u32 = 6;
+pub const SCENE_REUSE_SCHEMA_VERSION: u32 = 7;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SceneDocument {
     pub schema_version: u32,
     pub name: String,
     pub roots: Vec<SceneEntityId>,
     pub entities: BTreeMap<SceneEntityId, SceneEntity>,
     pub components: BTreeMap<SceneComponentId, SceneComponent>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub behavior: Option<super::SceneEmbeddedBehavior>,
+    pub attachment: Option<super::SceneBehaviorAttachment>,
 }
 
 impl SceneDocument {
@@ -36,6 +36,7 @@ impl SceneDocument {
             entities: BTreeMap::new(),
             components: BTreeMap::new(),
             behavior: None,
+            attachment: None,
         }
     }
 
@@ -74,6 +75,26 @@ impl SceneDocument {
         }
         let mut upgraded = self.migrate_gaussian()?.unwrap_or_else(|| self.clone());
         upgraded.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
+        upgraded.validate()?;
+        Ok(Some(upgraded))
+    }
+
+    /// Explicit migration only; the Project adapter supplies one identity mapping for
+    /// both saved and dirty images of the same owner.
+    pub fn migrate_reuse(
+        &self,
+        slot: blueprint_definition::BehaviorSlotId,
+    ) -> Result<Option<Self>, SceneDocumentError> {
+        self.validate()?;
+        if self.schema_version >= SCENE_REUSE_SCHEMA_VERSION {
+            return Ok(None);
+        }
+        let mut upgraded = self.migrate_behavior()?.unwrap_or_else(|| self.clone());
+        upgraded.schema_version = SCENE_REUSE_SCHEMA_VERSION;
+        upgraded.attachment = upgraded
+            .behavior
+            .take()
+            .map(|behavior| blueprint_definition::BehaviorAttachment::from_inline(slot, behavior));
         upgraded.validate()?;
         Ok(Some(upgraded))
     }
@@ -359,7 +380,7 @@ impl SceneDocument {
     }
 
     pub fn validate(&self) -> Result<(), SceneDocumentError> {
-        if !matches!(self.schema_version, 1..=6) {
+        if !matches!(self.schema_version, 1..=7) {
             return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
         }
         self.validate_material_bindings()?;

@@ -577,6 +577,7 @@ fn schema_three_migration_copy_and_exact_resource_versions_are_preserved() {
     assert_eq!(adapter.minimum_document_epoch(&migration.bytes).unwrap(), 8);
     let other = ids.generate();
     document.behavior.definition.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: other,
         name: "B".into(),
         data: GraphData::default(),

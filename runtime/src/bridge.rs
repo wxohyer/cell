@@ -36,37 +36,43 @@ impl RuntimeHost<'_> {
     }
     fn values(&self, values: &HostValues) -> Result<(), String> {
         for value in values.values() {
-            if let Value::Resource(resource) = value {
-                self.session
-                    .validate_resource(*resource)
-                    .map_err(|error| error.to_string())?;
-            }
-            if let Value::Handle(handle) = value {
-                self.session
-                    .validate_handle(*handle)
-                    .map_err(|e| e.to_string())?;
+            self.session
+                .validate_value_references(value)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+    fn parameters(
+        &self,
+        scope: &InvocationScope,
+        values: &HostValues,
+        ports: &[HostParameter],
+    ) -> Result<(), String> {
+        Self::typed_references(values, ports)?;
+        let record = self
+            .session
+            .instance(scope.instance)
+            .map_err(|error| error.to_string())?;
+        for port in ports {
+            if matches!(port.ty, ValueType::Typed(_)) {
+                let value = values
+                    .get(&port.name)
+                    .ok_or_else(|| "typed Host parameter is missing".to_owned())?;
+                validate_typed_value(
+                    &record.program.types,
+                    port.ty,
+                    value,
+                    self.session.value_limits(),
+                )?;
             }
         }
         Ok(())
     }
     fn private_targets(&self, scope: &InvocationScope, values: &HostValues) -> Result<(), String> {
         for value in values.values() {
-            if let Value::Handle(RuntimeHandle::Object(object)) = value {
-                if object.owner != scope.owner
-                    && matches!(
-                        object.kind,
-                        ObjectKind::UiWidget
-                            | ObjectKind::Entity
-                            | ObjectKind::Component
-                            | ObjectKind::Animator
-                    )
-                {
-                    return Err(
-                        "cross-owner private object access requires a public interface invocation"
-                            .into(),
-                    );
-                }
-            }
+            self.session
+                .validate_private_targets(scope, value)
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }
@@ -77,6 +83,41 @@ impl RuntimeHost<'_> {
     }
 }
 impl Host for RuntimeHost<'_> {
+    fn validate_local_value(
+        &mut self,
+        scope: &InvocationScope,
+        value: &Value,
+    ) -> Result<(), String> {
+        self.scope(scope)?;
+        self.session
+            .validate_value_references(value)
+            .map_err(|e| e.to_string())?;
+        self.session
+            .validate_private_targets(scope, value)
+            .map_err(|e| e.to_string())
+    }
+
+    fn debug_install_identity(
+        &self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+    ) -> Result<Option<DebugInstallIdentity>, String> {
+        if self.session.debug.stepping != Some(*scope) {
+            return Ok(None);
+        }
+        let identity = self.dispatcher.debug_install_identity(scope, call)?;
+        if identity.as_ref().is_some_and(|identity| {
+            identity.scope != *scope
+                || identity.call != *call
+                || identity
+                    .ticket
+                    .is_some_and(|ticket| ticket.instance != scope.instance)
+        }) {
+            return Err("Host installation identity differs from selected VM effect".into());
+        }
+        Ok(identity)
+    }
+
     fn publish_messages(
         &mut self,
         scope: &InvocationScope,
@@ -180,7 +221,7 @@ impl Host for RuntimeHost<'_> {
     fn begin_public_call(
         &mut self,
         scope: &InvocationScope,
-        _: &EffectCallId,
+        call: &EffectCallId,
         import: blueprint_definition::ImportId,
         target: RuntimeHandle,
         values: NamedValues,
@@ -191,7 +232,7 @@ impl Host for RuntimeHost<'_> {
             .resolve_public_setter(scope.instance, import, target)
             .map_err(|e| e.to_string())?;
         self.session
-            .begin_public_request(*scope, lease, values)
+            .begin_public_request_at(*scope, Some(call.clone()), lease, values)
             .map_err(|e| e.to_string())
     }
     fn subscribe_public_signal(
@@ -227,11 +268,6 @@ impl Host for RuntimeHost<'_> {
         value: Value,
     ) -> Result<(), String> {
         self.scope(scope)?;
-        if let Value::Handle(handle) = &value {
-            self.session
-                .validate_handle(*handle)
-                .map_err(|e| e.to_string())?;
-        }
         self.session
             .set_variable(scope.instance, id, value)
             .map_err(|e| e.to_string())
@@ -254,14 +290,10 @@ impl Host for RuntimeHost<'_> {
             .get(&id)
             .cloned()
             .ok_or_else(|| "binding is not in this instance".to_owned())?;
-        if let Value::Handle(handle) = value {
-            self.session
-                .validate_handle(handle)
-                .map_err(|e| e.to_string())?;
-            Ok(Value::Handle(handle))
-        } else {
-            Ok(value)
-        }
+        self.session
+            .validate_value_references(&value)
+            .map_err(|e| e.to_string())?;
+        Ok(value)
     }
     fn emit_event(
         &mut self,
@@ -309,11 +341,11 @@ impl Host for RuntimeHost<'_> {
     ) -> Result<HostValues, String> {
         self.scope(scope)?;
         let spec = self.spec(op)?;
-        Self::typed_references(&args, &spec.inputs)?;
+        self.parameters(scope, &args, &spec.inputs)?;
         self.values(&args)?;
         self.private_targets(scope, &args)?;
         let output = self.dispatcher.query(scope, call, op, args)?;
-        Self::typed_references(&output, &spec.outputs)?;
+        self.parameters(scope, &output, &spec.outputs)?;
         self.values(&output)?;
         Ok(output)
     }
@@ -342,11 +374,11 @@ impl Host for RuntimeHost<'_> {
             return Err("lifecycle operations cannot recurse during synchronous cleanup".into());
         }
         let spec = self.spec(op)?;
-        Self::typed_references(&args, &spec.inputs)?;
+        self.parameters(scope, &args, &spec.inputs)?;
         self.values(&args)?;
         self.private_targets(scope, &args)?;
         let output = self.dispatcher.command(scope, call, op, args)?;
-        Self::typed_references(&output, &spec.outputs)?;
+        self.parameters(scope, &output, &spec.outputs)?;
         self.values(&output)?;
         if let Some(instance) = self.session.instances.get_mut(&scope.instance.instance) {
             instance.state_epoch = instance
@@ -368,7 +400,7 @@ impl Host for RuntimeHost<'_> {
             return Err("async Host work is forbidden during synchronous cleanup".into());
         }
         let spec = self.spec(op)?;
-        Self::typed_references(&args, &spec.inputs)?;
+        self.parameters(scope, &args, &spec.inputs)?;
         self.values(&args)?;
         self.private_targets(scope, &args)?;
         let lifetime = self.dispatcher.task_lifetime(scope, op);
@@ -408,7 +440,7 @@ impl Host for RuntimeHost<'_> {
         {
             return;
         }
-        if self.session.cancel_public_ticket(ticket) {
+        if self.session.cancel_public_ticket(ticket, self.dispatcher) {
             return;
         }
         self.dispatcher.cancel_task(scope, ticket);

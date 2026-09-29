@@ -36,11 +36,26 @@ pub(crate) enum AuthorStartGate {
     Pending,
 }
 pub(crate) struct PreparingRun {
+    pub debug_on_start: bool,
     pub sequence: u64,
     pub project: db::ProjectId,
     pub session_generation: u64,
     pub token: cell_storage::CancellationToken,
     pub graph: Option<crate::blueprint_actions::BlueprintEditContext>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct RunStartIdentity {
+    pub sequence: u64,
+    pub project: db::ProjectId,
+    pub project_revision: cell_project::ProjectRevision,
+    pub session_generation: u64,
+    pub author_cursor: Option<cell_project::ProjectEditCursor>,
+}
+pub(crate) struct DeferredRunInput {
+    pub sequence: u64,
+    pub input: Arc<PreparedRunInput>,
+    pub retries: u8,
+    pub retry_at: web_time::Instant,
 }
 pub(crate) struct ApplicationRunUi {
     pub shared: SharedApplicationRun,
@@ -49,6 +64,8 @@ pub(crate) struct ApplicationRunUi {
     pub next_sequence: u64,
     pub view: Option<eui::WidgetId>,
     pub status: String,
+    /// The bounded local diagnostic currently published to Workbench chrome.
+    pub visible_diagnostic: Option<String>,
     pub gate: AuthorStartGate,
     pub bound_session_generation: Option<u64>,
     pub retired_scene_images: Vec<cell_graphics::paint_image::ExternalImageId>,
@@ -63,6 +80,8 @@ pub(crate) struct ApplicationRunUi {
     )>,
     pub scene_read_active: Option<(blueprint::RunId, u64)>,
     pub automation_start_outcome: Option<(u64, Result<(), String>)>,
+    pub automation_start_identity: Option<RunStartIdentity>,
+    pub deferred_start_input: Option<DeferredRunInput>,
 }
 impl Default for ApplicationRunUi {
     fn default() -> Self {
@@ -73,6 +92,7 @@ impl Default for ApplicationRunUi {
             next_sequence: 0,
             view: None,
             status: String::new(),
+            visible_diagnostic: None,
             gate: AuthorStartGate::Ready,
             bound_session_generation: None,
             retired_scene_images: Vec::new(),
@@ -80,6 +100,8 @@ impl Default for ApplicationRunUi {
             scene_read_queue: VecDeque::new(),
             scene_read_active: None,
             automation_start_outcome: None,
+            automation_start_identity: None,
+            deferred_start_input: None,
         }
     }
 }
@@ -96,6 +118,7 @@ impl Drop for ApplicationRunUi {
 impl ApplicationRunUi {
     pub fn needs_frame(&self) -> bool {
         self.tasks.is_pending()
+            || self.deferred_start_input.is_some()
             || self.scene_tasks.is_pending()
             || !self.scene_read_queue.is_empty()
             || self.shared.borrow().as_ref().is_some_and(|live| {

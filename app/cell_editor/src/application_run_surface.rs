@@ -435,6 +435,65 @@ impl Widget for ApplicationRunSurface {
             ctx.release_pointer();
             return;
         }
+        if let UiEventKind::FocusNavigation(direction) = event.kind {
+            if !ctx.is_focused() || live.run.observe().state != RunState::Running {
+                return;
+            }
+            let mut regions = live
+                .regions
+                .iter()
+                .map(|(owner, rect)| (*owner, *rect))
+                .collect::<Vec<_>>();
+            regions.sort_by(|a, b| {
+                a.1.min
+                    .x
+                    .total_cmp(&b.1.min.x)
+                    .then(a.1.min.y.total_cmp(&b.1.min.y))
+                    .then(a.1.width().total_cmp(&b.1.width()))
+            });
+            if direction == input::UiFocusNavigation::Previous {
+                regions.reverse();
+            }
+            let start = live
+                .focused
+                .and_then(|owner| regions.iter().position(|entry| entry.0 == owner))
+                .unwrap_or(0);
+            for (owner, rect) in regions.into_iter().skip(start) {
+                if live.focused.is_some_and(|old| old != owner) {
+                    Self::blur(live);
+                }
+                let Ok(lease) = live.host.input_lease(owner) else {
+                    continue;
+                };
+                let Ok(result) = live.host.update_with_lease(
+                    live.run.session_mut(),
+                    rect.size(),
+                    UiInput {
+                        window_focused: Some(true),
+                        ..Default::default()
+                    },
+                    Some(UiEventKind::FocusNavigation(direction)),
+                    lease,
+                ) else {
+                    continue;
+                };
+                if result.navigation_consumed {
+                    live.focused = Some(owner);
+                    self.composition = None;
+                    self.pending_commit = None;
+                    self.capture = None;
+                    ctx.release_pointer();
+                    Self::collect_platform(live, owner, rect, result.frame);
+                    self.dirty = true;
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                    return;
+                }
+            }
+            // Leave the original outer focus traversal available at the end.
+            Self::blur(live);
+            return;
+        }
         let mut input = UiInput {
             window_focused: Some(true),
             ..Default::default()
@@ -536,7 +595,8 @@ impl Widget for ApplicationRunSurface {
             UiEventKind::Key(_)
             | UiEventKind::Text(_)
             | UiEventKind::Ime(_)
-            | UiEventKind::Command(_) => {
+            | UiEventKind::Command(_)
+            | UiEventKind::FocusNavigation(_) => {
                 if !ctx.is_focused() {
                     return;
                 }
@@ -557,22 +617,27 @@ impl Widget for ApplicationRunSurface {
         };
         let rect = live.regions[&owner];
         if let Ok(lease) = live.host.input_lease(owner) {
+            let input_origin = live
+                .host
+                .effective_focused_owner(owner)
+                .and_then(|leaf| live.host.input_lease(leaf).ok())
+                .unwrap_or(lease);
             match &semantic {
                 Some(UiEventKind::Ime(event)) if !event.preedit.is_empty() => {
-                    self.composition = Some(lease);
+                    self.composition = Some(input_origin);
                     self.pending_commit = None;
                 }
                 Some(UiEventKind::Ime(_)) => {
-                    let origin = self.composition.or(Some(lease));
-                    self.pending_commit = Some(origin.filter(|origin| *origin == lease));
-                    if origin != Some(lease) {
+                    let origin = self.composition.or(Some(input_origin));
+                    self.pending_commit = Some(origin.filter(|origin| *origin == input_origin));
+                    if origin != Some(input_origin) {
                         ctx.stop_propagation();
                         return;
                     }
                 }
                 Some(UiEventKind::Text(_)) => {
                     if let Some(origin) = self.pending_commit.take() {
-                        if origin != Some(lease) {
+                        if origin != Some(input_origin) {
                             ctx.stop_propagation();
                             return;
                         }
@@ -588,6 +653,15 @@ impl Widget for ApplicationRunSurface {
                 semantic,
                 lease,
             ) {
+                if matches!(event.kind, UiEventKind::FocusNavigation(_)) {
+                    if !result.navigation_consumed {
+                        return;
+                    }
+                    self.composition = None;
+                    self.pending_commit = None;
+                    self.capture = None;
+                    ctx.release_pointer();
+                }
                 Self::collect_platform(live, owner, rect, result.frame);
                 if self
                     .capture
@@ -621,7 +695,7 @@ mod tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-    fn fixture() -> (
+    pub(super) fn fixture() -> (
         SharedApplicationRun,
         eui::UiRuntime,
         OwnerHandle,
@@ -714,7 +788,10 @@ mod tests {
         runtime.update(Vec2::new(900., 500.));
         (shared, runtime, main, right, node, bytes)
     }
-    fn frame(runtime: &mut eui::UiRuntime, collector: &mut input::UiInputCollector) -> UiFrame {
+    pub(super) fn frame(
+        runtime: &mut eui::UiRuntime,
+        collector: &mut input::UiInputCollector,
+    ) -> UiFrame {
         runtime.update_with_input(
             Vec2::new(900., 500.),
             &collector.next_frame_with_delta(None, 1. / 60.),
@@ -1006,5 +1083,33 @@ mod tests {
         assert!(runtime.update(Vec2::new(900., 500.)).actions.is_empty());
         assert_eq!(text(&shared, main, node), "paste");
         assert!(!shared.borrow().as_ref().unwrap().flush_input);
+    }
+}
+
+#[cfg(test)]
+mod native_navigation_tests {
+    use super::tests::{fixture, frame};
+    use super::*;
+    #[test]
+    fn canonical_native_tab_and_shift_tab_delegate_between_two_real_regions() {
+        let (shared, mut runtime, main, right, _, _) = fixture();
+        let surface = runtime.scene().root().id();
+        runtime.focus_widget(surface);
+        runtime.update(Vec2::new(900., 500.));
+        let mut collector = input::UiInputCollector::default();
+        collector.key_input(input::UiInputKey::Tab, true, false);
+        frame(&mut runtime, &mut collector);
+        assert_eq!(shared.borrow().as_ref().unwrap().focused, Some(main));
+        collector.key_input(input::UiInputKey::Tab, true, false);
+        frame(&mut runtime, &mut collector);
+        assert_eq!(shared.borrow().as_ref().unwrap().focused, Some(right));
+        collector.modifiers_changed(winit::keyboard::ModifiersState::SHIFT);
+        collector.key_input(input::UiInputKey::Tab, true, false);
+        frame(&mut runtime, &mut collector);
+        assert_eq!(shared.borrow().as_ref().unwrap().focused, Some(main));
+        let live = shared.borrow();
+        let live = live.as_ref().unwrap();
+        assert!(live.host.driver(main).unwrap().scene().is_window_focused());
+        assert!(!live.host.driver(right).unwrap().scene().is_window_focused());
     }
 }

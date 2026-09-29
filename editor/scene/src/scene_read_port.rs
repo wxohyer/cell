@@ -155,6 +155,35 @@ pub trait SceneSnapshotReadPort {
         revision: ProjectRevision,
     ) -> Result<SceneProjectionCatalog, Error>;
     fn check_generation(&self, project: ProjectId, revision: ProjectRevision) -> Result<(), Error>;
+    /// Async plans may override scheduling while retaining the same authorized query.
+    /// The default never retries or sleeps and delegates to the synchronous contract.
+    fn catalog_async<'a>(
+        &'a self,
+        project: ProjectId,
+        revision: ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, SceneProjectionCatalog> {
+        Box::pin(async move {
+            context
+                .check(0)
+                .map_err(|e| Error::new(Code::Cancelled, "read scene catalog", e.to_string()))?;
+            self.catalog(project, revision)
+        })
+    }
+    fn check_generation_async<'a>(
+        &'a self,
+        project: ProjectId,
+        revision: ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, ()> {
+        Box::pin(async move {
+            context.check(0).map_err(|e| {
+                Error::new(Code::Cancelled, "check scene generation", e.to_string())
+            })?;
+            self.check_generation(project, revision)
+        })
+    }
+
     fn read<'a>(
         &'a self,
         project: ProjectId,

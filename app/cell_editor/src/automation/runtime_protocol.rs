@@ -153,11 +153,16 @@ impl RuntimeObjectRef {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RuntimeIntent {
+    Debug {
+        control: super::DebugIntent,
+    },
     CancelStart {
         sequence: u64,
     },
     Start {
         expected_revision: cell_project::ProjectRevision,
+        #[serde(default)]
+        debug: bool,
     },
     Pause {
         run: blueprint::RunId,
@@ -193,6 +198,7 @@ fn required_optional_run<'de, D: serde::Deserializer<'de>>(
 impl RuntimeIntent {
     pub fn operation(&self) -> &'static str {
         match self {
+            Self::Debug { control } => control.operation(),
             Self::CancelStart { .. } => "run.cancel_start",
             Self::Start { .. } => "run.start",
             Self::Pause { .. } => "run.pause",
@@ -212,6 +218,7 @@ impl RuntimeIntent {
     }
     pub fn run(&self) -> Option<blueprint::RunId> {
         match self {
+            Self::Debug { control } => Some(control.run()),
             Self::CancelStart { .. } | Self::Start { .. } => None,
             Self::Pause { run } | Self::Resume { run } | Self::Stop { run } => Some(*run),
             Self::Observe { run } => *run,
@@ -220,6 +227,9 @@ impl RuntimeIntent {
         }
     }
     pub fn validate(&self) -> Result<(), BridgeError> {
+        if let Self::Debug { control } = self {
+            return control.validate();
+        }
         let invalid_generation = match self {
             Self::UiObserve { owner } => owner.generation == 0,
             Self::UiPerform { owner, target, .. } => {
@@ -338,6 +348,32 @@ pub fn tool_request(name: &str, args: serde_json::Value) -> Result<super::Reques
         .any(|(tool, ..)| *tool == name)
     {
         return Err(BridgeError::unsupported("unknown runtime tool"));
+    }
+    if name.starts_with("run.debug.") {
+        let mut object = args.as_object().cloned().ok_or_else(|| {
+            BridgeError::new("invalid_request", "debug arguments must be an object")
+        })?;
+        if object.contains_key("action") {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "debug action is selected by the declared tool",
+            ));
+        }
+        object.insert(
+            "action".into(),
+            serde_json::json!(name.strip_prefix("run.debug.").unwrap()),
+        );
+        let control: super::DebugIntent = serde_json::from_value(serde_json::Value::Object(object))
+            .map_err(|_| {
+                BridgeError::new(
+                    "invalid_request",
+                    "debug arguments must match the strict declared schema",
+                )
+            })?;
+        control.validate()?;
+        return Ok(super::Request::Runtime {
+            intent: RuntimeIntent::Debug { control },
+        });
     }
     let mut object = args.as_object().cloned().ok_or_else(|| {
         BridgeError::new("invalid_request", "runtime arguments must be an object")

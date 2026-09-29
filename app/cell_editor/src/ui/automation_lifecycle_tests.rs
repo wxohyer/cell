@@ -160,6 +160,7 @@ fn lifecycle_draft_and_pending_run_guards_do_not_even_dispatch() {
     use cell_id::IdGeneratorExt;
     app.application_run_ui.preparing = Some(crate::application_run_control::PreparingRun {
         sequence: 9,
+        debug_on_start: false,
         project: cell_id::SystemIdGenerator.generate(),
         session_generation: app.project_controller.application_session_generation(),
         token: Default::default(),

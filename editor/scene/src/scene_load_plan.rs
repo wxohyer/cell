@@ -721,7 +721,9 @@ impl SceneLoadPlan {
             loader.port,
             self.snapshot.project,
             self.snapshot.project_revision,
-        )?;
+            loader.context.clone(),
+        )
+        .await?;
         let before = loader.stats.descriptor_bytes_read;
         let old_limit = loader.limits.max_descriptor_bytes;
         loader.limits.max_descriptor_bytes = u64::MAX;
@@ -738,7 +740,9 @@ impl SceneLoadPlan {
             loader.port,
             self.snapshot.project,
             self.snapshot.project_revision,
+            loader.context.clone(),
         )
+        .await
     }
     async fn authorize_resource(
         &self,

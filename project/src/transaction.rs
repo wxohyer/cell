@@ -15,7 +15,7 @@ use crate::{
 };
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
+pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
     state: &ProjectResourceState,
     asset: AssetId,
     request: &cell_semantics::SemanticActionRequest,
@@ -25,6 +25,7 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
     principal: &cell_permission::PrincipalContext,
     baseline: Option<Vec<u8>>,
     ids: &mut G,
+    descriptors: &crate::ProjectDomainDescriptors,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
     let record = state
         .catalog
@@ -64,7 +65,13 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
             adapter.domain()
         )));
     }
-    let applied = adapter.apply_action(asset, &before_copy.bytes, before_copy.revision, request)?;
+    let applied = adapter.apply_action_with_sources(
+        asset,
+        &before_copy.bytes,
+        before_copy.revision,
+        request,
+        descriptors,
+    )?;
     adapter.validate_document(&applied.bytes)?;
     let source_reads =
         validate_domain_reference_details(state, principal, adapter, &applied.bytes)?;
@@ -252,6 +259,11 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
             });
             reverse.push(ProjectChange::EntryRemoved { target: entry.key });
             "project.resource.create"
+        }
+        ProjectCommand::ExtractDomainArtifact { .. } => {
+            return Err(invalid(
+                "domain extraction must use the domain preparation path",
+            ));
         }
         ProjectCommand::CreateAsset { parent, name, kind } => {
             let path = child_path(&after, parent, name)?;
@@ -919,7 +931,7 @@ fn rewrite_folder_prefix(
     Ok(())
 }
 
-fn child_path(
+pub(crate) fn child_path(
     state: &ProjectResourceState,
     parent: &ProjectEntryRef,
     name: &str,

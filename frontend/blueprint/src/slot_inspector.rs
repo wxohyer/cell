@@ -1,0 +1,889 @@
+//! Typed Slot Draft editor. Nested paths come from validated metadata, never raw IDs.
+use blueprint_editor::{
+    AuthorValue, FieldId, ImportId, PinType, TypeDeclaration, TypeDeclarationKind, VariantId,
+};
+use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
+use editor_ui_shared::{ParsedTemplate, TemplateInstance};
+use eui::{
+    Button, DeclarativeUi, Label, Select, SelectOption, TextInput, Theme, UiAction, UiActionKind,
+    UiActionValue, UiSelectionKey, WidgetRef,
+};
+use std::collections::BTreeMap;
+thread_local! {static FORM:ParsedTemplate=ParsedTemplate::parse("blueprint","slot-inspector",1,include_str!("../ui/slot-inspector.eui.xml"),"").expect("slot template");}
+#[derive(Clone, Default)]
+pub struct SlotTypes {
+    pub local: Vec<TypeDeclaration>,
+    pub imported: BTreeMap<ImportId, Vec<TypeDeclaration>>,
+    pub bindings: Vec<(String, blueprint_editor::BindingId, bool)>,
+}
+#[derive(Clone)]
+pub enum SlotEditorKind {
+    Value {
+        ty: PinType,
+        value: AuthorValue,
+        types: SlotTypes,
+    },
+    Resource(Vec<(String, SemanticValue)>),
+    Local(Vec<(String, SemanticRef)>),
+}
+#[derive(Clone)]
+pub struct SlotEntry {
+    pub target: SemanticRef,
+    pub label: String,
+    pub editor: SlotEditorKind,
+}
+#[derive(Clone)]
+enum PathPart {
+    Index(usize),
+    Field(FieldId),
+}
+#[derive(Clone)]
+struct ValuePath {
+    parts: Vec<PathPart>,
+    label: String,
+}
+#[derive(Clone)]
+pub struct SlotRequest {
+    pub target: SemanticRef,
+    pub operation: SemanticName,
+    pub arguments: BTreeMap<SemanticName, SemanticValue>,
+}
+pub struct SlotInspector {
+    template: TemplateInstance,
+    entries: Vec<SlotEntry>,
+    selected: usize,
+    draft: Option<AuthorValue>,
+    paths: Vec<ValuePath>,
+    path: usize,
+    choice: Option<usize>,
+    input: String,
+    error: Option<String>,
+    dirty: bool,
+    rebuild: bool,
+    staging: bool,
+    baseline_choices: Vec<Option<usize>>,
+    original_values: Vec<Option<AuthorValue>>,
+}
+fn name(s: &str) -> SemanticName {
+    s.parse().unwrap()
+}
+fn declaration(types: &SlotTypes, ty: PinType) -> Option<(&TypeDeclaration, Option<ImportId>)> {
+    match ty {
+        PinType::NamedType(id) => types.local.iter().find(|t| t.id == id).map(|d| (d, None)),
+        PinType::ImportedType { import, type_id } => types
+            .imported
+            .get(&import)?
+            .iter()
+            .find(|t| t.id == type_id)
+            .map(|d| (d, Some(import))),
+        _ => None,
+    }
+}
+fn qualify(ty: PinType, import: Option<ImportId>) -> PinType {
+    match (ty, import) {
+        (PinType::NamedType(type_id), Some(import)) => PinType::ImportedType { import, type_id },
+        _ => ty,
+    }
+}
+pub fn default_value(types: &SlotTypes, ty: PinType, depth: usize) -> Result<AuthorValue, String> {
+    default_value_bounded(types, ty, depth, &mut 0)
+}
+fn default_value_bounded(
+    types: &SlotTypes,
+    ty: PinType,
+    depth: usize,
+    budget: &mut usize,
+) -> Result<AuthorValue, String> {
+    *budget = budget.saturating_add(1);
+    if *budget > 16384 {
+        return Err("默认值超过 16384 节点预算".into());
+    }
+    if depth > 32 {
+        return Err("类型深度超出预算".into());
+    }
+    Ok(match ty {
+        PinType::Boolean => AuthorValue::Boolean(false),
+        PinType::Integer => AuthorValue::Integer(0),
+        PinType::Number => AuthorValue::Number(0.),
+        PinType::String => AuthorValue::String(String::new()),
+        PinType::Text => AuthorValue::Text(String::new()),
+        PinType::Name => AuthorValue::Name(String::new()),
+        PinType::Color => AuthorValue::Color([0.; 4]),
+        PinType::Vector => AuthorValue::Vector([0.; 3]),
+        PinType::Any | PinType::Object | PinType::Handle | PinType::Resource => AuthorValue::None,
+        PinType::NamedType(_) | PinType::ImportedType { .. } => {
+            let (decl, import) = declaration(types, ty).ok_or("类型表未完整读取")?;
+            match &decl.body {
+                TypeDeclarationKind::Array { .. } => AuthorValue::Array { ty, items: vec![] },
+                TypeDeclarationKind::Struct { fields } => AuthorValue::Struct {
+                    ty,
+                    fields: fields
+                        .iter()
+                        .map(|f| {
+                            Ok((
+                                f.id,
+                                default_value_bounded(
+                                    types,
+                                    qualify(f.data_type, import),
+                                    depth + 1,
+                                    budget,
+                                )?,
+                            ))
+                        })
+                        .collect::<Result<_, String>>()?,
+                },
+                TypeDeclarationKind::Enum { variants } => AuthorValue::Enum {
+                    ty,
+                    variant: variants.first().ok_or("枚举没有成员")?.id,
+                },
+            }
+        }
+        PinType::Flow => return Err("执行流不能作为参数值".into()),
+    })
+}
+fn at<'a>(mut value: &'a AuthorValue, path: &[PathPart]) -> Option<&'a AuthorValue> {
+    for part in path {
+        value = match (part, value) {
+            (PathPart::Index(i), AuthorValue::Array { items, .. }) => items.get(*i)?,
+            (PathPart::Field(id), AuthorValue::Struct { fields, .. }) => fields.get(id)?,
+            _ => return None,
+        };
+    }
+    Some(value)
+}
+fn at_mut<'a>(mut value: &'a mut AuthorValue, path: &[PathPart]) -> Option<&'a mut AuthorValue> {
+    for part in path {
+        value = match (part, value) {
+            (PathPart::Index(i), AuthorValue::Array { items, .. }) => items.get_mut(*i)?,
+            (PathPart::Field(id), AuthorValue::Struct { fields, .. }) => fields.get_mut(id)?,
+            _ => return None,
+        };
+    }
+    Some(value)
+}
+fn scalar_text(value: &AuthorValue) -> Option<String> {
+    Some(match value {
+        AuthorValue::Boolean(v) => v.to_string(),
+        AuthorValue::Integer(v) => v.to_string(),
+        AuthorValue::Number(v) => v.to_string(),
+        AuthorValue::String(v) | AuthorValue::Text(v) | AuthorValue::Name(v) => v.clone(),
+        AuthorValue::Color(v) => v
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
+        AuthorValue::Vector(v) => v
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => return None,
+    })
+}
+fn parse_scalar(old: &AuthorValue, text: &str) -> Result<AuthorValue, String> {
+    Ok(match old {
+        AuthorValue::Boolean(_) => {
+            AuthorValue::Boolean(text.parse().map_err(|_| "布尔值必须为 true 或 false")?)
+        }
+        AuthorValue::Integer(_) => AuthorValue::Integer(text.parse().map_err(|_| "请输入整数")?),
+        AuthorValue::Number(_) => {
+            let n: f64 = text.parse().map_err(|_| "请输入数值")?;
+            if !n.is_finite() {
+                return Err("数值必须有限".into());
+            }
+            AuthorValue::Number(n)
+        }
+        AuthorValue::String(_) => AuthorValue::String(text.into()),
+        AuthorValue::Text(_) => AuthorValue::Text(text.into()),
+        AuthorValue::Name(_) => AuthorValue::Name(text.into()),
+        AuthorValue::Color(_) => {
+            let v = text
+                .split(',')
+                .map(|s| s.trim().parse::<f32>().map_err(|_| "颜色需要四个有限数值"))
+                .collect::<Result<Vec<_>, _>>()?;
+            if v.len() != 4 || v.iter().any(|v| !v.is_finite()) {
+                return Err("颜色需要四个有限数值".into());
+            }
+            AuthorValue::Color(v.try_into().unwrap())
+        }
+        AuthorValue::Vector(_) => {
+            let v = text
+                .split(',')
+                .map(|s| s.trim().parse::<f64>().map_err(|_| "向量需要三个有限数值"))
+                .collect::<Result<Vec<_>, _>>()?;
+            if v.len() != 3 || v.iter().any(|v| !v.is_finite()) {
+                return Err("向量需要三个有限数值".into());
+            }
+            AuthorValue::Vector(v.try_into().unwrap())
+        }
+        _ => return Err("请使用受约束的类型或对象选择".into()),
+    })
+}
+impl SlotInspector {
+    pub fn new(entries: Vec<SlotEntry>, theme: &Theme) -> Result<(WidgetRef, Self), String> {
+        if entries.len() > 1024 {
+            return Err("参数数量超出 1024 项预算".into());
+        }
+        let mut template = FORM
+            .with(|p| p.instantiate(&eui::WidgetFactoryRegistry::new(), theme))
+            .map_err(|e| e.to_string())?;
+        let root = template.take_root();
+        let baseline_choices = vec![None; entries.len()];
+        let original_values = entries
+            .iter()
+            .map(|entry| match &entry.editor {
+                SlotEditorKind::Value { value, .. } => Some(value.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut value = Self {
+            template,
+            entries,
+            selected: 0,
+            draft: None,
+            paths: vec![],
+            path: 0,
+            choice: None,
+            input: String::new(),
+            error: None,
+            dirty: false,
+            rebuild: false,
+            staging: false,
+            baseline_choices,
+            original_values,
+        };
+        value.select(0)?;
+        value.rebuild = false;
+        Ok((root, value))
+    }
+    pub fn take_rebuild(&mut self, theme: &Theme) -> Option<WidgetRef> {
+        if !self.rebuild {
+            return None;
+        }
+        self.rebuild = false;
+        self.template = FORM
+            .with(|p| p.instantiate(&eui::WidgetFactoryRegistry::new(), theme))
+            .expect("validated slot template");
+        Some(self.template.take_root())
+    }
+    pub fn accept_staged_candidate(&mut self) {
+        if let (
+            Some(SlotEntry {
+                editor: SlotEditorKind::Value { value, .. },
+                ..
+            }),
+            Some(draft),
+        ) = (self.entries.get_mut(self.selected), self.draft.as_ref())
+        {
+            *value = draft.clone();
+        }
+        if let Some(choice) = self.baseline_choices.get_mut(self.selected) {
+            *choice = self.choice;
+        }
+        self.dirty = false;
+    }
+    pub fn set_staging(&mut self, staging: bool) {
+        self.staging = staging;
+    }
+    pub fn output_mut(&mut self) -> &mut eui::BuildOutput {
+        self.template.output_mut()
+    }
+    pub fn has_draft(&self, scene: &eui::UiScene) -> bool {
+        self.dirty
+            || scene
+                .with_widget(self.template.id("slot-value").unwrap(), |w| {
+                    w.as_any()
+                        .downcast_ref::<TextInput>()
+                        .is_some_and(|t| !t.preedit().is_empty())
+                })
+                .unwrap_or(false)
+    }
+    fn select(&mut self, index: usize) -> Result<(), String> {
+        self.selected = index;
+        self.rebuild = true;
+        self.draft = match self.entries.get(index).map(|e| &e.editor) {
+            Some(SlotEditorKind::Value { value, .. }) => Some(value.clone()),
+            _ => None,
+        };
+        self.choice = self.baseline_choices.get(index).copied().flatten();
+        self.path = 0;
+        self.dirty = false;
+        self.error = None;
+        self.rebuild_paths()?;
+        self.refresh_input();
+        if self.draft.is_none() {
+            self.choice = self.baseline_choices.get(index).copied().flatten();
+        }
+        Ok(())
+    }
+    fn rebuild_paths(&mut self) -> Result<(), String> {
+        self.paths.clear();
+        if let Some(value) = &self.draft {
+            let types = match &self.entries[self.selected].editor {
+                SlotEditorKind::Value { types, .. } => types,
+                _ => unreachable!(),
+            };
+            let mut work = vec![(Vec::new(), "值".to_string(), value)];
+            while let Some((parts, label, value)) = work.pop() {
+                if self.paths.len() >= 4096 {
+                    return Err("值路径超出 4096 项预算".into());
+                }
+                self.paths.push(ValuePath {
+                    parts: parts.clone(),
+                    label: label.clone(),
+                });
+                match value {
+                    AuthorValue::Array { items, .. } => {
+                        for (i, value) in items.iter().enumerate().rev() {
+                            let mut child = parts.clone();
+                            child.push(PathPart::Index(i));
+                            work.push((child, format!("{label}[{i}]"), value));
+                        }
+                    }
+                    AuthorValue::Struct { ty, fields } => {
+                        for (id, value) in fields.iter().rev() {
+                            let field_name = declaration(types, *ty)
+                                .and_then(|(d, _)| match &d.body {
+                                    TypeDeclarationKind::Struct { fields } => {
+                                        fields.iter().find(|f| f.id == *id).map(|f| f.name.as_str())
+                                    }
+                                    _ => None,
+                                })
+                                .unwrap_or("字段");
+                            let mut child = parts.clone();
+                            child.push(PathPart::Field(*id));
+                            work.push((child, format!("{label}.{field_name}"), value));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if self.path >= self.paths.len() {
+            self.path = 0;
+        }
+        Ok(())
+    }
+    fn current(&self) -> Option<&AuthorValue> {
+        at(self.draft.as_ref()?, &self.paths.get(self.path)?.parts)
+    }
+    fn refresh_input(&mut self) {
+        self.choice = None;
+        self.input = self.current().and_then(scalar_text).unwrap_or_default();
+        self.error = None;
+    }
+    fn current_type(&self) -> Option<PinType> {
+        let SlotEditorKind::Value { ty, types, .. } = &self.entries.get(self.selected)?.editor
+        else {
+            return None;
+        };
+        let mut ty = *ty;
+        for part in &self.paths.get(self.path)?.parts {
+            let (declaration, import) = declaration(types, ty)?;
+            ty = match (part, &declaration.body) {
+                (PathPart::Index(_), TypeDeclarationKind::Array { element, .. }) => {
+                    qualify(*element, import)
+                }
+                (PathPart::Field(id), TypeDeclarationKind::Struct { fields }) => {
+                    qualify(fields.iter().find(|f| f.id == *id)?.data_type, import)
+                }
+                _ => return None,
+            };
+        }
+        Some(ty)
+    }
+    fn choices(&self) -> Vec<(String, SemanticValue)> {
+        if let Some(ty @ (PinType::Handle | PinType::Resource)) = self.current_type() {
+            let SlotEditorKind::Value { types, .. } = &self.entries[self.selected].editor else {
+                unreachable!()
+            };
+            return std::iter::once(("未绑定".into(), SemanticValue::Null))
+                .chain(
+                    types
+                        .bindings
+                        .iter()
+                        .filter(|(_, _, resource)| *resource == (ty == PinType::Resource))
+                        .map(|(label, id, _)| (label.clone(), SemanticValue::Text(id.to_string()))),
+                )
+                .collect();
+        }
+
+        match self.entries.get(self.selected).map(|e| &e.editor) {
+            Some(SlotEditorKind::Resource(values)) => values.clone(),
+            Some(SlotEditorKind::Local(values)) => values
+                .iter()
+                .map(|(s, r)| (s.clone(), SemanticValue::Reference(Box::new(r.clone()))))
+                .collect(),
+            Some(SlotEditorKind::Value { types, .. }) => match self.current() {
+                Some(AuthorValue::Enum { ty, .. }) => declaration(types, *ty)
+                    .and_then(|(d, _)| match &d.body {
+                        TypeDeclarationKind::Enum { variants } => Some(
+                            variants
+                                .iter()
+                                .map(|v| (v.name.clone(), SemanticValue::Text(v.id.to_string())))
+                                .collect(),
+                        ),
+                        _ => None,
+                    })
+                    .unwrap_or_default(),
+                _ => vec![],
+            },
+            _ => vec![],
+        }
+    }
+    pub fn sync(&self, ui: &mut DeclarativeUi, enabled: bool, status: &str) {
+        let choices = self.choices();
+        let selected = self.choice.or_else(|| {
+            if let Some(AuthorValue::Enum { variant, .. }) = self.current() {
+                choices
+                    .iter()
+                    .position(|(_, v)| *v == SemanticValue::Text(variant.to_string()))
+            } else {
+                None
+            }
+        });
+        let scene = ui.runtime_mut().scene_mut();
+        for (key, options, index) in [
+            (
+                "slot-entry",
+                self.entries
+                    .iter()
+                    .map(|e| e.label.clone())
+                    .collect::<Vec<_>>(),
+                (!self.entries.is_empty()).then_some(self.selected),
+            ),
+            (
+                "slot-path",
+                self.paths.iter().map(|p| p.label.clone()).collect(),
+                (!self.paths.is_empty()).then_some(self.path),
+            ),
+            (
+                "slot-choice",
+                choices.iter().map(|(s, _)| s.clone()).collect(),
+                selected,
+            ),
+        ] {
+            scene.with_widget_mut_preserving_structure(self.template.id(key).unwrap(), |w| {
+                let select = w.as_any_mut().downcast_mut::<Select>().unwrap();
+                let options: Vec<_> = options
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, s)| SelectOption::new(i.to_string(), s))
+                    .collect();
+                if select.options() != options.as_slice() {
+                    select.set_option_items(options);
+                }
+                select.set_selected(index);
+                select.set_enabled(enabled && !select.options().is_empty());
+            });
+        }
+        scene.with_widget_mut_preserving_structure(self.template.id("slot-value").unwrap(), |w| {
+            let input = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
+            if input.text() != self.input {
+                input.set_text_silent(&self.input);
+            }
+            input.set_read_only(!enabled || self.current().and_then(scalar_text).is_none());
+        });
+        for key in [
+            "slot-apply",
+            "slot-reset",
+            "slot-cancel",
+            "slot-add",
+            "slot-remove",
+        ] {
+            scene.with_widget_mut_preserving_structure(self.template.id(key).unwrap(), |w| {
+                let button = w.as_any_mut().downcast_mut::<Button>().unwrap();
+                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+                button.set_enabled(
+                    (enabled || key == "slot-cancel")
+                        && !self.entries.is_empty()
+                        && match key {
+                            "slot-add" | "slot-remove" => {
+                                matches!(self.current(), Some(AuthorValue::Array { .. }))
+                            }
+                            "slot-reset" => self.draft.is_some(),
+                            "slot-apply" => self.error.is_none(),
+                            _ => true,
+                        },
+                );
+            });
+        }
+        scene.with_widget_mut_preserving_structure(self.template.id("slot-status").unwrap(), |w| {
+            w.as_any_mut()
+                .downcast_mut::<Label>()
+                .unwrap()
+                .set_text(self.error.as_deref().unwrap_or(status));
+        });
+    }
+    pub fn is_navigation(&self, action: &UiAction) -> bool {
+        action.kind == UiActionKind::SelectionChanged
+            && ["slot-entry", "slot-path"]
+                .iter()
+                .any(|id| self.template.id(id) == Some(action.source))
+            || action.kind == UiActionKind::Activated
+                && self.template.id("slot-cancel") == Some(action.source)
+    }
+    pub fn action(&mut self, action: &UiAction) -> Result<Option<Option<SlotRequest>>, String> {
+        let selected = match &action.value {
+            UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(key)),
+                ..
+            } if action.kind == UiActionKind::SelectionChanged => key.parse::<usize>().ok(),
+            _ => None,
+        };
+        if let Some(index) = selected {
+            if Some(action.source) == self.template.id("slot-entry") {
+                if index >= self.entries.len() {
+                    return Err("参数已退休".into());
+                }
+                self.select(index)?;
+                return Ok(Some(None));
+            }
+            if Some(action.source) == self.template.id("slot-path") {
+                if index >= self.paths.len() {
+                    return Err("值路径已退休".into());
+                }
+                self.path = index;
+                self.rebuild = true;
+                self.refresh_input();
+                return Ok(Some(None));
+            }
+            if Some(action.source) == self.template.id("slot-choice") {
+                let choices = self.choices();
+                let (_, choice) = choices.get(index).ok_or("参数选项已退休")?;
+                if let Some(AuthorValue::Enum { ty, .. }) = self.current() {
+                    let SemanticValue::Text(id) = choice else {
+                        return Err("枚举选项错误".into());
+                    };
+                    let variant: VariantId = id.parse().map_err(|_| "枚举选项失效")?;
+                    let new = AuthorValue::Enum { ty: *ty, variant };
+                    *at_mut(self.draft.as_mut().unwrap(), &self.paths[self.path].parts).unwrap() =
+                        new;
+                }
+                if matches!(
+                    self.current_type(),
+                    Some(PinType::Handle | PinType::Resource)
+                ) {
+                    let value = match choice {
+                        SemanticValue::Null => AuthorValue::None,
+                        SemanticValue::Text(id) => {
+                            AuthorValue::Binding(id.parse().map_err(|_| "绑定选项已退休")?)
+                        }
+                        _ => return Err("绑定选项错误".into()),
+                    };
+                    *at_mut(self.draft.as_mut().unwrap(), &self.paths[self.path].parts).unwrap() =
+                        value;
+                }
+                self.choice = Some(index);
+                self.dirty = true;
+                return Ok(Some(None));
+            }
+        }
+        if Some(action.source) == self.template.id("slot-value")
+            && action.kind == UiActionKind::ValueChanged
+        {
+            if let UiActionValue::Text(text) = &action.value {
+                if text.len() > 16384 {
+                    return Err("字段文本超出预算".into());
+                }
+                self.input = text.clone();
+                self.dirty = true;
+                let result = parse_scalar(self.current().ok_or("值已退休")?, text);
+                match result {
+                    Ok(value) => {
+                        let bytes = self
+                            .draft
+                            .as_ref()
+                            .map_or(0, AuthorValue::text_bytes)
+                            .saturating_sub(self.current().map_or(0, AuthorValue::text_bytes))
+                            .saturating_add(value.text_bytes());
+                        if bytes > 2 * 1024 * 1024 {
+                            self.error = Some("实例值文本超过 2 MiB 预算".into());
+                            return Ok(Some(None));
+                        }
+                        *at_mut(self.draft.as_mut().unwrap(), &self.paths[self.path].parts)
+                            .unwrap() = value;
+                        self.error = None;
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+                return Ok(Some(None));
+            }
+        }
+        if action.kind != UiActionKind::Activated {
+            return Ok(None);
+        }
+        if Some(action.source) == self.template.id("slot-cancel") {
+            self.select(self.selected)?;
+            return Ok(Some(None));
+        }
+        if Some(action.source) == self.template.id("slot-add")
+            || Some(action.source) == self.template.id("slot-remove")
+        {
+            let Some(SlotEditorKind::Value { types, .. }) =
+                self.entries.get(self.selected).map(|e| &e.editor)
+            else {
+                return Err("参数类型已退休".into());
+            };
+            let AuthorValue::Array { ty, items } = self.current().ok_or("数组已退休")? else {
+                return Err("当前路径不是数组".into());
+            };
+            let (decl, import) = declaration(types, *ty).ok_or("数组类型未完整读取")?;
+            let TypeDeclarationKind::Array { element, max_items } = decl.body else {
+                return Err("数组声明不匹配".into());
+            };
+            let add = Some(action.source) == self.template.id("slot-add");
+            if add && items.len() >= max_items as usize {
+                return Err("数组已达到声明容量".into());
+            }
+            let value = if add {
+                Some(default_value(types, qualify(element, import), 0)?)
+            } else {
+                None
+            };
+            let previous = self.draft.clone();
+            let AuthorValue::Array { items, .. } =
+                at_mut(self.draft.as_mut().unwrap(), &self.paths[self.path].parts).unwrap()
+            else {
+                unreachable!()
+            };
+            if let Some(value) = value {
+                items.push(value);
+            } else {
+                items.pop();
+            }
+            self.dirty = true;
+            if let Err(error) = self.rebuild_paths() {
+                self.draft = previous;
+                self.rebuild_paths()?;
+                return Err(error);
+            }
+            self.rebuild = true;
+            self.refresh_input();
+            return Ok(Some(None));
+        }
+        if Some(action.source) == self.template.id("slot-apply")
+            || Some(action.source) == self.template.id("slot-reset")
+        {
+            if let Some(error) = &self.error {
+                return Err(error.clone());
+            }
+            let reset = Some(action.source) == self.template.id("slot-reset");
+            if reset && self.staging {
+                self.draft = self.original_values.get(self.selected).cloned().flatten();
+                self.path = 0;
+                self.rebuild_paths()?;
+                self.refresh_input();
+            }
+            let entry = self.entries.get(self.selected).ok_or("请选择实例参数")?;
+            let (operation, arguments) = match &entry.editor {
+                SlotEditorKind::Value { .. } => {
+                    if reset {
+                        ("behavior.slot_initial_remove", BTreeMap::new())
+                    } else {
+                        (
+                            "behavior.slot_initial_set",
+                            [(
+                                name("behavior.value"),
+                                blueprint_editor::behavior::author_value_semantic(
+                                    self.draft.as_ref().ok_or("实例值已退休")?,
+                                ),
+                            )]
+                            .into(),
+                        )
+                    }
+                }
+                SlotEditorKind::Resource(_) | SlotEditorKind::Local(_) => {
+                    let value = self
+                        .choices()
+                        .get(self.choice.ok_or("请选择合法目标")?)
+                        .ok_or("目标已退休")?
+                        .1
+                        .clone();
+                    if matches!(entry.editor, SlotEditorKind::Resource(_)) {
+                        (
+                            "behavior.resource_bind",
+                            [(name("behavior.resource"), value)].into(),
+                        )
+                    } else {
+                        (
+                            "behavior.local_bind",
+                            [(name("behavior.target"), value)].into(),
+                        )
+                    }
+                }
+            };
+            return Ok(Some(Some(SlotRequest {
+                target: entry.target.clone(),
+                operation: name(operation),
+                arguments,
+            })));
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    fn selection(id: eui::WidgetId, index: usize) -> UiAction {
+        UiAction::new(id, UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {
+            index,
+            key: Some(UiSelectionKey::Text(index.to_string())),
+        })
+    }
+    #[test]
+    fn nested_array_draft_is_typed_bounded_and_one_confirmed_request() {
+        let mut ids = SequenceIdGenerator::new(99123100);
+        let asset: db::AssetId = ids.generate();
+        let slot = ids.generate();
+        let variable: blueprint_editor::VariableId = ids.generate();
+        let ty = ids.generate();
+        let target = blueprint_editor::attachment_authoring::slot_member_ref(
+            asset.into_raw(),
+            slot,
+            "variables",
+            variable,
+        );
+        let types = SlotTypes {
+            local: vec![TypeDeclaration {
+                id: ty,
+                name: "Counts".into(),
+                body: TypeDeclarationKind::Array {
+                    element: PinType::Integer,
+                    max_items: 2,
+                },
+            }],
+            ..Default::default()
+        };
+        let original = AuthorValue::Array {
+            ty: PinType::NamedType(ty),
+            items: vec![],
+        };
+        let (_, mut form) = SlotInspector::new(
+            vec![SlotEntry {
+                target: target.clone(),
+                label: "Counts".into(),
+                editor: SlotEditorKind::Value {
+                    ty: PinType::NamedType(ty),
+                    value: original.clone(),
+                    types,
+                },
+            }],
+            &Theme::default(),
+        )
+        .unwrap();
+        let add = form.template.id("slot-add").unwrap();
+        assert!(matches!(
+            form.action(&UiAction::new(add, UiActionKind::Activated))
+                .unwrap(),
+            Some(None)
+        ));
+        form.take_rebuild(&Theme::default());
+        assert_eq!(
+            match &form.entries[0].editor {
+                SlotEditorKind::Value { value, .. } => value,
+                _ => unreachable!(),
+            },
+            &original
+        );
+        let old = form.template.id("slot-value").unwrap();
+        form.action(&selection(form.template.id("slot-path").unwrap(), 1))
+            .unwrap();
+        form.take_rebuild(&Theme::default());
+        assert!(
+            form.action(
+                &UiAction::new(old, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text("999".into()))
+            )
+            .unwrap()
+            .is_none()
+        );
+        let field = form.template.id("slot-value").unwrap();
+        form.action(
+            &UiAction::new(field, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("12".into())),
+        )
+        .unwrap();
+        let request = form
+            .action(&UiAction::new(
+                form.template.id("slot-apply").unwrap(),
+                UiActionKind::Activated,
+            ))
+            .unwrap()
+            .flatten()
+            .unwrap();
+        assert_eq!(request.target, target);
+        assert_eq!(request.operation.as_str(), "behavior.slot_initial_set");
+        let value = blueprint_editor::behavior::parse_author_value(
+            &request.arguments[&name("behavior.value")],
+        )
+        .unwrap();
+        assert_eq!(
+            value,
+            AuthorValue::Array {
+                ty: PinType::NamedType(ty),
+                items: vec![AuthorValue::Integer(12)]
+            }
+        );
+        form.action(&UiAction::new(
+            form.template.id("slot-cancel").unwrap(),
+            UiActionKind::Activated,
+        ))
+        .unwrap();
+        assert_eq!(form.draft, Some(original));
+    }
+    #[test]
+    fn invalid_numeric_candidate_cannot_confirm_and_source_choice_stays_typed() {
+        let mut ids = SequenceIdGenerator::new(99123200);
+        let asset: db::AssetId = ids.generate();
+        let target = blueprint_editor::attachment_authoring::slot_member_ref(
+            asset.into_raw(),
+            ids.generate(),
+            "variables",
+            ids.generate::<blueprint_editor::VariableId>(),
+        );
+        let (_, mut form) = SlotInspector::new(
+            vec![SlotEntry {
+                target,
+                label: "count".into(),
+                editor: SlotEditorKind::Value {
+                    ty: PinType::Number,
+                    value: AuthorValue::Number(2.),
+                    types: Default::default(),
+                },
+            }],
+            &Theme::default(),
+        )
+        .unwrap();
+        form.action(
+            &UiAction::new(
+                form.template.id("slot-value").unwrap(),
+                UiActionKind::ValueChanged,
+            )
+            .with_value(UiActionValue::Text("NaN".into())),
+        )
+        .unwrap();
+        assert!(
+            form.action(&UiAction::new(
+                form.template.id("slot-apply").unwrap(),
+                UiActionKind::Activated
+            ))
+            .is_err()
+        );
+        assert_eq!(form.draft, Some(AuthorValue::Number(2.)));
+    }
+}
+
+impl SlotInspector {
+    pub fn has_composition(&self, scene: &eui::UiScene) -> bool {
+        scene
+            .with_widget(self.template.id("slot-value").unwrap(), |w| {
+                w.as_any()
+                    .downcast_ref::<TextInput>()
+                    .is_some_and(|input| !input.preedit().is_empty())
+            })
+            .unwrap_or(false)
+    }
+}

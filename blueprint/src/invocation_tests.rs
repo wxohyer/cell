@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Graph, Node, NodeKind};
+use crate::{DebugInstallIdentity, Graph, Node, NodeKind};
 use blueprint_definition::{DefinitionId, EventId, GraphId, HandlerId, PortId, VariableId};
 use cell_id::IdGenerator;
 use std::collections::{BTreeMap, HashMap};
@@ -18,8 +18,17 @@ struct FakeHost {
     calls: Vec<EffectCallId>,
     safe_point: bool,
     boundary_after_command: bool,
+    install_after_command: bool,
+    last_install: Option<DebugInstallIdentity>,
 }
 impl Host for FakeHost {
+    fn debug_install_identity(
+        &self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+    ) -> Result<Option<DebugInstallIdentity>, String> {
+        Ok(self.last_install.clone())
+    }
     fn publish_messages(
         &mut self,
         scope: &InvocationScope,
@@ -107,13 +116,20 @@ impl Host for FakeHost {
     }
     fn command(
         &mut self,
-        _: &InvocationScope,
+        scope: &InvocationScope,
         call: &EffectCallId,
         _: HostOperation,
         _: HostValues,
     ) -> Result<HostValues, String> {
         self.commands += 1;
         self.safe_point |= self.boundary_after_command;
+        if self.install_after_command {
+            self.last_install = Some(DebugInstallIdentity {
+                scope: *scope,
+                call: call.clone(),
+                ticket: None,
+            });
+        }
         self.epoch += 1;
         self.calls.push(call.clone());
         Ok(BTreeMap::from([
@@ -997,6 +1013,244 @@ fn null_host_references_are_rejected_before_dispatch_even_without_object_categor
 }
 
 #[test]
+fn host_object_category_diagnostic_only_reports_parameter_and_handle_metadata() {
+    let scope = scope();
+    let object = RuntimeObjectHandle {
+        owner: scope.owner,
+        kind: ObjectKind::Component,
+        object: cell_id::SystemIdGenerator.next_raw(),
+        generation: 1,
+    };
+    let schema = [HostParameter {
+        name: "target".into(),
+        ty: ValueType::Handle,
+        object_kind: Some(ObjectKind::UiWidget),
+    }];
+    for (handle, actual) in [
+        (RuntimeHandle::Object(object), "Object(Component)"),
+        (RuntimeHandle::Owner(scope.owner), "Owner"),
+        (RuntimeHandle::Instance(scope.instance), "Instance"),
+        (
+            RuntimeHandle::HostTask(HostTaskHandle {
+                instance: scope.instance,
+                task: cell_id::SystemIdGenerator.generate(),
+                generation: 1,
+            }),
+            "HostTask",
+        ),
+        (
+            RuntimeHandle::PublicSlot(RuntimePublicSlotHandle {
+                owner: scope.owner,
+                resource: FrozenResourceRef {
+                    project: cell_id::SystemIdGenerator.next_raw(),
+                    resource: cell_id::SystemIdGenerator.next_raw(),
+                    kind: ResourceKind::Ui,
+                    version: ResourceVersion::Published {
+                        revision: cell_id::SystemIdGenerator.next_raw(),
+                    },
+                },
+                slot: cell_id::SystemIdGenerator.next_raw(),
+                generation: 1,
+            }),
+            "PublicSlot",
+        ),
+    ] {
+        let error = validate_parameters(
+            &BTreeMap::from([("target".into(), Value::Handle(handle))]),
+            &schema,
+            1024,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "host object handle has the wrong declared category; parameter=target; expected=Object(UiWidget); actual={actual}"
+            )
+        );
+        assert!(!error.contains(&object.object.to_string()));
+        assert!(!error.contains(&scope.owner.owner.to_string()));
+        assert!(!error.contains(&scope.instance.instance.to_string()));
+    }
+    assert!(
+        validate_parameters(
+            &BTreeMap::from([(
+                "target".into(),
+                Value::Handle(RuntimeHandle::Object(RuntimeObjectHandle {
+                    kind: ObjectKind::UiWidget,
+                    ..object
+                }))
+            )]),
+            &schema,
+            1024,
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn host_object_category_diagnostic_locates_host_call_without_argument_text() {
+    let spec = builtin_operation_specs()
+        .into_iter()
+        .find(|spec| spec.operation == HostOperation::UiSetText)
+        .unwrap();
+    let scope = scope();
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("entry", NodeKind::BeginPlay));
+    constant(
+        &mut graph,
+        "target",
+        Value::Handle(RuntimeHandle::Object(RuntimeObjectHandle {
+            owner: scope.owner,
+            kind: ObjectKind::Entity,
+            object: cell_id::SystemIdGenerator.next_raw(),
+            generation: 1,
+        })),
+    );
+    constant(
+        &mut graph,
+        "private_text",
+        Value::Text("private-argument-must-never-appear".into()),
+    );
+    graph.add_node(Node::new(
+        "set_text",
+        NodeKind::HostCommand {
+            operation: spec.operation,
+            inputs: spec
+                .inputs
+                .iter()
+                .map(|port| (port.name.clone(), port.ty))
+                .collect(),
+            outputs: Default::default(),
+        },
+    ));
+    graph
+        .connect("target", "out", "set_text", "target")
+        .unwrap();
+    graph
+        .connect("private_text", "out", "set_text", "value")
+        .unwrap();
+    graph
+        .connect_execution("entry", "then", "set_text")
+        .unwrap();
+    let (mut program, entry) = program(graph, "entry", vec![]);
+    let graph = *program.graphs.keys().next().unwrap();
+    let author_node = cell_id::SystemIdGenerator.generate();
+    program.sources.nodes.insert(
+        (graph, "set_text".into()),
+        SourceLocation {
+            owner: program.owner,
+            graph,
+            node: Some(author_node),
+            pin: None,
+            port: None,
+        },
+    );
+    program.required_specs.push(spec.clone());
+    let mut host = FakeHost {
+        specs: vec![spec],
+        ..Default::default()
+    };
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        entry,
+        scope,
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let InvocationState::Faulted(error) = complete(&mut vm, &mut host, 1) else {
+        panic!("wrong category must fail before dispatch")
+    };
+    assert!(error.starts_with("host object handle has the wrong declared category; parameter=target; expected=Object(UiWidget); actual=Object(Entity)"));
+    assert!(error.contains("operation=ui.set_text; direction=arguments; runtime_node=set_text"));
+    assert!(error.contains(&format!("author_node={author_node}")));
+    assert!(!error.contains("private-argument-must-never-appear"));
+    assert_eq!(host.commands, 0);
+    assert_eq!(vm.source_location().unwrap().node, Some(author_node));
+}
+
+#[test]
+fn host_object_category_task_result_diagnostic_retains_suspended_identity() {
+    let spec = HostOperationSpec {
+        operation: HostOperation::UiCreate,
+        version: 1,
+        kind: HostOperationKind::Task,
+        inputs: vec![],
+        outputs: vec![HostParameter {
+            name: "widget".into(),
+            ty: ValueType::Handle,
+            object_kind: Some(ObjectKind::UiWidget),
+        }],
+    };
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("entry", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "create_widget",
+        NodeKind::HostTask {
+            operation: spec.operation,
+            inputs: Default::default(),
+            outputs: BTreeMap::from([("widget".into(), ValueType::Handle)]),
+        },
+    ));
+    graph
+        .connect_execution("entry", "then", "create_widget")
+        .unwrap();
+    let (mut program, entry) = program(graph, "entry", vec![]);
+    program.required_specs.push(spec.clone());
+    let scope = scope();
+    let mut host = FakeHost {
+        specs: vec![spec],
+        ..Default::default()
+    };
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        entry,
+        scope,
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let InvocationState::Suspended(Suspension::HostTask { ticket }) =
+        complete(&mut vm, &mut host, 1)
+    else {
+        panic!("task must suspend")
+    };
+    let error = vm
+        .resume(ResumePayload::HostTask {
+            ticket,
+            result: Ok(BTreeMap::from([(
+                "widget".into(),
+                Value::Handle(RuntimeHandle::Owner(scope.owner)),
+            )])),
+        })
+        .unwrap_err();
+    assert!(error.starts_with("host object handle has the wrong declared category; parameter=widget; expected=Object(UiWidget); actual=Owner"));
+    assert!(error.contains("operation=ui.create; direction=result; runtime_node=create_widget"));
+    assert_eq!(
+        vm.state(),
+        &InvocationState::Suspended(Suspension::HostTask { ticket })
+    );
+    vm.resume(ResumePayload::HostTask {
+        ticket,
+        result: Ok(BTreeMap::from([(
+            "widget".into(),
+            Value::Handle(RuntimeHandle::Object(RuntimeObjectHandle {
+                owner: scope.owner,
+                kind: ObjectKind::UiWidget,
+                object: cell_id::SystemIdGenerator.next_raw(),
+                generation: 1,
+            })),
+        )])),
+    })
+    .unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 1),
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.tasks, 1);
+}
+
+#[test]
 fn host_task_frozen_reference_result_rejects_null_and_can_resume_with_valid_result() {
     let spec = builtin_operation_specs()
         .into_iter()
@@ -1245,6 +1499,9 @@ fn public_service_receives_current_charged_bytes_before_dispatch() {
     g.connect_execution("entry", "then", "service").unwrap();
     let (mut p, key) = program(g, "entry", vec![]);
     let signature = PublicInterfaceSignature {
+        declaration_source: None,
+        required_types: vec![],
+        required_import_types: vec![],
         qualified: QualifiedInterface {
             project: p.owner.project,
             owner_asset: cell_id::SystemIdGenerator.next_raw(),
@@ -1591,3 +1848,12 @@ fn runtime_console_log_delivers_prefix_and_returns_data_without_stdout_path() {
     assert_eq!(host.messages[0].channel, RuntimeMessageChannel::Console);
     assert_eq!(host.messages[0].text, "Value: 7");
 }
+
+#[path = "invocation_debug_tests.rs"]
+mod debug_tests;
+
+#[path = "invocation_collection_tests.rs"]
+mod collection_tests;
+
+#[path = "invocation_local_tests.rs"]
+mod local_tests;

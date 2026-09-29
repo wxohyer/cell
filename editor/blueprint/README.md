@@ -202,3 +202,19 @@ Definition/Export/Port；跨项目而目标不在闭包内明确拒绝。普通�
 `behavior.public_signature`（完整 qualified 身份和稳定 typed ports），或 `behavior.public_state=not_ready`
 与 `behavior.public_reason`。客户端可直接把已审阅签名用作 import/refresh 候选，仍由关系校验验证来源。
 Query decoration 不进入持久 Diff、不产生作品历史；旧无 Project 上下文的 adapter API 不伪造项目身份。
+
+## M7 共享定义与受控数据
+
+Blueprint4、Library4、SourceSet、受控类型、Function/Task 和图词法局部变量的正式入口见[受控数据作者说明](docs/controlled-runtime-authoring.md)。普通旧格式保持原保存行为；新事实需显式迁移。
+
+## 执行连接的汇入
+
+`blueprint.pin_connect` 的执行（Flow/Exec）输入允许多条入边。每条入边触发一次该节点，
+不会隐式建立并行任务或等待所有分支的屏障；Branch 的两条路径可以汇入同一 Delay，
+Delay 的回边也可与启动入口汇入同一执行输入。执行输出只有一个后继，重连仅替换该输出的旧边。
+数据输入只有一个来源，重连仅替换该输入的旧边；数据输出允许连接多个输入。
+重复连接同一条边不增加第二条边。GUI 临时连线与公开 Command 使用相同规则。
+
+正文与片段加载严格拒绝重复边、执行输出分叉和数据输入多源，不会静默删边。
+保存并不要求运行图完成；实际循环仍受 Program invocation 的总预算及每帧 slice 约束。
+旧单入口编译门面保留原循环限制，正式多入口 Program 支持 Delay 续体回边。

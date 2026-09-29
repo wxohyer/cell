@@ -53,8 +53,8 @@ impl WirePreview {
     }
     pub(crate) fn hides(self, edge: &BlueprintConnection) -> bool {
         match self {
-            // A Connect replaces the current input connection, just as the domain command does.
-            Self::Connect(new) => edge.to_node == new.to_node && edge.to_pin == new.to_pin,
+            // Use the same flow/data replacement rule as the author reducer.
+            Self::Connect(new) => edge.is_replaced_by(&new),
             Self::Disconnect {
                 node,
                 pin,

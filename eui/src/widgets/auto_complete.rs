@@ -801,7 +801,7 @@ impl Widget for AutoComplete {
                     ctx.request_paint();
                 }
             }
-            UiEventKind::Wheel(_) => {}
+            UiEventKind::FocusNavigation(_) | UiEventKind::Wheel(_) => {}
             UiEventKind::Key(_) => {}
         }
     }

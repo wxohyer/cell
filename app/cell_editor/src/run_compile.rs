@@ -1,4 +1,5 @@
 //! Compiles an authorized frozen closure; produces no author edits.
+mod shared;
 use crate::run_input::{FrozenAssetKey, FrozenRunAsset, FrozenRunInput};
 use blueprint::{
     CompiledBinding, CompiledProgram, FrozenResourceRef, HostOperationSpec, LocalSource,
@@ -20,6 +21,7 @@ pub struct PreparedRunInput {
     pub frozen: Arc<FrozenRunInput>,
     pub entry: RunEntryKind,
     pub programs: BTreeMap<FrozenAssetKey, Arc<CompiledProgram>>,
+    pub binding_plans: BTreeMap<FrozenAssetKey, blueprint::InstanceBindingPlan>,
     pub resources: Vec<FrozenResourceRef>,
     pub compiler_fingerprint: db::BlobId,
     /// Prepared runtime sources from the same frozen closure. Payload reads are
@@ -37,6 +39,7 @@ fn resource_kind(kind: &AssetKind) -> Result<ResourceKind, String> {
         AssetKind::Texture => ResourceKind::Texture,
         AssetKind::Animation => ResourceKind::Animation,
         AssetKind::Custom(name) if name == "ui" => ResourceKind::Ui,
+        AssetKind::Custom(name) if name == "blueprint_library" => ResourceKind::BlueprintLibrary,
         AssetKind::Custom(name) if name == "cell.effect" => ResourceKind::Effect,
         AssetKind::Custom(name) if name == "gaussian-splat" => ResourceKind::Gaussian,
         _ => return Err("该资源没有运行引用类型".into()),
@@ -151,52 +154,14 @@ fn resolve_public_interfaces(
 ) -> Result<blueprint_editor::ResolvedPublicInterfaceCatalog, String> {
     let mut catalog = BTreeMap::new();
     for (key, asset) in &input.assets {
-        let definition = match asset.kind {
-            AssetKind::Blueprint => {
-                let header: serde_json::Value =
-                    serde_json::from_slice(&asset.bytes).map_err(|e| e.to_string())?;
-                if header["schema_version"].as_u64() != Some(3) {
-                    None
-                } else {
-                    Some(
-                        blueprint_editor::BlueprintProjectAdapter::definition_authoring()
-                            .decode_definition(&asset.bytes)
-                            .map_err(|e| e.to_string())?
-                            .behavior
-                            .definition,
-                    )
-                }
-            }
-            AssetKind::Custom(ref name) if name == "ui" => {
-                let header: serde_json::Value =
-                    serde_json::from_slice(&asset.bytes).map_err(|e| e.to_string())?;
-                if header["schema_version"].as_u64() == Some(2) {
-                    None
-                } else {
-                    ui_editor::UiProjectAdapter::behavior_authoring()
-                        .decode_layout(&asset.bytes)
-                        .map_err(|e| e.to_string())?
-                        .behavior
-                        .map(|behavior| behavior.definition)
-                }
-            }
-            AssetKind::Scene => scene_editor::SceneProjectAdapter::new_behavior()
-                .decode(&asset.bytes)
-                .map_err(|e| e.to_string())?
-                .behavior
-                .map(|behavior| behavior.definition),
-            AssetKind::Prefab => scene_editor::PrefabProjectAdapter::new_behavior()
-                .decode(&asset.bytes)
-                .map_err(|e| e.to_string())?
-                .scene
-                .behavior
-                .map(|behavior| behavior.definition),
-            _ => None,
-        };
+        let record = shared::read(input, asset)?;
+        let definition = record.as_ref().map(|r| r.definition.clone());
         if let Some(definition) = definition {
             let resource = frozen_reference(input, key.asset, key.pinned)?;
             for export in &definition.interfaces {
-                if export.kind == blueprint_editor::InterfaceKind::Task {
+                if export.kind == blueprint_editor::InterfaceKind::Task
+                    && !record.as_ref().is_some_and(|r| r.modern)
+                {
                     continue;
                 }
                 let qualified = blueprint_editor::QualifiedInterface {
@@ -208,11 +173,29 @@ fn resolve_public_interfaces(
                 // Existing local functions may suspend, and incomplete exports
                 // can still be authored. They are not a synchronous public ABI;
                 // an actual import will fail exact catalog validation below.
-                let Ok(signature) =
+                let Ok(mut signature) =
                     blueprint_editor::public_interface_signature(&definition, qualified)
                 else {
                     continue;
                 };
+                if record.as_ref().is_some_and(|r| r.modern) {
+                    let mut resolved =
+                        shared::signature(input, resource, qualified, 0)?.declaration;
+                    // This catalog serves only the unchanged legacy compiler.
+                    // Same-source Inline scalar ABI retains its original wire;
+                    // Shared code and M7 shapes require the formal plan path.
+                    if record
+                        .as_ref()
+                        .is_some_and(|r| r.source.resource == resource)
+                    {
+                        let mut legacy = resolved.clone();
+                        legacy.declaration_source = None;
+                        if legacy.validate_legacy().is_ok() {
+                            resolved = legacy;
+                        }
+                    }
+                    signature = resolved;
+                }
                 if catalog.insert((resource, qualified), signature).is_some() {
                     return Err("冻结公开接口身份重复".into());
                 }
@@ -334,13 +317,37 @@ fn prepare_run_internal(
         _ => return Err("运行入口类型不支持".into()),
     };
     let mut programs = BTreeMap::new();
+    let mut binding_plans = BTreeMap::new();
+    let mut code_cache = BTreeMap::new();
+    let frozen_types = shared::frozen_types(&input)?;
     let interfaces = resolve_public_interfaces(&input)?;
     let mut compiled_budget = CompiledClosureBudget::default();
     for (key, asset) in &input.assets {
         let program = match asset.kind {
             AssetKind::Blueprint => {
                 let adapter = blueprint_editor::BlueprintProjectAdapter::new();
-                if let Ok(document) = adapter.decode_definition(&asset.bytes) {
+                let header: serde_json::Value =
+                    serde_json::from_slice(&asset.bytes).map_err(|e| e.to_string())?;
+                if header["schema_version"] == 4 {
+                    let document = blueprint_editor::decode_program(&asset.bytes)
+                        .map_err(|e| e.to_string())?;
+                    let (program, plan) = shared::compile_attachment(
+                        &input,
+                        asset,
+                        &document.attachment,
+                        blueprint_editor::LibraryHostKind::Blueprint,
+                        CompileModuleKind::Blueprint {
+                            main_graph: document.main_graph,
+                        },
+                        specs,
+                        &frozen_types,
+                        &mut code_cache,
+                        Clone::clone,
+                        |target| match *target {},
+                    )?;
+                    binding_plans.insert(*key, plan);
+                    Some(program)
+                } else if let Ok(document) = adapter.decode_definition(&asset.bytes) {
                     Some(compile(
                         &input,
                         asset,
@@ -376,22 +383,39 @@ fn prepare_run_internal(
                     let document = adapter
                         .decode_layout(&asset.bytes)
                         .map_err(|e| e.to_string())?;
-                    document
-                        .behavior
-                        .as_ref()
-                        .map(|behavior| {
-                            compile(
-                                &input,
-                                asset,
-                                behavior,
-                                CompileModuleKind::Ui,
-                                specs,
-                                &interfaces,
-                                |resource| (resource.asset, resource.pinned_revision),
-                                |target| Ok((ObjectKind::UiWidget, target.node().into_raw())),
-                            )
-                        })
-                        .transpose()?
+                    if let Some(attachment) = &document.attachment {
+                        let (program, plan) = shared::compile_attachment(
+                            &input,
+                            asset,
+                            attachment,
+                            blueprint_editor::LibraryHostKind::Ui,
+                            CompileModuleKind::Ui,
+                            specs,
+                            &frozen_types,
+                            &mut code_cache,
+                            Clone::clone,
+                            |target| Ok((ObjectKind::UiWidget, target.node().into_raw())),
+                        )?;
+                        binding_plans.insert(*key, plan);
+                        Some(program)
+                    } else {
+                        document
+                            .behavior
+                            .as_ref()
+                            .map(|behavior| {
+                                compile(
+                                    &input,
+                                    asset,
+                                    behavior,
+                                    CompileModuleKind::Ui,
+                                    specs,
+                                    &interfaces,
+                                    |resource| (resource.asset, resource.pinned_revision),
+                                    |target| Ok((ObjectKind::UiWidget, target.node().into_raw())),
+                                )
+                            })
+                            .transpose()?
+                    }
                 }
             }
             AssetKind::Scene | AssetKind::Prefab => {
@@ -406,7 +430,49 @@ fn prepare_run_internal(
                         .decode(&asset.bytes)
                         .map_err(|e| e.to_string())?
                 };
-                scene
+                if let Some(attachment) = &scene.attachment {
+                    let prefab = asset.kind == AssetKind::Prefab;
+                    let (program, plan) = shared::compile_attachment(
+                        &input,
+                        asset,
+                        attachment,
+                        if prefab {
+                            blueprint_editor::LibraryHostKind::Prefab
+                        } else {
+                            blueprint_editor::LibraryHostKind::Scene
+                        },
+                        if prefab {
+                            CompileModuleKind::Prefab
+                        } else {
+                            CompileModuleKind::Scene
+                        },
+                        specs,
+                        &frozen_types,
+                        &mut code_cache,
+                        |resource| cell_project::ProjectDomainAssetReference {
+                            asset: resource.asset,
+                            pinned_revision: resource.revision,
+                            expected_kind: Some(resource.kind.clone()),
+                        },
+                        |target| {
+                            Ok(match *target {
+                                cell_3d::document::SceneBehaviorTarget::Entity { entity } => {
+                                    (ObjectKind::Entity, entity.into_raw())
+                                }
+                                cell_3d::document::SceneBehaviorTarget::Component {
+                                    component,
+                                    ..
+                                } => {
+                                    let kind=if scene.components.get(&component).is_some_and(|c|matches!(c.kind,cell_3d::document::SceneComponentKind::Animator{..})){ObjectKind::Animator}else{ObjectKind::Component};
+                                    (kind, component.into_raw())
+                                }
+                            })
+                        },
+                    )?;
+                    binding_plans.insert(*key, plan);
+                    Some(program)
+                } else {
+                    scene
                     .behavior
                     .as_ref()
                     .map(|behavior| {
@@ -450,11 +516,17 @@ fn prepare_run_internal(
                         )
                     })
                     .transpose()?
+                }
             }
             _ => None,
         };
         if let Some(program) = program {
-            compiled_budget.charge(&program)?;
+            if !programs
+                .values()
+                .any(|existing| Arc::ptr_eq(existing, &program))
+            {
+                compiled_budget.charge(&program)?;
+            }
             programs.insert(*key, program);
         }
     }
@@ -465,12 +537,13 @@ fn prepare_run_internal(
         .map(|(key, _)| frozen_reference(&input, key.asset, key.pinned))
         .collect::<Result<Vec<_>, _>>()?;
     let compiler_fingerprint=db::BlobId::for_bytes(&serde_json::to_vec(&serde_json::json!({
-        "input":input.fingerprint,"project_revision":input.project_revision.value(),"compiler":"cell-program-v2","host_specs":format!("{specs:?}"),"resources":format!("{resources:?}"),
+        "input":input.fingerprint,"project_revision":input.project_revision.value(),"compiler":"cell-program-v3","host_specs":format!("{specs:?}"),"resources":format!("{resources:?}"),
     })).map_err(|e|e.to_string())?);
     Ok(PreparedRunInput {
         frozen: input,
         entry,
         programs,
+        binding_plans,
         resources,
         compiler_fingerprint,
         scenes: BTreeMap::new(),
@@ -573,3 +646,7 @@ mod tests {
         assert!(pins.charge(&program).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "run_compile/shared_tests.rs"]
+mod shared_tests;

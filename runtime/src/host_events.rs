@@ -1,5 +1,5 @@
 //! Exact Host semantic routing. This module never reads a Widget or author document.
-use crate::{session::validate_arguments, *};
+use crate::*;
 use blueprint::*;
 use blueprint_definition::EventId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,7 +33,15 @@ impl RunSession {
             ));
         }
         let record = self.instance(instance)?;
-        if target.is_some_and(|target| target.owner != record.program.owner) {
+        let actual_owner = record
+            .binding_plan
+            .as_ref()
+            .map_or(record.program.owner, |plan| SourceOwner {
+                project: plan.binding_owner.project,
+                resource: plan.binding_owner.asset,
+                definition: plan.definition_source.definition,
+            });
+        if target.is_some_and(|target| target.owner != actual_owner) {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::InvalidHandle,
                 "Host input has a different source owner",
@@ -42,7 +50,7 @@ impl RunSession {
         let mut handlers=record.program.handlers.iter().enumerate().filter(|(_,handler)| {
             handler.host_event == host_event && match (handler.target,target) {
                 (None,None)=>true,
-                (Some(binding),Some(target))=>matches!(record.program.bindings.get(&binding),Some(CompiledBinding::Local(source)) if *source == target),
+                (Some(binding),Some(target))=>if let Some(plan)=&record.binding_plan {matches!(plan.bindings.get(&binding),Some(ResolvedBinding::Local(source)) if source.owner==plan.binding_owner&&source.kind==target.kind&&source.object==target.object)}else {matches!(record.program.bindings.get(&binding),Some(CompiledBinding::Local(source)) if *source == target)},
                 _=>false,
             }
         }).map(|(index,handler)|(index,handler.clone())).collect::<Vec<_>>();
@@ -130,7 +138,12 @@ impl RunSession {
                 .iter()
                 .filter_map(|port| values.get(&port.id).map(|value| (port.id, value.clone())))
                 .collect::<BTreeMap<_, _>>();
-            validate_arguments(schema, &payload)?;
+            crate::session::validate_program_arguments(
+                &record.program,
+                schema,
+                &payload,
+                self.value_limits(),
+            )?;
             let size = crate::events::values_bytes(&payload)?.saturating_add(
                 filter
                     .len()
@@ -148,11 +161,7 @@ impl RunSession {
             envelopes.push((event, filter, payload));
         }
         for value in values.values() {
-            match value {
-                Value::Handle(handle) => self.validate_handle(*handle)?,
-                Value::Resource(resource) => self.validate_resource(*resource)?,
-                _ => {}
-            }
+            self.validate_value_references(value)?;
         }
         if self
             .events

@@ -17,6 +17,447 @@ use cell_storage::{MemoryStorage, OperationContext, Storage, StorageScheme, Virt
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
+/// Install two references to one UI5 resource through the production Composite
+/// helper, with a shared library code source and per-owner slot bindings.
+fn shared_children_fixture() -> (Arc<PreparedRunInput>, VariableId, ui_editor::UiPublicSlotId) {
+    use blueprint_editor::library_document::{encode_library, library_asset_kind};
+    use ui_editor::{
+        layout_document::{LayoutDocument, UiLayoutNode},
+        resource_instance::*,
+    };
+    let mut ids = SequenceIdGenerator::new(93_500_000);
+    let project: db::ProjectId = ids.generate();
+    let parent_asset: db::AssetId = ids.generate();
+    let child_asset: db::AssetId = ids.generate();
+    let second_child_asset: db::AssetId = ids.generate();
+    let library_asset: db::AssetId = ids.generate();
+    let registry = eui::WidgetFactoryRegistry::default();
+    let mut definition = BlueprintDefinition::new(ids.generate());
+    let variable = ids.generate();
+    definition.variables.push(VariableDeclaration {
+        id: variable,
+        name: "InitialAndMountCount".into(),
+        data_type: PinType::Number,
+        default: AuthorValue::Number(0.),
+    });
+    let binding = ids.generate();
+    definition.bindings.push(BindingDeclaration {
+        id: binding,
+        name: "Body".into(),
+        kind: BindingKind::LocalTarget,
+    });
+    let export = ids.generate();
+    definition.interfaces.push(InterfaceDeclaration {
+        id: export,
+        name: "InitialAndMountCount".into(),
+        kind: InterfaceKind::Property,
+        inputs: vec![PortDeclaration {
+            id: ids.generate(),
+            name: "value".into(),
+            data_type: PinType::Number,
+        }],
+        outputs: vec![PortDeclaration {
+            id: ids.generate(),
+            name: "value".into(),
+            data_type: PinType::Number,
+        }],
+        graph: None,
+        variable: Some(variable),
+        event: None,
+    });
+    let (g, entry) = handler(&mut definition, &mut ids, "ui.mount", None);
+    let get = node(
+        &mut definition,
+        &mut ids,
+        g,
+        NodeTemplate::GetVariable,
+        NodeProperty::Variable(Some(variable)),
+    );
+    let add = node(
+        &mut definition,
+        &mut ids,
+        g,
+        NodeTemplate::Add,
+        NodeProperty::None,
+    );
+    let one = node(
+        &mut definition,
+        &mut ids,
+        g,
+        NodeTemplate::Float,
+        NodeProperty::Float(1.),
+    );
+    let set = node(
+        &mut definition,
+        &mut ids,
+        g,
+        NodeTemplate::SetVariable,
+        NodeProperty::Variable(Some(variable)),
+    );
+    edge(&mut definition, g, get, "out", add, "a");
+    edge(&mut definition, g, one, "out", add, "b");
+    edge(&mut definition, g, add, "result", set, "value");
+    edge(&mut definition, g, entry, "then", set, "exec");
+    let library = BlueprintLibraryDocument {
+        schema_version: 4,
+        definition: definition.clone(),
+        requirements: LibraryRequirements::<ProjectDomainAssetReference> {
+            host_kind: LibraryHostKind::Ui,
+            bindings: BTreeMap::from([(
+                binding,
+                BindingRequirement::Local {
+                    object_kind: blueprint::ObjectKind::UiWidget,
+                },
+            )]),
+        },
+    };
+    let slot_id = ids.generate();
+    let mut child = LayoutDocument::new_resource_document("child", UiLayoutNode::new("VBox"));
+    let public_slot = ids.generate();
+    child.public_slots.insert(
+        public_slot,
+        UiPublicSlot {
+            id: public_slot,
+            name: "Body".into(),
+            target: child.root,
+            layout: UiSlotLayout::Linear,
+            cardinality: UiSlotCardinality::Multiple,
+        },
+    );
+    child.attachment = Some(BehaviorAttachment {
+        slot_id,
+        source: BehaviorSource::Shared {
+            resource: ProjectDomainAssetReference {
+                asset: library_asset,
+                expected_kind: Some(library_asset_kind()),
+                pinned_revision: None,
+            },
+            definition: definition.id,
+        },
+        slot: BehaviorSlot {
+            targets: BTreeMap::from([(
+                binding,
+                ui_editor::behavior::UiBehaviorTarget::Widget { node: child.root },
+            )]),
+            ..Default::default()
+        },
+    });
+    let mut second_child = child.clone();
+    second_child.attachment.as_mut().unwrap().slot_id = ids.generate();
+    let mut property = public_interface_signature(
+        &definition,
+        QualifiedInterface {
+            project: project.into_raw(),
+            owner_asset: child_asset.into_raw(),
+            definition: definition.id,
+            export,
+        },
+    )
+    .unwrap();
+    property.declaration_source = Some(DeclarationSource {
+        project: project.into_raw(),
+        asset: library_asset.into_raw(),
+        definition: definition.id,
+        pinned_revision: None,
+    });
+    let mut parent = LayoutDocument::new_resource_document("parent", UiLayoutNode::new("HBox"));
+    for index in 0..2 {
+        let asset = if index == 0 {
+            child_asset
+        } else {
+            second_child_asset
+        };
+        let mut property = property.clone();
+        property.qualified.owner_asset = asset.into_raw();
+        let mut node = UiLayoutNode::new("ResourceInstance");
+        node.resource_instance = Some(UiResourceInstance {
+            instance: ids.generate(),
+            resource: ProjectDomainAssetReference {
+                asset,
+                expected_kind: Some(db::AssetKind::Custom("ui".into())),
+                pinned_revision: None,
+            },
+            properties: BTreeMap::from([(
+                export,
+                UiConstructorProperty {
+                    signature: property,
+                    value: AuthorValue::Number(7.),
+                },
+            )]),
+        });
+        parent
+            .add_node(
+                parent.root,
+                index,
+                node,
+                eui::LinearSlot {
+                    grow: 1.,
+                    cross_align: eui::Align::Stretch,
+                    ..Default::default()
+                }
+                .into(),
+                &registry,
+                Default::default(),
+            )
+            .unwrap();
+    }
+    let adapter = ui_editor::UiProjectAdapter::behavior_authoring();
+    let mut assets = BTreeMap::new();
+    let documents: [(db::AssetId, db::AssetKind, &str, Vec<u8>); 4] = [
+        (
+            parent_asset,
+            db::AssetKind::Custom("ui".into()),
+            "cell.ui",
+            adapter.encode_layout(&parent).unwrap(),
+        ),
+        (
+            child_asset,
+            db::AssetKind::Custom("ui".into()),
+            "cell.ui",
+            adapter.encode_layout(&child).unwrap(),
+        ),
+        (
+            library_asset,
+            library_asset_kind(),
+            "cell.blueprint_library",
+            encode_library(&library).unwrap(),
+        ),
+        (
+            second_child_asset,
+            db::AssetKind::Custom("ui".into()),
+            "cell.ui",
+            adapter.encode_layout(&second_child).unwrap(),
+        ),
+    ];
+    for (asset, kind, domain, bytes) in documents {
+        let key = FrozenAssetKey {
+            asset,
+            pinned: None,
+        };
+        assets.insert(
+            key,
+            FrozenRunAsset {
+                key,
+                path: db::AssetPath::new(format!("{}.json", asset.as_raw())).unwrap(),
+                kind,
+                domain: domain.into(),
+                saved_revision: None,
+                author_revision: Some(1),
+                dirty: true,
+                fingerprint: db::BlobId::for_bytes(&bytes),
+                bytes: Arc::new(bytes),
+                references: vec![],
+                blobs: Default::default(),
+            },
+        );
+    }
+    let root = FrozenAssetKey {
+        asset: parent_asset,
+        pinned: None,
+    };
+    let frozen = Arc::new(FrozenRunInput {
+        project,
+        project_revision: ProjectRevision::new(1),
+        root,
+        policy: RunReadPolicy::ConfirmedAuthor,
+        fingerprint: assets[&root].fingerprint,
+        floating: assets.keys().map(|key| (key.asset, *key)).collect(),
+        assets,
+        payload_bytes_limit: 64 * 1024 * 1024,
+        author_cursor: None,
+    });
+    let prepared = prepare_run(frozen, &blueprint::builtin_operation_specs()).unwrap();
+    (Arc::new(prepared), variable, public_slot)
+}
+
+#[test]
+fn formal_shared_ui_children_install_ctor_slots_once_and_isolate_variables() {
+    use crate::application_run::ApplicationHost;
+    use blueprint::{RuntimeHandle, Value};
+    let (input, variable, public_slot) = shared_children_fixture();
+    let author_bytes = input
+        .frozen
+        .assets
+        .iter()
+        .map(|(key, asset)| (*key, asset.bytes.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let child_key = *input.binding_plans.keys().next().unwrap();
+    let code = input.programs[&child_key].clone();
+    assert_eq!(input.binding_plans.len(), 2);
+    assert!(
+        input
+            .programs
+            .values()
+            .all(|program| Arc::ptr_eq(program, &code))
+    );
+    assert_ne!(code.owner.resource, child_key.asset.into_raw());
+    let ui = RuntimeUiHost::new(
+        input.clone(),
+        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        eui::Theme::default(),
+    );
+    let mut host = ApplicationRuntimeHost::new(input.clone(), ui).unwrap();
+    let mut run = ApplicationRun::start(input.clone(), &mut host).unwrap();
+    let children = run
+        .session()
+        .observe_owners()
+        .into_iter()
+        .filter(|owner| owner.parent == Some(run.root_owner()))
+        .collect::<Vec<_>>();
+    assert_eq!(children.len(), 2);
+    let instances = children
+        .iter()
+        .map(|owner| {
+            assert_eq!(owner.instances.len(), 1);
+            owner.instances[0]
+        })
+        .collect::<Vec<_>>();
+    assert_ne!(instances[0], instances[1]);
+    for child in &children {
+        let handle = run
+            .session()
+            .public_slot(child.handle, public_slot.into_raw())
+            .unwrap();
+        let public = run
+            .session()
+            .observe_public_interfaces(child.instances[0])
+            .unwrap();
+        assert_eq!(Some(handle.resource), public[0].endpoint_source);
+        assert_eq!(
+            public[0].signature.qualified.owner_asset,
+            handle.resource.resource
+        );
+        run.session()
+            .validate_handle(RuntimeHandle::PublicSlot(handle))
+            .unwrap();
+        assert_eq!(
+            run.session()
+                .variable(child.instances[0], variable)
+                .unwrap(),
+            Value::Float(7.)
+        );
+    }
+    for _ in 0..3 {
+        run.tick(Duration::ZERO, &mut host).unwrap();
+        host.pump(run.session_mut()).unwrap();
+    }
+    for instance in &instances {
+        assert_eq!(
+            run.session().variable(*instance, variable).unwrap(),
+            Value::Float(8.)
+        );
+    }
+    // Re-enumeration never installs/starts either accepted static child again.
+    let root_owner = run.root_owner();
+    host.prepare_runtime_children(run.session_mut(), root_owner)
+        .unwrap();
+    run.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(
+        run.session()
+            .observe_owners()
+            .iter()
+            .filter(|owner| owner.parent == Some(run.root_owner()))
+            .count(),
+        2
+    );
+    run.session_mut()
+        .set_variable(instances[0], variable, Value::Float(90.))
+        .unwrap();
+    assert_eq!(
+        run.session().variable(instances[1], variable).unwrap(),
+        Value::Float(8.)
+    );
+    assert!(Arc::ptr_eq(&code, &input.programs[&child_key]));
+    run.stop(&mut host);
+    for (key, bytes) in author_bytes {
+        assert_eq!(input.frozen.assets[&key].bytes, bytes);
+    }
+}
+
+#[test]
+fn formal_shared_ui_binding_slot_mismatch_rolls_back_all_candidates() {
+    let (input, _, _) = shared_children_fixture();
+    let mut prepared = Arc::try_unwrap(input).ok().unwrap();
+    prepared
+        .binding_plans
+        .values_mut()
+        .next()
+        .unwrap()
+        .binding_owner
+        .slot = SequenceIdGenerator::new(98_000_000).generate();
+    let input = Arc::new(prepared);
+    let ui = RuntimeUiHost::new(
+        input.clone(),
+        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        eui::Theme::default(),
+    );
+    let mut host = ApplicationRuntimeHost::new(input.clone(), ui).unwrap();
+    assert!(ApplicationRun::start(input, &mut host).is_err());
+    assert!(host.owner_metadata().is_empty());
+    assert_eq!(host.pending_len(), 0);
+}
+
+#[test]
+fn debug_start_selects_actual_child_when_ui_root_has_no_behavior() {
+    use blueprint::{DebugCommand, Value};
+    let (input, variable, _) = shared_children_fixture();
+    let ui = RuntimeUiHost::new(
+        input.clone(),
+        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        eui::Theme::default(),
+    );
+    let mut host = ApplicationRuntimeHost::new(input.clone(), ui).unwrap();
+    let mut run = ApplicationRun::start(input, &mut host).unwrap();
+    assert!(run.root_instance().is_none());
+    let mut lease = run.debug_on_start(59, &mut host).unwrap().unwrap();
+    host.synchronize_gate(cell_runtime::RunState::Paused)
+        .unwrap();
+    assert_ne!(lease.scope.owner, run.root_owner());
+    let instances = run
+        .session()
+        .observe_owners()
+        .iter()
+        .flat_map(|owner| owner.instances.iter().copied())
+        .collect::<Vec<_>>();
+    assert_eq!(instances.len(), 2);
+    for instance in &instances {
+        assert_eq!(
+            run.session().variable(*instance, variable).unwrap(),
+            Value::Float(7.)
+        );
+    }
+    let selected = lease.scope.instance;
+    for _ in 0..32 {
+        let report = run
+            .session_mut()
+            .debug_control(&lease, DebugCommand::StepInto, &mut host)
+            .unwrap();
+        if matches!(report.state, cell_runtime::DebugTargetState::Completed) {
+            break;
+        }
+        lease = report.lease.unwrap();
+    }
+    assert_eq!(
+        run.session().variable(selected, variable).unwrap(),
+        Value::Float(8.)
+    );
+    for instance in instances {
+        if instance != selected {
+            assert_eq!(
+                run.session().variable(instance, variable).unwrap(),
+                Value::Float(7.)
+            );
+        }
+    }
+    assert_eq!(run.observe().state, cell_runtime::RunState::Paused);
+    run.stop(&mut host);
+}
 struct Port<'a> {
     session: &'a Session,
     principal: &'a PrincipalContext,
@@ -70,6 +511,7 @@ pub(super) fn graph(
 ) -> GraphId {
     let id = ids.generate();
     def.graphs.push(GraphDefinition {
+        locals: vec![],
         id,
         name: name.into(),
         data: Default::default(),
@@ -1576,5 +2018,122 @@ fn formal_scene_ready_ui_public_calls_control_two_engine_instances_and_preserve_
         assert_eq!(serde_json::to_vec(f.session.state()).unwrap(), before);
         assert_eq!(f.session.revision(), revision);
         assert_eq!(f.session.history_state(), history);
+    });
+}
+
+#[test]
+fn debug_scene_ready_ui_create_install_resumes_without_paused_host_gate() {
+    use blueprint::DebugCommand;
+    use cell_runtime::{DebugTargetState, HostDispatcher, RunState};
+
+    pollster::block_on(async {
+        let fixture = fixture().await;
+        let ui = RuntimeUiHost::new(
+            fixture.prepared.clone(),
+            Arc::new(eui::WidgetFactoryRegistry::default()),
+            eui::FontAtlas::default_shared(),
+            eui::UiTextureAtlas::default_shared(),
+            eui::Theme::dark(),
+        );
+        let mut host = ApplicationRuntimeHost::new(fixture.prepared.clone(), ui).unwrap();
+        for region in ["left", "right"] {
+            host.set_region_size(region, math::Vec2::new(400., 400.))
+                .unwrap();
+        }
+        let mut run = ApplicationRun::start(fixture.prepared, &mut host).unwrap();
+        let lease = run.debug_on_start(77, &mut host).unwrap().unwrap();
+        host.synchronize_gate(RunState::Paused).unwrap();
+        for instance in run
+            .session()
+            .observe_owners()
+            .into_iter()
+            .flat_map(|owner| owner.instances)
+        {
+            if instance != lease.scope.instance {
+                run.session_mut()
+                    .set_debug_policy(instance, Default::default())
+                    .unwrap();
+            }
+        }
+        let lease = run.session().debug_selection().unwrap();
+        let report = run
+            .session_mut()
+            .debug_control(&lease, DebugCommand::StepInto, &mut host)
+            .unwrap();
+        assert!(matches!(report.state, DebugTargetState::Paused));
+        let lease = report.lease.unwrap();
+        let cursor = run
+            .session()
+            .debug_targets(16)
+            .unwrap()
+            .into_iter()
+            .find(|target| target.scope == lease.scope)
+            .and_then(|target| target.cursor)
+            .unwrap();
+        assert_eq!(cursor.ordinal, 2, "expected the UI.create boundary");
+        let report = run
+            .session_mut()
+            .debug_control(&lease, DebugCommand::StepOver, &mut host)
+            .unwrap();
+        assert!(matches!(report.state, DebugTargetState::Waiting));
+        let permit = report
+            .install
+            .expect("UI.create must have an exact install permit");
+        let identity = permit.identity().clone();
+        assert!(host.debug_install_ready(run.session(), &identity).unwrap());
+        run.session_mut()
+            .with_debug_install(permit, |session| {
+                host.pump_debug_install(session, &identity)
+                    .map_err(cell_runtime::RuntimeError::host_failure)
+            })
+            .unwrap();
+        assert_eq!(run.observe().state, RunState::Paused);
+        assert_eq!(host.renderables().len(), 0);
+        let resource = host
+            .input
+            .resources
+            .iter()
+            .copied()
+            .find(|resource| resource.kind == blueprint::ResourceKind::Ui)
+            .unwrap();
+        let create_args =
+            || BTreeMap::from([("resource".into(), blueprint::Value::Resource(resource))]);
+        assert_eq!(
+            host.begin_task(&identity.scope, &identity.call, H::UiCreate, create_args(),)
+                .unwrap_err(),
+            "UiHost.Paused"
+        );
+        let lease = run.session().debug_selection().unwrap();
+        let report = run
+            .session_mut()
+            .debug_control(&lease, DebugCommand::StepOut, &mut host)
+            .unwrap();
+        assert!(matches!(report.state, DebugTargetState::Waiting));
+        let lease = report.lease.unwrap();
+        run.session_mut()
+            .debug_control(&lease, DebugCommand::Continue, &mut host)
+            .unwrap();
+        assert_eq!(run.observe().state, RunState::Running);
+        host.pump(run.session_mut()).unwrap();
+        let ticket = host
+            .begin_task(&identity.scope, &identity.call, H::UiCreate, create_args())
+            .unwrap();
+        host.cancel_task(&identity.scope, ticket);
+        for _ in 0..3 {
+            if run.observe().state != RunState::Running {
+                break;
+            }
+            run.tick(Duration::ZERO, &mut host).unwrap();
+            host.pump(run.session_mut()).unwrap();
+        }
+        assert!(
+            run.observe()
+                .diagnostics
+                .iter()
+                .all(|diagnostic| !diagnostic.message.contains("UiHost.Paused")),
+            "{:?}",
+            run.observe()
+        );
+        run.stop(&mut host);
     });
 }

@@ -161,7 +161,12 @@ IME direct commit 明确拒绝；未分类的直接 Text 保持普通键入含�
 
 Runtime UI automation observes a bounded source hierarchy with actual retained
 layout/clip geometry and runtime model values. Its opaque observation generation
-includes instance, focus/input leases and sanitized state. User intents are
+includes instance, focus/input leases and sanitized state. Each observed node
+also carries an opaque `input_generation`, which preserves the full input,
+view, widget and target-state identity while allowing unrelated label or control
+value refreshes. The existing full-observation generation remains strictly
+compatible. Target semantics, geometry, availability, actual focus/view changes
+and accepted input still retire the corresponding lease. User intents are
 `Focus`, `Activate`, `SetText`, `Submit`, `Toggle` and typed `SetValue`; availability
 is queried per actual widget. They use the same UiScene semantics/text commit
 input and event collector as GUI input. Silent host setters remain separate and
@@ -171,3 +176,35 @@ Protected TextInput observations omit values and selection/length information;
 this public capability supports only Focus/Submit for protected fields. Secret
 input automation needs a separate future `SECURE_UI_HOST` capability. No runtime
 frame, user-input text or author writer is exposed by the automation wire.
+
+## UI 资源实例与公开 Slot
+
+`PreparedUiDocument` 使用 UI5 的 `builtin_ir_parts` 一次分区作者布局。资源节点在父场景中
+保留真实 OverlayPanel 占位，`resource_proxy` 仅投影独立子场景的尺寸、Mesh 和辅助功能；
+引用资源的作者节点不会复制到父文档，也不会进入父 WidgetIndex。App 的唯一 Composite
+安装器分配并注册子 UI Owner、行为实例与私有对象，Runtime Host 只消费冻结资源及安装计划。
+
+公开 Slot 的调用方内容仍属于调用方 Owner。同一个 `RuntimeUiInstance` 为其持有多个
+UiScene，所有片段共用一份 `RuntimeUiState` 和节点登记。内容通过代理放入资源场景，
+Getter/Setter 和输入事件仍按调用方的原 UiNodeId 路由。切换有效视图会真实 blur 并退役
+键盘、IME、剪贴板和捕获租约；焦点变更不退休仍有效的 AX 来源。布局、实例、挂载与关闭
+变化则验证各自完整来源和几何身份。宿主使用真实 UiScene 命中顺序处理裁剪、滚动和遮挡。
+
+装配限制为 64 个 UI Owner、20,000 个作者节点、32 层资源/视图结构及 64 MiB 的保守
+来源/模型预算；尺寸收敛最多 8 次。源正文、IR/控件预留和运行值计入同一预算，多个实例
+不会以内容 Hash 相同为由忽略独立分配。UI 值保留单字段 1 MiB、单实例 2 MiB 的上限。
+实际挂载视图的动画和剪贴板回执经过统一输入 collector，静态视图不会永久请求帧。
+每个物理视图独立记录 paint stamp；同调用方其它片段重绘不会通过代理形成绘制反馈。
+共享代理尺寸变化会通知场景缓存失效，再用实际 retained 布局收敛和命中。
+
+滚轮由统一 EUI 路由返回实际消费结果：显式停止传播或容器实际改变滚动位置才消费。
+子视图未消费时，Host 沿真实内容/资源挂载祖先继续相同输入；遮挡和裁剪仍使用原命中路由。
+无焦点子视图的指针输入不会转移键盘焦点、IME 或剪贴板租约，键盘编辑只给有效 leaf。
+
+组合实例的 `rebuild_retaining_state` 明确要求 Host 重装冻结挂载租约并保持原视图，不能
+借普通 Widget 重建静默丢弃子资源或 Slot 内容。普通独立 builtin 实例继续支持原重建 API。
+
+运行表面的 Tab/Shift+Tab 使用统一 `FocusNavigation` 意图。Host 读取实际 UiScene 的
+active focus order，按已挂载资源与调用方内容代理展开，不依赖作者树顺序或平台按键。
+有效叶节点/区域边界允许继续外层焦点环，modal scope 保留内部循环；隐藏、禁用与关闭
+目标不能接收导航。IME 来源使用有效叶节点完整租约，绘制刷新保留同批次提交回执。

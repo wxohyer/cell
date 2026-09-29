@@ -28,6 +28,17 @@ pub struct UiAuthorSnapshot {
     #[cfg(feature = "memory-authoring-test")]
     pub edit_cursor: Option<cell_project::ProjectEditCursor>,
 }
+/// Immutable lease for a resource-composition form over the real UI document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UiResourceAuthorContext {
+    pub project: ProjectId,
+    pub asset: AssetId,
+    pub project_revision: ProjectRevision,
+    pub document_revision: u64,
+    pub session_generation: u64,
+    pub node: UiNodeId,
+    pub edit_cursor: Option<cell_project::ProjectEditCursor>,
+}
 #[derive(Default)]
 pub(super) struct UiControllerState {
     pub asset: Option<AssetId>,
@@ -482,19 +493,165 @@ impl ProjectController {
         };
         self.execute_ui_command(command, "创建 UI 事件处理逻辑")
     }
+    pub(crate) fn ui_resource_author_context(&self) -> Option<UiResourceAuthorContext> {
+        self.ui_resource_author_context_result().ok().flatten()
+    }
+    pub(crate) fn ui_resource_author_context_result(
+        &self,
+    ) -> Result<Option<UiResourceAuthorContext>, ProjectSessionPortError> {
+        let Some(snapshot) = self.ui_snapshot() else {
+            return Ok(None);
+        };
+        let Some(document) = snapshot.document.as_ref() else {
+            return Ok(None);
+        };
+        if document.schema_version != 5 {
+            return Ok(None);
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Ok(None);
+        };
+        session.authorize_asset_views(
+            snapshot.project,
+            &[snapshot.asset],
+            snapshot.project_revision,
+        )?;
+        let node = self.ui_selected_node().unwrap_or(document.root);
+        if !document.nodes.contains_key(&node) {
+            return Ok(None);
+        }
+        let edit_cursor = session.author_cursor()?;
+        Ok(Some(UiResourceAuthorContext {
+            project: snapshot.project,
+            asset: snapshot.asset,
+            project_revision: snapshot.project_revision,
+            document_revision: snapshot.document_revision,
+            session_generation: self.application_session_generation(),
+            node,
+            edit_cursor,
+        }))
+    }
+
+    /// Source reads are independent of the run-start Draft/read gate. The
+    /// formal query port still authorizes every asset and preserves this lease.
+    pub(crate) fn ui_resource_author_source(
+        &self,
+        context: UiResourceAuthorContext,
+    ) -> Result<ProjectSessionHandle, String> {
+        if self.ui_resource_author_context() != Some(context) {
+            return Err("UI 资源读取的作者来源已过期".into());
+        }
+        let session = self.session.as_ref().ok_or("项目已关闭")?;
+        session
+            .authorize_asset_views(context.project, &[context.asset], context.project_revision)
+            .map_err(|error| error.to_string())?;
+        if self.application_session_generation() != context.session_generation {
+            return Err("UI 资源读取的项目或会话已变化".into());
+        }
+        Ok(session.clone())
+    }
+
+    pub(crate) fn apply_ui_resource_author_request(
+        &mut self,
+        context: UiResourceAuthorContext,
+        request: SemanticActionRequest,
+        label: &str,
+    ) -> ProjectControllerOutcome {
+        if self.ui_resource_author_context() != Some(context)
+            || request.expected_revision != Some(context.document_revision)
+            || request.dry_run
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "UI 资源组合表单来源已过期，请重新读取",
+            );
+        }
+        let owns_target = matches!(&request.target.identity,
+            cell_semantics::SemanticIdentity::DocumentPath { document, .. }
+                if *document == context.asset.into_raw());
+        if !owns_target
+            || !matches!(
+                request.operation.as_str(),
+                "ui.resource_instance_create"
+                    | "ui.resource_instance_rebind"
+                    | "ui.constructor_property_set"
+                    | "ui.public_slot_declare"
+                    | "ui.public_slot_remove"
+                    | "ui.slot_content_attach"
+                    | "ui.slot_content_detach"
+            )
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "资源组合表单操作或完整作者目标身份无效",
+            );
+        }
+        if self.has_pending_author_operation() || !self.can_modify_project() {
+            return scene_controller_error(ProjectSessionErrorCode::Busy, "项目未就绪或没有写权限");
+        }
+        let Some(session) = self.session.clone() else {
+            return scene_controller_error(ProjectSessionErrorCode::InvalidTarget, "项目已关闭");
+        };
+        let label = label.to_string();
+        self.dispatch_task(
+            move || async move {
+                let result = async {
+                    if session.author_cursor()? != context.edit_cursor {
+                        return Err(failure(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "资源查询后作者会话已变化",
+                        ));
+                    }
+                    let prepared = session
+                        .prepare_command(
+                            ProjectCommand::ApplySemanticAction {
+                                asset: context.asset,
+                                request,
+                            },
+                            label.clone(),
+                            context.project_revision,
+                        )
+                        .await?;
+                    if session.author_cursor()? != context.edit_cursor {
+                        return Err(failure(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "资源准备期间作者会话已变化",
+                        ));
+                    }
+                    session.apply_prepared(prepared).await
+                }
+                .await;
+                match result {
+                    Ok(result) => ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label,
+                        effects: CommandCompletionEffects::default(),
+                    },
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                }
+            },
+            "正在校验 UI 资源组合…".into(),
+        )
+    }
+
     pub fn ui_behavior_graph(
         &self,
         host_event: &str,
         target: Option<UiNodeId>,
     ) -> Option<blueprint_editor::GraphTarget> {
         let snapshot = self.current_ui_snapshot().ok()?;
-        let behavior = snapshot.document.as_ref()?.behavior.as_ref()?;
-        let handler = behavior.definition.handlers.iter().find(|handler| {
+        let document = snapshot.document.as_ref()?;
+        let (definition, slot) = if let Some(attachment) = document.attachment.as_ref() {
+            (attachment.inline_definition()?, &attachment.slot)
+        } else {
+            let behavior = document.behavior.as_ref()?;
+            (&behavior.definition, &behavior.slot)
+        };
+        let handler = definition.handlers.iter().find(|handler| {
             handler.host_event == host_event
                 && match (handler.target, target) {
                     (None, None) => true,
-                    (Some(binding), Some(node)) => behavior
-                        .slot
+                    (Some(binding), Some(node)) => slot
                         .targets
                         .get(&binding)
                         .is_some_and(|target| target.node() == node),
@@ -502,10 +659,11 @@ impl ProjectController {
                 }
         })?;
         Some(blueprint_editor::GraphTarget::Definition {
-            definition: behavior.definition.id,
+            definition: definition.id,
             graph: handler.graph,
         })
     }
+
     pub fn ui_create_widget(
         &mut self,
         tag: &str,

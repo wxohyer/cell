@@ -19,9 +19,13 @@ use session_recovery_host::SessionRecoveryHost;
 mod author_graph;
 mod behavior_author;
 mod blueprint_author;
+mod declarations;
+pub(crate) use blueprint_author::BehaviorSourceContext;
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
+pub(crate) use declarations::DeclarationLease;
 mod ui_author;
 pub use ui_author::UiAuthorSnapshot;
+pub(crate) use ui_author::UiResourceAuthorContext;
 use ui_author::{UiControllerState, UiTaskEvent};
 pub(crate) use ui_editor_frontend::UiFontReceipt;
 
@@ -517,24 +521,44 @@ impl ProjectController {
     pub(crate) fn application_run_source(
         &self,
     ) -> Result<(ProjectSessionHandle, cell_project::ProjectRevision, u64), String> {
+        self.application_run_install_source()
+            .map_err(|error| error.to_string())
+    }
+    pub(crate) fn application_session_generation(&self) -> u64 {
+        self.session_binding_generation
+    }
+    /// Typed install preflight over the already open unique session.
+    pub(crate) fn application_run_install_source(
+        &self,
+    ) -> Result<(ProjectSessionHandle, cell_project::ProjectRevision, u64), ProjectSessionPortError>
+    {
         if self.has_pending_author_operation() {
-            return Err("作者操作正在进行，请等待确切回执后运行".into());
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "install run",
+                "作者操作正在进行，请等待确切回执后运行",
+            ));
         }
-        let session = self.session.clone().ok_or("请先打开项目")?;
-        let snapshot = session
-            .current_explorer_snapshot()
-            .map_err(|error| error.to_string())?;
+        let session = self.session.clone().ok_or_else(|| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::NotFound,
+                "install run",
+                "请先打开项目",
+            )
+        })?;
+        let snapshot = session.current_explorer_snapshot()?;
         if Some(snapshot.project_id) != self.current_project_id() {
-            return Err("运行项目会话已变化".into());
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                "install run",
+                "运行项目会话已变化",
+            ));
         }
         Ok((
             session,
             cell_project::ProjectRevision::new(snapshot.generation),
             self.session_binding_generation,
         ))
-    }
-    pub(crate) fn application_session_generation(&self) -> u64 {
-        self.session_binding_generation
     }
     pub fn has_pending_operation(&self) -> bool {
         self.external_command_pending || self.local_pending_operation()
@@ -4197,10 +4221,11 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         Err(error) => return Err(error.to_string()),
     };
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
-        Arc::new(blueprint_editor::BlueprintProjectAdapter::public_interface_authoring()),
-        Arc::new(ui_editor::UiProjectAdapter::public_interface_authoring()),
-        Arc::new(scene_editor::SceneProjectAdapter::public_interface_authoring()),
-        Arc::new(scene_editor::PrefabProjectAdapter::public_interface_authoring()),
+        Arc::new(blueprint_editor::BlueprintProjectAdapter::reuse_authoring()),
+        Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::new()),
+        Arc::new(ui_editor::UiProjectAdapter::composition_authoring()),
+        Arc::new(scene_editor::SceneProjectAdapter::reuse_authoring()),
+        Arc::new(scene_editor::PrefabProjectAdapter::reuse_authoring()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),

@@ -149,6 +149,17 @@ impl<'a> FrozenSceneReader<'a> {
             versions,
         })
     }
+    async fn authorize_async(
+        &self,
+        project: ProjectId,
+        revision: ProjectRevision,
+        context: &OperationContext,
+    ) -> Result<(), Error> {
+        crate::run_input::read_with_backoff(context, || {
+            std::future::ready(self.authorize(project, revision))
+        })
+        .await
+    }
     fn authorize(&self, project: ProjectId, revision: ProjectRevision) -> Result<(), Error> {
         if project != self.input.project
             || revision != self.input.project_revision
@@ -185,7 +196,7 @@ impl SceneSnapshotReadPort for FrozenSceneReader<'_> {
         context: OperationContext,
     ) -> cell_project::ProjectSessionFuture<'a, SceneAuthorInput> {
         Box::pin(async move {
-            self.authorize(project, revision)?;
+            self.authorize_async(project, revision, &context).await?;
             context
                 .check(0)
                 .map_err(|e| error(Code::Cancelled, e.to_string()))?;
@@ -233,6 +244,26 @@ impl SceneSnapshotReadPort for FrozenSceneReader<'_> {
     fn check_generation(&self, project: ProjectId, revision: ProjectRevision) -> Result<(), Error> {
         self.authorize(project, revision)
     }
+    fn catalog_async<'a>(
+        &'a self,
+        project: ProjectId,
+        revision: ProjectRevision,
+        context: OperationContext,
+    ) -> cell_project::ProjectSessionFuture<'a, SceneProjectionCatalog> {
+        Box::pin(async move {
+            self.authorize_async(project, revision, &context).await?;
+            Ok(self.catalog.clone())
+        })
+    }
+    fn check_generation_async<'a>(
+        &'a self,
+        project: ProjectId,
+        revision: ProjectRevision,
+        context: OperationContext,
+    ) -> cell_project::ProjectSessionFuture<'a, ()> {
+        Box::pin(async move { self.authorize_async(project, revision, &context).await })
+    }
+
     fn read<'a>(
         &'a self,
         project: ProjectId,
@@ -243,7 +274,7 @@ impl SceneSnapshotReadPort for FrozenSceneReader<'_> {
         context: OperationContext,
     ) -> cell_project::ProjectSessionFuture<'a, SceneReadBlob> {
         Box::pin(async move {
-            self.authorize(project, revision)?;
+            self.authorize_async(project, revision, &context).await?;
             context
                 .check(0)
                 .map_err(|e| error(Code::Cancelled, e.to_string()))?;
@@ -278,7 +309,7 @@ impl SceneSnapshotReadPort for FrozenSceneReader<'_> {
             context
                 .check(bytes.len() as u64)
                 .map_err(|e| error(Code::BudgetExceeded, e.to_string()))?;
-            self.authorize(project, revision)?;
+            self.authorize_async(project, revision, &context).await?;
             Ok(SceneReadBlob {
                 view,
                 role: role.into(),

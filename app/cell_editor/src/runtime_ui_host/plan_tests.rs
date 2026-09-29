@@ -55,6 +55,7 @@ fn fixture() -> (
         frozen,
         entry: RunEntryKind::Ui,
         programs: Default::default(),
+        binding_plans: Default::default(),
         resources: vec![resource],
         compiler_fingerprint: fingerprint,
         scenes: Default::default(),
@@ -145,6 +146,7 @@ fn paused_close_only_drain_preserves_waiting_create_fifo() {
         .unwrap();
     host.enqueue(Pending::Close(RuntimeUiClosePlan {
         scope,
+        call: call(scope),
         owner: scope.owner,
     }))
     .unwrap();
@@ -180,6 +182,7 @@ fn composite_mount_context_preserves_reservation_and_rejects_retired_generation(
     let generation = host.reserve_mount(owner, "right").unwrap();
     let plan = RuntimeUiMountPlan {
         scope,
+        call: call(scope),
         owner,
         region: "right".into(),
         generation,
@@ -195,4 +198,78 @@ fn composite_mount_context_preserves_reservation_and_rejects_retired_generation(
     assert_eq!(host.mount_target, None);
     session.destroy_owner(owner, &mut host).unwrap();
     assert_eq!(host.regions["right"].reserved, None);
+}
+
+#[test]
+fn region_observation_tracks_real_empty_reserved_mounted_and_retired_table() {
+    let (mut host, mut session, scope, resource) = fixture();
+    let initial = host.observe_regions(scope.run).unwrap();
+    assert_eq!(initial.len(), host.regions.len());
+    assert!(host.renderables().is_empty());
+    assert!(initial.iter().all(|region| region.run == scope.run
+        && region.available
+        && region.occupant.is_none()
+        && region.reserved.is_none()));
+    assert!(host.observe_regions(SystemIdGenerator.generate()).is_err());
+    let name = initial[0].name.clone();
+    host.set_region_size(&name, Vec2::new(800., 600.)).unwrap();
+    let owner = host
+        .prepare_instance(&mut session, scope.owner, resource, Default::default())
+        .unwrap();
+    let generation = host.reserve_mount(owner, &name).unwrap();
+    let reserved = host
+        .observe_regions(scope.run)
+        .unwrap()
+        .into_iter()
+        .find(|region| region.name == name)
+        .unwrap();
+    assert_eq!(reserved.generation, generation);
+    assert_eq!(reserved.size, Vec2::new(800., 600.));
+    assert!(!reserved.available);
+    assert_eq!(reserved.reserved, Some(owner));
+    assert_eq!(reserved.occupant, None);
+    assert!(host.renderables().is_empty());
+    let plan = RuntimeUiMountPlan {
+        scope,
+        call: call(scope),
+        owner,
+        region: name.clone(),
+        generation,
+    };
+    host.begin_mount_plan(&plan).unwrap();
+    session.mount_owner(owner, &mut host).unwrap();
+    host.end_mount_plan();
+    let mounted = host
+        .observe_regions(scope.run)
+        .unwrap()
+        .into_iter()
+        .find(|region| region.name == name)
+        .unwrap();
+    assert_eq!(mounted.occupant, Some(owner));
+    assert_eq!(mounted.reserved, None);
+    assert!(!mounted.available);
+    assert!(mounted.generation > reserved.generation);
+    session.destroy_owner(owner, &mut host).unwrap();
+    let retired = host
+        .observe_regions(scope.run)
+        .unwrap()
+        .into_iter()
+        .find(|region| region.name == name)
+        .unwrap();
+    assert!(retired.available);
+    assert!(retired.occupant.is_none() && retired.reserved.is_none());
+    assert!(retired.generation > mounted.generation);
+
+    let candidate = host
+        .prepare_instance(&mut session, scope.owner, resource, Default::default())
+        .unwrap();
+    host.reserve_mount(candidate, &name).unwrap();
+    session.destroy_owner(candidate, &mut host).unwrap();
+    let released = host
+        .observe_regions(scope.run)
+        .unwrap()
+        .into_iter()
+        .find(|region| region.name == name)
+        .unwrap();
+    assert!(released.available && released.reserved.is_none());
 }

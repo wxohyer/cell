@@ -161,6 +161,7 @@ fn schema_two_roundtrip_and_compile_facade_keep_original_identity_and_format() {
     let mut ids = SequenceIdGenerator::new(92000);
     let graph = ids.generate();
     let definition = BlueprintDefinition {
+        types: vec![],
         variables: vec![],
         events: vec![],
         interfaces: vec![],
@@ -169,6 +170,7 @@ fn schema_two_roundtrip_and_compile_facade_keep_original_identity_and_format() {
         imports: vec![],
         id: ids.generate(),
         graphs: vec![GraphDefinition {
+            locals: Vec::new(),
             id: graph,
             name: "main".into(),
             data,
@@ -267,6 +269,7 @@ fn scoped_revision_overflow_and_property_replay_cannot_mutate_or_retarget() {
     };
     let mut body = BlueprintDefinition::new(definition);
     body.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: graph,
         name: "main".into(),
         data: editor.to_graph_data().unwrap(),

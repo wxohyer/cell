@@ -1,4 +1,5 @@
 //! Resumable frames and heap evaluation stack over the existing node semantics.
+mod collections;
 use crate::execution::{RunBudget, value_bytes};
 use crate::program::*;
 use crate::{ExecutionContext, Executor, Graph, Node, NodeId, NodeKind, Value, ValueType};
@@ -50,11 +51,18 @@ struct EffectResult {
     ordinal: u64,
     values: HostValues,
 }
+struct IterationState {
+    evaluation: Evaluation,
+    array: Arc<crate::TypedArrayValue>,
+    body: EntryKey,
+    index: usize,
+}
 struct Frame {
     id: FrameId,
     graph_id: GraphId,
     graph: Arc<Graph>,
     entry: CompiledEntry,
+    entry_key: Option<EntryKey>,
     function: bool,
     next: Option<NodeId>,
     data_entry: bool,
@@ -67,9 +75,14 @@ struct Frame {
     return_evaluation: Option<Evaluation>,
     last_value: Value,
     latest_outputs: HostValues,
+    iteration: Option<IterationState>,
+    iteration_return: bool,
+    locals: BTreeMap<blueprint_definition::LocalVariableId, Value>,
+    local_epoch: u64,
 }
 impl Frame {
     fn new(
+        entry_key: Option<EntryKey>,
         graph_id: GraphId,
         graph: Arc<Graph>,
         entry: CompiledEntry,
@@ -77,6 +90,9 @@ impl Frame {
         args: NamedValues,
         budget: RunBudget,
         _return_to: Option<NodeId>,
+        local_declarations: Option<
+            &BTreeMap<blueprint_definition::LocalVariableId, crate::CompiledLocalVariable>,
+        >,
     ) -> Result<Self, String> {
         let mut context = ExecutionContext::new();
         context.route_runtime_messages = true;
@@ -102,6 +118,17 @@ impl Frame {
             context.inputs.insert(port.name.clone(), value.clone());
             context.event_inbox.insert(port.name.clone(), value);
         }
+        let mut locals = BTreeMap::new();
+        if let Some(declarations) = local_declarations {
+            for (id, local) in declarations {
+                context.budget.retain(
+                    value_bytes(&local.default)
+                        .saturating_add(local.name.len())
+                        .saturating_add(32),
+                )?;
+                locals.insert(*id, local.default.clone());
+            }
+        }
         let node = graph
             .nodes
             .get(&entry.node)
@@ -113,6 +140,7 @@ impl Frame {
             graph_id,
             graph,
             entry: entry.clone(),
+            entry_key,
             function,
             next: Some(entry.node.clone()),
             data_entry,
@@ -125,6 +153,10 @@ impl Frame {
             return_evaluation: None,
             last_value: Value::None,
             latest_outputs: HostValues::new(),
+            iteration: None,
+            iteration_return: false,
+            locals,
+            local_epoch: 0,
         })
     }
 }
@@ -170,6 +202,7 @@ pub struct ProgramInvocation {
     last_source: Option<SourceLocation>,
     synchronous: bool,
     emitted_messages: usize,
+    debug: Option<crate::debug::InvocationDebug>,
 }
 impl ProgramInvocation {
     pub fn new(
@@ -209,9 +242,22 @@ impl ProgramInvocation {
         let budget = RunBudget::with_limits(limits);
         for value in args.values() {
             validate_value(value, limits.value_bytes)?;
+            if matches!(value.value_type(), ValueType::Typed(_)) {
+                crate::validate_typed_value(
+                    &program.types,
+                    value.value_type(),
+                    value,
+                    crate::ValueVisitLimits {
+                        bytes: limits.value_bytes,
+                        ..Default::default()
+                    },
+                )?;
+            }
             budget.retain(value_bytes(value))?;
         }
+        let local_declarations = program.locals.get(&compiled.graph);
         let frame = Frame::new(
+            Some(entry),
             compiled.graph,
             graph,
             compiled,
@@ -219,6 +265,7 @@ impl ProgramInvocation {
             args,
             budget.clone(),
             None,
+            local_declarations,
         )?;
         Ok(Self {
             program,
@@ -234,6 +281,7 @@ impl ProgramInvocation {
             last_source: None,
             synchronous: false,
             emitted_messages: 0,
+            debug: None,
         })
     }
     /// Lifecycle segments forbid explicit yielding, waits and task calls. The
@@ -250,6 +298,518 @@ impl ProgramInvocation {
         Ok(invocation)
     }
 
+    pub fn set_debug_policy(&mut self, policy: crate::DebugPolicy) -> Result<(), String> {
+        if self.synchronous {
+            return Err("synchronous lifecycle/function cannot acquire debug pause".into());
+        }
+        if policy.breakpoints.len() > 4096 {
+            return Err("debug breakpoint budget exceeded".into());
+        }
+        for source in &policy.breakpoints {
+            if source.owner != self.program.owner
+                || !self.program.graphs.contains_key(&source.graph)
+            {
+                return Err("debug breakpoint has foreign code identity".into());
+            }
+        }
+        if let Some(debug) = &mut self.debug {
+            debug.policy = policy;
+            return Ok(());
+        }
+        let request = policy
+            .stop_on_entry
+            .then_some(crate::DebugCommand::PauseNext);
+        self.debug = Some(crate::debug::InvocationDebug {
+            policy,
+            generation: 0,
+            request,
+            origin: None,
+            skip: None,
+            progress: false,
+            candidate: None,
+            pause: None,
+            install: None,
+        });
+        Ok(())
+    }
+    pub fn debug_request_pause(&mut self) -> Result<(), String> {
+        if self.synchronous || self.is_terminal() {
+            return Err("invocation cannot acquire debug pause".into());
+        }
+        if self.debug.is_none() {
+            self.set_debug_policy(Default::default())?;
+        }
+        if matches!(self.state, InvocationState::Suspended(_)) {
+            let frame = self
+                .frames
+                .last()
+                .ok_or("waiting invocation frame missing")?;
+            let node = self
+                .suspended_node
+                .as_deref()
+                .ok_or("waiting invocation source missing")?;
+            let cursor = self.make_debug_cursor(
+                frame.id,
+                frame.graph_id,
+                node,
+                frame.ordinal,
+                crate::DebugPhase::AfterEffect,
+            );
+            let debug = self.debug.as_mut().unwrap();
+            debug.generation = debug
+                .generation
+                .checked_add(1)
+                .ok_or("debug generation exhausted")?;
+            let pause = crate::DebugPause {
+                generation: debug.generation,
+                reason: crate::DebugPauseReason::Requested,
+                cursor,
+            };
+            debug.pause = Some(pause);
+            debug.request = None;
+            return Ok(());
+        }
+        self.debug.as_mut().unwrap().request = Some(crate::DebugCommand::PauseNext);
+        Ok(())
+    }
+    pub fn debug_pause(&self) -> Option<&crate::DebugPause> {
+        self.debug.as_ref().and_then(|debug| debug.pause.as_ref())
+    }
+    pub fn debug_install_identity(&self) -> Option<&crate::DebugInstallIdentity> {
+        self.debug.as_ref().and_then(|debug| debug.install.as_ref())
+    }
+    pub fn debug_resume(
+        &mut self,
+        expected_pause: u64,
+        command: crate::DebugCommand,
+    ) -> Result<(), String> {
+        if self.is_terminal() {
+            return Err("debug invocation retired".into());
+        }
+        let debug = self.debug.as_mut().ok_or("debugging is not enabled")?;
+        let pause = debug
+            .pause
+            .as_ref()
+            .ok_or("invocation has no debug pause lease")?;
+        if pause.generation != expected_pause {
+            return Err("debug pause generation changed".into());
+        }
+        if command == crate::DebugCommand::Cancel {
+            return Err("debug cancel must go through Runtime cancellation host".into());
+        }
+        if debug.install.is_some() {
+            return Err("debug effect is awaiting exact installation acknowledgement".into());
+        }
+        let cursor = pause.cursor.clone();
+        debug.generation = debug
+            .generation
+            .checked_add(1)
+            .ok_or("debug generation exhausted")?;
+        debug.skip = Some(cursor.clone());
+        debug.candidate = None;
+        debug.progress = false;
+        debug.origin = Some((cursor.frame, self.frames.len()));
+        debug.request = Some(command);
+        debug.install = None;
+        debug.pause = None;
+        if matches!(self.state, InvocationState::DebugPaused(_)) {
+            self.state = InvocationState::Ready;
+        }
+        Ok(())
+    }
+    pub fn debug_ack_install(
+        &mut self,
+        identity: &crate::DebugInstallIdentity,
+    ) -> Result<(), String> {
+        let debug = self.debug.as_mut().ok_or("debugging is not enabled")?;
+        if debug.install.as_ref() != Some(identity) || identity.scope != self.scope {
+            return Err("debug install acknowledgement has stale or foreign effect".into());
+        }
+        debug.install = None;
+        Ok(())
+    }
+    fn validate_debug_install(
+        &self,
+        identity: &crate::DebugInstallIdentity,
+        call: &EffectCallId,
+    ) -> Result<(), String> {
+        if identity.scope != self.scope
+            || identity.call != *call
+            || identity
+                .ticket
+                .is_some_and(|ticket| ticket.instance != self.scope.instance)
+        {
+            return Err("debug install identity differs from executed effect".into());
+        }
+        Ok(())
+    }
+    fn capture_debug_wait(&mut self, host: &dyn Host, call: &EffectCallId) -> Result<(), String> {
+        if self.debug.as_ref().is_none_or(|debug| {
+            !matches!(
+                debug.request,
+                Some(
+                    crate::DebugCommand::PauseNext
+                        | crate::DebugCommand::StepInto
+                        | crate::DebugCommand::StepOver
+                        | crate::DebugCommand::StepOut
+                )
+            )
+        }) {
+            return Ok(());
+        }
+        let identity = host.debug_install_identity(&self.scope, call)?;
+        if let Some(identity) = &identity {
+            self.validate_debug_install(identity, call)?;
+        }
+        self.debug_request_pause()?;
+        let debug = self.debug.as_mut().unwrap();
+        debug.install = identity;
+        if debug.install.is_some() {
+            if let Some(pause) = &mut debug.pause {
+                pause.cursor.phase = crate::DebugPhase::AwaitInstall;
+                pause.reason = crate::DebugPauseReason::HostBoundary;
+            }
+        }
+        Ok(())
+    }
+    fn make_debug_cursor(
+        &self,
+        frame: FrameId,
+        graph: GraphId,
+        node: &str,
+        ordinal: u64,
+        phase: crate::DebugPhase,
+    ) -> crate::DebugCursor {
+        let source = self
+            .program
+            .sources
+            .nodes
+            .get(&(graph, node.to_owned()))
+            .cloned()
+            .unwrap_or(SourceLocation {
+                owner: self.program.owner,
+                graph,
+                node: None,
+                pin: None,
+                port: None,
+            });
+        crate::DebugCursor {
+            scope: self.scope,
+            frame,
+            source,
+            runtime_node: node.to_owned(),
+            ordinal,
+            phase,
+        }
+    }
+    fn debug_before(&mut self) -> Result<bool, String> {
+        if self.debug.is_none() || self.synchronous {
+            return Ok(false);
+        }
+        let Some(frame) = self.frames.last() else {
+            return Ok(false);
+        };
+        let candidate = if frame.eval.is_empty() {
+            frame.next.as_ref().map(|node| {
+                self.make_debug_cursor(
+                    frame.id,
+                    frame.graph_id,
+                    node,
+                    frame.ordinal.saturating_add(1),
+                    crate::DebugPhase::BeforeNode,
+                )
+            })
+        } else {
+            let top = frame.eval.last().unwrap();
+            if top.index >= top.keys.len() && top.waiting.is_none() {
+                Some(self.make_debug_cursor(
+                    frame.id,
+                    frame.graph_id,
+                    &top.node.id,
+                    top.ordinal,
+                    if top.node.kind.is_effect() {
+                        crate::DebugPhase::BeforeEffect
+                    } else {
+                        crate::DebugPhase::BeforeNode
+                    },
+                ))
+            } else {
+                None
+            }
+        };
+        match candidate {
+            Some(cursor) => self.debug_checkpoint(cursor, false),
+            None => Ok(false),
+        }
+    }
+    fn debug_checkpoint(
+        &mut self,
+        cursor: crate::DebugCursor,
+        after: bool,
+    ) -> Result<bool, String> {
+        let kind = self
+            .program
+            .sources
+            .debug_sources
+            .get(&(cursor.source.graph, cursor.runtime_node.clone()))
+            .copied()
+            .unwrap_or(if cursor.source.pin.is_some() {
+                crate::DebugSourceKind::GeneratedDefault
+            } else {
+                crate::DebugSourceKind::Authored
+            });
+        if kind != crate::DebugSourceKind::Authored {
+            return Ok(false);
+        }
+        let depth = self.frames.len();
+        let Some(debug) = &mut self.debug else {
+            return Ok(false);
+        };
+        if debug.candidate.as_ref() == Some(&cursor) {
+            return Ok(false);
+        }
+        debug.candidate = Some(cursor.clone());
+        if debug.skip.as_ref() == Some(&cursor) {
+            debug.skip = None;
+            return Ok(false);
+        }
+        let breakpoint = cursor.phase == crate::DebugPhase::BeforeNode
+            && debug.policy.breakpoints.contains(&cursor.source);
+        let requested = match debug.request {
+            Some(crate::DebugCommand::PauseNext) => true,
+            Some(crate::DebugCommand::StepInto) => true,
+            Some(crate::DebugCommand::StepOver) => debug.origin.is_some_and(|(frame, target)| {
+                depth <= target
+                    && (cursor.frame != frame
+                        || after
+                        || cursor.phase == crate::DebugPhase::BeforeNode
+                            && self
+                                .frames
+                                .last()
+                                .is_some_and(|frame| frame.eval.is_empty()))
+            }),
+            Some(crate::DebugCommand::StepOut) => {
+                debug.origin.is_some_and(|(_, target)| depth < target)
+            }
+            _ => false,
+        };
+        let install_boundary = debug.install.is_some()
+            && matches!(
+                debug.request,
+                Some(
+                    crate::DebugCommand::PauseNext
+                        | crate::DebugCommand::StepInto
+                        | crate::DebugCommand::StepOver
+                        | crate::DebugCommand::StepOut
+                )
+            );
+        if !breakpoint && !requested && !install_boundary {
+            return Ok(false);
+        }
+        debug.generation = debug
+            .generation
+            .checked_add(1)
+            .ok_or("debug generation exhausted")?;
+        let pause = crate::DebugPause {
+            generation: debug.generation,
+            reason: if breakpoint {
+                crate::DebugPauseReason::Breakpoint
+            } else if debug.install.is_some() {
+                crate::DebugPauseReason::HostBoundary
+            } else if debug.request == Some(crate::DebugCommand::PauseNext) {
+                crate::DebugPauseReason::Requested
+            } else {
+                crate::DebugPauseReason::Step
+            },
+            cursor,
+        };
+        self.last_source = Some(pause.cursor.source.clone());
+        debug.request = None;
+        debug.pause = Some(pause.clone());
+        self.state = InvocationState::DebugPaused(pause);
+        Ok(true)
+    }
+    pub fn debug_snapshot(
+        &self,
+        expected_pause: u64,
+        limits: crate::DebugSnapshotLimits,
+    ) -> Result<crate::InvocationDebugSnapshot, String> {
+        if self.is_terminal() {
+            return Err("debug invocation retired".into());
+        }
+        let pause = self
+            .debug_pause()
+            .filter(|pause| pause.generation == expected_pause)
+            .ok_or("debug pause generation changed")?
+            .clone();
+        if limits.frames == 0
+            || limits.frames > 64
+            || limits.values == 0
+            || limits.values > 4096
+            || limits.bytes == 0
+            || limits.bytes > 1024 * 1024
+        {
+            return Err("debug snapshot limits invalid".into());
+        }
+        let base =
+            std::mem::size_of::<crate::InvocationDebugSnapshot>() + pause.cursor.runtime_node.len();
+        if limits.bytes < base {
+            return Err("debug snapshot header exceeds byte budget".into());
+        }
+        let mut bytes = base;
+        let mut count = 0usize;
+        let mut truncated = false;
+        let mut frames = Vec::new();
+        for frame in self.frames.iter().rev().take(limits.frames) {
+            if bytes.saturating_add(std::mem::size_of::<crate::DebugFrameSnapshot>()) > limits.bytes
+            {
+                truncated = true;
+                break;
+            }
+            bytes += std::mem::size_of::<crate::DebugFrameSnapshot>();
+            let mut frame_truncated = false;
+            let mut row = |name: String,
+                           port: Option<PortId>,
+                           ty: ValueType,
+                           value: Option<&Value>|
+             -> Option<crate::DebugValueSnapshot> {
+                let base = name
+                    .len()
+                    .saturating_add(std::mem::size_of::<crate::DebugValueSnapshot>());
+                if count >= limits.values || bytes.saturating_add(base) > limits.bytes {
+                    frame_truncated = true;
+                    return None;
+                }
+                count += 1;
+                bytes += base;
+                let size = value.map_or(0, value_bytes);
+                let omit = bytes.saturating_add(size) > limits.bytes;
+                if omit {
+                    frame_truncated = true;
+                } else {
+                    bytes += size;
+                }
+                Some(crate::DebugValueSnapshot {
+                    name,
+                    port,
+                    ty,
+                    value: (!omit).then(|| value.cloned()).flatten(),
+                    truncated: omit,
+                })
+            };
+            let arguments = frame
+                .entry
+                .inputs
+                .iter()
+                .filter_map(|port| {
+                    row(
+                        port.name.clone(),
+                        Some(port.id),
+                        port.ty,
+                        frame.context.inputs.get(&port.id.to_string()),
+                    )
+                })
+                .collect();
+            let locals = self
+                .program
+                .locals
+                .get(&frame.graph_id)
+                .into_iter()
+                .flat_map(|locals| locals.values())
+                .filter_map(|local| {
+                    row(
+                        local.name.clone(),
+                        None,
+                        local.data_type,
+                        frame.locals.get(&local.id),
+                    )
+                    .map(|value| crate::DebugLocalSnapshot {
+                        id: local.id,
+                        name: value.name,
+                        ty: value.ty,
+                        value: value.value,
+                        truncated: value.truncated,
+                    })
+                })
+                .collect();
+            let outputs = frame
+                .entry
+                .outputs
+                .iter()
+                .filter_map(|port| {
+                    row(
+                        port.name.clone(),
+                        Some(port.id),
+                        port.ty,
+                        frame
+                            .context
+                            .outputs
+                            .get(&port.id.to_string())
+                            .or_else(|| frame.context.outputs.get(&port.name)),
+                    )
+                })
+                .collect();
+            let mut temporaries = Vec::new();
+            if let Some(eval) = frame.eval.last() {
+                let mut inputs = eval.inputs.iter().collect::<Vec<_>>();
+                inputs.sort_by_key(|(key, _)| *key);
+                for (name, value) in inputs {
+                    if let Some(value) = row(name.clone(), None, value.value_type(), Some(value)) {
+                        temporaries.push(value);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            if frame.id == pause.cursor.frame {
+                if let Some(effect) = frame.effects.get(&pause.cursor.runtime_node) {
+                    let mut outputs = effect.values.iter().collect::<Vec<_>>();
+                    outputs.sort_by_key(|(name, _)| *name);
+                    for (name, value) in outputs {
+                        if let Some(value) = row(
+                            format!("output.{name}"),
+                            None,
+                            value.value_type(),
+                            Some(value),
+                        ) {
+                            temporaries.push(value);
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+            frames.push(crate::DebugFrameSnapshot {
+                frame: frame.id,
+                graph: frame.graph_id,
+                entry: frame.entry_key,
+                source: frame.next.as_ref().and_then(|node| {
+                    self.program
+                        .sources
+                        .nodes
+                        .get(&(frame.graph_id, node.clone()))
+                        .cloned()
+                }),
+                arguments,
+                locals,
+                local_epoch: frame.local_epoch,
+                outputs,
+                temporaries,
+                truncated: frame_truncated,
+            });
+            truncated |= frame_truncated;
+        }
+        truncated |= self.frames.len() > limits.frames;
+        Ok(crate::InvocationDebugSnapshot {
+            scope: self.scope,
+            pause,
+            definition_source: self.program.definition_source,
+            frames,
+            steps_used: self.steps_used(),
+            charged_bytes: self.retained_bytes(),
+            truncated,
+        })
+    }
     pub fn scope(&self) -> InvocationScope {
         self.scope
     }
@@ -274,6 +834,11 @@ impl ProgramInvocation {
         self.budget.cancel();
         self.state = InvocationState::Cancelled;
         self.frames.clear();
+        if let Some(debug) = &mut self.debug {
+            debug.pause = None;
+            debug.install = None;
+            debug.request = None;
+        }
     }
     fn invalidate(&mut self) {
         for frame in &mut self.frames {
@@ -338,7 +903,18 @@ impl ProgramInvocation {
                         .as_deref()
                         .ok_or("frozen host result schema is missing")?,
                     self.limits.value_bytes,
-                )?;
+                )
+                .map_err(|error| {
+                    self.host_parameter_error(
+                        error,
+                        self.suspended_node.as_ref().and_then(|id| {
+                            self.frames
+                                .last()
+                                .and_then(|frame| frame.graph.nodes.get(id))
+                        }),
+                        "result",
+                    )
+                })?;
                 values
             }
             _ => {
@@ -347,6 +923,17 @@ impl ProgramInvocation {
         };
         for value in values.values() {
             validate_value(value, self.limits.value_bytes)?;
+            if matches!(value.value_type(), ValueType::Typed(_)) {
+                crate::validate_typed_value(
+                    &self.program.types,
+                    value.value_type(),
+                    value,
+                    crate::ValueVisitLimits {
+                        bytes: self.limits.value_bytes,
+                        ..Default::default()
+                    },
+                )?;
+            }
             self.budget.retain(value_bytes(value))?;
         }
         if let Some(node) = self.suspended_node.take() {
@@ -382,13 +969,18 @@ impl ProgramInvocation {
         Ok(())
     }
     pub fn step(&mut self, host: &mut dyn Host, slice_steps: u32) -> StepResult {
-        if self.is_terminal() || matches!(self.state, InvocationState::Suspended(_)) {
+        if self.is_terminal()
+            || matches!(
+                self.state,
+                InvocationState::Suspended(_) | InvocationState::DebugPaused(_)
+            )
+        {
             return StepResult {
                 state: self.state.clone(),
                 steps_consumed: 0,
             };
         }
-        if host.safe_point_required() {
+        if host.safe_point_required() && self.debug.is_none() {
             self.state = InvocationState::Yielded;
             return StepResult {
                 state: self.state.clone(),
@@ -427,7 +1019,9 @@ impl ProgramInvocation {
             && !self.is_terminal()
             && !matches!(
                 self.state,
-                InvocationState::Suspended(_) | InvocationState::Yielded
+                InvocationState::Suspended(_)
+                    | InvocationState::Yielded
+                    | InvocationState::DebugPaused(_)
             )
         {
             consumed += 1;
@@ -453,6 +1047,16 @@ impl ProgramInvocation {
         }
     }
     fn tick(&mut self, host: &mut dyn Host) -> Result<(), String> {
+        if self.debug_before()? {
+            return Ok(());
+        }
+        if self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.iteration.is_some())
+        {
+            return self.advance_iteration();
+        }
         let Some(frame) = self.frames.last_mut() else {
             return Err("invocation has no frame".into());
         };
@@ -647,6 +1251,46 @@ impl ProgramInvocation {
         let mut changed = false;
         let mut output_precharged = false;
         match &node.kind {
+            NodeKind::ArrayMake { .. }
+            | NodeKind::ArrayGet { .. }
+            | NodeKind::ArraySet { .. }
+            | NodeKind::StructMake { .. }
+            | NodeKind::StructGet { .. }
+            | NodeKind::StructSet { .. }
+            | NodeKind::EnumConst { .. }
+            | NodeKind::EnumIs { .. } => {
+                let result = self.compute_collection(node, &evaluation.inputs)?;
+                let cost = crate::visit_value(&result, Default::default(), |_| Ok(()))?;
+                for _ in 0..cost.nodes {
+                    self.budget.step()?;
+                }
+                values.insert("out".into(), result);
+            }
+            NodeKind::ForEach { ty, body } => {
+                let Value::Array(array) = evaluation
+                    .inputs
+                    .get("array")
+                    .ok_or("ForEach array missing")?
+                else {
+                    return Err("ForEach expects typed array".into());
+                };
+                if array.ty() != *ty {
+                    return Err("ForEach array exact type differs".into());
+                }
+                if self.frames[index].function && matches!(body, EntryKey::Task(_)) {
+                    return Err("function cannot iterate a suspending task body".into());
+                }
+                self.budget
+                    .retain(value_bytes(&Value::Array(array.clone())))?;
+                self.frames[index].iteration = Some(IterationState {
+                    array: array.clone(),
+                    body: *body,
+                    index: 0,
+                    evaluation,
+                });
+                return Ok(());
+            }
+
             NodeKind::BeginPlay => {}
             NodeKind::Branch => {
                 next = if cast(evaluation.inputs["condition"].clone(), ValueType::Bool)?
@@ -671,9 +1315,42 @@ impl ProgramInvocation {
                     self.state = InvocationState::Suspended(Suspension::Delay(duration));
                     self.suspended_node = Some(node.id.clone());
                     self.suspended_outputs.clear();
+                    self.capture_debug_wait(host, &call)?;
                     return Ok(());
                 }
                 next = "completed";
+            }
+            NodeKind::GetLocal { variable, ty } => {
+                let value = self.frames[index]
+                    .locals
+                    .get(variable)
+                    .ok_or("local is outside current frame graph")?
+                    .clone();
+                values.insert("out".into(), cast(value, *ty)?);
+            }
+            NodeKind::SetLocal { variable, ty } => {
+                let value = cast(evaluation.inputs["value"].clone(), *ty)?;
+                if !self.frames[index].locals.contains_key(variable) {
+                    return Err("local is outside current frame graph".into());
+                }
+                if matches!(ty, ValueType::Typed(_)) {
+                    crate::validate_typed_value(
+                        &self.program.types,
+                        *ty,
+                        &value,
+                        Default::default(),
+                    )?;
+                }
+                host.validate_local_value(&self.scope, &value)?;
+                self.budget.retain(value_bytes(&value))?;
+                let epoch = self.frames[index]
+                    .local_epoch
+                    .checked_add(1)
+                    .ok_or("frame local epoch exhausted")?;
+                self.frames[index].locals.insert(*variable, value.clone());
+                self.frames[index].local_epoch = epoch;
+                self.frames[index].cache.clear();
+                values.insert("out".into(), value);
             }
             NodeKind::GetVariable { variable, ty } => {
                 values.insert(
@@ -757,6 +1434,7 @@ impl ProgramInvocation {
                         .collect(),
                 );
                 self.state = InvocationState::Suspended(Suspension::HostTask { ticket });
+                self.capture_debug_wait(host, &call)?;
                 return Ok(());
             }
             NodeKind::HostQuery {
@@ -805,7 +1483,8 @@ impl ProgramInvocation {
                     return Err("compiled host node signature differs from the catalog".into());
                 }
                 let args: HostValues = evaluation.inputs.clone().into_iter().collect();
-                validate_parameters(&args, &spec.inputs, self.limits.value_bytes)?;
+                validate_parameters(&args, &spec.inputs, self.limits.value_bytes)
+                    .map_err(|error| self.host_parameter_error(error, Some(node), "arguments"))?;
                 if expected == HostOperationKind::Task {
                     if self.frames[index].function {
                         return Err("function cannot suspend on HostTask".into());
@@ -820,6 +1499,7 @@ impl ProgramInvocation {
                     self.suspended_outputs = outputs.clone();
                     self.suspended_host_outputs = Some(spec.outputs.clone());
                     self.state = InvocationState::Suspended(Suspension::HostTask { ticket });
+                    self.capture_debug_wait(host, &call)?;
                     return Ok(());
                 }
                 values = if expected == HostOperationKind::Query {
@@ -828,7 +1508,8 @@ impl ProgramInvocation {
                     changed = true;
                     host.command(&self.scope, &call, *operation, args)?
                 };
-                validate_parameters(&values, &spec.outputs, self.limits.value_bytes)?;
+                validate_parameters(&values, &spec.outputs, self.limits.value_bytes)
+                    .map_err(|error| self.host_parameter_error(error, Some(node), "result"))?;
             }
             NodeKind::WaitEvent { event, outputs } => {
                 if self.frames[index].function {
@@ -848,6 +1529,7 @@ impl ProgramInvocation {
                     event: *event,
                     target,
                 });
+                self.capture_debug_wait(host, &call)?;
                 return Ok(());
             }
             NodeKind::EmitEvent { event, .. } => {
@@ -918,7 +1600,9 @@ impl ProgramInvocation {
                 if self.frames.len() >= self.limits.depth {
                     return Err("execution call depth exhausted".into());
                 }
+                let local_declarations = self.program.locals.get(&compiled.graph);
                 let mut child = Frame::new(
+                    Some(entry),
                     compiled.graph,
                     graph,
                     compiled,
@@ -926,6 +1610,7 @@ impl ProgramInvocation {
                     args,
                     self.budget.clone(),
                     Some(node.id.clone()),
+                    local_declarations,
                 )?;
                 child.return_evaluation = Some(evaluation);
                 self.frames.push(child);
@@ -970,7 +1655,9 @@ impl ProgramInvocation {
                         ty: *output_ty,
                     }],
                 };
+                let local_declarations = self.program.locals.get(&compiled.graph);
                 let mut child = Frame::new(
+                    None,
                     compiled.graph,
                     graph.clone(),
                     compiled,
@@ -978,6 +1665,7 @@ impl ProgramInvocation {
                     args,
                     self.budget.clone(),
                     Some(node.id.clone()),
+                    local_declarations,
                 )?;
                 child.return_evaluation = Some(evaluation);
                 self.frames.push(child);
@@ -1081,6 +1769,17 @@ impl ProgramInvocation {
         }
         for value in values.values() {
             validate_value(value, self.limits.value_bytes)?;
+            if matches!(value.value_type(), ValueType::Typed(_)) {
+                crate::validate_typed_value(
+                    &self.program.types,
+                    value.value_type(),
+                    value,
+                    crate::ValueVisitLimits {
+                        bytes: self.limits.value_bytes,
+                        ..Default::default()
+                    },
+                )?;
+            }
             if !output_precharged {
                 self.budget
                     .retain(value_bytes(value).saturating_add(node.id.len()))?;
@@ -1092,7 +1791,37 @@ impl ProgramInvocation {
         }
         let host_boundary =
             matches!(node.kind, NodeKind::HostCommand { .. }) && host.safe_point_required();
+        let debug_after = if node.kind.is_effect() {
+            Some((
+                self.frames[index].id,
+                self.frames[index].graph_id,
+                node.id.clone(),
+                evaluation.ordinal,
+            ))
+        } else {
+            None
+        };
         self.finish_evaluation(evaluation, values, next)?;
+        if let Some((frame, graph, node, ordinal)) = debug_after {
+            let install = if self.debug.is_some() {
+                host.debug_install_identity(&self.scope, &call)?
+            } else {
+                None
+            };
+            if let Some(identity) = &install {
+                self.validate_debug_install(identity, &call)?;
+            }
+            if let Some(debug) = &mut self.debug {
+                debug.install = install.clone();
+            }
+            let phase = if install.is_some() {
+                crate::DebugPhase::AwaitInstall
+            } else {
+                crate::DebugPhase::AfterEffect
+            };
+            let cursor = self.make_debug_cursor(frame, graph, &node, ordinal, phase);
+            self.debug_checkpoint(cursor, true)?;
+        }
         if host_boundary && matches!(self.state, InvocationState::Ready) {
             self.state = InvocationState::Yielded;
         }
@@ -1158,7 +1887,36 @@ impl ProgramInvocation {
             values.insert(port.id.to_string(), value.clone());
             values.insert(port.name.clone(), value);
         }
+        if frame.iteration_return {
+            let parent = self.frames.last_mut().ok_or("ForEach parent missing")?;
+            let iteration = parent
+                .iteration
+                .as_mut()
+                .ok_or("ForEach continuation missing")?;
+            iteration.index = iteration
+                .index
+                .checked_add(1)
+                .ok_or("ForEach index overflow")?;
+            let (id, graph, node, ordinal) = (
+                parent.id,
+                parent.graph_id,
+                iteration.evaluation.node.id.clone(),
+                iteration.evaluation.ordinal,
+            );
+            let cursor =
+                self.make_debug_cursor(id, graph, &node, ordinal, crate::DebugPhase::CallReturn);
+            self.debug_checkpoint(cursor, false)?;
+            return Ok(());
+        }
         if let Some(evaluation) = frame.return_evaluation {
+            let cursor_info = self.frames.last().map(|parent| {
+                (
+                    parent.id,
+                    parent.graph_id,
+                    evaluation.node.id.clone(),
+                    evaluation.ordinal,
+                )
+            });
             let parent = self
                 .frames
                 .last_mut()
@@ -1188,6 +1946,16 @@ impl ProgramInvocation {
                 parent.result = Some(value);
             }
             self.invalidate();
+            if let Some((id, graph, node, ordinal)) = cursor_info {
+                let cursor = self.make_debug_cursor(
+                    id,
+                    graph,
+                    &node,
+                    ordinal,
+                    crate::DebugPhase::CallReturn,
+                );
+                self.debug_checkpoint(cursor, false)?;
+            }
         } else {
             self.state = InvocationState::Completed(output);
         }
@@ -1197,6 +1965,29 @@ impl ProgramInvocation {
         self.limits
             .retained_bytes
             .saturating_sub(self.budget.remaining_bytes())
+    }
+    fn host_parameter_error(&self, error: String, node: Option<&Node>, direction: &str) -> String {
+        if !error.starts_with("host object handle has the wrong declared category") {
+            return error;
+        }
+        let Some(node) = node else {
+            return error;
+        };
+        let operation = match node.kind {
+            NodeKind::HostQuery { operation, .. }
+            | NodeKind::HostCommand { operation, .. }
+            | NodeKind::HostTask { operation, .. } => operation,
+            _ => return error,
+        };
+        let mut message = format!(
+            "{error}; operation={}; direction={direction}; runtime_node={}",
+            operation.identifier(),
+            node.id,
+        );
+        if let Some(author_node) = self.last_source.as_ref().and_then(|source| source.node) {
+            message.push_str(&format!("; author_node={author_node}"));
+        }
+        message
     }
     pub fn steps_used(&self) -> u64 {
         self.limits
@@ -1270,7 +2061,20 @@ fn validate_parameters(
         }
         if let Some(kind) = port.object_kind {
             if !matches!(value,Value::Handle(RuntimeHandle::Object(object))if object.kind==kind) {
-                return Err("host object handle has the wrong declared category".into());
+                let actual = match value {
+                    Value::Handle(RuntimeHandle::Object(object)) => {
+                        format!("Object({:?})", object.kind)
+                    }
+                    Value::Handle(RuntimeHandle::Owner(_)) => "Owner".into(),
+                    Value::Handle(RuntimeHandle::Instance(_)) => "Instance".into(),
+                    Value::Handle(RuntimeHandle::HostTask(_)) => "HostTask".into(),
+                    Value::Handle(RuntimeHandle::PublicSlot(_)) => "PublicSlot".into(),
+                    _ => format!("non-handle({:?})", value.value_type()),
+                };
+                return Err(format!(
+                    "host object handle has the wrong declared category; parameter={}; expected=Object({kind:?}); actual={actual}",
+                    port.name,
+                ));
             }
         }
     }
@@ -1290,13 +2094,16 @@ fn public_target(values: &HashMap<String, Value>) -> Result<RuntimeHandle, Strin
     }
 }
 pub fn validate_public_value(value: &Value) -> Result<(), String> {
-    if matches!(
-        value,
-        Value::Handle(RuntimeHandle::Object(_) | RuntimeHandle::HostTask(_))
-            | Value::Resource(_)
-            | Value::Object(_)
-    ) {
-        return Err("private runtime objects cannot cross public interfaces".into());
-    }
+    crate::visit_value(value, Default::default(), |value| {
+        if matches!(
+            value,
+            Value::Handle(RuntimeHandle::Object(_) | RuntimeHandle::HostTask(_))
+                | Value::Resource(_)
+                | Value::Object(_)
+        ) {
+            return Err("private runtime objects cannot cross public interfaces".into());
+        }
+        Ok(())
+    })?;
     Ok(())
 }

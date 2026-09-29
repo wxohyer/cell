@@ -922,3 +922,381 @@ fn canonical_file_extensions_require_an_adapter_in_preview_and_execute() {
             .unwrap();
     });
 }
+
+#[test]
+fn readonly_resource_discovery_uses_authorized_paged_project_queries_without_writes() {
+    use cell_3d::animation::{
+        AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
+    };
+    use cell_semantics::{SemanticIdentity, SemanticValue};
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let animation = AssetDocument::new(AssetData::Animation(AnimationAsset {
+            clip: AnimationClip {
+                name: "Cycle_720".into(),
+                duration: 2.4,
+                tracks: vec![NodeAnimationTrack {
+                    node: local("crank/shaft"),
+                    translation: Some(AnimationChannel {
+                        interpolation: Interpolation::Linear,
+                        components: 3,
+                        times: vec![0., 2.4],
+                        values: vec![0., 0., 0., 1., 0., 0.],
+                        in_tangents: None,
+                        out_tangents: None,
+                    }),
+                    rotation: None,
+                    scale: None,
+                }],
+            },
+        }));
+        let (_, seal, mut graph) = f.staged_graph(&triangle()).await;
+        graph.assets.push(candidate("animation", animation));
+        let prepared = f.prepare(seal, graph).await.unwrap();
+        let model = prepared.imported_assets()[&key("model")].asset;
+        let clip = prepared.imported_assets()[&key("animation")].asset;
+        assert_eq!(
+            f.session.apply_prepared(prepared).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let before = f.session.state().clone();
+        let head = f.head();
+        let history = f.session.history_state();
+        let mut query = cell_project::ProjectDomainQuery::new(clip);
+        query.query.limit = Some(1);
+        let mut nodes = vec![];
+        let mut cursor = None;
+        loop {
+            query.query.cursor = cursor;
+            let view = f.session.query_domain(&f.principal, &query).await.unwrap();
+            assert_eq!(view.schema.domain.as_str(), "cell.resource3d");
+            assert!(view.schema.operations.is_empty());
+            assert_eq!(view.snapshot.nodes.len(), 1);
+            nodes.extend(view.snapshot.nodes);
+            cursor = view.snapshot.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(nodes.len(), 3);
+        for n in &nodes {
+            assert!(n.state.read_only && n.affordances.is_empty());
+            assert!(n.properties.values().all(|p| !p.mutable));
+            assert!(
+                matches!(n.reference.identity,SemanticIdentity::DocumentPath{document,..} if document==clip.into_raw())
+            );
+        }
+        let root = nodes
+            .iter()
+            .find(|n| n.kind.as_str() == "resource3d.document")
+            .unwrap();
+        assert_eq!(
+            root.properties[&"animation.clip_name".parse().unwrap()].value,
+            SemanticValue::Text("Cycle_720".into())
+        );
+        assert_eq!(
+            root.properties[&"animation.duration_seconds".parse().unwrap()].value,
+            SemanticValue::Number(2.4)
+        );
+        let track = nodes
+            .iter()
+            .find(|n| n.kind.as_str() == "animation.track")
+            .unwrap();
+        assert_eq!(
+            track.properties[&"animation.model_node_id".parse().unwrap()].value,
+            SemanticValue::Text("crank/shaft".into())
+        );
+        let view = f
+            .session
+            .query_domain(&f.principal, &cell_project::ProjectDomainQuery::new(model))
+            .await
+            .unwrap();
+        assert!(
+            view.snapshot
+                .nodes
+                .iter()
+                .any(|n| n.kind.as_str() == "model.node")
+        );
+        assert!(
+            view.snapshot
+                .nodes
+                .iter()
+                .any(|n| n.kind.as_str() == "model.primitive")
+        );
+        assert!(view.snapshot.nodes.iter().all(|n|matches!(n.reference.identity,SemanticIdentity::DocumentPath{document,..}if document==model.into_raw())));
+        let stranger = PrincipalContext::new(f.ids.generate());
+        assert_eq!(
+            f.session
+                .query_domain(&stranger, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::PermissionDenied
+        );
+        query.query.limit = Some(0);
+        assert!(f.session.query_domain(&f.principal, &query).await.is_err());
+        query.query.limit = Some(1);
+        query.query.cursor = Some("invalid".into());
+        assert!(f.session.query_domain(&f.principal, &query).await.is_err());
+        assert_eq!(*f.session.state(), before);
+        assert_eq!(f.head(), head);
+        assert_eq!(f.session.history_state(), history);
+    });
+}
+
+#[test]
+fn discovered_prefab_asset_slots_drive_one_authorized_clip_replacement_and_reopen() {
+    use cell_3d::{
+        animation::{AnimationAsset, AnimationClip},
+        document::SceneComponentKind,
+    };
+    use cell_project::ProjectDomainQuery;
+    use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticValue};
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.session
+            .register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new()))
+            .unwrap();
+        let (_, seal, mut graph) = f.staged_graph(&triangle()).await;
+        for label in ["idle", "cycle"] {
+            graph.assets.push(candidate(
+                label,
+                AssetDocument::new(AssetData::Animation(AnimationAsset {
+                    clip: AnimationClip {
+                        name: label.into(),
+                        duration: 2.,
+                        tracks: vec![],
+                    },
+                })),
+            ));
+        }
+        let prepared = f.prepare(seal, graph).await.unwrap();
+        let identities = prepared.imported_assets();
+        let old = identities[&key("idle")].asset;
+        let new = identities[&key("cycle")].asset;
+        let model = identities[&key("model")].asset;
+        let material = identities[&key("material")].asset;
+        assert_eq!(
+            f.session.apply_prepared(prepared).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let create = f.request(ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Project {
+                id: f.session.state().catalog.project_id,
+            },
+            name: "Engine.prefab".into(),
+            kind: AssetKind::Prefab,
+        });
+        assert_eq!(
+            f.session.execute(&create).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let owner = f
+            .session
+            .state()
+            .catalog
+            .assets
+            .values()
+            .find(|a| a.kind == AssetKind::Prefab)
+            .unwrap()
+            .id;
+        let n = |s: &str| s.parse().unwrap();
+        let query = ProjectDomainQuery::new(owner);
+        let root = f
+            .session
+            .query_domain(&f.principal, &query)
+            .await
+            .unwrap()
+            .snapshot
+            .nodes
+            .into_iter()
+            .find(|n| n.kind.as_str() == "prefab.entity")
+            .unwrap()
+            .reference;
+        for (kind, arguments) in [
+            (
+                "animator",
+                vec![
+                    (
+                        n("prefab.clips"),
+                        SemanticValue::List(vec![SemanticValue::Text(old.to_string())]),
+                    ),
+                    (n("prefab.controller"), SemanticValue::Text(old.to_string())),
+                ],
+            ),
+            (
+                "mesh_renderer",
+                vec![
+                    (n("prefab.model"), SemanticValue::Text(model.to_string())),
+                    (
+                        n("prefab.materials"),
+                        SemanticValue::List(vec![SemanticValue::Text(material.to_string())]),
+                    ),
+                ],
+            ),
+        ] {
+            let view = f.session.query_domain(&f.principal, &query).await.unwrap();
+            let mut arguments: BTreeMap<_, _> = arguments.into_iter().collect();
+            arguments.insert(n("prefab.component_kind"), SemanticValue::Text(kind.into()));
+            let request = f.request(ProjectCommand::ApplySemanticAction {
+                asset: owner,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: root.clone(),
+                    operation: n("prefab.component_add"),
+                    arguments,
+                    expected_revision: Some(view.document_revision),
+                    dry_run: false,
+                },
+            });
+            assert_eq!(
+                f.session.execute(&request).await.status,
+                ProjectCommandStatus::Applied
+            );
+        }
+        let view = f.session.query_domain(&f.principal, &query).await.unwrap();
+        let animator = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.kind.as_str() == "prefab.component.animator")
+            .unwrap();
+        let action = animator
+            .affordances
+            .iter()
+            .find(|a| a.operation.as_str() == "prefab.asset_reference_set")
+            .unwrap();
+        let allowed = &action
+            .parameters
+            .iter()
+            .find(|p| p.name.as_str() == "prefab.asset_slot")
+            .unwrap()
+            .schema
+            .allowed;
+        assert_eq!(allowed.len(), 2);
+        let SemanticValue::List(slots) = &animator.properties[&n("prefab.asset_slots")].value
+        else {
+            panic!("slot query required")
+        };
+        let clip = slots
+            .iter()
+            .find_map(|s| match s {
+                SemanticValue::Object(s)
+                    if s[&n("slot.write_mode")]
+                        == SemanticValue::Text("replace_list_with_single".into()) =>
+                {
+                    Some(s)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let slot = clip[&n("slot.name")].clone();
+        assert!(allowed.contains(&slot));
+        assert_eq!(
+            clip[&n("slot.expected_kind")],
+            SemanticValue::Text("animation".into())
+        );
+        assert_eq!(
+            clip[&n("slot.owner")],
+            SemanticValue::Reference(Box::new(animator.reference.clone()))
+        );
+        assert_eq!(
+            clip[&n("slot.current_assets")],
+            SemanticValue::List(vec![SemanticValue::Text(old.to_string())])
+        );
+        let renderer = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.kind.as_str() == "prefab.component.mesh_renderer")
+            .unwrap();
+        let SemanticValue::List(renderer_slots) =
+            &renderer.properties[&n("prefab.asset_slots")].value
+        else {
+            panic!()
+        };
+        assert_eq!(renderer_slots.len(), 2);
+        let command =
+            |target: SemanticRef, slot: SemanticValue| ProjectCommand::ApplySemanticAction {
+                asset: owner,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target,
+                    operation: action.operation.clone(),
+                    arguments: [
+                        (n("prefab.asset_slot"), slot),
+                        (n("prefab.asset"), SemanticValue::Text(new.to_string())),
+                    ]
+                    .into(),
+                    expected_revision: Some(view.document_revision),
+                    dry_run: false,
+                },
+            };
+        let before = f.session.state().clone();
+        let history = f.session.history_state();
+        let bad = f.request(command(
+            animator.reference.clone(),
+            SemanticValue::Text("clips/0".into()),
+        ));
+        assert!(f.session.prepare_command(&bad).await.is_err());
+        assert_eq!(*f.session.state(), before);
+        let mut denied = f.request(command(animator.reference.clone(), slot.clone()));
+        denied.principal = PrincipalContext::new(f.ids.generate());
+        assert_eq!(
+            f.session.prepare_command(&denied).await.err().unwrap().code,
+            ProjectErrorCode::PermissionDenied
+        );
+        assert_eq!(*f.session.state(), before);
+        let adapter = scene_editor::PrefabProjectAdapter::new();
+        let mut expected = adapter
+            .decode(&before.working_copies[&owner].bytes)
+            .unwrap();
+        for c in expected.scene.components.values_mut() {
+            if let SceneComponentKind::Animator { clips, .. } = &mut c.kind {
+                *clips = vec![new];
+            }
+        }
+        let request = f.request(command(animator.reference.clone(), slot));
+        let plan = f.session.prepare_command(&request).await.unwrap();
+        assert_eq!(*f.session.state(), before);
+        let result = f.session.apply_prepared(plan).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(result.history.undo_len, history.undo_len + 1);
+        assert_eq!(
+            adapter
+                .decode(&f.session.state().working_copies[&owner].bytes)
+                .unwrap(),
+            expected,
+            "only the selected clip list can change"
+        );
+        let save = f.request(ProjectCommand::SaveAll);
+        assert_eq!(
+            f.session.execute(&save).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let saved = f.session.state().working_copies[&owner].bytes.clone();
+        let mut reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::ReadOnly,
+            SequenceIdGenerator::new(998810),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new()))
+            .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(ThreeDResourceAdapter::new()))
+            .unwrap();
+        assert_eq!(reopened.state().working_copies[&owner].bytes, saved);
+        let again = reopened.query_domain(&f.principal, &query).await.unwrap();
+        assert!(again.read_only);
+        assert_eq!(
+            adapter
+                .decode(&reopened.state().working_copies[&owner].bytes)
+                .unwrap(),
+            expected
+        );
+    });
+}

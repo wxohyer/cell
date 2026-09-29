@@ -1,6 +1,27 @@
 //! Running-window automation: observations and view intents share the existing Host.
 use super::*;
 
+fn is_automation_observation(intent: &crate::automation::ViewIntent) -> bool {
+    matches!(
+        intent,
+        crate::automation::ViewIntent::PreviewObserve { .. }
+            | crate::automation::ViewIntent::RuntimePoll { .. }
+            | crate::automation::ViewIntent::ProjectPoll { .. }
+            | crate::automation::ViewIntent::Runtime {
+                control: crate::automation::RuntimeIntent::Observe { .. }
+                    | crate::automation::RuntimeIntent::UiObserve { .. }
+                    | crate::automation::RuntimeIntent::Interfaces { .. }
+                    | crate::automation::RuntimeIntent::Debug {
+                        control: crate::automation::DebugIntent::Targets { .. }
+                            | crate::automation::DebugIntent::Frames { .. }
+                            | crate::automation::DebugIntent::Variables { .. }
+                            | crate::automation::DebugIntent::AuthorizeReadback { .. }
+                    },
+                ..
+            }
+    )
+}
+
 impl CellEditor {
     pub(super) fn boot_automation(&mut self, wake: eui_winit::HostWaker) {
         self.project_controller
@@ -72,18 +93,7 @@ impl CellEditor {
                     authorize: &authorize,
                 },
                 &mut |intent| {
-                    let observe_only = matches!(
-                        intent,
-                        crate::automation::ViewIntent::PreviewObserve { .. }
-                            | crate::automation::ViewIntent::RuntimePoll { .. }
-                            | crate::automation::ViewIntent::ProjectPoll { .. }
-                            | crate::automation::ViewIntent::Runtime {
-                                control: crate::automation::RuntimeIntent::Observe { .. }
-                                    | crate::automation::RuntimeIntent::UiObserve { .. }
-                                    | crate::automation::RuntimeIntent::Interfaces { .. },
-                                ..
-                            }
-                    );
+                    let observe_only = is_automation_observation(&intent);
                     let result = self.automation_view_intent(intent);
                     view_changed |= result.is_ok() && !observe_only;
                     result
@@ -488,6 +498,7 @@ fn authorize_delegation(
         || !matches!(
             operation,
             "command.prepare.semantic"
+                | "command.prepare.extract"
                 | "command.prepare.create"
                 | "command.prepare.rename"
                 | "command.prepare.delete"
@@ -501,6 +512,17 @@ fn authorize_delegation(
                 | "history.redo"
                 | "domain.migration.prepare"
                 | "domain.migration.apply"
+                | "run.debug.readback"
+                | "run.debug.targets"
+                | "run.debug.pause"
+                | "run.debug.continue"
+                | "run.debug.step_into"
+                | "run.debug.step_over"
+                | "run.debug.step_out"
+                | "run.debug.cancel"
+                | "run.debug.frames"
+                | "run.debug.variables"
+                | "run.debug.breakpoints"
                 | "run.start"
                 | "run.pause"
                 | "run.resume"
@@ -536,13 +558,14 @@ fn authorize_delegation(
             ) && matches!(
                 requirement.capability.as_str(),
                 "project.migrate" | "project.checkpoint"
-            )))
+            )) || (matches!(operation, "resource.import3d.prepare" | "command.apply")
+                && requirement.capability.as_str() == "project.resource.import"))
     })
 }
 
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
 mod delegation_tests {
-    use super::{authorize_delegation, authorize_host_operation};
+    use super::{authorize_delegation, authorize_host_operation, is_automation_observation};
     use cell_permission::ScopePath;
     use cell_project::AuthorizationRequirement;
 
@@ -550,6 +573,88 @@ mod delegation_tests {
         AuthorizationRequirement {
             capability: capability.parse().unwrap(),
             scope: scope.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn private_debug_observations_do_not_invalidate_render_but_controls_do() {
+        use crate::automation::{
+            DebugIntent, DebugLease, DebugTaskRef, RuntimeInstanceRef, RuntimeIntent,
+            RuntimeOwnerRef, ViewIntent,
+        };
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        let owner = RuntimeOwnerRef {
+            run: SystemIdGenerator.generate(),
+            owner: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        let instance = RuntimeInstanceRef {
+            owner,
+            instance: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        let lease = DebugLease {
+            task: DebugTaskRef {
+                instance,
+                task: SystemIdGenerator.generate(),
+                generation: 1,
+            },
+            invocation: SystemIdGenerator.generate(),
+            pause_generation: 1,
+            query_epoch: 0,
+            host_generation: 1,
+            core_pause_generation: Some(1),
+        };
+        let wrap = |control| ViewIntent::Runtime {
+            operation: "test".into(),
+            control: RuntimeIntent::Debug { control },
+        };
+        for intent in [
+            DebugIntent::Targets {
+                run: owner.run,
+                limit: 1,
+            },
+            DebugIntent::Frames {
+                lease: lease.clone(),
+                frames: 1,
+                values: 1,
+                bytes: 100,
+            },
+            DebugIntent::Variables {
+                lease: lease.clone(),
+                offset: 0,
+                limit: 1,
+                bytes: 100,
+            },
+            DebugIntent::AuthorizeReadback {
+                run: owner.run,
+                host_generation: Some(1),
+            },
+        ] {
+            assert!(is_automation_observation(&wrap(intent)));
+        }
+        for intent in [
+            DebugIntent::Pause { task: lease.task },
+            DebugIntent::Continue {
+                lease: lease.clone(),
+            },
+            DebugIntent::StepInto {
+                lease: lease.clone(),
+            },
+            DebugIntent::StepOver {
+                lease: lease.clone(),
+            },
+            DebugIntent::StepOut {
+                lease: lease.clone(),
+            },
+            DebugIntent::Cancel { lease },
+            DebugIntent::Breakpoints {
+                instance,
+                sources: vec![],
+                stop_on_entry: false,
+            },
+        ] {
+            assert!(!is_automation_observation(&wrap(intent)));
         }
     }
 
@@ -642,6 +747,174 @@ mod delegation_tests {
             Some(&scope),
             true
         ));
+    }
+
+    #[test]
+    fn import_capability_is_only_delegated_to_formal_import_prepare_and_apply() {
+        let scope: ScopePath = "project/p1".parse().unwrap();
+        let chain = [
+            requirement("project.resource.import", "project/p1"),
+            requirement("project.resource.create", "project/p1/folder/models"),
+            requirement("asset.view", "project/p1/asset/material"),
+            requirement("project.domain.edit", "project/p1/asset/prefab"),
+            requirement("project.domain.commit", "project/p1/asset/prefab"),
+        ];
+        for operation in ["resource.import3d.prepare", "command.apply"] {
+            assert!(authorize_host_operation(
+                operation,
+                &chain,
+                Some(&scope),
+                true,
+                true
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &chain,
+                Some(&scope),
+                false,
+                true
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &chain,
+                Some(&scope),
+                true,
+                false
+            ));
+            let mut outside = chain.to_vec();
+            outside.push(requirement("asset.view", "project/p2/asset/other"));
+            assert!(!authorize_host_operation(
+                operation,
+                &outside,
+                Some(&scope),
+                true,
+                true
+            ));
+        }
+        for operation in [
+            "command.prepare.semantic",
+            "command.prepare.create",
+            "command.prepare.extract",
+            "resource.import3d.cancel",
+            "run.start",
+            "run.debug.frames",
+            "document.query",
+            "project.save_all",
+            "history.undo",
+        ] {
+            assert!(
+                !authorize_host_operation(operation, &chain, Some(&scope), true, true),
+                "import privilege leaked to {operation}"
+            );
+        }
+    }
+
+    #[test]
+    fn actual_gltf_prepared_impact_is_authorized_for_import_and_same_opaque_apply() {
+        use cell_project::ProjectStoreProvider;
+        let temp = tempfile::tempdir().unwrap();
+        let session = pollster::block_on(
+            cell_project::DesktopProjectStoreProvider::with_user_state_root(
+                temp.path().join("state"),
+            )
+            .create_project(cell_project::ProjectCreateRequest {
+                name: "Import delegation".into(),
+                locator: Some(cell_project::ProjectLocator::DesktopPath(
+                    temp.path().join("Import.cell"),
+                )),
+            }),
+        )
+        .unwrap();
+        for adapter in [
+            std::sync::Arc::new(scene_editor::ThreeDResourceAdapter::new())
+                as std::sync::Arc<dyn cell_project::ProjectDomainAdapter>,
+            std::sync::Arc::new(scene_editor::ImportRecordAdapter::new()),
+            std::sync::Arc::new(scene_editor::PrefabProjectAdapter::new()),
+        ] {
+            session.register_domain_adapter(adapter).unwrap();
+        }
+        let bin = [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .chain([0_u16, 1, 2].into_iter().flat_map(u16::to_le_bytes))
+            .collect::<Vec<_>>();
+        let mut json=serde_json::to_vec(&serde_json::json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"name":"Triangle"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"buffers":[{"byteLength":bin.len()}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})).unwrap();
+        while json.len() % 4 != 0 {
+            json.push(b' ')
+        }
+        let mut bin = bin;
+        while bin.len() % 4 != 0 {
+            bin.push(0)
+        }
+        let mut bytes = b"glTF".to_vec();
+        bytes.extend(2u32.to_le_bytes());
+        bytes.extend(((12 + 8 + json.len() + 8 + bin.len()) as u32).to_le_bytes());
+        bytes.extend((json.len() as u32).to_le_bytes());
+        bytes.extend(b"JSON");
+        bytes.extend(json);
+        bytes.extend((bin.len() as u32).to_le_bytes());
+        bytes.extend(b"BIN\0");
+        bytes.extend(bin);
+        let path = temp.path().join("triangle.glb");
+        std::fs::write(&path, bytes).unwrap();
+        let source = crate::gltf_source::GltfSource::read_native(&path).unwrap();
+        let project = session.manifest().project_id;
+        let before =
+            pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(project)))
+                .unwrap();
+        let mut dependencies = source.dependencies;
+        let prepared = pollster::block_on(scene_editor::prepare_gltf_source_auto_into(
+            session.as_ref(),
+            project,
+            before.project_revision,
+            &source.bytes,
+            &source.name,
+            &mut dependencies,
+            &mut cell_id::SystemIdGenerator,
+            cell_storage::OperationContext::default(),
+            cell_project::ProjectEntryRef::Project { id: project },
+            scene_editor::GltfImportProfile::Standard,
+        ))
+        .unwrap();
+        let (plan, _cleanup, prefab) = prepared.into_parts();
+        let requirements = plan.authorization_requirements().unwrap();
+        assert!(
+            requirements
+                .iter()
+                .any(|r| r.capability.as_str() == "project.resource.import")
+        );
+        let scope: ScopePath = format!("project/{project}").parse().unwrap();
+        for operation in ["resource.import3d.prepare", "command.apply"] {
+            assert!(
+                authorize_host_operation(operation, requirements, Some(&scope), true, true),
+                "{operation} denied formal requirements {requirements:?}"
+            );
+        }
+        assert!(!authorize_host_operation(
+            "command.prepare.semantic",
+            requirements,
+            Some(&scope),
+            true,
+            true
+        ));
+        assert_eq!(
+            pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(project)))
+                .unwrap()
+                .project_revision,
+            before.project_revision
+        );
+        let result = pollster::block_on(session.apply_prepared(plan)).unwrap();
+        assert_eq!(result.status, cell_project::ProjectCommandStatus::Applied);
+        let after =
+            pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(project)))
+                .unwrap();
+        assert!(after.assets.iter().any(|asset| asset.asset == prefab));
+        assert!(
+            after
+                .assets
+                .iter()
+                .any(|asset| asset.kind == db::AssetKind::Model)
+        );
     }
 
     #[test]

@@ -60,6 +60,15 @@ pub enum ProjectCommand {
         asset: AssetId,
         request: SemanticActionRequest,
     },
+    /// Atomically create a domain artifact and update its source author document.
+    /// The domain owns both candidate bodies; callers never supply raw artifact bytes.
+    ExtractDomainArtifact {
+        asset: AssetId,
+        request: SemanticActionRequest,
+        destination: ProjectEntryRef,
+        name: String,
+        pin_new_reference: bool,
+    },
     CommitWorkingCopy {
         asset: AssetId,
         message: String,

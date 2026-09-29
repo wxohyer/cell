@@ -13,6 +13,9 @@ use cell_project::{
 use cell_semantics::{SemanticActionRequest, SemanticName};
 use db::{AssetId, AssetKind};
 
+#[path = "resource_discovery.rs"]
+mod discovery;
+
 #[derive(Default)]
 pub struct ThreeDResourceAdapter;
 
@@ -45,6 +48,21 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
         "cell.resource3d".parse().expect("built-in resource domain")
     }
 
+    fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
+        Ok(cell_project::ProjectDomainSchema {
+            schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+            domain: self.domain(),
+            operations: Vec::new(),
+        })
+    }
+    fn query_snapshot(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
+        discovery::snapshot(asset, bytes, revision)
+    }
     fn supports(&self, kind: &AssetKind) -> bool {
         matches!(
             kind,

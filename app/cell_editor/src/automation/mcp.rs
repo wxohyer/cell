@@ -121,14 +121,14 @@ pub fn tools() -> Value {
         ),
         tool(
             "operation.get",
-            "Read a bounded in-process receipt. Unknown is not a guarantee that a write did not happen.",
+            "Read a bounded in-process receipt. Errors retain the requested operation ID, including attach/transport failures; retry this read with that ID, never replay the original write. Unknown is not a guarantee that a write did not happen.",
             json!({"operation":{"type":"string"}}),
             &["operation"],
             true
         ),
         tool(
             "operation.ack",
-            "Acknowledge one definite terminal receipt and release its response. Pending/uncertain outcomes cannot be acknowledged. Idempotent; keeps a bounded same-startup tombstone without extending the original terminal TTL.",
+            "Acknowledge one definite terminal receipt and release its response. Pending/uncertain outcomes cannot be acknowledged. Errors retain the requested operation ID; retry only this idempotent ack. Keeps a bounded same-startup tombstone without extending the original terminal TTL.",
             json!({"operation":{"type":"string","format":"uuid"}}),
             &["operation"],
             false
@@ -142,7 +142,7 @@ pub fn tools() -> Value {
         ),
         tool(
             "operation.wait",
-            "Wait at most 30 seconds for an existing operation, without replaying it.",
+            "Wait at most 30 seconds for an existing operation, without replaying it. Errors retain the requested operation ID, including attach/transport failures; retry only get/wait with that ID, never the original write.",
             json!({"operation":{"type":"string"},"timeout_ms":{"type":"integer","minimum":0,"maximum":30000}}),
             &["operation"],
             true
@@ -221,29 +221,55 @@ pub fn tools() -> Value {
     tools
 }
 pub fn wait_operation(instance: &Instance, operation: &str, timeout_ms: u64) -> Reply {
-    if timeout_ms > 30000 {
-        return Err(BridgeError::new(
-            "invalid_request",
-            "wait timeout exceeds 30000 ms",
-        ));
-    }
-    let start = Instant::now();
-    loop {
-        let result = request(
+    wait_operation_with_request(operation, timeout_ms, || {
+        request(
             instance,
             Request::Operation {
                 operation: operation.into(),
             },
-        )?;
-        if result["receipt"]["state"] != "pending"
-            || start.elapsed() >= Duration::from_millis(timeout_ms)
-        {
-            return Ok(result);
+        )
+    })
+}
+fn wait_operation_with_request(
+    operation: &str,
+    timeout_ms: u64,
+    mut read: impl FnMut() -> Reply,
+) -> Reply {
+    if timeout_ms > 30000 {
+        return Err(
+            BridgeError::new("invalid_request", "wait timeout exceeds 30000 ms")
+                .with_operation(operation.into()),
+        );
+    }
+    let start = Instant::now();
+    let timeout = Duration::from_millis(timeout_ms);
+    loop {
+        let result = read().map_err(|error| error.with_operation(operation.into()));
+        // A Busy delivery has not replaced the accepted operation. Re-read only its
+        // original receipt, including the transport's complete authorization each time.
+        let retry_read = match &result {
+            Ok(value) => value["receipt"]["state"] == "pending",
+            Err(error) => error.code == "busy",
+        };
+        if !retry_read || start.elapsed() >= timeout {
+            return result;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50).min(timeout.saturating_sub(start.elapsed())));
+        if start.elapsed() >= timeout {
+            return result;
+        }
     }
 }
 fn call(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
+    let receipt_operation = matches!(name, "operation.wait" | "operation.get" | "operation.ack")
+        .then(|| args["operation"].as_str().map(str::to_owned))
+        .flatten();
+    call_inner(name, args, selected).map_err(|error| match receipt_operation {
+        Some(operation) => error.with_operation(operation),
+        None => error,
+    })
+}
+fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
     if !args.is_object() {
         return Err(BridgeError::new(
             "invalid_request",
@@ -464,6 +490,144 @@ fn write_rpc(writer: &mut impl Write, value: Value) -> Result<(), BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn receipt_wait_busy_recovers_original_result_through_pending() {
+        let operation = uuid::Uuid::new_v4().to_string();
+        let reader = uuid::Uuid::new_v4().to_string();
+        let mut reads = 0;
+        let result = wait_operation_with_request(&operation, 1000, || {
+            reads += 1;
+            match reads {
+                1 | 3 => Err(BridgeError::new("busy", "private authorization is busy")
+                    .with_operation(reader.clone())),
+                2 => Ok(json!({"operation":operation,"receipt":{"state":"pending"}})),
+                4 => Ok(json!({"operation":operation,"receipt":{"state":"completed","result":{"known":"accepted"}}})),
+                _ => panic!("terminal result must stop receipt reads"),
+            }
+        })
+        .unwrap();
+        assert_eq!(reads, 4);
+        assert_eq!(result["operation"], operation);
+        assert_eq!(result["receipt"]["result"]["known"], "accepted");
+    }
+    #[test]
+    fn receipt_wait_busy_stops_at_original_timeout_and_zero_reads_once() {
+        let operation = uuid::Uuid::new_v4().to_string();
+        let reader = uuid::Uuid::new_v4().to_string();
+        for timeout_ms in [0, 120] {
+            let mut reads = 0;
+            let start = Instant::now();
+            let error = wait_operation_with_request(&operation, timeout_ms, || {
+                reads += 1;
+                Err(BridgeError::new("busy", "still busy").with_operation(reader.clone()))
+            })
+            .unwrap_err();
+            assert_eq!(error.code, "busy");
+            assert_eq!(error.operation.as_deref(), Some(operation.as_str()));
+            if timeout_ms == 0 {
+                assert_eq!(reads, 1);
+            } else {
+                assert!(reads > 1);
+                assert!(start.elapsed() >= Duration::from_millis(timeout_ms));
+            }
+        }
+    }
+    #[test]
+    fn receipt_wait_busy_never_retries_retired_or_denied_delivery() {
+        let operation = uuid::Uuid::new_v4().to_string();
+        for code in [
+            "permission_denied",
+            "stale_run",
+            "instance_changed",
+            "transport",
+        ] {
+            let mut reads = 0;
+            let error = wait_operation_with_request(&operation, 1000, || {
+                reads += 1;
+                match reads {
+                    1 => Err(BridgeError::new("busy", "temporary contention")),
+                    2 => Err(BridgeError::new(code, "delivery unavailable")),
+                    _ => panic!("non-Busy delivery error must stop receipt reads"),
+                }
+            })
+            .unwrap_err();
+            assert_eq!(reads, 2);
+            assert_eq!(error.code, code);
+            assert_eq!(error.operation.as_deref(), Some(operation.as_str()));
+        }
+        let mut reads = 0;
+        let error = wait_operation_with_request(&operation, 30001, || {
+            reads += 1;
+            panic!("oversized timeout must not read a receipt")
+        })
+        .unwrap_err();
+        assert_eq!(reads, 0);
+        assert_eq!(error.code, "invalid_request");
+        assert_eq!(error.operation.as_deref(), Some(operation.as_str()));
+    }
+    #[test]
+    fn receipt_wait_stops_on_terminal_state_and_zero_pending_reads_once() {
+        let operation = uuid::Uuid::new_v4().to_string();
+        for (state, timeout_ms) in [
+            ("pending", 0),
+            ("completed", 1000),
+            ("failed", 1000),
+            ("unknown", 1000),
+            ("acknowledged", 1000),
+        ] {
+            let mut reads = 0;
+            let result = wait_operation_with_request(&operation, timeout_ms, || {
+                reads += 1;
+                Ok(json!({"operation":operation,"receipt":{"state":state}}))
+            })
+            .unwrap();
+            assert_eq!(reads, 1);
+            assert_eq!(result["receipt"]["state"], state);
+            assert_eq!(result["operation"], operation);
+        }
+    }
+    #[test]
+    fn receipt_tools_keep_original_operation_when_instance_selection_fails() {
+        let operation = uuid::Uuid::new_v4().to_string();
+        let unavailable = uuid::Uuid::new_v4().to_string();
+        assert_ne!(operation, unavailable);
+        for tool in ["operation.wait", "operation.get", "operation.ack"] {
+            let error = call(
+                tool,
+                json!({"operation": operation}),
+                &mut Some(unavailable.clone()),
+            )
+            .unwrap_err();
+            assert_eq!(error.operation.as_deref(), Some(operation.as_str()));
+        }
+    }
+    #[test]
+    fn receipt_wait_read_fault_keeps_original_id_and_unknown_is_not_replayed() {
+        let operation = uuid::Uuid::new_v4().to_string();
+        let reader = uuid::Uuid::new_v4().to_string();
+        assert_ne!(operation, reader);
+        let mut reads = 0;
+        let error = wait_operation_with_request(&operation, 1000, || {
+            reads += 1;
+            if reads == 1 {
+                Ok(json!({"receipt":{"state":"pending"}}))
+            } else {
+                Err(BridgeError::new("transport", "injected EAGAIN").with_operation(reader.clone()))
+            }
+        })
+        .unwrap_err();
+        assert_eq!(reads, 2);
+        assert_eq!(error.operation.as_deref(), Some(operation.as_str()));
+        let mut recovery_reads = 0;
+        let recovered = wait_operation_with_request(&operation, 1000, || {
+            recovery_reads += 1;
+            Ok(json!({"receipt":{"state":"unknown"},"retry_safe":false}))
+        })
+        .unwrap();
+        assert_eq!(recovery_reads, 1);
+        assert_eq!(recovered["receipt"]["state"], "unknown");
+        assert_eq!(recovered["retry_safe"], false);
+    }
     #[test]
     fn initialization_tools_and_errors_are_protocol_only() {
         let input = concat!(

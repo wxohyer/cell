@@ -20,6 +20,19 @@ pub enum AuthorValue {
     Vector([f64; 3]),
     Binding(BindingId),
     None,
+    Array {
+        ty: PinType,
+        items: Vec<AuthorValue>,
+    },
+    Struct {
+        ty: PinType,
+        #[serde(deserialize_with = "crate::data::deserialize_unique_map")]
+        fields: std::collections::BTreeMap<FieldId, AuthorValue>,
+    },
+    Enum {
+        ty: PinType,
+        variant: VariantId,
+    },
 }
 impl AuthorValue {
     pub fn data_type(&self) -> Option<PinType> {
@@ -33,10 +46,23 @@ impl AuthorValue {
             Self::Color(_) => PinType::Color,
             Self::Vector(_) => PinType::Vector,
             Self::Binding(_) => PinType::Object,
+            Self::Array { ty, .. } | Self::Struct { ty, .. } | Self::Enum { ty, .. } => *ty,
             Self::None => return None,
         })
     }
     pub fn validate_type(&self, ty: PinType) -> Result<(), DefinitionError> {
+        if matches!(
+            self,
+            Self::Array { .. } | Self::Struct { .. } | Self::Enum { .. }
+        ) && (!matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. })
+            || !matches!(
+                self.data_type(),
+                Some(PinType::NamedType(_) | PinType::ImportedType { .. })
+            ))
+        {
+            return Err(DefinitionError::InvalidValue);
+        }
+
         let valid = match self {
             Self::Number(v) => v.is_finite(),
             Self::Color(v) => v.iter().all(|v| v.is_finite()),
@@ -52,7 +78,8 @@ impl AuthorValue {
                 ))
             || self.data_type().is_some_and(|actual| {
                 actual != ty
-                    && ty != PinType::Any
+                    && !(ty == PinType::Any
+                        && !matches!(actual, PinType::NamedType(_) | PinType::ImportedType { .. }))
                     && !(matches!(self, Self::Binding(_))
                         && matches!(ty, PinType::Handle | PinType::Resource))
             })
@@ -62,16 +89,33 @@ impl AuthorValue {
         Ok(())
     }
     pub fn text_bytes(&self) -> usize {
-        match self {
-            Self::String(v) | Self::Text(v) | Self::Name(v) => v.len(),
-            _ => 0,
+        let mut bytes = 0usize;
+        let mut work = vec![self];
+        while let Some(value) = work.pop() {
+            match value {
+                Self::String(v) | Self::Text(v) | Self::Name(v) => {
+                    bytes = bytes.saturating_add(v.len())
+                }
+                Self::Array { items, .. } => work.extend(items),
+                Self::Struct { fields, .. } => work.extend(fields.values()),
+                _ => {}
+            }
         }
+        bytes
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VariableDeclaration {
     pub id: VariableId,
+    pub name: String,
+    pub data_type: PinType,
+    pub default: AuthorValue,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalVariableDeclaration {
+    pub id: LocalVariableId,
     pub name: String,
     pub data_type: PinType,
     pub default: AuthorValue,
@@ -160,7 +204,9 @@ impl BlueprintDefinition {
             .saturating_add(self.interfaces.len())
             .saturating_add(self.handlers.len())
             .saturating_add(self.bindings.len())
-            .saturating_add(self.imports.len());
+            .saturating_add(self.imports.len())
+            .saturating_add(self.types.len())
+            .saturating_add(self.graphs.iter().map(|g| g.locals.len()).sum::<usize>());
         if total > limits.declarations {
             return Err(DefinitionError::Budget);
         }
@@ -192,10 +238,45 @@ impl BlueprintDefinition {
                 }
             };
         }
+        for declaration in &self.types {
+            identity!(declaration.id);
+            match &declaration.body {
+                TypeDeclarationKind::Struct { fields } => {
+                    for f in fields {
+                        identity!(f.id);
+                    }
+                }
+                TypeDeclarationKind::Enum { variants } => {
+                    for v in variants {
+                        identity!(v.id);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for graph in &self.graphs {
+            let mut names = BTreeSet::new();
+            for local in &graph.locals {
+                identity!(local.id);
+                self.validate_author_value(&local.default, local.data_type, limits)?;
+                if matches!(local.default, AuthorValue::Binding(_))
+                    || local.name.trim().is_empty()
+                    || local.name.len() > 1024
+                    || !names.insert(&local.name)
+                {
+                    return Err(DefinitionError::InvalidDeclaration(
+                        "invalid graph-local declaration".into(),
+                    ));
+                }
+                bytes = bytes
+                    .saturating_add(local.name.len())
+                    .saturating_add(local.default.text_bytes());
+            }
+        }
         let mut names = BTreeSet::new();
         for variable in &self.variables {
             identity!(variable.id);
-            variable.default.validate_type(variable.data_type)?;
+            self.validate_author_value(&variable.default, variable.data_type, limits)?;
             if variable.name.trim().is_empty()
                 || variable.name.len() > 1024
                 || !names.insert(&variable.name)
@@ -345,8 +426,29 @@ impl BlueprintDefinition {
             .iter()
             .map(|i| i.name.len().saturating_add(i.signature.text_bytes()))
             .fold(0usize, usize::saturating_add);
+        for declaration in &self.types {
+            bytes = bytes.saturating_add(declaration.name.len());
+            match &declaration.body {
+                TypeDeclarationKind::Struct { fields } => {
+                    for f in fields {
+                        bytes = bytes.saturating_add(f.name.len());
+                    }
+                }
+                TypeDeclarationKind::Enum { variants } => {
+                    for v in variants {
+                        bytes = bytes.saturating_add(v.name.len());
+                    }
+                }
+                _ => {}
+            }
+        }
         for graph in &self.graphs {
             bytes = bytes.saturating_add(graph.name.len());
+            for local in &graph.locals {
+                bytes = bytes
+                    .saturating_add(local.name.len())
+                    .saturating_add(local.default.text_bytes());
+            }
             for node in &graph.data.nodes {
                 bytes = bytes.saturating_add(node.text_bytes());
             }
@@ -379,68 +481,72 @@ impl BlueprintDefinition {
 }
 impl<R, L> EmbeddedBehavior<R, L> {
     pub fn validate(&self, limits: DefinitionLimits) -> Result<(), DefinitionError> {
-        self.definition.validate(limits)?;
-        if self
-            .slot
-            .resources
-            .len()
-            .saturating_add(self.slot.targets.len())
-            .saturating_add(self.slot.initial_values.len())
-            > limits.declarations
-        {
-            return Err(DefinitionError::Budget);
-        }
-        for id in self.slot.resources.keys() {
-            if !self
-                .definition
-                .bindings
-                .iter()
-                .any(|binding| binding.id == *id && binding.kind == BindingKind::Resource)
-            {
-                return Err(DefinitionError::InvalidBinding);
-            }
-        }
-        for id in self.slot.targets.keys() {
-            if !self
-                .definition
-                .bindings
-                .iter()
-                .any(|binding| binding.id == *id && binding.kind == BindingKind::LocalTarget)
-            {
-                return Err(DefinitionError::InvalidBinding);
-            }
-        }
-        let mut bytes = self.definition.total_text_bytes();
-        for (id, value) in &self.slot.initial_values {
-            let variable = self
-                .definition
-                .variables
-                .iter()
-                .find(|variable| variable.id == *id)
-                .ok_or(DefinitionError::InvalidValue)?;
-            value.validate_type(variable.data_type)?;
-            if let AuthorValue::Binding(id) = value {
-                let binding = self
-                    .definition
-                    .bindings
-                    .iter()
-                    .find(|binding| binding.id == *id)
-                    .ok_or(DefinitionError::InvalidBinding)?;
-                let actual = match binding.kind {
-                    BindingKind::Resource => PinType::Resource,
-                    BindingKind::LocalTarget => PinType::Handle,
-                };
-                if matches!(variable.data_type, PinType::Handle | PinType::Resource)
-                    && variable.data_type != actual
-                {
-                    return Err(DefinitionError::InvalidBinding);
-                }
-            }
-            bytes = bytes.saturating_add(value.text_bytes());
-        }
-        if bytes > limits.text_bytes {
-            return Err(DefinitionError::Budget);
-        }
-        Ok(())
+        validate_behavior_slot(&self.definition, &self.slot, limits)
     }
+}
+/// Shared by legacy inline bodies and resolved attachments. This validates symbols,
+/// not resource authorization or concrete host object capabilities.
+pub fn validate_behavior_slot<R, L>(
+    definition: &BlueprintDefinition,
+    slot: &BehaviorSlot<R, L>,
+    limits: DefinitionLimits,
+) -> Result<(), DefinitionError> {
+    definition.validate(limits)?;
+    if slot
+        .resources
+        .len()
+        .saturating_add(slot.targets.len())
+        .saturating_add(slot.initial_values.len())
+        > limits.declarations
+    {
+        return Err(DefinitionError::Budget);
+    }
+    for id in slot.resources.keys() {
+        if !definition
+            .bindings
+            .iter()
+            .any(|binding| binding.id == *id && binding.kind == BindingKind::Resource)
+        {
+            return Err(DefinitionError::InvalidBinding);
+        }
+    }
+    for id in slot.targets.keys() {
+        if !definition
+            .bindings
+            .iter()
+            .any(|binding| binding.id == *id && binding.kind == BindingKind::LocalTarget)
+        {
+            return Err(DefinitionError::InvalidBinding);
+        }
+    }
+    let mut bytes = definition.total_text_bytes();
+    for (id, value) in &slot.initial_values {
+        let variable = definition
+            .variables
+            .iter()
+            .find(|variable| variable.id == *id)
+            .ok_or(DefinitionError::InvalidValue)?;
+        definition.validate_author_value(value, variable.data_type, limits)?;
+        if let AuthorValue::Binding(id) = value {
+            let binding = definition
+                .bindings
+                .iter()
+                .find(|binding| binding.id == *id)
+                .ok_or(DefinitionError::InvalidBinding)?;
+            let actual = match binding.kind {
+                BindingKind::Resource => PinType::Resource,
+                BindingKind::LocalTarget => PinType::Handle,
+            };
+            if matches!(variable.data_type, PinType::Handle | PinType::Resource)
+                && variable.data_type != actual
+            {
+                return Err(DefinitionError::InvalidBinding);
+            }
+        }
+        bytes = bytes.saturating_add(value.text_bytes());
+    }
+    if bytes > limits.text_bytes {
+        return Err(DefinitionError::Budget);
+    }
+    Ok(())
 }

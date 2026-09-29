@@ -1,4 +1,9 @@
 //! Application runtime state. This crate has no Project writer, UI tree or renderer.
+mod debug;
+pub use debug::{
+    DebugAdvanceReport, DebugFrameLease, DebugInstallPermit, DebugPermitId, DebugTarget,
+    DebugTargetState, DebugTaskLease, DebugVariablePage, DebugVariableRow,
+};
 mod clock;
 mod limits;
 pub use clock::{ClockError, FakeClock, RuntimeClock};
@@ -7,14 +12,17 @@ pub use limits::RunLimits;
 mod error;
 mod events;
 mod registry;
+mod value_boundary;
 pub use error::{RuntimeError, RuntimeErrorKind, RuntimeResult};
 pub use registry::{OwnerKind, OwnerState};
 
+mod binding_plan;
 mod host_events;
 mod instance;
 mod public;
+mod public_slot;
 pub use host_events::{HostEventRoute, InstanceObservation};
-pub use public::PublicEndpointLease;
+pub use public::{PublicCallObservation, PublicEndpointLease};
 mod close;
 pub use close::CloseReport;
 

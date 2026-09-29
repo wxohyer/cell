@@ -56,6 +56,12 @@ fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidTarget, message)
 }
 impl BehaviorHost<SceneBehaviorResource, SceneBehaviorTarget> for SceneBehaviorHost<'_> {
+    fn local_object_kind(
+        &self,
+        target: &SceneBehaviorTarget,
+    ) -> Result<blueprint_definition::ObjectKind, ProjectCommandError> {
+        crate::attachment::local_kind(self.scene, target)
+    }
     fn local_from_reference(
         &self,
         reference: &SemanticRef,
@@ -132,17 +138,52 @@ impl BehaviorHost<SceneBehaviorResource, SceneBehaviorTarget> for SceneBehaviorH
     }
 }
 
+pub(crate) fn project_reference(resource: &SceneBehaviorResource) -> ProjectDomainAssetReference {
+    ProjectDomainAssetReference {
+        asset: resource.asset,
+        pinned_revision: resource.revision,
+        expected_kind: Some(resource.kind.clone()),
+    }
+}
+pub(crate) fn migration_slot(
+    asset: AssetId,
+    scene: &SceneDocument,
+) -> blueprint_definition::BehaviorSlotId {
+    let definition = scene
+        .behavior
+        .as_ref()
+        .map(|b| b.definition.id.to_string())
+        .unwrap_or_else(|| "empty".into());
+    cell_id::NamespacedIdGenerator::new(*asset.as_raw())
+        .derive(format!("scene/migration/v7/slot/{definition}"))
+}
 pub(crate) fn references(scene: &SceneDocument) -> Vec<ProjectDomainAssetReference> {
-    scene
+    let mut result: Vec<_> = scene
         .behavior
         .iter()
-        .flat_map(|behavior| behavior.slot.resources.values())
-        .map(|resource| ProjectDomainAssetReference {
-            asset: resource.asset,
-            expected_kind: Some(resource.kind.clone()),
-            pinned_revision: resource.revision,
-        })
-        .collect()
+        .flat_map(|b| b.slot.resources.values())
+        .chain(
+            scene
+                .attachment
+                .iter()
+                .flat_map(|a| a.slot.resources.values()),
+        )
+        .map(project_reference)
+        .collect();
+    if let Some(blueprint_definition::BehaviorSource::Shared { resource, .. }) =
+        scene.attachment.as_ref().map(|a| &a.source)
+    {
+        result.push(project_reference(resource));
+    }
+    for definition in scene.behavior.iter().map(|b| &b.definition).chain(
+        scene
+            .attachment
+            .iter()
+            .filter_map(|a| a.inline_definition()),
+    ) {
+        result.extend(blueprint_editor::public_interface::definition_referenced_assets(definition));
+    }
+    result
 }
 
 pub(crate) fn validate_host(
@@ -150,13 +191,30 @@ pub(crate) fn validate_host(
     scene: &SceneDocument,
     is_prefab: bool,
 ) -> Result<(), ProjectCommandError> {
-    let Some(behavior) = &scene.behavior else {
-        return Ok(());
-    };
     let host = SceneBehaviorHost {
         asset,
         scene,
         is_prefab,
     };
-    blueprint_editor::behavior::validate_behavior_content(behavior, &host)
+    if let Some(behavior) = &scene.behavior {
+        blueprint_editor::behavior::validate_behavior_content(behavior, &host)?;
+    }
+    if let Some(attachment) = &scene.attachment {
+        if let Some(definition) = attachment.inline_definition() {
+            blueprint_editor::behavior::validate_behavior_parts(
+                definition,
+                &attachment.slot,
+                &host,
+            )?;
+        } else {
+            // Source declarations require the Project's authorized relation/query resolver.
+            for resource in attachment.slot.resources.values() {
+                host.validate_resource(resource)?;
+            }
+            for target in attachment.slot.targets.values() {
+                host.validate_local(target)?;
+            }
+        }
+    }
+    Ok(())
 }

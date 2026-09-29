@@ -82,6 +82,9 @@ fn contract(key: &str, style: bool) -> Value {
     v
 }
 pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value {
+    if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG {
+        return json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"minimum_schema":5,"author_fields":[{"field":"name","wire_type":"Text","operation":"ui.property_set"},{"field":"visible","wire_type":"Bool","operation":"ui.property_set"}],"attributes":[],"source_readonly":true,"constructor_operation":"ui.constructor_property_set","source_operation":"ui.resource_instance_rebind","slot_content_operation":"ui.slot_content_attach","reserved_arbitrary_style":"Unsupported"});
+    }
     let Some(descriptor) = registry.descriptor(tag) else {
         return json!({"role":tag,"supported":false});
     };

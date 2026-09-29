@@ -68,6 +68,7 @@ pub struct UiScene {
     animations_active: bool,
     active_widgets: HashSet<WidgetId>,
     dirty: bool,
+    pending_keyboard_focus: Option<WidgetId>,
     last_size: Option<Vec2>,
     root_slot_layout: bool,
     last_pointer_position: Option<Vec2>,
@@ -124,6 +125,8 @@ pub struct UiFrame {
     pub mesh_changed: bool,
     /// True while at least one widget needs another frame to finish a transition.
     pub animations_active: bool,
+    /// The unified wheel route stopped propagation or actually scrolled a widget.
+    pub wheel_consumed: bool,
     /// CPU timings for the main retained-UI phases in this update.
     pub timings: UiFrameTimings,
     /// Widget-independent application output consumed by application commands.
@@ -268,6 +271,7 @@ impl UiScene {
             animations_active: false,
             active_widgets: HashSet::new(),
             dirty: true,
+            pending_keyboard_focus: None,
             last_size: None,
             root_slot_layout: false,
             last_pointer_position: None,
@@ -334,6 +338,29 @@ impl UiScene {
         self.dirty = true;
     }
 
+    /// Actual retained focus order, filtered by visibility, enabled state, tab
+    /// index and the current modal scope. No author hierarchy is consulted.
+    pub fn navigation_focus_order(&self) -> Vec<WidgetId> {
+        self.widget_index.focus_order(self.focus.active_scope())
+    }
+    pub fn navigation_modal_scope(&self) -> Option<WidgetId> {
+        self.focus.active_scope()
+    }
+    /// Queue a keyboard-origin focus transfer for a composition Host. The
+    /// ordinary focus event/blur path runs in the next unified input transaction.
+    pub fn request_keyboard_focus(&mut self, widget: WidgetId) -> bool {
+        self.rebuild_widget_index();
+        if !self
+            .widget_index
+            .focus_order(self.focus.active_scope())
+            .contains(&widget)
+        {
+            return false;
+        }
+        self.pending_keyboard_focus = Some(widget);
+        self.dirty = true;
+        true
+    }
     pub fn focused_widget(&self) -> Option<WidgetId> {
         self.focus.current()
     }
@@ -392,6 +419,26 @@ impl UiScene {
             return true;
         }
         routing::blocks_host_pointer_at(self.root(), position)
+    }
+
+    /// Read-only target arbitration over the last arranged scene. This shares
+    /// the retained router's overlay, clip, translation and inert ordering;
+    /// it neither focuses a widget nor begins an input transaction.
+    pub fn hit_test_widget(&self, position: Vec2) -> Option<WidgetId> {
+        if !position.x.is_finite() || !position.y.is_finite() {
+            return None;
+        }
+        let path = blocking_overlay_path_from_manager(
+            self.root(),
+            &self.widget_index,
+            &self.overlays,
+            position,
+        )
+        .or_else(|| hit_test_path(self.root(), position))?;
+        if !self.focus.accepts_path(&path) {
+            return None;
+        }
+        path.last().copied()
     }
 
     /// Wheel arbitration additionally includes arranged scroll containers in
@@ -740,9 +787,46 @@ impl UiScene {
         let mut announced_focus = self.focus.current();
         for transaction in &inputs {
             let input = &transaction.input;
+            if let Some(widget) = self.pending_keyboard_focus.take()
+                && self
+                    .widget_index
+                    .focus_order(self.focus.active_scope())
+                    .contains(&widget)
+            {
+                self.focus.take_request();
+                self.focus.take_traversal();
+                self.dirty |= self.focus.set_keyboard_focus(Some(widget));
+            }
+            let navigation = match transaction.focus {
+                Some(UiFocusRequest::Next) => Some(input::UiFocusNavigation::Next),
+                Some(UiFocusRequest::Previous) => Some(input::UiFocusNavigation::Previous),
+                _ => None,
+            };
+            frame.focused_widget = self.focus.current();
+            frame.focus_visible = self.window_focused && self.focus.is_visible();
+            let navigation_consumed = navigation.is_some_and(|direction| {
+                let Some(target) = self.focus.current() else {
+                    return false;
+                };
+                let Some(path) = self.widget_index.active_path(target).map(<[_]>::to_vec) else {
+                    return false;
+                };
+                dispatch_event_along_path(
+                    self.root_mut(),
+                    &path,
+                    &UiEvent {
+                        kind: UiEventKind::FocusNavigation(direction),
+                        target,
+                    },
+                    &mut frame,
+                )
+            });
             match transaction.focus {
-                Some(UiFocusRequest::Next) => self.request_focus_next(),
-                Some(UiFocusRequest::Previous) => self.request_focus_previous(),
+                Some(UiFocusRequest::Next) if !navigation_consumed => self.request_focus_next(),
+                Some(UiFocusRequest::Previous) if !navigation_consumed => {
+                    self.request_focus_previous()
+                }
+                Some(UiFocusRequest::Next | UiFocusRequest::Previous) => {}
                 Some(UiFocusRequest::Widget(id)) => self.request_focus(id),
                 None => {}
             }
@@ -1165,9 +1249,8 @@ impl UiScene {
                         };
                         let stopped =
                             dispatch_event_along_path(self.root_mut(), &path, &event, &mut frame);
-                        if !stopped {
-                            scroll_along_path(self.root_mut(), &path, input.scroll_delta);
-                        }
+                        frame.wheel_consumed |= stopped
+                            || scroll_along_path(self.root_mut(), &path, input.scroll_delta);
                     }
                 }
             }
@@ -1789,3 +1872,173 @@ mod host_pointer_tests;
 #[cfg(test)]
 #[path = "scene/runtime_input_semantics_tests.rs"]
 mod runtime_input_semantics_tests;
+
+#[cfg(test)]
+mod wheel_consumption_tests {
+    use super::*;
+    use crate::{ItemLayout, LayoutLength, LayoutSize, OverlayPanel, OverlaySlot, SizeBox};
+    fn input(point: Vec2, delta: f32) -> UiInput {
+        UiInput {
+            pointer: Some(PointerState {
+                position: point,
+                ..Default::default()
+            }),
+            scroll_delta: Vec2::new(0., delta),
+            ..Default::default()
+        }
+    }
+    fn scroll() -> crate::widgets::ScrollView {
+        let mut body = SizeBox::new().with_child(crate::Label::new("tall"));
+        body.set_height(Some(600.));
+        crate::widgets::ScrollView::with_content(Box::new(body))
+    }
+    fn slot() -> OverlaySlot {
+        OverlaySlot {
+            item: ItemLayout {
+                size: LayoutSize {
+                    width: LayoutLength::Pixels(120.),
+                    height: LayoutLength::Pixels(80.),
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn actual_scroll_reports_consumption_and_boundary_returns_unconsumed() {
+        let mut root = OverlayPanel::new();
+        root.add_child(Box::new(scroll()), slot()).unwrap();
+        let mut scene = UiScene::new(root);
+        scene.set_root_slot_layout(true);
+        scene.update(Vec2::new(240., 160.), UiInput::default());
+        assert!(
+            scene
+                .update(Vec2::new(240., 160.), input(Vec2::new(20., 20.), 2000.))
+                .wheel_consumed
+        );
+        assert!(
+            !scene
+                .update(Vec2::new(240., 160.), input(Vec2::new(20., 20.), 20.))
+                .wheel_consumed
+        );
+        assert!(
+            !scene
+                .update(Vec2::new(240., 160.), input(Vec2::new(200., 120.), -20.))
+                .wheel_consumed
+        );
+    }
+    #[test]
+    fn front_overlay_hit_does_not_scroll_covered_sibling() {
+        let mut root = OverlayPanel::new();
+        let scroller = scroll();
+        let id = scroller.id();
+        root.add_child(Box::new(scroller), slot()).unwrap();
+        root.add_child(Box::new(crate::Button::new("front")), slot())
+            .unwrap();
+        let mut scene = UiScene::new(root);
+        scene.set_root_slot_layout(true);
+        scene.update(Vec2::new(240., 160.), UiInput::default());
+        assert!(
+            !scene
+                .update(Vec2::new(240., 160.), input(Vec2::new(20., 20.), 40.))
+                .wheel_consumed
+        );
+        assert_eq!(
+            scene.with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<crate::widgets::ScrollView>()
+                .unwrap()
+                .scroll_offset()),
+            Some(Vec2::ZERO)
+        );
+    }
+}
+
+#[cfg(test)]
+mod navigation_delegate_tests {
+    use super::*;
+    use std::any::Any;
+    use std::cell::Cell;
+    struct Delegate {
+        button: crate::Button,
+        consumed: Rc<Cell<usize>>,
+    }
+    impl Widget for Delegate {
+        fn id(&self) -> WidgetId {
+            self.button.id()
+        }
+        fn preferred_size(&self) -> Vec2 {
+            self.button.preferred_size()
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.button.layout(origin, size);
+        }
+        fn bounds(&self) -> Rect {
+            self.button.bounds()
+        }
+        fn render(&self, renderer: &mut crate::Renderer) {
+            self.button.render(renderer);
+        }
+        fn is_dirty(&self) -> bool {
+            self.button.is_dirty()
+        }
+        fn mark_clean(&mut self) {
+            self.button.mark_clean();
+        }
+        fn is_focusable(&self) -> bool {
+            true
+        }
+        fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &UiEvent) {
+            if matches!(event.kind, UiEventKind::FocusNavigation(_)) && ctx.is_focused() {
+                self.consumed.set(self.consumed.get() + 1);
+                ctx.stop_propagation();
+            } else {
+                self.button.handle_event(ctx, event);
+            }
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+    #[test]
+    fn focused_delegate_consumes_navigation_and_default_widgets_keep_original_ring() {
+        let count = Rc::new(Cell::new(0));
+        let delegate = Delegate {
+            button: crate::Button::new("delegate"),
+            consumed: count.clone(),
+        };
+        let id = delegate.id();
+        let mut root = crate::VBox::new();
+        root.push(delegate);
+        root.push(crate::Button::new("other"));
+        let mut runtime = crate::UiRuntime::new(UiScene::new(root));
+        runtime.focus_widget(id);
+        runtime.update(Vec2::new(300., 150.));
+        runtime.focus_next();
+        runtime.update(Vec2::new(300., 150.));
+        assert_eq!(count.get(), 1);
+        assert_eq!(runtime.scene().focused_widget(), Some(id));
+        runtime.focus_previous();
+        runtime.update(Vec2::new(300., 150.));
+        assert_eq!(count.get(), 2);
+        let first = crate::Button::new("first");
+        let first_id = first.id();
+        let second = crate::Button::new("second");
+        let second_id = second.id();
+        let mut root = crate::VBox::new();
+        root.push(first);
+        root.push(second);
+        let mut runtime = crate::UiRuntime::new(UiScene::new(root));
+        runtime.focus_widget(first_id);
+        runtime.update(Vec2::new(300., 150.));
+        runtime.focus_next();
+        runtime.update(Vec2::new(300., 150.));
+        assert_eq!(runtime.scene().focused_widget(), Some(second_id));
+        runtime.focus_previous();
+        runtime.update(Vec2::new(300., 150.));
+        assert_eq!(runtime.scene().focused_widget(), Some(first_id));
+    }
+}

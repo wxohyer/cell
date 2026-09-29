@@ -119,6 +119,7 @@ async fn fixture_impl(trial: bool) -> Fixture {
         definition.graphs.push(GraphDefinition {
             id: graph,
             name: "Prefab Trial".into(),
+            locals: vec![],
             data,
         });
         definition.events.push(EventDeclaration {
@@ -370,7 +371,9 @@ fn static_prefab_destroy_is_queued_once_and_retires_only_its_runtime_namespace()
         }
         assert!(host.scene_host.records.contains_key(&a));
         let plans = host.scene_host.take_prefab_close_plans(run.session());
-        assert_eq!(plans, vec![RuntimePrefabClosePlan { target: a }]);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].target, a);
+        assert_eq!(plans[0].scope, caller);
         run.session_mut().close_owner(a, &mut host).unwrap();
         assert!(
             run.session()
@@ -701,6 +704,7 @@ fn dynamic_prefab_uses_view_namespace_and_retirement_removes_every_composed_enti
         let source = scope(&host.scene_host, root);
         let plan = RuntimeInstallPlan {
             sequence: 900,
+            call: call(),
             service_owner: source.owner,
             scope: source,
             ticket: HostTaskHandle {
@@ -822,6 +826,59 @@ fn failed_or_cancelled_preparation_completes_plan_without_replacing_current_scen
         );
         assert!(host.scene_host.take_install_plans(run.session()).is_empty());
         assert_eq!(host.scene_host.active_scene(), Some(root));
+    });
+}
+
+#[test]
+fn rejecting_debug_effect_cancels_only_its_exact_external_preparation() {
+    pollster::block_on(async {
+        let f = fixture().await;
+        let mut host = host(&f);
+        let run = ApplicationRun::start(f.prepared.clone(), &mut host).unwrap();
+        let root = run.root_owner();
+        let scope = scope(&host.scene_host, root);
+        let key = FrozenAssetKey {
+            asset: f.prefab,
+            pinned: None,
+        };
+        host.scene_host.prepared.remove(&key);
+        let resource = frozen_reference(&f.prepared.frozen, f.prefab, None).unwrap();
+        let mut effects = Vec::new();
+        for _ in 0..2 {
+            let effect = call();
+            let ticket = host
+                .scene_host
+                .begin_task(
+                    &scope,
+                    &effect,
+                    HostOperation::SceneInstantiatePrefab,
+                    BTreeMap::from([
+                        ("resource".into(), Value::Resource(resource)),
+                        ("scene".into(), Value::Handle(RuntimeHandle::Owner(root))),
+                    ]),
+                )
+                .unwrap();
+            effects.push(DebugInstallIdentity {
+                scope,
+                call: effect,
+                ticket: Some(ticket),
+            });
+        }
+        let requests = host.scene_host.take_preparation_requests();
+        assert_eq!(requests.len(), 2);
+        let rejected = host.scene_host.cancel_debug_install(&effects[0]);
+        assert_eq!(
+            rejected,
+            vec![(TaskKind::Instantiate(root), effects[0].ticket.unwrap())]
+        );
+        assert!(requests[0].context.cancellation.is_cancelled());
+        assert!(!requests[1].context.cancellation.is_cancelled());
+        assert_eq!(host.scene_host.pending_len(), 1);
+        assert!(host.scene_host.cancel_debug_install(&effects[0]).is_empty());
+        assert_eq!(
+            host.scene_host.pending[0].ticket,
+            effects[1].ticket.unwrap()
+        );
     });
 }
 

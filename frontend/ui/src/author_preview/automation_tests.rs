@@ -289,7 +289,11 @@ fn preview_automation_scrolls_through_existing_semantics_and_reports_clip_and_hi
         .get_mut(&root)
         .unwrap()
         .children
-        .push(ui_editor::layout_document::ChildLink { child: body, slot });
+        .push(ui_editor::layout_document::ChildLink {
+            public_slot: None,
+            child: body,
+            slot,
+        });
     document.nodes.insert(body, content);
     let mut last = body;
     let mut hidden = None;

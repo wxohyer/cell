@@ -1,0 +1,5 @@
+<SizeBox height="62" padding="0"><AnchorPanel>
+  <TextInput id="row-name" slot-x="stretch(0, 1, 0, 0)" slot-y="point(0, 0px)" slot-height="26px"/>
+  <SizeBox padding="0" slot-x="stretch(0, 1, 0, 54px)" slot-y="point(0, 32px)" slot-height="26px"><Select id="row-type"/></SizeBox>
+  <Button id="row-remove" text="移除" slot-x="point(1, -48px)" slot-y="point(0, 32px)" slot-width="48px" slot-height="26px"/>
+</AnchorPanel></SizeBox>

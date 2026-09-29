@@ -857,6 +857,7 @@ fn assert_editor_domains(session: &dyn ProjectSessionPort) {
     let actual: std::collections::BTreeSet<_> = names.iter().map(String::as_str).collect();
     let expected: std::collections::BTreeSet<_> = [
         "cell.blueprint",
+        "cell.blueprint_library",
         "cell.ui",
         "cell.scene",
         "cell.prefab",

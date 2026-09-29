@@ -1,8 +1,12 @@
 //! Local automation is a transport into the running Host's sole project session.
 //! GUI composition calls `pump` at a safe point; socket threads never operate on Widgets.
+pub mod debug_output;
+pub mod debug_protocol;
+pub mod debug_schema;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod engine;
 pub mod import_protocol;
+pub use debug_protocol::{DebugIntent, DebugLease, DebugSource, DebugTaskRef};
 pub mod lifecycle_protocol;
 pub mod mcp;
 pub use lifecycle_protocol::ProjectIntent;

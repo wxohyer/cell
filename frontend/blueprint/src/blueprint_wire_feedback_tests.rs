@@ -487,3 +487,28 @@ fn switching_graph_under_same_owner_retires_released_fusion_and_late_ack() {
     assert!(view(&f).released_fusion.is_none());
     assert!(f.graph.connections.is_empty());
 }
+
+#[test]
+fn pending_flow_merge_keeps_existing_incoming_and_only_replaces_source_output() {
+    let mut graph = BlueprintEditor::new();
+    let a = graph.add_node(blueprint_editor::NodeTemplate::BeginPlay, Vec2::ZERO);
+    let b = graph.add_node(blueprint_editor::NodeTemplate::BeginPlay, Vec2::ZERO);
+    let merge = graph.add_node(blueprint_editor::NodeTemplate::Delay, Vec2::ZERO);
+    let other = graph.add_node(blueprint_editor::NodeTemplate::Delay, Vec2::ZERO);
+    graph.connect(a, 0, merge, 0).unwrap();
+    let intent = |source, target| BlueprintEditKind::Connect {
+        from_node: source,
+        from_pin: graph.node(source).unwrap().pin_id(0).unwrap(),
+        to_node: target,
+        to_pin: graph.node(target).unwrap().pin_id(0).unwrap(),
+    };
+    let preview = WirePreview::resolve(&graph, &intent(b, merge)).unwrap();
+    let edges: Vec<_> = presented_edges(&graph, Some(preview)).collect();
+    assert_eq!(edges.len(), 2);
+    assert!(edges.iter().all(|e| e.to_node == merge));
+    let redirected = WirePreview::resolve(&graph, &intent(a, other)).unwrap();
+    let edges: Vec<_> = presented_edges(&graph, Some(redirected)).collect();
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].to_node, other);
+    assert_eq!(graph.connections.len(), 1); // Paint-only draft has no author effect.
+}

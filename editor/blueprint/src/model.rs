@@ -124,6 +124,18 @@ pub struct BlueprintConnection {
     pub data_type: PinType,
 }
 
+impl BlueprintConnection {
+    /// A new flow wire replaces its source's single continuation; a data wire
+    /// replaces its target's single value. Flow inputs may merge continuations.
+    pub fn is_replaced_by(&self, new: &Self) -> bool {
+        if new.data_type == PinType::Flow {
+            self.from_node == new.from_node && self.from_pin == new.from_pin
+        } else {
+            self.to_node == new.to_node && self.to_pin == new.to_pin
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasView {
     pub origin: Vec2,
@@ -410,15 +422,16 @@ impl BlueprintEditor {
         }
 
         let data_type = from_pin_def.data_type;
-        self.connections
-            .retain(|connection| !(connection.to_node == to_node && connection.to_pin == to_pin));
-        self.connections.push(BlueprintConnection {
+        let new = BlueprintConnection {
             from_node,
             from_pin,
             to_node,
             to_pin,
             data_type,
-        });
+        };
+        self.connections
+            .retain(|connection| !connection.is_replaced_by(&new));
+        self.connections.push(new);
         Ok(())
     }
 
@@ -1071,9 +1084,9 @@ mod tests {
     #[test]
     fn disconnect_pin_removes_all_links_from_output_pin() {
         let mut editor = BlueprintEditor::new();
-        let begin = editor.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
-        let first = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
-        let second = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
+        let begin = editor.add_node(NodeTemplate::Float, Vec2::ZERO);
+        let first = editor.add_node(NodeTemplate::Add, Vec2::ZERO);
+        let second = editor.add_node(NodeTemplate::Add, Vec2::ZERO);
         editor.connect(begin, 0, first, 0).unwrap();
         editor.connect(begin, 0, second, 0).unwrap();
 

@@ -51,10 +51,14 @@ fn handler(controller: &mut ProjectController, asset: AssetId, event: &str) -> G
     let author = read(controller, asset);
     let data: serde_json::Value = serde_json::from_slice(&author.document.bytes).unwrap();
     let behavior = if author.document.domain == "cell.prefab" {
-        &data["scene"]["behavior"]
+        &data["scene"]["attachment"]["source"]
     } else {
-        &data["behavior"]
+        &data["attachment"]["source"]
     };
+    assert_eq!(
+        behavior["kind"], "inline",
+        "fresh author template retains a real inline source"
+    );
     GraphTarget::Definition {
         definition: serde_json::from_value(behavior["definition"]["id"].clone()).unwrap(),
         graph: serde_json::from_value(behavior["definition"]["handlers"][0]["graph"].clone())
@@ -65,12 +69,12 @@ fn handler(controller: &mut ProjectController, asset: AssetId, event: &str) -> G
 #[test]
 fn ui_and_scene_graph_controller_commit_the_owner_and_reopen_with_the_same_identity() {
     for (name, template, event, schema) in [
-        ("UiOwnedGraph", ProjectAssetTemplate::Ui, "ui.mount", 4),
+        ("UiOwnedGraph", ProjectAssetTemplate::Ui, "ui.mount", 5),
         (
             "SceneOwnedGraph",
             ProjectAssetTemplate::Scene,
             "scene.ready",
-            6,
+            7,
         ),
     ] {
         let (temp, mut controller) = controller_fixture(name);
@@ -123,10 +127,11 @@ fn ui_and_scene_graph_controller_commit_the_owner_and_reopen_with_the_same_ident
                     .document
                     .as_ref()
                     .unwrap()
-                    .behavior
+                    .attachment
                     .as_ref()
                     .unwrap()
-                    .definition
+                    .inline_definition()
+                    .unwrap()
                     .graph(match graph {
                         GraphTarget::Definition { graph, .. } => graph,
                         _ => unreachable!(),

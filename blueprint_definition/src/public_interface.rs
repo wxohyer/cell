@@ -12,13 +12,34 @@ pub struct QualifiedInterface {
     pub definition: DefinitionId,
     pub export: ExportId,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarationSource {
+    pub project: CellId,
+    pub asset: CellId,
+    pub definition: DefinitionId,
+    pub pinned_revision: Option<CellId>,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublicInterfaceSignature {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_import_types: Vec<ImportedTypeContract>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declaration_source: Option<DeclarationSource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_types: Vec<TypeDeclaration>,
     pub qualified: QualifiedInterface,
     pub kind: InterfaceKind,
     pub inputs: Vec<PortDeclaration>,
     pub outputs: Vec<PortDeclaration>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportedTypeContract {
+    pub import: ImportId,
+    pub source: DeclarationSource,
+    pub types: Vec<TypeDeclaration>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,16 +62,78 @@ fn invalid(message: &str) -> DefinitionError {
 }
 impl PublicInterfaceSignature {
     pub fn validate(&self) -> Result<(), DefinitionError> {
-        if self.kind == InterfaceKind::Task || self.inputs.len() > 1 || self.outputs.len() > 1 {
-            return Err(invalid(
-                "M5 public interfaces support at most one input/output; cross-task calls require a later format",
-            ));
+        if self.inputs.len() > 256 || self.outputs.len() > 256 {
+            return Err(DefinitionError::Budget);
+        }
+        validate_type_table(&self.required_types, Default::default())?;
+        let mut ids: BTreeSet<_> = self.required_types.iter().map(|t| t.id).collect();
+        let mut imports = BTreeSet::new();
+        let mut total = self.required_types.len();
+        for contract in &self.required_import_types {
+            if !imports.insert((
+                contract.import,
+                contract.source.asset,
+                contract.source.definition,
+                contract.source.pinned_revision,
+            )) || contract.source.project != self.qualified.project
+            {
+                return Err(invalid("imported type contract identity/project invalid"));
+            }
+            validate_type_table(&contract.types, Default::default())?;
+            total = total.saturating_add(contract.types.len());
+            for declaration in &contract.types {
+                if !ids.insert(declaration.id) {
+                    return Err(invalid(
+                        "Ambiguous: same TypeId from multiple declaration sources",
+                    ));
+                }
+            }
+        }
+        if total > 64 {
+            return Err(DefinitionError::Budget);
+        }
+
+        for declaration in self
+            .required_types
+            .iter()
+            .chain(self.required_import_types.iter().flat_map(|c| &c.types))
+        {
+            let children: Vec<PinType> = match &declaration.body {
+                TypeDeclarationKind::Array { element, .. } => vec![*element],
+                TypeDeclarationKind::Struct { fields } => {
+                    fields.iter().map(|f| f.data_type).collect()
+                }
+                TypeDeclarationKind::Enum { .. } => vec![],
+            };
+            if children.iter().any(|ty| {
+                matches!(
+                    ty,
+                    PinType::Flow
+                        | PinType::Object
+                        | PinType::Any
+                        | PinType::Resource
+                        | PinType::ImportedType { .. }
+                )
+            }) {
+                return Err(invalid(
+                    "public compound type contains a private/dynamic value",
+                ));
+            }
         }
         let mut ids = BTreeSet::new();
         for ports in [&self.inputs, &self.outputs] {
             let mut names = BTreeSet::new();
             for p in ports {
-                if p.name.trim().is_empty()
+                let nominal_valid = match p.data_type {
+                    PinType::NamedType(id) => self.required_types.iter().any(|t| t.id == id),
+                    PinType::ImportedType { import, type_id } => self
+                        .required_import_types
+                        .iter()
+                        .any(|c| c.import == import && c.types.iter().any(|t| t.id == type_id)),
+                    _ => true,
+                };
+                if !nominal_valid
+                    || p.name.trim().is_empty()
                     || p.name.len() > 1024
                     || !names.insert(&p.name)
                     || !ids.insert(p.id)
@@ -65,7 +148,9 @@ impl PublicInterfaceSignature {
                 }
             }
         }
-        if self.kind == InterfaceKind::Property && self.outputs.len() != 1 {
+        if self.kind == InterfaceKind::Property
+            && (self.outputs.len() != 1 || self.inputs.len() > 1)
+        {
             return Err(invalid(
                 "Property requires exactly one typed output. Bind behavior.variable and use behavior.interface_set with behavior.mode=read_only/read_write to explicitly complete empty ports.",
             ));
@@ -81,6 +166,25 @@ impl PublicInterfaceSignature {
             ));
         }
         Ok(())
+    }
+    /// Explicit old wire gate. M7 data is accepted only by new format writers.
+    pub fn validate_legacy(&self) -> Result<(), DefinitionError> {
+        if self.kind == InterfaceKind::Task
+            || self.inputs.len() > 1
+            || self.outputs.len() > 1
+            || self.declaration_source.is_some()
+            || !self.required_types.is_empty()
+            || !self.required_import_types.is_empty()
+            || self.inputs.iter().chain(&self.outputs).any(|p| {
+                matches!(
+                    p.data_type,
+                    PinType::NamedType(_) | PinType::ImportedType { .. }
+                )
+            })
+        {
+            return Err(invalid("NeedsMigration: public ABI requires M7 format"));
+        }
+        self.validate()
     }
     pub fn text_bytes(&self) -> usize {
         self.inputs
@@ -138,9 +242,18 @@ pub fn public_interface_signature(
         )?;
     }
     let signature = PublicInterfaceSignature {
+        required_import_types: public_import_type_contracts(
+            definition,
+            inputs.iter().chain(&export.outputs).map(|p| p.data_type),
+        )?,
+        declaration_source: None,
+        required_types: public_type_closure(
+            definition,
+            inputs.iter().chain(&export.outputs).map(|p| p.data_type),
+        )?,
         qualified,
         kind: export.kind,
-        inputs,
+        inputs: inputs.clone(),
         outputs: export.outputs.clone(),
     };
     signature.validate()?;
@@ -158,6 +271,142 @@ pub fn public_interface_signature(
         }
     }
     Ok(signature)
+}
+fn public_import_type_contracts(
+    definition: &BlueprintDefinition,
+    ports: impl Iterator<Item = PinType>,
+) -> Result<Vec<ImportedTypeContract>, DefinitionError> {
+    let mut roots: std::collections::BTreeMap<ImportId, BTreeSet<TypeId>> = Default::default();
+    for ty in ports {
+        if let PinType::ImportedType { import, type_id } = ty {
+            roots.entry(import).or_default().insert(type_id);
+        }
+    }
+    let mut result = Vec::new();
+    for (import, roots) in roots {
+        let signature = &definition
+            .imports
+            .iter()
+            .find(|i| i.id == import)
+            .ok_or_else(|| invalid("public imported type context missing"))?
+            .signature;
+        let source = signature
+            .declaration_source
+            .ok_or_else(|| invalid("public imported type requires trusted declaration source"))?;
+        let mut by_source: std::collections::BTreeMap<
+            (CellId, CellId, DefinitionId, Option<CellId>),
+            Vec<TypeDeclaration>,
+        > = Default::default();
+        for id in roots {
+            let (source, table) = signature.type_contract(id)?;
+            let mut pending = vec![id];
+            let mut visited = BTreeSet::new();
+            while let Some(id) = pending.pop() {
+                if !visited.insert(id) {
+                    continue;
+                }
+                let declaration = table
+                    .iter()
+                    .find(|t| t.id == id)
+                    .ok_or_else(|| invalid("public imported type closure missing"))?;
+                match &declaration.body {
+                    TypeDeclarationKind::Array {
+                        element: PinType::NamedType(id),
+                        ..
+                    } => pending.push(*id),
+                    TypeDeclarationKind::Struct { fields } => {
+                        pending.extend(fields.iter().filter_map(|f| {
+                            if let PinType::NamedType(id) = f.data_type {
+                                Some(id)
+                            } else {
+                                None
+                            }
+                        }))
+                    }
+                    _ => {}
+                }
+            }
+            let entry = by_source
+                .entry((
+                    source.project,
+                    source.asset,
+                    source.definition,
+                    source.pinned_revision,
+                ))
+                .or_default();
+            for declaration in table.iter().filter(|t| visited.contains(&t.id)) {
+                if !entry.iter().any(|t| t.id == declaration.id) {
+                    entry.push(declaration.clone());
+                }
+            }
+        }
+        for ((project, asset, definition, pinned_revision), types) in by_source {
+            result.push(ImportedTypeContract {
+                import,
+                source: DeclarationSource {
+                    project,
+                    asset,
+                    definition,
+                    pinned_revision,
+                },
+                types,
+            });
+        }
+        let _ = source;
+    }
+    Ok(result)
+}
+impl PublicInterfaceSignature {
+    pub fn type_contract(
+        &self,
+        id: TypeId,
+    ) -> Result<(DeclarationSource, &[TypeDeclaration]), DefinitionError> {
+        let mut matches = Vec::new();
+        if self.required_types.iter().any(|t| t.id == id) {
+            matches.push((
+                self.declaration_source
+                    .ok_or_else(|| invalid("nominal public type source missing"))?,
+                self.required_types.as_slice(),
+            ));
+        }
+        for contract in &self.required_import_types {
+            if contract.types.iter().any(|t| t.id == id) {
+                matches.push((contract.source, contract.types.as_slice()));
+            }
+        }
+        if matches.len() != 1 {
+            return Err(invalid("Ambiguous or missing public type source"));
+        }
+        Ok(matches.remove(0))
+    }
+}
+fn public_type_closure(
+    definition: &BlueprintDefinition,
+    ports: impl Iterator<Item = PinType>,
+) -> Result<Vec<TypeDeclaration>, DefinitionError> {
+    let mut pending: Vec<_> = ports.collect();
+    let mut ids = BTreeSet::new();
+    while let Some(ty) = pending.pop() {
+        if let PinType::NamedType(id) = ty {
+            if !ids.insert(id) {
+                continue;
+            }
+            let declaration = definition.type_declaration(ty)?;
+            match &declaration.body {
+                TypeDeclarationKind::Array { element, .. } => pending.push(*element),
+                TypeDeclarationKind::Struct { fields } => {
+                    pending.extend(fields.iter().map(|f| f.data_type))
+                }
+                TypeDeclarationKind::Enum { .. } => {}
+            }
+        }
+    }
+    Ok(definition
+        .types
+        .iter()
+        .filter(|d| ids.contains(&d.id))
+        .cloned()
+        .collect())
 }
 impl BlueprintDefinition {
     pub(crate) fn validate_imports(&self, limits: DefinitionLimits) -> Result<(), DefinitionError> {

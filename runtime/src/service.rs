@@ -266,11 +266,10 @@ impl RunSession {
         }
         let mut result = record.reply.take().expect("flush only accepted replies");
         if let Ok(values) = &result {
-            if values.values().any(|value| match value {
-                Value::Handle(handle) => self.validate_handle(*handle).is_err(),
-                Value::Resource(resource) => self.validate_resource(*resource).is_err(),
-                _ => false,
-            }) {
+            if values
+                .values()
+                .any(|value| self.validate_value_references(value).is_err())
+            {
                 result = Err("service result contains a retired or unfrozen reference".into());
             }
         }
@@ -283,6 +282,22 @@ impl RunSession {
             }
             Err(error) => Err(error),
         }
+    }
+    /// StopWorld may deliver only the selected VM's already accepted reply, without running queues.
+    pub(crate) fn flush_debug_service_reply(
+        &mut self,
+        scope: InvocationScope,
+        ticket: HostTaskHandle,
+    ) -> RuntimeResult<()> {
+        if self
+            .services
+            .records
+            .get(&ticket)
+            .is_some_and(|record| record.origin == scope && record.reply.is_some())
+        {
+            self.flush_one_service_reply(ticket)?;
+        }
+        Ok(())
     }
     pub(crate) fn flush_service_replies(&mut self) {
         let mut replies = self

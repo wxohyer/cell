@@ -490,24 +490,26 @@ impl EditorDocuments {
                         let graph = controller
                             .ui_snapshot()
                             .and_then(|snapshot| snapshot.document.as_ref())
-                            .and_then(|layout| layout.behavior.as_ref())
-                            .and_then(|behavior| {
+                            .and_then(|layout| {
+                                layout
+                                    .attachment
+                                    .as_ref()
+                                    .and_then(|a| a.inline_definition())
+                                    .or_else(|| layout.behavior.as_ref().map(|b| &b.definition))
+                            })
+                            .and_then(|definition_data| {
                                 if let blueprint_editor::GraphTarget::Definition {
                                     definition,
                                     graph,
                                 } = current
-                                    && definition == behavior.definition.id
-                                    && behavior
-                                        .definition
-                                        .graphs
-                                        .iter()
-                                        .any(|entry| entry.id == graph)
+                                    && definition == definition_data.id
+                                    && definition_data.graphs.iter().any(|entry| entry.id == graph)
                                 {
                                     Some(current)
                                 } else {
-                                    behavior.definition.graphs.first().map(|entry| {
+                                    definition_data.graphs.first().map(|entry| {
                                         blueprint_editor::GraphTarget::Definition {
-                                            definition: behavior.definition.id,
+                                            definition: definition_data.id,
                                             graph: entry.id,
                                         }
                                     })
@@ -567,12 +569,26 @@ impl EditorDocuments {
                             .and_then(|snapshot| snapshot.document.as_ref())
                             .is_none_or(|layout| {
                                 layout
-                                    .behavior
+                                    .attachment
                                     .as_ref()
-                                    .is_none_or(|behavior| behavior.definition.graphs.is_empty())
+                                    .and_then(|a| a.inline_definition())
+                                    .or_else(|| layout.behavior.as_ref().map(|b| &b.definition))
+                                    .is_none_or(|definition| definition.graphs.is_empty())
                             })
                     {
-                        logic.sync(None,None,"此界面尚无行为图。请在布局属性中创建事件处理逻辑；旧格式先通过项目菜单显式升级。".into());
+                        let shared = controller
+                            .ui_snapshot()
+                            .and_then(|s| s.document.as_ref())
+                            .and_then(|d| d.attachment.as_ref())
+                            .is_some_and(|a| {
+                                matches!(a.source, blueprint_editor::BehaviorSource::Shared { .. })
+                            });
+                        let message = if shared {
+                            "此界面使用共享蓝图；在蓝图声明与实例中编辑绑定，或打开共享库当前版本。"
+                        } else {
+                            "此界面尚无行为图。请在布局属性中创建事件处理逻辑；旧格式先通过项目菜单显式升级。"
+                        };
+                        logic.sync(None, None, message.into());
                     }
                     logic.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }

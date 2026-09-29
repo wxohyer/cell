@@ -5,7 +5,13 @@
 [`cell_3d::document`](../../three_d/README.md) 提供；调用方直接依赖新内核，本包不重导出旧路径。
 `SceneProjectAdapter` 将 Scene 接入 ProjectSession。
 `ThreeDResourceAdapter` 将 [Model/Material/Texture v1](../../three_d/docs/asset-format-v1.md)
-接入候选资源图，校验分块与具名引用。`ImportRecordAdapter` 留存来源与固定 baseline；
+接入候选资源图，校验分块与具名引用。只读领域发现同时覆盖 Model、Animation、Material、Texture：
+`cell.resource3d` schema 不提供修改操作，完整 DocumentPath 绑定实际资源及稳定局部 ID。
+Animation 公开真实片段名、秒制时长、目标节点与通道插值/键数/时间范围；Model 公开节点层级、
+TRS、mesh/primitive/material-slot 身份和边界。Model 自身不持 Animator 或片段绑定，实际关系
+须从 Scene/Prefab 的 Animator 查询，不能据片段时长推断曲轴角度。查询不返回顶点或关键帧值。
+纯 codec 先校验格式和描述字节预算，Project 再统一授权、分页与响应预算；无作者正文、历史或 Head 写入。
+`ImportRecordAdapter` 留存来源与固定 baseline；
 `StaticGltfImport` 将 [静态来源转换](../../three_d_tools/docs/static-gltf.md) 接入正式暂存和准备端口；
 其 `begin_animated` 入口沿用同一协议导入节点 TRS Animation 与骨骼蒙皮 Model 资源，
 同时生成引用真实 Model 的单根 Prefab，并将来源和初始 baseline 纳入同一次发布。
@@ -14,6 +20,11 @@
 `SceneLoadPlan` 提供完整 descriptor 验证后的有界资源批次与独立就绪度，见[渐进场景读取](docs/progressive-scene-loading.md)。
 `SceneSnapshotReadPort` 是同一读取器的窄输入边界：正式 `ProjectSceneReadPort` 转发绑定
 Project 查询，运行输入可用 `describe_with_reader`／`step_with_reader` 与对等 yielding 入口。
+异步计划经可覆盖的 `catalog_async` / `check_generation_async` 读取；默认先检查取消，仍委托
+原同步规则。冻结运行 Reader 在每个授权阶段仅对 Busy 有界退避，保留原冻结身份、取消上下文
+和已完成 plan 进度；同步接口不等待、不重试，也不跳过授权。载荷读取后的再次授权同样只
+重试授权，不重新读取已经验证的载荷。
+
 投影索引明确带 `SceneSourceProvenance`；私有 Author view ID 只作为缓存键，不传回 Project，
 dirty／从未保存资源不会冒充 Published。描述和载荷继续校验长度、摘要、类型、角色与预算。
 `SceneResourceSnapshot.provenance` 正式读取时为 Some，保留确切 root_domain、作者来源和
@@ -63,6 +74,12 @@ Scene/Prefab Adapter 已接入[稳定材质绑定 v2](../../three_d/docs/materia
 加载/操作验证父子双向关系、根归属、ID 与 map key、组件唯一所有权及唯一 Transform。
 Action 引用绑定当前文档及完整组件 owner 路径。语义投影保留根/兄弟顺序和完整作者组件记录，
 材质、动画与任意自定义属性名的变化均可观察。
+Renderer/Animator/Gaussian 的资源替换沿现有 `asset_reference_set`，目标节点的动态 affordance
+提供 `asset_slot` 合法值；同节点只读 `scene.asset_slots`（Prefab 为 `prefab.asset_slots`）提供
+实际槽名、预期资源种类、当前资产列表、完整组件 owner 引用与替换模式。调用方直接使用查询
+返回值，不推测索引或分隔符。现有 material/clip 操作会把整个列表替为一个资产；它不表示单项
+索引替换，静态 schema 和查询均明确这一语义。
+
 
 本 crate 不依赖 `render`、`wgpu`、`winit` 或运行时 ECS。渲染场景、GPU Handle、空间索引、选择与
 Gizmo 都是可重建投影，不进入持久文档或 Undo。
@@ -129,3 +146,29 @@ Pin、变量、接口、绑定、Handler 和宿主实体/组件。绑定资源�
 
 M3 新程序特征使 Scene/Prefab 正文的 required_behavior_epoch 为 9；基本内嵌行为
 仍为 8。旧构造器与已有文档普通保存不改格式，显式迁移同步备份与历史屏障。
+
+## 可复用行为（Scene / Prefab 7）
+
+`reuse_authoring()` 显式注册项目 epoch 11 的迁移能力；旧 schema 6 普通保存仍写 6。
+迁移把原内嵌行为移入 `attachment`，以稳定 `BehaviorSlotId` 区分宿主槽，保留定义与作者对象
+身份。`Inline` 拥有定义正文，`Shared` 只保存真实蓝图库引用、DefinitionId 和宿主槽值；二者
+使用严格有标签格式，旧版本不能夹带 `attachment`，新版本不能夹带旧 `behavior`。
+
+`query_source_requirements` / `query_snapshot_with_sources` 和 `apply_action_with_sources`
+通过 Project 的授权描述符读取 Library。固定版本不回退为当前版本，浮动引用读取同一候选的
+已确认作者正文。共享代码的声明来源属于 Library，公开接口的运行端点仍属于 Scene/Prefab。
+局部 Entity / Component / Animator 需求校验原作者对象及实际组件类型，不接受投影对象代替。
+
+`behavior.extract_shared` 仅由 Project 的 `ExtractDomainArtifact` 原子准备/应用入口执行。
+它建立真实 `cell.blueprint_library` 资源并替换当前作者的来源，保留槽、定义及绑定身份，完整
+Diff 和反向 Diff 进入同一历史。原已保存的 owner 正文保持不变，当前 Shared 作者修改保持
+未保存，下一次明确 SaveAll 才发布 owner 正文。没有绑定的宿主参数无法推导实际类型时明确
+拒绝提取。复制使用全批次资产/版本身份图；缺少精确版本映射或无法证明外部名义类型来源时
+明确拒绝，禁止拼接新资产 ID 和旧 revision。
+
+来源选择 `behavior.source_set` 可同时接收完整 Library BindingRef / VariableRef 行与真实
+宿主目标/资源/初值，一次候选满足所有必需参数后才提交。不同代码来源要求显式 `rebind`，
+分配新 SlotId 并使用显式参数和 Library 默认值；相同代码来源保留槽身份。局部类别通过
+`SceneBehaviorHost::local_object_kind` 核验实际文档，不能信任客户端声称的 Entity/Animator。
+复制与包导入的 source-aware 端口消费原图授权描述符，Shared 内的导入类型字面量按真实
+声明资源的目标 namespace 重映射；普通无来源证据接口保持明确拒绝。

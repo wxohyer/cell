@@ -391,6 +391,7 @@ fn asset_query_read_only_session_can_enumerate_and_prepared_requirements_are_obs
                 changes: vec![],
                 affected_assets: vec![id],
                 imported_assets: Default::default(),
+                semantic_mapping: Vec::new(),
             },
             body: crate::prepared::PreparedCommandBody::Remote {
                 session: "test".into(),

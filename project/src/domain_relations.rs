@@ -62,6 +62,98 @@ pub struct ProjectDomainDescriptors {
 }
 
 impl ProjectDomainDescriptors {
+    /// Called only after the package graph/seal and all source bodies have been
+    /// validated. These original identities never become destination identities.
+    pub(crate) fn from_verified_package(
+        project: db::ProjectId,
+        author: Vec<ProjectDomainAuthorDescriptor>,
+        saved: Vec<ProjectDomainDescriptor>,
+    ) -> Result<Self, ProjectCommandError> {
+        let mut result = Self {
+            project: Some(project),
+            ..Default::default()
+        };
+        let mut bytes = 0usize;
+        for d in saved {
+            bytes = bytes.checked_add(d.bytes.len()).ok_or_else(budget_error)?;
+            if BlobId::for_bytes(&d.bytes) != d.hash
+                || result.saved.insert((d.asset, d.revision), d).is_some()
+            {
+                return Err(error(
+                    ProjectErrorCode::InvalidRequest,
+                    "duplicate or corrupt exact package source",
+                ));
+            }
+        }
+        for d in author {
+            bytes = bytes.checked_add(d.bytes.len()).ok_or_else(budget_error)?;
+            if d.project != project || BlobId::for_bytes(&d.bytes) != d.hash {
+                return Err(error(
+                    ProjectErrorCode::InvalidRequest,
+                    "package source project/hash mismatch",
+                ));
+            }
+            if let Some(rev) = d.saved_revision {
+                if !result.saved.contains_key(&(d.asset, rev)) {
+                    return Err(error(
+                        ProjectErrorCode::InvalidRequest,
+                        "package author source lacks its exact saved baseline",
+                    ));
+                }
+                result.current.insert(d.asset, rev);
+            }
+            if result.author.insert(d.asset, d).is_some() {
+                return Err(error(
+                    ProjectErrorCode::InvalidRequest,
+                    "duplicate author package source",
+                ));
+            }
+        }
+        if bytes > 64 * 1024 * 1024 || result.saved.len() + result.author.len() > 2048 {
+            return Err(budget_error());
+        }
+        Ok(result)
+    }
+    pub(crate) fn asset_ids(&self) -> BTreeSet<AssetId> {
+        self.saved
+            .keys()
+            .map(|(asset, _)| *asset)
+            .chain(self.author.keys().copied())
+            .collect()
+    }
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.saved
+            .values()
+            .map(|d| d.bytes.len())
+            .chain(self.author.values().map(|d| d.bytes.len()))
+            .sum()
+    }
+    /// Query cursors include source provenance, so an unchanged owner's body
+    /// cannot keep a cursor alive across changes to its shared definition.
+    pub(crate) fn query_fingerprint(&self) -> Result<BlobId, ProjectCommandError> {
+        let saved: Vec<_> = self
+            .saved
+            .iter()
+            .map(|(key, value)| (key, &value.kind, value.hash))
+            .collect();
+        let author: Vec<_> = self
+            .author
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key,
+                    &value.kind,
+                    value.document_revision,
+                    value.saved_revision,
+                    value.dirty,
+                    value.hash,
+                )
+            })
+            .collect();
+        let bytes = serde_json::to_vec(&(self.project, &self.current, saved, author))
+            .map_err(|cause| error(crate::ProjectErrorCode::InvalidRequest, &cause.to_string()))?;
+        Ok(BlobId::for_bytes(&bytes))
+    }
     pub fn project(&self) -> Option<db::ProjectId> {
         self.project
     }
@@ -177,6 +269,105 @@ struct Resolver<'a, S> {
     budget: Budget<'a>,
     descriptors: ProjectDomainDescriptors,
     evidence: ProjectRelationEvidence,
+}
+
+/// Resolve a bounded query/extraction source closure with the same authorized
+/// reader and integrity checks as candidate relations. Never exposes the session.
+pub(crate) async fn resolve_query_sources<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    adapter: &dyn ProjectDomainAdapter,
+    asset: AssetId,
+    bytes: &[u8],
+    context: &OperationContext,
+) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
+    resolve_sources(
+        storage, state, principal, adapters, adapter, asset, bytes, None, context,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_action_sources<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    adapter: &dyn ProjectDomainAdapter,
+    asset: AssetId,
+    bytes: &[u8],
+    request: &cell_semantics::SemanticActionRequest,
+    context: &OperationContext,
+) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
+    resolve_sources(
+        storage,
+        state,
+        principal,
+        adapters,
+        adapter,
+        asset,
+        bytes,
+        Some(request),
+        context,
+    )
+    .await
+}
+
+async fn resolve_sources<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    adapter: &dyn ProjectDomainAdapter,
+    asset: AssetId,
+    bytes: &[u8],
+    request: Option<&cell_semantics::SemanticActionRequest>,
+    context: &OperationContext,
+) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
+    let objects = BTreeMap::new();
+    let mut resolver = Resolver::new(storage, state, principal, adapters, &objects, context);
+    // Query exposes the owner's author projection. An action has already been
+    // authorized by domain.edit and may be valid without author-view rights.
+    // Any actual source read, including the owner if requested as a source,
+    // still checks asset.view in load/load_author.
+    if request.is_none() {
+        resolver.authorize(asset)?;
+    }
+    for _ in 0..MAX_ROUNDS {
+        let requirements = match request {
+            Some(request) => {
+                adapter.action_source_requirements(asset, bytes, request, &resolver.descriptors)?
+            }
+            None => adapter.query_source_requirements(asset, bytes, &resolver.descriptors)?,
+        };
+        let mut progress = false;
+        match requirements {
+            ProjectDomainRelationCheck::Complete => {
+                verify_stored_objects(storage, &resolver.evidence.objects, context).await?;
+                return Ok(resolver.descriptors);
+            }
+            ProjectDomainRelationCheck::Require(references) => {
+                resolver.budget.requirements(references.len())?;
+                for reference in &references {
+                    progress |= resolver.load(reference).await?;
+                }
+            }
+            ProjectDomainRelationCheck::RequireAuthor(references) => {
+                resolver.budget.requirements(references.len())?;
+                for reference in &references {
+                    progress |= resolver.load_author(reference).await?;
+                }
+            }
+        }
+        if !progress {
+            return Err(error(
+                ProjectErrorCode::InvalidRequest,
+                "domain query source requirements made no progress",
+            ));
+        }
+    }
+    Err(budget_error())
 }
 
 impl<'a, S: AsyncStorage> Resolver<'a, S> {
@@ -598,7 +789,7 @@ pub(crate) async fn verify_stored_objects<S: AsyncStorage>(
     Ok(())
 }
 
-async fn read_object<S: AsyncStorage>(
+pub(crate) async fn read_object<S: AsyncStorage>(
     storage: &S,
     hash: BlobId,
     len: u64,

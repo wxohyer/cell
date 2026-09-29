@@ -13,6 +13,108 @@ use std::{cell::RefCell, rc::Rc};
 
 type Authority = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 
+#[test]
+fn run_read_backoff_real_mutex_contention_keeps_the_original_request() {
+    let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let worker_gate = gate.clone();
+    let worker = std::thread::spawn(move || {
+        let _guard = worker_gate.lock().unwrap();
+        held_tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(70));
+    });
+    held_rx.recv().unwrap();
+    let mut ids = SequenceIdGenerator::new(98760000);
+    let query = ProjectEntrypointQuery {
+        project: ids.generate(),
+        expected_revision: ProjectRevision::new(19),
+        role: "main".into(),
+    };
+    let mut attempts = 0;
+    let result = pollster::block_on(read_with_backoff(&OperationContext::default(), || {
+        attempts += 1;
+        let original = query.clone();
+        std::future::ready(match gate.try_lock() {
+            Ok(_guard) => Ok(original),
+            Err(_) => Err(error(
+                ProjectSessionErrorCode::Busy,
+                "resource session is busy",
+            )),
+        })
+    }))
+    .unwrap();
+    worker.join().unwrap();
+    assert!(attempts >= 2 && attempts <= 9);
+    assert_eq!(result, query);
+}
+
+#[test]
+fn run_read_backoff_late_stage_retains_completed_closure_and_authority() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let baseline = f.port.baseline();
+        *f.port.late_busy.borrow_mut() = Some((f.dependency, 3));
+        let input = f
+            .resolve(RunReadPolicy::ConfirmedAuthor, RunInputLimits::default())
+            .await
+            .unwrap();
+        assert_eq!(input.project_revision, baseline.0);
+        assert_eq!(
+            f.port
+                .author_reads
+                .borrow()
+                .iter()
+                .filter(|id| **id == f.root)
+                .count(),
+            1,
+            "a late Busy must not repeat already completed root reads"
+        );
+        assert_eq!(f.port.late_busy.borrow().unwrap().1, 0);
+        assert_eq!(
+            f.port.baseline(),
+            baseline,
+            "read retries never write, cancel readers or move the baseline"
+        );
+    });
+}
+
+#[test]
+fn run_read_backoff_bound_cancellation_and_non_busy_errors_never_replay_reads() {
+    let context = OperationContext::default();
+    let mut attempts = 0;
+    let cause = pollster::block_on(read_with_backoff::<(), _, _>(&context, || {
+        attempts += 1;
+        std::future::ready(Err(error(ProjectSessionErrorCode::Busy, "still busy")))
+    }))
+    .unwrap_err();
+    assert_eq!(cause.code(), ProjectSessionErrorCode::Busy);
+    assert_eq!(attempts, 9);
+    let mut denied = 0;
+    let cause = pollster::block_on(read_with_backoff::<(), _, _>(&context, || {
+        denied += 1;
+        std::future::ready(Err(error(
+            ProjectSessionErrorCode::PermissionDenied,
+            "view revoked",
+        )))
+    }))
+    .unwrap_err();
+    assert_eq!(denied, 1);
+    assert_eq!(cause.code(), ProjectSessionErrorCode::PermissionDenied);
+    let cancelled = OperationContext::default();
+    let mut calls = 0;
+    let cause = pollster::block_on(read_with_backoff::<(), _, _>(&cancelled, || {
+        calls += 1;
+        cancelled.cancellation.cancel();
+        std::future::ready(Err(error(
+            ProjectSessionErrorCode::Busy,
+            "busy before cancellation",
+        )))
+    }))
+    .unwrap_err();
+    assert_eq!(calls, 1);
+    assert_eq!(cause.code(), ProjectSessionErrorCode::Cancelled);
+}
+
 /// Only transports calls and injects a real concurrent command at a read boundary.
 /// Author bytes, authorization, revisions and history are owned by ProjectResourceSession.
 struct Port {
@@ -20,6 +122,8 @@ struct Port {
     principal: PrincipalContext,
     manifest: ProjectManifest,
     after_author: RefCell<Option<ProjectCommand>>,
+    late_busy: RefCell<Option<(AssetId, u8)>>,
+    author_reads: RefCell<Vec<AssetId>>,
     #[cfg(feature = "memory-authoring-test")]
     memory_after_author: RefCell<Option<ProjectCommand>>,
 }
@@ -134,6 +238,15 @@ impl ProjectSessionQueryPort for Port {
         revision: ProjectRevision,
     ) -> ProjectSessionFuture<'_, AuthorizedAssetEntry> {
         Box::pin(async move {
+            if let Some((blocked, remaining)) = self.late_busy.borrow_mut().as_mut() {
+                if *blocked == asset && *remaining > 0 {
+                    *remaining -= 1;
+                    return Err(error(
+                        ProjectSessionErrorCode::Busy,
+                        "same-session reader owns authority",
+                    ));
+                }
+            }
             self.authority
                 .borrow()
                 .read_asset_metadata(&self.principal, project, asset, revision)
@@ -147,6 +260,7 @@ impl ProjectSessionQueryPort for Port {
         context: OperationContext,
     ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
         Box::pin(async move {
+            self.author_reads.borrow_mut().push(request.asset);
             let document = self
                 .authority
                 .borrow()
@@ -455,6 +569,8 @@ impl Fixture {
                 principal,
                 manifest: ProjectManifest::new(project, "Run Input"),
                 after_author: RefCell::new(None),
+                late_busy: RefCell::new(None),
+                author_reads: RefCell::new(Vec::new()),
                 #[cfg(feature = "memory-authoring-test")]
                 memory_after_author: RefCell::new(None),
             },

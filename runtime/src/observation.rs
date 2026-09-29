@@ -14,6 +14,9 @@ pub struct OwnerObservation {
 #[derive(Clone, Debug)]
 pub struct PublicInterfaceObservation {
     pub signature: PublicInterfaceSignature,
+    pub definition_source: Option<DefinitionSourceKey>,
+    pub endpoint_source: Option<FrozenResourceRef>,
+    pub binding_owner: Option<BindingOwner>,
     /// Only an explicitly exported variable-backed property. Text protection is the
     /// external presentation adapter's policy; this is never a private-vars API.
     pub property: Option<Value>,
@@ -56,7 +59,18 @@ impl RunSession {
                 _ => None,
             };
             result.push(PublicInterfaceObservation {
-                signature: export.signature.clone(),
+                definition_source: record.program.definition_source,
+                endpoint_source: record.source_resource,
+                binding_owner: record.binding_plan.as_ref().map(|plan| plan.binding_owner),
+                signature: record
+                    .endpoints
+                    .get(&export.signature.qualified.export)
+                    .map(|endpoint| {
+                        let mut signature = endpoint.signature.declaration.clone();
+                        signature.qualified = endpoint.qualified;
+                        signature
+                    })
+                    .unwrap_or_else(|| export.signature.clone()),
                 property,
             });
         }

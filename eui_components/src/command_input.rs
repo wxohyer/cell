@@ -320,7 +320,8 @@ impl Widget for CommandInput {
             UiEventKind::Pointer(_)
             | UiEventKind::Wheel(_)
             | UiEventKind::Focus(_)
-            | UiEventKind::Command(_) => {}
+            | UiEventKind::Command(_)
+            | UiEventKind::FocusNavigation(_) => {}
         }
     }
 }

@@ -291,6 +291,37 @@ fn node_definition(template: NodeTemplate) -> BlueprintNodeDefinition {
             NodeIntent::Transform,
             &["拼接", "连接文字"],
         ),
+        NodeTemplate::ArrayMake => (
+            "blueprint.collection.array_make",
+            NodeIntent::Transform,
+            &[],
+        ),
+        NodeTemplate::ArrayGet => ("blueprint.collection.array_get", NodeIntent::Transform, &[]),
+        NodeTemplate::ArraySet => ("blueprint.collection.array_set", NodeIntent::Transform, &[]),
+        NodeTemplate::StructMake => (
+            "blueprint.collection.struct_make",
+            NodeIntent::Transform,
+            &[],
+        ),
+        NodeTemplate::StructGet => (
+            "blueprint.collection.struct_get",
+            NodeIntent::Transform,
+            &[],
+        ),
+        NodeTemplate::StructSet => (
+            "blueprint.collection.struct_set",
+            NodeIntent::Transform,
+            &[],
+        ),
+        NodeTemplate::EnumConst => (
+            "blueprint.collection.enum_const",
+            NodeIntent::Transform,
+            &[],
+        ),
+        NodeTemplate::EnumIs => ("blueprint.collection.enum_is", NodeIntent::Transform, &[]),
+        NodeTemplate::ForEach => ("blueprint.collection.for_each", NodeIntent::Transform, &[]),
+        NodeTemplate::GetLocal => ("blueprint.program.get_local", NodeIntent::Provide, &[]),
+        NodeTemplate::SetLocal => ("blueprint.program.set_local", NodeIntent::Transform, &[]),
         NodeTemplate::GetVariable => ("blueprint.program.get_variable", NodeIntent::Provide, &[]),
         NodeTemplate::SetVariable => ("blueprint.program.set_variable", NodeIntent::Transform, &[]),
         NodeTemplate::SelfValue => ("blueprint.program.self_value", NodeIntent::Provide, &[]),
@@ -548,6 +579,7 @@ impl<'a> BlueprintSemanticAdapter<'a> {
         );
         if let crate::GraphTarget::Definition { definition, .. } = self.graph {
             let kinds: Vec<&str> = match node.property {
+                NodeProperty::Local(_) => vec!["blueprint.local"],
                 NodeProperty::Variable(_) => vec!["blueprint.variable"],
                 NodeProperty::Binding(_) => vec!["blueprint.binding"],
                 NodeProperty::Event(_) => vec!["blueprint.event"],
@@ -624,6 +656,12 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                         p.import.unwrap(),
                     ))
                 }
+                NodeProperty::Local(Some(id)) => match self.graph {
+                    crate::GraphTarget::Definition { graph, .. } => Some(
+                        crate::local_authoring::local_ref(self.document, definition, graph, id),
+                    ),
+                    _ => None,
+                },
                 NodeProperty::Variable(Some(id)) => Some(crate::behavior::member_ref(
                     self.document,
                     definition,
@@ -1340,7 +1378,7 @@ fn disconnect_port_action() -> SemanticActionDescriptor {
 }
 
 fn connect_port_action() -> SemanticActionDescriptor {
-    action(
+    let mut descriptor = action(
         "blueprint.pin_connect",
         "连接到输入",
         ActionRisk::Reversible,
@@ -1350,7 +1388,9 @@ fn connect_port_action() -> SemanticActionDescriptor {
             "目标 Pin",
             SemanticValueKind::Reference,
         )],
-    )
+    );
+    descriptor.description = Some("Exec/Flow inputs accept multiple incoming wires. Each Exec/Flow output has one continuation: reconnecting replaces only that output's old wire. Data inputs accept one value: reconnecting replaces only that input's old wire; data outputs may fan out. Duplicate wires are idempotent. No implicit parallel fork or barrier/join is created.".into());
+    descriptor
 }
 
 fn action(
@@ -1476,6 +1516,8 @@ fn pin_kind(pin: PinType) -> SemanticName {
         PinType::Handle => "blueprint.pin.handle",
         PinType::Resource => "blueprint.pin.resource",
         PinType::Any => "blueprint.pin.any",
+        PinType::NamedType(_) => "blueprint.pin.named",
+        PinType::ImportedType { .. } => "blueprint.pin.imported",
     })
 }
 
@@ -1540,7 +1582,9 @@ fn node_property_value(property: &NodeProperty) -> SemanticValue {
                 SemanticValue::Number(settings.duration),
             ),
         ])),
-        NodeProperty::Variable(_)
+        NodeProperty::Collection(_)
+        | NodeProperty::Local(_)
+        | NodeProperty::Variable(_)
         | NodeProperty::Event(_)
         | NodeProperty::Parameter(_)
         | NodeProperty::Binding(_)
@@ -1601,11 +1645,13 @@ pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
                 if parameter.name.as_str() == "blueprint.node_kind" {
                     parameter.schema.allowed = BlueprintNodeRegistry::new().definitions().iter().map(|definition| SemanticValue::Text(definition.kind.to_string())).collect();
                 } else if parameter.name.as_str() == "blueprint.property_name" {
-                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value", "blueprint.text", "blueprint.print_to_screen", "blueprint.print_to_log", "blueprint.duration", "blueprint.text_color", "blueprint.key", "blueprint.arguments","blueprint.symbol","blueprint.host_signature","blueprint.conversion_type","blueprint.comparison","blueprint.receiver_event"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
+                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value", "blueprint.text", "blueprint.print_to_screen", "blueprint.print_to_log", "blueprint.duration", "blueprint.text_color", "blueprint.key", "blueprint.arguments","blueprint.symbol","blueprint.host_signature","blueprint.conversion_type","blueprint.comparison","blueprint.receiver_event","blueprint.collection_type","blueprint.collection_field","blueprint.collection_variant","blueprint.collection_body","blueprint.collection_count"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
                 }
             }
             action.permission = Some(semantic_name("project.domain.edit"));
-            action.description = Some("Current document references are required; node/port existence, template property types and graph validity are checked during preparation.".into());
+            if action.description.is_none() {
+                action.description = Some("Current document references are required; node/port existence, template property types and graph validity are checked during preparation.".into());
+            }
             cell_project::ProjectDomainOperation { target_kinds: [semantic_name(kind)].into(), action }
         }).collect();
     cell_project::ProjectDomainSchema {

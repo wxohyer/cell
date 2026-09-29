@@ -21,6 +21,10 @@ pub struct RuntimeError {
     pub source: Option<SourceLocation>,
 }
 impl RuntimeError {
+    /// Convert an adapter installation failure into diagnostic data; grants no capability.
+    pub fn host_failure(message: impl Into<String>) -> Self {
+        Self::new(RuntimeErrorKind::Host, message)
+    }
     pub(crate) fn new(kind: RuntimeErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,

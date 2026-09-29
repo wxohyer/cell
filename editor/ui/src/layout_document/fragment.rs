@@ -11,6 +11,22 @@ pub struct LayoutFragment {
     roots: Vec<ChildLink>,
     nodes: Vec<UiLayoutNode>,
     stylesheet: String,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "crate::resource_instance::unique_map"
+    )]
+    public_slots: BTreeMap<UiPublicSlotId, UiPublicSlot>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResourceFragment {
+    schema_version: u32,
+    roots: Vec<ChildLink>,
+    nodes: Vec<super::composition::ResourceNode>,
+    stylesheet: String,
+    #[serde(default, deserialize_with = "crate::resource_instance::unique_map")]
+    public_slots: BTreeMap<UiPublicSlotId, UiPublicSlot>,
 }
 
 impl LayoutFragment {
@@ -20,7 +36,18 @@ impl LayoutFragment {
         budget: LayoutBudget,
     ) -> Result<String, LayoutError> {
         self.validate(registry, budget)?;
-        let payload = serde_json::to_string(self).map_err(|e| error("fragment", e.to_string()))?;
+        let payload = if self.schema_version == 2 {
+            serde_json::to_string(&ResourceFragment {
+                schema_version: 2,
+                roots: self.roots.clone(),
+                nodes: self.nodes.iter().map(Into::into).collect(),
+                stylesheet: self.stylesheet.clone(),
+                public_slots: self.public_slots.clone(),
+            })
+        } else {
+            serde_json::to_string(self)
+        }
+        .map_err(|e| error("fragment", e.to_string()))?;
         if payload.len() > budget.max_bytes {
             return Err(error("fragment", "clipboard byte budget exceeded"));
         }
@@ -35,8 +62,25 @@ impl LayoutFragment {
         if payload.len() > budget.max_bytes {
             return Err(error("fragment", "clipboard byte budget exceeded"));
         }
-        let fragment: Self =
+        let version: serde_json::Value =
             serde_json::from_str(payload).map_err(|e| error("fragment", e.to_string()))?;
+        let fragment: Self = if version["schema_version"].as_u64() == Some(2) {
+            let stored: ResourceFragment =
+                serde_json::from_str(payload).map_err(|e| error("fragment", e.to_string()))?;
+            Self {
+                schema_version: stored.schema_version,
+                roots: stored.roots,
+                nodes: stored
+                    .nodes
+                    .into_iter()
+                    .map(super::composition::ResourceNode::into_node)
+                    .collect(),
+                stylesheet: stored.stylesheet,
+                public_slots: stored.public_slots,
+            }
+        } else {
+            serde_json::from_str(payload).map_err(|e| error("fragment", e.to_string()))?
+        };
         fragment.validate(registry, budget)?;
         Ok(fragment)
     }
@@ -46,7 +90,7 @@ impl LayoutFragment {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<(), LayoutError> {
-        if self.schema_version != 1
+        if !matches!(self.schema_version, 1 | 2)
             || self.roots.is_empty()
             || self.nodes.is_empty()
             || self.nodes.len() > budget.max_nodes
@@ -71,6 +115,7 @@ impl LayoutFragment {
         for link in &self.roots {
             link.slot.validate()?;
             root.children.push(ChildLink {
+                public_slot: None,
                 child: link.child,
                 slot: default_slot(registry, "OverlayPanel")?,
             });
@@ -78,8 +123,14 @@ impl LayoutFragment {
         let root_id = root.id;
         nodes.insert(root_id, root);
         let document = LayoutDocument {
-            schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
+            schema_version: if self.schema_version == 2 {
+                RESOURCE_DOCUMENT_SCHEMA_VERSION
+            } else {
+                LAYOUT_DOCUMENT_SCHEMA_VERSION
+            },
             behavior: None,
+            attachment: None,
+            public_slots: self.public_slots.clone(),
             title: String::new(),
             root: root_id,
             nodes,
@@ -125,6 +176,7 @@ impl LayoutDocument {
         while let Some(id) = pending.pop() {
             if selected.contains(&id) {
                 roots.push(ChildLink {
+                    public_slot: None,
                     child: id,
                     slot: *self.layout(id).expect("validated non-root node"),
                 });
@@ -138,11 +190,25 @@ impl LayoutDocument {
             }
         }
         self.reject_bound_subtree_copy(&nodes.iter().map(|node| node.id).collect())?;
+        let ids: BTreeSet<_> = nodes.iter().map(|n| n.id).collect();
+        let public_slots: BTreeMap<_, _> = self
+            .public_slots
+            .iter()
+            .filter(|(_, s)| ids.contains(&s.target))
+            .map(|(id, s)| (*id, s.clone()))
+            .collect();
         let fragment = LayoutFragment {
-            schema_version: 1,
+            schema_version: if !public_slots.is_empty()
+                || nodes.iter().any(|n| n.resource_instance.is_some())
+            {
+                2
+            } else {
+                1
+            },
             roots,
             nodes,
             stylesheet: self.stylesheet.clone(),
+            public_slots,
         };
         fragment.validate(registry, budget)?;
         Ok(fragment)
@@ -158,6 +224,12 @@ impl LayoutDocument {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<Vec<UiNodeId>, LayoutError> {
+        if fragment.schema_version == 2 && self.schema_version != 5 {
+            return Err(error(
+                "fragment",
+                "composition fragments require schema-5 destination",
+            ));
+        }
         fragment.validate(registry, budget)?;
         self.change(registry, budget, |doc| {
             doc.insert_fragment(fragment, Some(parent), registry, budget)
@@ -204,6 +276,9 @@ impl LayoutDocument {
             self.nodes.values().map(|node| node.name.clone()).collect();
         for source in &fragment.nodes {
             let mut node = source.clone();
+            if let Some(instance) = &mut node.resource_instance {
+                instance.instance = SystemIdGenerator.generate();
+            }
             let mut element = UiElement {
                 source_key: None,
                 tag: node.tag.clone(),
@@ -215,6 +290,12 @@ impl LayoutDocument {
             let style = source_styles
                 .resolve(&element)
                 .map_err(|e| error("stylesheet", e.to_string()))?;
+            if node.resource_instance.is_some() && !style.properties().is_empty() {
+                return Err(error(
+                    "fragment",
+                    "resource-instance CSS cannot be materialized as builtin overrides",
+                ));
+            }
             for (key, value) in style.sources() {
                 let raw = match value {
                     StyleSource::Inherited => continue,
@@ -255,6 +336,13 @@ impl LayoutDocument {
             }
             self.nodes.insert(node.id, node);
         }
+        for source in fragment.public_slots.values() {
+            let mut slot = source.clone();
+            slot.id = SystemIdGenerator.generate();
+            slot.target = identities[&slot.target];
+            slot.name = format!("{}_{}", slot.name, slot.id);
+            self.public_slots.insert(slot.id, slot);
+        }
         let mut roots = Vec::new();
         for link in &fragment.roots {
             let (parent, index) = if let Some(parent) = parent {
@@ -280,7 +368,11 @@ impl LayoutDocument {
             let slot = if validate_slot_parent(
                 registry,
                 &self.nodes[&parent].tag,
-                &self.nodes[&child].tag,
+                if self.nodes[&child].resource_instance.is_some() {
+                    "OverlayPanel"
+                } else {
+                    &self.nodes[&child].tag
+                },
                 previous,
             )
             .is_ok()
@@ -334,7 +426,14 @@ impl LayoutDocument {
                 .get_mut(&parent)
                 .expect("validated destination")
                 .children
-                .insert(index, ChildLink { child, slot });
+                .insert(
+                    index,
+                    ChildLink {
+                        public_slot: None,
+                        child,
+                        slot,
+                    },
+                );
             roots.push(child);
         }
         Ok(roots)

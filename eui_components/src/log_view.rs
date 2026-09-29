@@ -1243,7 +1243,8 @@ impl Widget for LogView {
             | UiEventKind::Wheel(_)
             | UiEventKind::Key(_)
             | UiEventKind::Text(_)
-            | UiEventKind::Ime(_) => {}
+            | UiEventKind::Ime(_)
+            | UiEventKind::FocusNavigation(_) => {}
         }
     }
 }

@@ -528,3 +528,51 @@ fn group_move_validates_all_targets_and_changes_only_the_requested_positions() {
         assert_eq!(adapter.encode(&graph).unwrap(), before);
     }
 }
+
+#[test]
+fn flow_merge_fragment_retains_all_incoming_edges_and_rejects_output_fork() {
+    let adapter = BlueprintProjectAdapter::new();
+    let asset = SequenceIdGenerator::new(950_000).generate();
+    let mut graph = BlueprintEditor::new();
+    let a = graph.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
+    let b = graph.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
+    let delay = graph.add_node(NodeTemplate::Delay, Vec2::ZERO);
+    let other = graph.add_node(NodeTemplate::Delay, Vec2::ZERO);
+    graph.connect(a, 0, delay, 0).unwrap();
+    graph.connect(b, 0, delay, 0).unwrap();
+    let payload = copy_blueprint_fragment(&graph, &[a, b, delay, other]).unwrap();
+    let empty = adapter.encode(&BlueprintEditor::new()).unwrap();
+    let result = adapter
+        .apply_action(
+            asset,
+            &empty,
+            0,
+            &request(
+                asset,
+                "blueprint.fragment_paste",
+                paste_arguments(payload.clone()),
+            ),
+        )
+        .unwrap();
+    assert_eq!(adapter.decode(&result.bytes).unwrap().connections.len(), 2);
+    let mut raw: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    let mut edge = raw["connections"][0].clone();
+    edge["to_node"] = serde_json::to_value(other).unwrap();
+    edge["to_pin"] = serde_json::to_value(graph.node(other).unwrap().pin_id(0).unwrap()).unwrap();
+    raw["connections"].as_array_mut().unwrap().push(edge);
+    assert!(
+        adapter
+            .apply_action(
+                asset,
+                &empty,
+                0,
+                &request(
+                    asset,
+                    "blueprint.fragment_paste",
+                    paste_arguments(serde_json::to_string(&raw).unwrap())
+                )
+            )
+            .is_err()
+    );
+    assert_eq!(adapter.decode(&empty).unwrap().connections.len(), 0);
+}

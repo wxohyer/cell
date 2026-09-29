@@ -128,6 +128,12 @@ impl NodeData {
             }
             NodeProperty::Color(values) => values.iter().all(|value| value.is_finite()),
             NodeProperty::Vector(values) => values.iter().all(|value| value.is_finite()),
+            NodeProperty::Collection(p) => {
+                p.count <= 256
+                    && p.ty.is_none_or(|ty| {
+                        matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. })
+                    })
+            }
             NodeProperty::HostCall(call) => {
                 call.version > 0
                     && call.operation.is_none_or(|operation| {
@@ -240,7 +246,9 @@ impl GraphData {
                 return Err(DefinitionError::DuplicateIdentity);
             }
         }
-        let mut targets = BTreeSet::new();
+        let mut data_targets = BTreeSet::new();
+        let mut flow_sources = BTreeSet::new();
+        let mut edges = BTreeSet::new();
         for edge in &self.connections {
             let from = nodes
                 .get(&edge.from_node)
@@ -260,7 +268,12 @@ impl GraphData {
                 || source.direction != PinDirection::Output
                 || target.direction != PinDirection::Input
                 || !target.data_type.accepts(source.data_type)
-                || !targets.insert((edge.to_node, edge.to_pin))
+                || !edges.insert((edge.from_node, edge.from_pin, edge.to_node, edge.to_pin))
+                || if source.data_type == PinType::Flow {
+                    !flow_sources.insert((edge.from_node, edge.from_pin))
+                } else {
+                    !data_targets.insert((edge.to_node, edge.to_pin))
+                }
             {
                 return Err(DefinitionError::InvalidConnection);
             }
@@ -272,6 +285,8 @@ impl GraphData {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GraphDefinition {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalVariableDeclaration>,
     pub id: GraphId,
     pub name: String,
     pub data: GraphData,
@@ -279,6 +294,8 @@ pub struct GraphDefinition {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlueprintDefinition {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<TypeDeclaration>,
     pub id: DefinitionId,
     pub graphs: Vec<GraphDefinition>,
     #[serde(default)]
@@ -298,6 +315,7 @@ impl BlueprintDefinition {
     pub fn new(id: DefinitionId) -> Self {
         Self {
             id,
+            types: Vec::new(),
             graphs: Vec::new(),
             variables: Vec::new(),
             events: Vec::new(),
@@ -351,8 +369,10 @@ impl BlueprintDefinition {
                 return Err(DefinitionError::Budget);
             }
         }
+        validate_type_table(&self.types, limits)?;
         self.validate_declarations(limits, bytes)?;
         self.validate_imports(limits)?;
+        self.validate_all_type_references()?;
         for graph in &self.graphs {
             for node in &graph.data.nodes {
                 if node.template.has_dynamic_signature()
@@ -394,7 +414,9 @@ impl<R, L> Default for BehaviorSlot<R, L> {
     }
 }
 
-fn deserialize_unique_map<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+pub(crate) fn deserialize_unique_map<'de, D, K, V>(
+    deserializer: D,
+) -> Result<BTreeMap<K, V>, D::Error>
 where
     D: serde::Deserializer<'de>,
     K: Deserialize<'de> + Ord,

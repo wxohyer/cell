@@ -17,10 +17,14 @@ use crate::{EditorDocument, NodeId, UiNode, WidgetKind};
 #[path = "layout_adapter.rs"]
 mod layout_adapter;
 pub use layout_adapter::LabelFontPatch;
+#[path = "attachment_adapter.rs"]
+mod attachment_adapter;
 #[path = "font_edit_cache.rs"]
 mod font_edit_cache;
 #[path = "layout_migration.rs"]
 mod layout_migration;
+#[path = "resource_relations.rs"]
+mod resource_relations;
 pub use font_edit_cache::FontEditStats;
 
 const UI_DOCUMENT_SCHEMA_VERSION: u32 = 2;
@@ -30,6 +34,7 @@ pub struct UiProjectAdapter {
     create_layout: bool,
     create_behavior: bool,
     public_interfaces: bool,
+    create_resources: bool,
     font_cache: font_edit_cache::FontEditCache,
 }
 
@@ -61,6 +66,13 @@ impl UiProjectAdapter {
             ..Self::behavior_authoring()
         }
     }
+    /// Explicit resource/attachment schema-5 creation and migration. Legacy opt-ins remain unchanged.
+    pub fn composition_authoring() -> Self {
+        Self {
+            create_resources: true,
+            ..Self::public_interface_authoring()
+        }
+    }
     fn apply_embedded_behavior(
         &self,
         asset: AssetId,
@@ -68,6 +80,9 @@ impl UiProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        if layout_adapter::is_layout(bytes)? && self.decode_layout(bytes)?.schema_version == 5 {
+            return self.apply_ui_attachment(asset, bytes, revision, request, &Default::default());
+        }
         cell_project::validate_domain_request(
             &blueprint_editor::behavior::behavior_operation_schema(),
             request,
@@ -214,11 +229,157 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn action_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        request: &SemanticActionRequest,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        let current = self.query_source_requirements(asset, bytes, descriptors)?;
+        if current != cell_project::ProjectDomainRelationCheck::Complete {
+            return Ok(current);
+        }
+        if layout_adapter::is_layout(bytes)? {
+            let doc = self.decode_layout(bytes)?;
+            if doc.schema_version == 5 {
+                return blueprint_editor::attachment_authoring::requested_attachment_source_requirements(request,descriptors,&crate::behavior::UiBehaviorHost {asset:Some(asset),document:&doc},Clone::clone);
+            }
+        }
+        Ok(cell_project::ProjectDomainRelationCheck::Complete)
+    }
+    fn query_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        if layout_adapter::is_layout(bytes)? && self.decode_layout(bytes)?.schema_version == 5 {
+            resource_relations::validate(self, asset, bytes, descriptors)
+        } else {
+            // Copy/query must prove legacy Inline imports from the same authorized source context too.
+            self.validate_relations(asset, bytes, descriptors)
+        }
+    }
+    fn query_snapshot_with_sources(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let mut snapshot = self.query_snapshot_with_project(project, asset, bytes, revision)?;
+        if !layout_adapter::is_layout(bytes)? {
+            return Ok(snapshot);
+        }
+        let doc = self.decode_layout(bytes)?;
+        if doc.schema_version != 5 {
+            return Ok(snapshot);
+        }
+        for node in &mut snapshot.nodes {
+            if let Ok(id) = reference_widget(&node.reference) {
+                if let Some(instance) = doc
+                    .nodes
+                    .get(&id)
+                    .and_then(|n| n.resource_instance.as_ref())
+                {
+                    node.properties.insert(
+                        name("ui.resource_contract"),
+                        SemanticProperty {
+                            value: resource_relations::instance_contract(
+                                self,
+                                instance,
+                                descriptors,
+                            )?,
+                            mutable: false,
+                            sensitive: false,
+                        },
+                    );
+                }
+            }
+        }
+        if let Some(attachment) = doc.attachment.as_ref().filter(|a| {
+            matches!(
+                a.source,
+                blueprint_definition::BehaviorSource::Shared { .. }
+            )
+        }) {
+            let resolved = blueprint_editor::attachment_resolution::resolve_attachment_definition(
+                attachment,
+                descriptors,
+                Clone::clone,
+            )?;
+            let mut attached = blueprint_editor::attachment_authoring::shared_attachment_snapshot(
+                asset.into_raw(),
+                revision,
+                doc.attachment.as_ref(),
+                Some(
+                    blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition {
+                        document: resolved.document,
+                        definition: &resolved.definition,
+                    },
+                ),
+                &crate::behavior::UiBehaviorHost {
+                    asset: Some(asset),
+                    document: &doc,
+                },
+            )?;
+            if let Some(requirements) = &resolved.requirements {
+                blueprint_editor::attachment_authoring::enrich_attachment_slot_requirements(
+                    &mut attached,
+                    asset.into_raw(),
+                    attachment.slot_id,
+                    requirements,
+                );
+            }
+            blueprint_editor::attachment_authoring::enrich_attachment_slot_types(
+                &mut attached,
+                asset.into_raw(),
+                attachment.slot_id,
+                &resolved.definition,
+            );
+            blueprint_editor::behavior::prune_behavior_snapshot_for_query(&mut attached);
+            snapshot.nodes.extend(attached.nodes);
+            if let Some(declaration) = resolved.declaration_source {
+                blueprint_editor::public_interface::enrich_attachment_public_interface_query(
+                    &mut snapshot,
+                    project.into_raw(),
+                    asset.into_raw(),
+                    attachment,
+                    &resolved.definition,
+                    declaration,
+                );
+            }
+            if let Some(root) = snapshot
+                .nodes
+                .iter_mut()
+                .find(|n| n.reference == widget_ref(asset, doc.root))
+            {
+                root.properties.insert(
+                    name("ui.constructor_exports"),
+                    SemanticProperty {
+                        value: resource_relations::exports_value(
+                            project,
+                            asset,
+                            &resolved.definition,
+                            resolved.declaration_source,
+                        )?,
+                        mutable: false,
+                        sensitive: false,
+                    },
+                );
+            }
+        }
+        bound_ui_query_projections(&mut snapshot)?;
+        snapshot.canonicalize();
+        Ok(snapshot)
+    }
     fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
         let mut schema = crate::discovery::schema();
-        schema
-            .operations
-            .extend(blueprint_editor::behavior::behavior_operation_schema().operations);
+        schema.operations.extend(
+            blueprint_editor::attachment_authoring::attachment_operation_schema().operations,
+        );
         for operation in &mut schema.operations {
             if operation.action.operation.as_str() == "behavior.event_handler_ensure" {
                 for parameter in &mut operation.action.parameters {
@@ -254,7 +415,8 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
         let mut snapshot = self.query_snapshot(asset, bytes, revision)?;
         if layout_adapter::is_layout(bytes)? {
-            if let Some(behavior) = self.decode_layout(bytes)?.behavior {
+            let document = self.decode_layout(bytes)?;
+            if let Some(behavior) = &document.behavior {
                 blueprint_editor::public_interface::enrich_public_interface_query(
                     &mut snapshot,
                     project.into_raw(),
@@ -262,7 +424,49 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                     &behavior.definition,
                 );
             }
+            if let Some(definition) = document
+                .attachment
+                .as_ref()
+                .and_then(|a| a.source.inline_definition())
+            {
+                blueprint_editor::public_interface::enrich_attachment_public_interface_query(
+                    &mut snapshot,
+                    project.into_raw(),
+                    asset.into_raw(),
+                    document.attachment.as_ref().unwrap(),
+                    definition,
+                    blueprint_definition::DeclarationSource {
+                        project: project.into_raw(),
+                        asset: asset.into_raw(),
+                        definition: definition.id,
+                        pinned_revision: None,
+                    },
+                );
+                let exports:Vec<_>=definition.interfaces.iter().filter_map(|e|{
+                    let q=blueprint_definition::QualifiedInterface {project:project.into_raw(),owner_asset:asset.into_raw(),definition:definition.id,export:e.id};
+                    let mut signature=blueprint_definition::public_interface_signature(definition,q).ok()?;
+                    signature.declaration_source=Some(blueprint_definition::DeclarationSource {project:project.into_raw(),asset:asset.into_raw(),definition:definition.id,pinned_revision:None});
+                    Some(serde_json::json!({"name":e.name,"reference":blueprint_editor::behavior::member_ref(asset.into_raw(),definition.id,"interfaces",e.id),"signature":signature}))
+                }).collect();
+                if let Some(root) = snapshot
+                    .nodes
+                    .iter_mut()
+                    .find(|n| n.reference == widget_ref(asset, document.root))
+                {
+                    root.properties.insert(
+                        name("ui.constructor_exports"),
+                        SemanticProperty {
+                            value: layout_adapter::json_semantic(
+                                serde_json::to_value(exports).map_err(adapter_error)?,
+                            )?,
+                            mutable: false,
+                            sensitive: false,
+                        },
+                    );
+                }
+            }
         }
+        bound_ui_query_projections(&mut snapshot)?;
         Ok(snapshot)
     }
     fn query_snapshot(
@@ -275,6 +479,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             let mut snapshot =
                 layout_adapter::snapshot(asset, revision, &self.decode_layout(bytes)?)?;
             blueprint_editor::behavior::prune_behavior_snapshot_for_query(&mut snapshot);
+            bound_ui_query_projections(&mut snapshot)?;
             return Ok(snapshot);
         }
         let document = self.decode(bytes)?;
@@ -293,7 +498,8 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                     | "ui.widget_clone"
                     | "ui.widget_duplicate"
                     | "ui.properties_set" => false,
-                    "ui.widget_replace_content" => false,
+                    "ui.widget_replace_content" | "behavior.extract_shared" => false,
+                    operation if layout_adapter::is_resource_operation(operation) => false,
                     _ => true,
                 })
                 .map(|op| op.action)
@@ -303,7 +509,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
-        if self.public_interfaces {
+        if self.create_resources {
+            11
+        } else if self.public_interfaces {
             10
         } else if self.create_behavior {
             9
@@ -314,7 +522,10 @@ impl ProjectDomainAdapter for UiProjectAdapter {
 
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         let value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
-        if value["schema_version"].as_u64() == Some(4) {
+        if value["schema_version"].as_u64() == Some(5) {
+            self.decode_layout(bytes)?;
+            Ok(11)
+        } else if value["schema_version"].as_u64() == Some(4) {
             let document = self.decode_layout(bytes)?;
             Ok(document
                 .behavior
@@ -413,6 +624,31 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         })
     }
 
+    fn apply_action_with_sources(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        if (request.operation.as_str().starts_with("behavior.")
+            || request.target.kind.as_str().starts_with("blueprint."))
+            && layout_adapter::is_layout(bytes)?
+            && self.decode_layout(bytes)?.schema_version == 5
+        {
+            return self.apply_ui_attachment(asset, bytes, revision, request, descriptors);
+        }
+        self.apply_action(asset, bytes, revision, request)
+    }
+    fn prepare_extraction(
+        &self,
+        context: &cell_project::ProjectDomainExtractionContext,
+        input: cell_project::ProjectDomainExtractionInput<'_>,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainExtraction, ProjectCommandError> {
+        self.extract_ui_attachment(context, input, descriptors)
+    }
     fn duplicate_document(
         &self,
         _source: AssetId,
@@ -469,6 +705,48 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         }
         self.duplicate_document(source, destination, bytes, &identities.assets)
     }
+    fn duplicate_document_with_sources(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+        sources: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if layout_adapter::is_layout(bytes)? {
+            layout_adapter::duplicate_with_sources(
+                self,
+                destination,
+                bytes,
+                identities,
+                Some(sources),
+            )
+        } else {
+            self.duplicate_document_with_identities(source, destination, bytes, identities)
+        }
+    }
+    fn prepare_package_document_with_sources(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &cell_project::ImportDocumentContext<'_>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
+        sources: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !context.blobs.is_empty() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "UI package rejects auxiliary roles",
+            ));
+        }
+        self.duplicate_document_with_sources(
+            source,
+            context.identity.asset,
+            bytes,
+            identities,
+            sources,
+        )
+    }
     fn prepare_package_document_with_identities(
         &self,
         source: AssetId,
@@ -492,6 +770,28 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         if layout_adapter::is_layout(bytes)? {
             let mut document = self.decode_layout(bytes)?;
+            if self.create_resources && document.schema_version < 5 {
+                let from_schema = document.schema_version;
+                document.schema_version = 5;
+                if let Some(behavior) = document.behavior.take() {
+                    let slot = cell_id::NamespacedIdGenerator::new(*asset.as_raw()).derive(
+                        format!("ui/migration/v5/behavior-slot/{}", behavior.definition.id),
+                    );
+                    document.attachment = Some(
+                        blueprint_definition::BehaviorAttachment::from_inline(slot, behavior),
+                    );
+                }
+                return Ok(Some(cell_project::ProjectDomainMigration {
+                    from_schema,
+                    to_schema: 5,
+                    identity_map: document
+                        .nodes
+                        .keys()
+                        .map(|id| (format!("ui/widget/{id}"), format!("ui/widget/{id}")))
+                        .collect(),
+                    bytes: self.encode_layout(&document)?,
+                }));
+            }
             if self.create_behavior && document.schema_version == 3 {
                 document.schema_version = crate::layout_document::BEHAVIOR_DOCUMENT_SCHEMA_VERSION;
                 return Ok(Some(cell_project::ProjectDomainMigration {
@@ -579,6 +879,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         bytes: &[u8],
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        if layout_adapter::is_layout(bytes)? && self.decode_layout(bytes)?.schema_version == 5 {
+            return resource_relations::validate(self, _asset, bytes, descriptors);
+        }
         let references = if layout_adapter::is_layout(bytes)? {
             self.decode_layout(bytes)?
                 .behavior
@@ -636,6 +939,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             return Ok(Vec::new());
         }
         let document = self.decode_layout(bytes)?;
+        if document.schema_version == 5 {
+            return Ok(resource_relations::references(&document));
+        }
         Ok(document
             .behavior
             .as_ref()
@@ -662,6 +968,32 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         eui::StyleSheet::parse(&document.stylesheet).map_err(adapter_error)?;
         Ok(())
     }
+}
+fn bound_ui_query_projections(snapshot: &mut SemanticSnapshot) -> Result<(), ProjectCommandError> {
+    for node in &mut snapshot.nodes {
+        for (key, property) in &mut node.properties {
+            if matches!(
+                key.as_str(),
+                "behavior.attachment_record"
+                    | "ui.attachment"
+                    | "ui.resource_instance"
+                    | "ui.resource_contract"
+                    | "ui.constructor_exports"
+            ) {
+                let size = serde_json::to_vec(&property.value)
+                    .map_err(adapter_error)?
+                    .len();
+                if size > 16 * 1024 {
+                    property.value = SemanticValue::Object(BTreeMap::from([
+                        (name("ui.omitted"), SemanticValue::Bool(true)),
+                        (name("ui.bytes"), SemanticValue::Integer(size as i64)),
+                    ]));
+                    property.mutable = false;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn apply_request(

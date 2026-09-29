@@ -34,6 +34,14 @@ impl Fixture {
         empty: bool,
         public_interfaces: bool,
     ) -> Self {
+        Self::configured_all(definition_authoring, empty, public_interfaces, false).await
+    }
+    async fn configured_all(
+        definition_authoring: bool,
+        empty: bool,
+        public_interfaces: bool,
+        reuse: bool,
+    ) -> Self {
         let mut ids = SequenceIdGenerator::new(1_000);
         let project = ids.generate::<ProjectId>();
         let asset = ids.generate();
@@ -95,7 +103,9 @@ impl Fixture {
         .await
         .unwrap();
         session
-            .register_domain_adapter(Arc::new(if public_interfaces {
+            .register_domain_adapter(Arc::new(if reuse {
+                BlueprintProjectAdapter::reuse_authoring()
+            } else if public_interfaces {
                 BlueprintProjectAdapter::public_interface_authoring()
             } else if definition_authoring {
                 BlueprintProjectAdapter::definition_authoring()
@@ -2392,6 +2402,303 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
             parse_signature_value(&node.properties[&name("behavior.public_signature")].value)
                 .unwrap(),
             readonly
+        );
+    });
+}
+
+#[test]
+fn reuse_type_and_local_author_commands_share_one_history_and_save_reopen() {
+    use blueprint_editor::{AuthorValue, GraphTarget, PinType};
+    use cell_project::ProjectDomainAdapter;
+    pollster::block_on(async {
+        let mut f = Fixture::configured_all(true, true, true, true).await;
+        f.execute(ProjectCommand::MigrateDomains { assets: vec![] })
+            .await;
+        f.execute(ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Project {
+                id: f.session.state().catalog.project_id,
+            },
+            name: "Reuse.blueprint".into(),
+            kind: AssetKind::Blueprint,
+        })
+        .await;
+        f.asset = *f.session.state().catalog.assets.keys().next().unwrap();
+        let adapter = BlueprintProjectAdapter::reuse_authoring();
+        let doc =
+            blueprint_editor::decode_program(&adapter.create_document(f.asset).unwrap()).unwrap();
+        let definition = doc.attachment.source.definition_id();
+        let graph = doc.main_graph;
+        let before = f.session.history_state().undo_len;
+        let op = f.semantic_request(
+            blueprint_editor::behavior::definition_ref(f.asset.into_raw(), definition),
+            "behavior.type_create",
+            BTreeMap::from([
+                (name("behavior.name"), SemanticValue::Text("Numbers".into())),
+                (name("behavior.kind"), SemanticValue::Text("array".into())),
+                (
+                    name("behavior.element"),
+                    SemanticValue::Text("integer".into()),
+                ),
+                (name("behavior.max_items"), SemanticValue::Integer(16)),
+            ]),
+            0,
+        );
+        f.execute(op).await;
+        assert_eq!(f.session.history_state().undo_len, before + 1);
+        let query = cell_project::ProjectDomainQuery::new(f.asset);
+        let snapshot = f.session.query_domain(&f.principal, &query).await.unwrap();
+        let node = snapshot
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| n.reference.kind.as_str() == "blueprint.type")
+            .unwrap();
+        let ty = node.properties[&name("behavior.type")].value.clone();
+        let d = blueprint_editor::decode_program(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let type_id = d.attachment.inline_definition().unwrap().types[0].id;
+        let op = f.semantic_request(
+            blueprint_editor::behavior::definition_ref(f.asset.into_raw(), definition),
+            "behavior.variable_create",
+            BTreeMap::from([
+                (name("behavior.name"), SemanticValue::Text("values".into())),
+                (name("behavior.type"), ty),
+                (
+                    name("behavior.value"),
+                    blueprint_editor::behavior::author_value_semantic(&AuthorValue::Array {
+                        ty: PinType::NamedType(type_id),
+                        items: vec![],
+                    }),
+                ),
+            ]),
+            1,
+        );
+        f.execute(op).await;
+        let before_local = f.session.state().working_copies[&f.asset].bytes.clone();
+        let op = f.semantic_request(
+            blueprint_editor::graph_semantic_ref(
+                f.asset.into_raw(),
+                GraphTarget::Definition { definition, graph },
+            ),
+            "behavior.local_create",
+            BTreeMap::from([
+                (name("behavior.name"), SemanticValue::Text("index".into())),
+                (name("behavior.type"), SemanticValue::Text("integer".into())),
+                (
+                    name("behavior.value"),
+                    blueprint_editor::behavior::author_value_semantic(&AuthorValue::Integer(0)),
+                ),
+            ]),
+            2,
+        );
+        let count = f.session.history_state().undo_len;
+        f.execute(op).await;
+        assert_eq!(f.session.history_state().undo_len, count + 1);
+        let after = f.session.state().working_copies[&f.asset].bytes.clone();
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].bytes,
+            before_local
+        );
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, after);
+        f.execute(ProjectCommand::SaveAll).await;
+        let asset = f.asset;
+        let storage = f.session.into_storage();
+        let mut reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(106_000_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened.register_domain_adapter(Arc::new(adapter)).unwrap();
+        assert_eq!(reopened.state().working_copies[&asset].bytes, after);
+        assert!(!reopened.state().working_copies[&asset].dirty);
+        let restored = blueprint_editor::decode_program(&after).unwrap();
+        let definition = restored.attachment.inline_definition().unwrap();
+        assert_eq!(
+            definition.variables[0].default,
+            AuthorValue::Array {
+                ty: PinType::NamedType(type_id),
+                items: vec![]
+            }
+        );
+        assert_eq!(definition.graphs[0].locals[0].name, "index");
+    });
+}
+
+#[test]
+fn execution_fan_in_prepare_preserves_previous_flow_and_save_reopen() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let adapter = BlueprintProjectAdapter::new();
+        let public_schema = cell_project::ProjectDomainAdapter::operation_schema(&adapter).unwrap();
+        let description = public_schema
+            .operations
+            .iter()
+            .find(|operation| operation.action.operation.as_str() == "blueprint.pin_connect")
+            .unwrap()
+            .action
+            .description
+            .as_deref()
+            .unwrap();
+        assert!(description.contains("multiple incoming wires"));
+        assert!(description.contains("one continuation"));
+        let registry = blueprint_editor::BlueprintNodeRegistry::new();
+        let mut ids = Vec::new();
+        for template in [
+            NodeTemplate::BeginPlay,
+            NodeTemplate::Branch,
+            NodeTemplate::PrintString,
+            NodeTemplate::PrintString,
+            NodeTemplate::Delay,
+        ] {
+            let revision = f
+                .session
+                .state()
+                .working_copies
+                .get(&f.asset)
+                .map_or(0, |c| c.revision);
+            let command = f.semantic_request(
+                reference(f.asset, "blueprint.graph", "graph/main"),
+                "blueprint.node_create",
+                BTreeMap::from([
+                    (
+                        name("blueprint.node_kind"),
+                        SemanticValue::Text(registry.definition(template).kind.to_string()),
+                    ),
+                    (name("blueprint.position_x"), SemanticValue::Number(0.)),
+                    (name("blueprint.position_y"), SemanticValue::Number(0.)),
+                ]),
+                revision,
+            );
+            f.execute(command).await;
+            let graph = adapter
+                .decode(&f.session.state().working_copies[&f.asset].bytes)
+                .unwrap();
+            ids.push(
+                graph
+                    .nodes
+                    .iter()
+                    .find(|node| !ids.contains(&node.id))
+                    .unwrap()
+                    .id,
+            );
+        }
+        let [begin, branch, a, b, delay] = ids.as_slice() else {
+            unreachable!()
+        };
+        for (source, out, target, input) in [
+            (*begin, "then", *branch, "exec"),
+            (*branch, "true", *a, "exec"),
+            (*branch, "false", *b, "exec"),
+            (*a, "then", *delay, "exec"),
+            (*b, "then", *delay, "exec"),
+            (*delay, "completed", *branch, "exec"),
+        ] {
+            let before = f.session.state().working_copies[&f.asset].clone();
+            let graph = adapter.decode(&before.bytes).unwrap();
+            let pin = |node, key: &str| {
+                let node = graph.node(node).unwrap();
+                let index = (0..node.pin_count())
+                    .find(|i| node.pin(*i).unwrap().id.as_ref() == key)
+                    .unwrap();
+                reference(
+                    f.asset,
+                    "blueprint.pin",
+                    &format!(
+                        "graph/main/node/{}/pin/{}",
+                        node.id,
+                        node.pin_id(index).unwrap()
+                    ),
+                )
+            };
+            let source_ref = pin(source, out);
+            let target_ref = pin(target, input);
+            let command = f.semantic_request(
+                source_ref,
+                "blueprint.pin_connect",
+                BTreeMap::from([(
+                    name("blueprint.target_pin"),
+                    SemanticValue::Reference(Box::new(target_ref)),
+                )]),
+                before.revision,
+            );
+            let request = f.project_request(command);
+            let prepared = f.session.prepare_command(&request).await.unwrap();
+            // Preparation is read-only, and a new incoming flow must not remove an old one.
+            assert_eq!(f.session.state().working_copies[&f.asset], before);
+            for change in prepared.changes() {
+                if let cell_project::ProjectChange::Semantic { diff, .. } = change {
+                    assert!(
+                        !diff.changes.iter().any(|change| matches!(
+                            change,
+                            cell_semantics::SemanticChange::RelationRemoved { .. }
+                        )),
+                        "{diff:?}"
+                    );
+                }
+            }
+            let result = f.session.apply_prepared(prepared).await;
+            assert_eq!(
+                result.status,
+                ProjectCommandStatus::Applied,
+                "{:?}",
+                result.diagnostics
+            );
+        }
+        let bytes = f.session.state().working_copies[&f.asset].bytes.clone();
+        let graph = adapter.decode(&bytes).unwrap();
+        assert_eq!(graph.connections.len(), 6);
+        assert_eq!(
+            graph
+                .connections
+                .iter()
+                .filter(|e| e.to_node == *delay)
+                .count(),
+            2
+        );
+        assert_eq!(
+            graph
+                .connections
+                .iter()
+                .filter(|e| e.to_node == *branch)
+                .count(),
+            2
+        );
+        graph.to_graph_data().unwrap();
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(
+            adapter
+                .decode(&f.session.state().working_copies[&f.asset].bytes)
+                .unwrap()
+                .connections
+                .len(),
+            5
+        );
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, bytes);
+        f.execute(ProjectCommand::SaveAll).await;
+        assert!(!f.session.state().working_copies[&f.asset].dirty);
+        let mut reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(800_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened.register_domain_adapter(Arc::new(adapter)).unwrap();
+        let saved = &reopened.state().working_copies[&f.asset];
+        assert_eq!(saved.bytes, bytes);
+        assert_eq!(
+            BlueprintProjectAdapter::new()
+                .decode(&saved.bytes)
+                .unwrap()
+                .connections,
+            graph.connections
         );
     });
 }

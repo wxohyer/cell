@@ -5,6 +5,7 @@ fn content_document(tag: &str) -> (LayoutDocument, UiNodeId) {
     let child = UiLayoutNode::new("Button");
     let child_id = child.id;
     root.children.push(ChildLink {
+        public_slot: None,
         child: child_id,
         slot: StoredSlot::Content {},
     });

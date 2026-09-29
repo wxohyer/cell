@@ -3,6 +3,7 @@
 //! This module does not migrate schema 2, calculate widget geometry, publish project
 //! transactions, or replace the legacy adapter. Hosts supply the authoritative EUI registry.
 
+mod composition;
 #[cfg(test)]
 mod content_tests;
 mod fragment;
@@ -15,7 +16,8 @@ pub use slot::{
     StoredLength, StoredSlot,
 };
 
-use crate::UiNodeId;
+use crate::resource_instance::*;
+use crate::{UiNodeId, UiPublicSlotId};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use eui::declarative::{
     LayoutChildTopology, SlotParentKind, SourceElementKey, StyleSheet, UiDocument, UiElement,
@@ -51,6 +53,8 @@ impl Default for LayoutBudget {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChildLink {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_slot: Option<UiPublicSlotId>,
     pub child: UiNodeId,
     pub slot: StoredSlot,
 }
@@ -58,6 +62,8 @@ pub struct ChildLink {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiLayoutNode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_instance: Option<UiResourceInstance>,
     pub id: UiNodeId,
     pub tag: String,
     pub name: String,
@@ -73,6 +79,7 @@ impl UiLayoutNode {
         let tag = tag.into();
         Self {
             id,
+            resource_instance: None,
             name: format!("{}-{id}", tag.to_ascii_lowercase()),
             tag,
             text: String::new(),
@@ -86,6 +93,13 @@ impl UiLayoutNode {
 /// No cached parent map or node position/size is serialized. Root size comes from the host.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutDocument {
+    pub attachment: Option<
+        blueprint_definition::BehaviorAttachment<
+            crate::behavior::UiBehaviorResource,
+            crate::behavior::UiBehaviorTarget,
+        >,
+    >,
+    pub public_slots: BTreeMap<UiPublicSlotId, UiPublicSlot>,
     pub schema_version: u32,
     pub behavior: Option<crate::behavior::UiEmbeddedBehavior>,
     pub title: String,
@@ -148,6 +162,7 @@ pub struct ClonedLayoutSubtree {
 /// Generic `visible` lowering still requires a host/builder visibility adapter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoweredLayoutDocument {
+    pub resource_mounts: Vec<UiResourceMountPlan>,
     pub document: UiDocument,
     pub sources: BTreeMap<SourceElementKey, UiNodeId>,
 }
@@ -157,6 +172,8 @@ impl LayoutDocument {
         Self {
             schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
             behavior: None,
+            attachment: None,
+            public_slots: BTreeMap::new(),
             title: title.into(),
             root: root.id,
             nodes: BTreeMap::from([(root.id, root)]),
@@ -167,6 +184,12 @@ impl LayoutDocument {
     pub fn new_behavior_document(title: impl Into<String>, root: UiLayoutNode) -> Self {
         let mut document = Self::new(title, root);
         document.schema_version = BEHAVIOR_DOCUMENT_SCHEMA_VERSION;
+        document
+    }
+
+    pub fn new_resource_document(title: impl Into<String>, root: UiLayoutNode) -> Self {
+        let mut document = Self::new(title, root);
+        document.schema_version = RESOURCE_DOCUMENT_SCHEMA_VERSION;
         document
     }
 
@@ -216,11 +239,13 @@ impl LayoutDocument {
     ) -> Result<(), LayoutError> {
         if !matches!(
             self.schema_version,
-            LAYOUT_DOCUMENT_SCHEMA_VERSION | BEHAVIOR_DOCUMENT_SCHEMA_VERSION
+            LAYOUT_DOCUMENT_SCHEMA_VERSION
+                | BEHAVIOR_DOCUMENT_SCHEMA_VERSION
+                | RESOURCE_DOCUMENT_SCHEMA_VERSION
         ) {
             return Err(error(
                 "schema_version",
-                "UI layout accepts schema 3 or 4 only",
+                "UI layout accepts schema 3, 4 or 5 only",
             ));
         }
         if self.schema_version != BEHAVIOR_DOCUMENT_SCHEMA_VERSION && self.behavior.is_some() {
@@ -229,6 +254,20 @@ impl LayoutDocument {
                 "embedded behavior requires explicit schema-4 migration",
             ));
         }
+        if self.schema_version != RESOURCE_DOCUMENT_SCHEMA_VERSION
+            && (self.attachment.is_some()
+                || !self.public_slots.is_empty()
+                || self.nodes.values().any(|n| {
+                    n.resource_instance.is_some()
+                        || n.children.iter().any(|l| l.public_slot.is_some())
+                }))
+        {
+            return Err(error(
+                "composition",
+                "resource composition requires explicit schema-5 migration",
+            ));
+        }
+        self.validate_composition(registry)?;
         if self.nodes.is_empty() || self.nodes.len() > budget.max_nodes {
             return Err(error("nodes", "node budget exceeded or empty graph"));
         }
@@ -284,11 +323,16 @@ impl LayoutDocument {
                     ));
                 }
             }
+            let render_tag = if node.resource_instance.is_some() {
+                "OverlayPanel"
+            } else {
+                &node.tag
+            };
             let descriptor = registry
-                .descriptor(&node.tag)
+                .descriptor(render_tag)
                 .ok_or_else(|| error("node.tag", format!("unknown widget {}", node.tag)))?;
             let layout = registry
-                .layout_descriptor(&node.tag)
+                .layout_descriptor(render_tag)
                 .ok_or_else(|| error("node.tag", "missing layout descriptor"))?;
             if layout.capability != WidgetLayoutCapability::Slot {
                 return Err(error(
@@ -329,7 +373,7 @@ impl LayoutDocument {
             }
             let mut element = UiElement {
                 source_key: None,
-                tag: node.tag.clone(),
+                tag: render_tag.into(),
                 attributes: node.attributes.clone(),
                 children: Vec::new(),
                 text: node.text.clone(),
@@ -386,7 +430,17 @@ impl LayoutDocument {
                 if parents.insert(link.child, *id).is_some() {
                     return Err(error("children", "child has multiple incoming edges"));
                 }
-                self.validate_slot_parent(*id, link.child, link.slot, registry)?;
+                if node.resource_instance.is_some() {
+                    link.slot.validate()?;
+                } else {
+                    if link.public_slot.is_some() {
+                        return Err(error(
+                            "public_slot",
+                            "only resource-instance caller edges name foreign public slots",
+                        ));
+                    }
+                    self.validate_slot_parent(*id, link.child, link.slot, registry)?;
+                }
             }
         }
         if edge_count != self.nodes.len() - 1 {
@@ -435,6 +489,32 @@ impl LayoutDocument {
             )
             .map_err(|problem| error("behavior", problem.to_string()))?;
         }
+        if let Some(attachment) = &self.attachment {
+            blueprint_definition::validate_unresolved_attachment(attachment, Default::default())
+                .map_err(|e| error("attachment", e.to_string()))?;
+            if let Some(definition) = attachment.source.inline_definition() {
+                blueprint_editor::behavior::validate_behavior_parts(
+                    definition,
+                    &attachment.slot,
+                    &crate::behavior::UiBehaviorHost {
+                        asset: None,
+                        document: self,
+                    },
+                )
+                .map_err(|e| error("attachment", e.to_string()))?;
+            } else {
+                // Foreign symbols are validated against the exact authorized source by relations.
+                for target in attachment.slot.targets.values() {
+                    use blueprint_editor::behavior::BehaviorHost;
+                    crate::behavior::UiBehaviorHost {
+                        asset: None,
+                        document: self,
+                    }
+                    .validate_local(target)
+                    .map_err(|e| error("attachment", e.to_string()))?;
+                }
+            }
+        }
         Ok(())
     }
     pub fn validate_slot_parent(
@@ -452,7 +532,16 @@ impl LayoutDocument {
             .nodes
             .get(&child)
             .ok_or_else(|| error("child", "child does not exist"))?;
-        validate_slot_parent(registry, &parent.tag, &child.tag, slot)
+        validate_slot_parent(
+            registry,
+            &parent.tag,
+            if child.resource_instance.is_some() {
+                "OverlayPanel"
+            } else {
+                &child.tag
+            },
+            slot,
+        )
     }
     fn change<R>(
         &mut self,
@@ -572,7 +661,14 @@ impl LayoutDocument {
                 return Err(error("index", "insertion index exceeds child count"));
             }
             let id = node.id;
-            target.children.insert(index, ChildLink { child: id, slot });
+            target.children.insert(
+                index,
+                ChildLink {
+                    public_slot: None,
+                    child: id,
+                    slot,
+                },
+            );
             doc.nodes.insert(id, node);
             Ok(id)
         })
@@ -620,8 +716,16 @@ impl LayoutDocument {
                 return Err(error("index", "insertion index exceeds child count"));
             }
             let id = node.id;
-            target.children.insert(index, ChildLink { child: id, slot });
+            target.children.insert(
+                index,
+                ChildLink {
+                    public_slot: None,
+                    child: id,
+                    slot,
+                },
+            );
             node.children.push(ChildLink {
+                public_slot: None,
                 child: content.id,
                 slot: StoredSlot::Content {},
             });
@@ -686,6 +790,7 @@ impl LayoutDocument {
             let id = node.id;
             if let Some(content) = content {
                 node.children.push(ChildLink {
+                    public_slot: None,
                     child: content.id,
                     slot: StoredSlot::Content {},
                 });
@@ -693,6 +798,7 @@ impl LayoutDocument {
             }
             doc.nodes.insert(id, node);
             doc.nodes.get_mut(&parent).unwrap().children = vec![ChildLink {
+                public_slot: None,
                 child: id,
                 slot: StoredSlot::Content {},
             }];
@@ -774,7 +880,14 @@ impl LayoutDocument {
             if index > target.len() {
                 return Err(error("index", "insertion index out of bounds"));
             }
-            target.insert(index, ChildLink { child, slot });
+            target.insert(
+                index,
+                ChildLink {
+                    public_slot: None,
+                    child,
+                    slot,
+                },
+            );
             Ok(())
         })
     }
@@ -788,7 +901,11 @@ impl LayoutDocument {
                 .targets
                 .values()
                 .any(|target| ids.contains(&target.node()))
-        }) {
+        }) || self
+            .attachment
+            .as_ref()
+            .is_some_and(|a| a.slot.targets.values().any(|t| ids.contains(&t.node())))
+        {
             return Err(error(
                 "behavior.copy",
                 "this subtree owns behavior bindings; copying its logical closure is not supported, use a complete resource copy",
@@ -837,6 +954,9 @@ impl LayoutDocument {
                 doc.nodes.values().map(|node| node.name.clone()).collect();
             for id in ids {
                 let mut cloned = doc.nodes[&id].clone();
+                if let Some(instance) = &mut cloned.resource_instance {
+                    instance.instance = SystemIdGenerator.generate();
+                }
                 cloned.id = identities[&id];
                 let base = format!("{}_copy", cloned.name);
                 let mut name = base.clone();
@@ -851,6 +971,18 @@ impl LayoutDocument {
                 }
                 doc.nodes.insert(cloned.id, cloned);
             }
+            let public_slots: Vec<_> = doc
+                .public_slots
+                .values()
+                .filter(|s| identities.contains_key(&s.target))
+                .cloned()
+                .collect();
+            for mut slot in public_slots {
+                slot.id = SystemIdGenerator.generate();
+                slot.target = identities[&slot.target];
+                slot.name = format!("{}_{}", slot.name, slot.id);
+                doc.public_slots.insert(slot.id, slot);
+            }
             let root = identities[&source];
             let target = &mut doc
                 .nodes
@@ -860,11 +992,18 @@ impl LayoutDocument {
             if index > target.len() {
                 return Err(error("index", "insertion index out of bounds"));
             }
-            target.insert(index, ChildLink { child: root, slot });
+            target.insert(
+                index,
+                ChildLink {
+                    public_slot: None,
+                    child: root,
+                    slot,
+                },
+            );
             Ok(ClonedLayoutSubtree { root, identities })
         })
     }
-    fn subtree_ids(&self, root: UiNodeId) -> Vec<UiNodeId> {
+    pub(crate) fn subtree_ids(&self, root: UiNodeId) -> Vec<UiNodeId> {
         let mut pending = vec![root];
         let mut result = Vec::new();
         while let Some(id) = pending.pop() {
@@ -955,16 +1094,47 @@ impl LayoutDocument {
         Ok(self.lower_unchecked())
     }
     fn lower_unchecked(&self) -> LoweredLayoutDocument {
-        let keys: BTreeMap<_, _> = self
-            .nodes
+        self.lower_root_unchecked(self.root)
+    }
+    fn lower_root_unchecked(&self, root: UiNodeId) -> LoweredLayoutDocument {
+        let keys = self.source_keys();
+        self.lower_root_with_keys(root, &keys)
+    }
+    fn source_keys(&self) -> BTreeMap<UiNodeId, SourceElementKey> {
+        self.nodes
             .keys()
             .enumerate()
             .map(|(index, id)| (*id, SourceElementKey::new(index as u64 + 1)))
-            .collect();
-        let sources = keys.iter().map(|(id, key)| (*key, *id)).collect();
+            .collect()
+    }
+    fn lower_root_with_keys(
+        &self,
+        root: UiNodeId,
+        keys: &BTreeMap<UiNodeId, SourceElementKey>,
+    ) -> LoweredLayoutDocument {
+        let mut sources = BTreeMap::new();
+        let mut resource_mounts = Vec::new();
         let mut elements = BTreeMap::new();
-        for id in self.subtree_ids(self.root).into_iter().rev() {
+        let mut rendered = Vec::new();
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            rendered.push(id);
+            if self.nodes[&id].resource_instance.is_none() {
+                pending.extend(self.nodes[&id].children.iter().rev().map(|l| l.child));
+            }
+        }
+        for id in rendered.into_iter().rev() {
             let node = &self.nodes[&id];
+            sources.insert(keys[&id], id);
+            if let Some(instance) = &node.resource_instance {
+                resource_mounts.push(UiResourceMountPlan {
+                    node: id,
+                    instance: instance.instance,
+                    resource: instance.resource.clone(),
+                    properties: instance.properties.clone(),
+                    contents: node.children.clone(),
+                });
+            }
             let mut attributes = node.attributes.clone();
             attributes.insert("id".into(), node.name.clone());
             if !node.text.is_empty() {
@@ -973,6 +1143,7 @@ impl LayoutDocument {
             let children = node
                 .children
                 .iter()
+                .filter(|_| node.resource_instance.is_none())
                 .map(|link| {
                     let mut element: UiElement =
                         elements.remove(&link.child).expect("validated child");
@@ -994,7 +1165,11 @@ impl LayoutDocument {
                 .collect();
             let element = UiElement {
                 source_key: Some(keys[&id]),
-                tag: node.tag.clone(),
+                tag: if node.resource_instance.is_some() {
+                    "OverlayPanel".into()
+                } else {
+                    node.tag.clone()
+                },
                 attributes,
                 children,
                 text: node.text.clone(),
@@ -1018,9 +1193,10 @@ impl LayoutDocument {
         }
         LoweredLayoutDocument {
             document: UiDocument {
-                root: elements.remove(&self.root).expect("validated root"),
+                root: elements.remove(&root).expect("validated root"),
             },
             sources,
+            resource_mounts,
         }
     }
 
@@ -1030,6 +1206,9 @@ impl LayoutDocument {
         budget: LayoutBudget,
     ) -> Result<Vec<u8>, LayoutError> {
         self.validate_tree(registry, budget)?;
+        if self.schema_version == RESOURCE_DOCUMENT_SCHEMA_VERSION {
+            return self.encode_resource_document(budget);
+        }
         let stored = StoredDocument {
             schema_version: self.schema_version,
             behavior: self.behavior.clone(),
@@ -1052,11 +1231,18 @@ impl LayoutDocument {
         if bytes.len() > budget.max_bytes {
             return Err(error("codec", "input byte budget exceeded"));
         }
+        let version: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|e| error("codec", e.to_string()))?;
+        if version["schema_version"].as_u64() == Some(5) {
+            return Self::decode_resource_document(bytes, registry, budget);
+        }
         let stored: StoredDocument =
             serde_json::from_slice(bytes).map_err(|e| error("codec", e.to_string()))?;
         if !matches!(
             stored.schema_version,
-            LAYOUT_DOCUMENT_SCHEMA_VERSION | BEHAVIOR_DOCUMENT_SCHEMA_VERSION
+            LAYOUT_DOCUMENT_SCHEMA_VERSION
+                | BEHAVIOR_DOCUMENT_SCHEMA_VERSION
+                | RESOURCE_DOCUMENT_SCHEMA_VERSION
         ) {
             return Err(error(
                 "schema_version",
@@ -1075,6 +1261,8 @@ impl LayoutDocument {
         let document = Self {
             schema_version: stored.schema_version,
             behavior: stored.behavior,
+            attachment: None,
+            public_slots: BTreeMap::new(),
             title: stored.title,
             root: stored.root,
             nodes,
@@ -1429,6 +1617,7 @@ mod tests {
             .unwrap()
             .children
             .push(ChildLink {
+                public_slot: None,
                 child: leaf,
                 slot: LinearSlot::default().into(),
             });
@@ -1681,6 +1870,7 @@ mod tests {
             .unwrap()
             .children
             .push(ChildLink {
+                public_slot: None,
                 child: leaf,
                 slot: AnchorSlot::default().into(),
             });
@@ -1702,6 +1892,7 @@ mod tests {
             .unwrap()
             .children
             .push(ChildLink {
+                public_slot: None,
                 child: group,
                 slot: LinearSlot::default().into(),
             });

@@ -1392,6 +1392,7 @@ mod tests {
                         changes: vec![],
                         affected_assets: vec![],
                         imported_assets: Default::default(),
+                        semantic_mapping: Vec::new(),
                     };
                     let binding =
                         db::BlobId::for_bytes(&serde_json::to_vec(&(&request, &preview)).unwrap());

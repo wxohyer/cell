@@ -56,6 +56,56 @@ impl ProjectDomainAdapter for Adapter {
             })
             .collect())
     }
+    fn query_source_requirements(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+        sources: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+        let references = self.referenced_assets(bytes)?;
+        let pinned: Vec<_> = references
+            .iter()
+            .filter(|r| {
+                r.pinned_revision.is_some() && sources.get(r.asset, r.pinned_revision).is_none()
+            })
+            .cloned()
+            .collect();
+        if !pinned.is_empty() {
+            return Ok(ProjectDomainRelationCheck::Require(pinned));
+        }
+        let author: Vec<_> = references
+            .into_iter()
+            .filter(|r| r.pinned_revision.is_none() && sources.get_author(r.asset).is_none())
+            .collect();
+        if !author.is_empty() {
+            return Ok(ProjectDomainRelationCheck::RequireAuthor(author));
+        }
+        Ok(ProjectDomainRelationCheck::Complete)
+    }
+    fn duplicate_document_with_sources(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &ProjectDocumentIdentityMap,
+        sources: &ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        for reference in self.referenced_assets(bytes)? {
+            if let Some(pin) = reference.pinned_revision {
+                let proof = sources
+                    .get(reference.asset, Some(pin))
+                    .expect("authorized exact source");
+                assert_eq!(proof.hash, BlobId::for_bytes(&proof.bytes));
+            } else {
+                let proof = sources
+                    .get_author(reference.asset)
+                    .expect("authorized author source");
+                assert_eq!(Some(proof.project), sources.project());
+                assert_eq!(proof.hash, BlobId::for_bytes(&proof.bytes));
+            }
+        }
+        self.duplicate_document_with_identities(source, destination, bytes, identities)
+    }
     fn duplicate_document_with_identities(
         &self,
         source: AssetId,
@@ -579,4 +629,88 @@ fn legacy_package_delegation_checks_source_exact_revision_before_remapping() {
             .code,
         ProjectErrorCode::Unsupported
     );
+}
+
+#[test]
+fn source_only_dependency_is_authorized_and_retained_in_prepared_copy_requirements() {
+    pollster::block_on(async {
+        let mut f = Fixture::new(false).await;
+        let before = f.session.state().clone();
+        let request = f.copy_request();
+        let plan = f.session.prepare_command(&request).await.unwrap();
+        let external = f.assets[2];
+        let scope = db::asset_scope(&before.catalog, external).unwrap();
+        assert!(
+            plan.authorization_requirements()
+                .iter()
+                .any(|r| r.capability.as_str() == "asset.view" && r.scope == scope)
+        );
+        assert_eq!(f.session.state(), &before);
+        // The source-only dependency is not copied and still needs its own asset.view grant.
+        let mut denied = before;
+        denied
+            .catalog
+            .policies
+            .insert(PolicyRule::new(
+                f.ids.generate(),
+                SubjectSelector::Principal(f.principal.principal()),
+                "asset.view".parse().unwrap(),
+                scope,
+                Effect::Deny,
+            ))
+            .unwrap();
+        // A separate initial session gets the same immutable CAS images and denied policy.
+        // Recreating an installed format in place is intentionally rejected by Project.
+        let storage = MemoryStorage::default();
+        for revision in denied.catalog.revisions.values() {
+            for blob in &revision.blobs {
+                let path = object_path(blob.blob);
+                let bytes = f
+                    .session
+                    .storage()
+                    .read(&path, &OperationContext::default())
+                    .unwrap();
+                storage
+                    .write_atomic(&path, &bytes, &OperationContext::default())
+                    .unwrap();
+            }
+        }
+        f.session = Session::create(
+            storage,
+            denied,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(3_600_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        f.session
+            .register_domain_adapter(Arc::new(Adapter))
+            .unwrap();
+        let before = f.session.state().clone();
+        let history = f.session.history_state();
+        let head = f
+            .session
+            .storage()
+            .read(
+                &VirtualPath::new(StorageScheme::Project, ".cell/HEAD.json").unwrap(),
+                &OperationContext::default(),
+            )
+            .unwrap();
+        let request = f.copy_request();
+        let error = f.session.prepare_command(&request).await.err().unwrap();
+        assert_eq!(error.code, ProjectErrorCode::PermissionDenied);
+        assert_eq!(f.session.state(), &before);
+        assert_eq!(f.session.history_state(), history);
+        assert_eq!(
+            f.session
+                .storage()
+                .read(
+                    &VirtualPath::new(StorageScheme::Project, ".cell/HEAD.json").unwrap(),
+                    &OperationContext::default()
+                )
+                .unwrap(),
+            head
+        );
+    });
 }

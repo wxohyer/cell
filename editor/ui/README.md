@@ -187,3 +187,61 @@ individual fields through `ui.property_set` / atomic `ui.properties_set`.
 typed fields and `ui.layout_set`. `ui.stylesheet` is a readonly source projection,
 not an advertised property-set stylesheet operation. Observation catalogs are
 never stored as author properties.
+
+## 资源界面格式（schema 5）
+
+`UiProjectAdapter::composition_authoring()` 显式新建 schema 5、迁移旧布局到 5，
+要求 Project epoch 11。旧构造器和旧文档的普通保存继续保留 schema 2/3/4。
+UI5 用严格的 `Builtin` / `ResourceInstance` 节点内容；资源实例保存独立
+`UiInstanceId`、实际 UI AssetRef（保留精确 pin）及公开 Property 构造覆盖，
+不复制引用资源的内部树。自定义 Factory 的原有作者校验屏障仍保留。
+
+`resource_instance` 模块定义持久资源实例、`UiConstructorProperty`、公共 Slot
+和只读 `UiResourceMountPlan`。构造条目包含一个真实值及公共签名缓存；签名缓存
+必须与授权读取的真实声明来源一致，不能成为另一份蓝图正文或授权证据。
+运行 Handle 通过运行注入传递，不能存为构造字面量。
+
+`LayoutDocument.public_slots` 声明真实本地容器的稳定 `UiPublicSlotId`、名称、
+布局与 cardinality。调用方内容仍是父文档节点，唯一位置来源是有序
+`ChildLink.public_slot` + `StoredSlot`。Single Slot 保留真实 Frame 等容器的
+必需默认子节点，仅允许无私有行为绑定的空面板作为可替换默认内容；运行覆盖
+替换该内容。Multiple Slot 在已有内容后追加，Grid/Dock 占用冲突仍拒绝。
+
+正式命令包括 `ui.resource_instance_create/rebind`、`ui.constructor_property_set`、
+`ui.public_slot_declare/remove` 和 `ui.slot_content_attach/detach`。完整 Diff 包含
+实例、签名、公共槽声明及调用方边的实际修改；它们与普通布局、字体、批量编辑共用
+同一 Project 候选和历史。父节点的资源正文、text 和任意属性写入不开放；名称、
+可见性和父边布局仍可编辑。
+
+`to_ir()` 返回本地 Builtin IR 和独立资源装配计划。资源 anchor 降级为真实
+Slot 能力的空 OverlayPanel，占位不展开 child asset；调用方内容通过
+`lower_subtree_to_ir()` 独立降级，并保留原作者 source 映射。每个 Builtin 部分
+仍执行真实受控 EUI build 校验。运行实例、代理焦点和装配事务由应用/Frontend
+负责，作者模型不读取运行 Widget。
+
+关系校验使用授权 Project descriptors：浮动引用只用确认过的作者映像，精确 pin
+只用其保存版本；同时校验公共槽、构造 ABI、缺依赖和 UI 组合循环。公开查询的
+`ui.resource_contract` 来自相同准确来源，提供槽位和构造接口 Reference。
+资源嵌套最多 32 层，作者预算继续为 8 MiB/10k 节点/depth128，公共槽和每实例
+构造参数各最多 256；运行整体装配预算由应用另行控制。
+
+UI5 的 `attachment` 使用真实 Inline/Shared 来源和稳定 `BehaviorSlotId`；UI4
+继续保留旧 `behavior` 编码。`behavior.source_set` 用完整 Library Definition
+Reference 选择授权来源，Project 准备阶段同时读取当前与请求的新来源。Shared
+Slot 编辑写宿主文档，图/变量定义编辑跳到真实 Library，不在宿主伪造可写副本。
+`behavior.extract_shared` 必须使用 `ProjectCommand::ExtractDomainArtifact`：一次
+事务创建真实 `cell.blueprint_library` 资源并更新 UI 当前源，保留原保存基线，
+Undo/Redo 同时撤销/恢复两项。未绑定资源先确定实际资源 kind 后提取；Library
+不暗中继承 UI 的私有资源或 Widget。现 UI 本地 binding 只支持 UiWidget，
+UiInstance 要求明确返回 Unsupported；Self/OwnerValue 与 UiGetResourceInstance
+是取得真正 UI Owner 的运行入口。
+
+构造命令的结构字段 Map 不能将含冒号的持久 ID 当语义键；共享编码 helper 使用
+`ui.map_entries` 列表，每项 `ui.key` / `ui.value`，并校验唯一键、字段及预算。
+这些条目只编解码类型化作者字面量，不增加任意属性写入通道。
+
+外观片段 v2 使用同样严格的节点内容，保留外部资源和调用方边，重新分配节点/实例/
+本地公共槽身份。绑定私有行为的片段仍明确拒绝逻辑闭包复制。全资源/包复制使用
+整批 `ProjectDocumentIdentityMap`，公共签名及受控值按真实声明来源重映射，缺少
+内部精确 revision 映射明确拒绝。UI5 字体编辑暂走完整 Adapter，避免旧稀疏缓存
+重新编码新节点格式而丢字段；旧格式仍保留既有稀疏优化。

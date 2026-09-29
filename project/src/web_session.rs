@@ -155,6 +155,29 @@ impl ProjectSessionQueryPort for WebProjectSession {
             Ok(result)
         })
     }
+    fn read_saved_author_document(
+        &self,
+        request: crate::ProjectSavedAuthorDocumentRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSavedAuthorDocument> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("read saved author document", e))?;
+            let result = resource
+                .read_saved_author_document(&self.principal, &request, &context)
+                .await?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "read saved author document",
+                    "external project generation changed during author read",
+                ));
+            }
+            Ok(result)
+        })
+    }
     fn read_resource_blob(
         &self,
         request: crate::ProjectResourceBlobRequest,

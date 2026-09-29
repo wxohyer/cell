@@ -374,20 +374,165 @@ fn exchange(instance: &Instance, grant: Option<String>, request: Request) -> Rep
         .map_err(|e| BridgeError::new("transport", e.to_string()).with_operation(request_id))?
 }
 pub fn request(instance: &Instance, request: Request) -> Reply {
-    if matches!(request, Request::Attach) {
-        return exchange(instance, None, request);
-    }
-    let attached = exchange(instance, None, Request::Attach)?;
-    let grant = attached
-        .get("grant")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| BridgeError::new("transport", "attach did not return a grant"))?
-        .to_owned();
-    exchange(instance, Some(grant), request)
+    request_with_exchange(request, |grant, request| exchange(instance, grant, request))
+}
+fn request_with_exchange(
+    request: Request,
+    mut exchange: impl FnMut(Option<String>, Request) -> Reply,
+) -> Reply {
+    // Receipt RPCs have a reader envelope of their own. Its ID must never replace
+    // the already known operation whose result the caller is recovering.
+    let receipt_operation = match &request {
+        Request::Operation { operation } | Request::OperationAck { operation } => {
+            Some(operation.clone())
+        }
+        _ => None,
+    };
+    let result = (|| {
+        if matches!(request, Request::Attach) {
+            return exchange(None, request);
+        }
+        let attached = exchange(None, Request::Attach)?;
+        let grant = attached
+            .get("grant")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| BridgeError::new("transport", "attach did not return a grant"))?
+            .to_owned();
+        exchange(Some(grant), request)
+    })();
+    result.map_err(|error| match receipt_operation {
+        Some(operation) => error.with_operation(operation),
+        None => error,
+    })
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn receipt_attach_and_read_errors_keep_original_id_without_replaying_writes() {
+        let operation = uuid::Uuid::new_v4().to_string();
+        let reader = uuid::Uuid::new_v4().to_string();
+        assert_ne!(operation, reader);
+        for ack in [false, true] {
+            for fail_attach in [false, true] {
+                let mut calls = 0;
+                let target = if ack {
+                    Request::OperationAck {
+                        operation: operation.clone(),
+                    }
+                } else {
+                    Request::Operation {
+                        operation: operation.clone(),
+                    }
+                };
+                let error = request_with_exchange(target, |grant, request| {
+                    calls += 1;
+                    match request {
+                        Request::Attach => {
+                            assert!(grant.is_none());
+                            if fail_attach {
+                                Err(BridgeError::new("transport", "injected attach fault")
+                                    .with_operation(reader.clone()))
+                            } else {
+                                Ok(serde_json::json!({"grant":"test"}))
+                            }
+                        }
+                        Request::Operation { operation: target }
+                        | Request::OperationAck { operation: target } => {
+                            assert_eq!(target, operation);
+                            assert_eq!(grant.as_deref(), Some("test"));
+                            Err(BridgeError::new("transport", "injected read EAGAIN")
+                                .with_operation(reader.clone()))
+                        }
+                        _ => panic!("receipt recovery attempted an author mutation"),
+                    }
+                })
+                .unwrap_err();
+                assert_eq!(calls, if fail_attach { 1 } else { 2 });
+                assert_eq!(error.operation.as_deref(), Some(operation.as_str()));
+            }
+        }
+        let error = request_with_exchange(Request::Attach, |_, _| {
+            Err(BridgeError::new("transport", "attach fault").with_operation(reader.clone()))
+        })
+        .unwrap_err();
+        assert_eq!(error.operation.as_deref(), Some(reader.as_str()));
+        assert_ne!(error.operation.as_deref(), Some(operation.as_str()));
+    }
+    #[test]
+    fn receipt_unix_eof_during_attach_or_read_keeps_original_operation() {
+        for ack in [false, true] {
+            for fail_attach in [false, true] {
+                let socket = private_dir()
+                    .unwrap()
+                    .join(format!("receipt-{}.sock", uuid::Uuid::new_v4()));
+                let listener = UnixListener::bind(&socket).unwrap();
+                fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+                let operation = uuid::Uuid::new_v4().to_string();
+                let original = operation.clone();
+                let worker = thread::spawn(move || {
+                    let mut reader_ids = Vec::new();
+                    let (stream, _) = listener.accept().unwrap();
+                    let mut stream = BufReader::new(stream);
+                    let envelope: Envelope = serde_json::from_slice(
+                        &read_line(&mut stream, MAX_MESSAGE_BYTES).unwrap().unwrap(),
+                    )
+                    .unwrap();
+                    assert!(matches!(envelope.request, Request::Attach));
+                    reader_ids.push(envelope.request_id);
+                    if fail_attach {
+                        return reader_ids;
+                    }
+                    stream
+                        .get_mut()
+                        .write_all(b"{\"Ok\":{\"grant\":\"test\"}}\n")
+                        .unwrap();
+                    drop(stream);
+                    let (stream, _) = listener.accept().unwrap();
+                    let envelope: Envelope = serde_json::from_slice(
+                        &read_line(&mut BufReader::new(stream), MAX_MESSAGE_BYTES)
+                            .unwrap()
+                            .unwrap(),
+                    )
+                    .unwrap();
+                    match envelope.request {
+                        Request::Operation { operation } if !ack => assert_eq!(operation, original),
+                        Request::OperationAck { operation } if ack => {
+                            assert_eq!(operation, original)
+                        }
+                        _ => panic!("receipt read replayed a mutation"),
+                    }
+                    reader_ids.push(envelope.request_id);
+                    reader_ids
+                });
+                let instance = Instance {
+                    protocol: PROTOCOL_VERSION,
+                    instance: uuid::Uuid::new_v4().to_string(),
+                    pid: std::process::id(),
+                    started_unix_ms: 0,
+                    executable: String::new(),
+                    build: String::new(),
+                    socket: socket.display().to_string(),
+                };
+                let target = if ack {
+                    Request::OperationAck {
+                        operation: operation.clone(),
+                    }
+                } else {
+                    Request::Operation {
+                        operation: operation.clone(),
+                    }
+                };
+                let error = request(&instance, target).unwrap_err();
+                let reader_ids = worker.join().unwrap();
+                fs::remove_file(&socket).unwrap();
+                assert_eq!(error.code, "transport");
+                assert_eq!(error.operation.as_deref(), Some(operation.as_str()));
+                assert_eq!(reader_ids.len(), if fail_attach { 1 } else { 2 });
+                assert!(reader_ids.iter().all(|reader| reader != &operation));
+            }
+        }
+    }
     #[test]
     fn bounded_lines_reject_unterminated_and_oversized() {
         assert!(read_line(&mut &b"{}"[..], 10).is_err());

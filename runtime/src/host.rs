@@ -1,6 +1,21 @@
 use blueprint::*;
 /// Platform adapters have no author-write API. Static mounting happens before Ready.
 pub trait HostDispatcher {
+    /// Temporarily authorize only this exact VM invocation's effects during StopWorld.
+    fn debug_step_enter(&mut self, _scope: &InvocationScope) -> Result<(), String> {
+        Ok(())
+    }
+    fn debug_step_leave(&mut self, _scope: &InvocationScope) {}
+
+    /// Return only the pending plan created by this exact accepted VM effect.
+    fn debug_install_identity(
+        &self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+    ) -> Result<Option<DebugInstallIdentity>, String> {
+        Ok(None)
+    }
+
     /// One effect's validated complete batch. The concrete application owns its
     /// bounded display store; generic observations must not disclose text.
     fn publish_messages(

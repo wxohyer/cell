@@ -3,12 +3,16 @@ mod application_run;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/application_run_tests.rs"]
 mod application_run_tests;
+#[path = "ui/automation_debug.rs"]
+mod automation_debug;
 #[path = "ui/automation_lifecycle.rs"]
 mod automation_lifecycle;
 #[path = "ui/automation_runtime.rs"]
 mod automation_runtime;
 #[path = "ui/basic_edit.rs"]
 mod basic_edit;
+#[path = "ui/behavior_reuse.rs"]
+mod behavior_reuse;
 #[path = "ui/blueprint.rs"]
 mod blueprint;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -19,6 +23,10 @@ mod blueprint_pan_visual;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
+#[path = "ui/debugger.rs"]
+mod debugger;
+#[path = "ui/debugger_host.rs"]
+mod debugger_host;
 #[path = "ui/hierarchy.rs"]
 mod hierarchy;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -42,6 +50,8 @@ mod titlebar;
 mod titlebar_tests;
 #[path = "ui/ui_logic.rs"]
 mod ui_logic;
+#[path = "ui/ui_resource_author.rs"]
+mod ui_resource_author;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/visual_regression.rs"]
 mod visual_regression;
@@ -106,6 +116,9 @@ struct CellEditorIds {
     title_menu: WidgetId,
     project_modal: WidgetId,
     project_settings_modal: WidgetId,
+    debugger_panel: WidgetId,
+    behavior_reuse_panel: WidgetId,
+    ui_resource_author_panel: WidgetId,
     project_name_input: WidgetId,
     project_list: WidgetId,
     project_dialog_cancel: WidgetId,
@@ -154,6 +167,9 @@ pub struct CellEditor {
     scene_run: scene_run::SceneRunUi,
     application_run_ui: crate::application_run_control::ApplicationRunUi,
     project_settings: project_settings::ProjectSettingsUi,
+    debugger_ui: debugger::DebuggerUi,
+    behavior_reuse: behavior_reuse::BehaviorReuseUi,
+    ui_resource_author: ui_resource_author::UiResourceAuthorUi,
     editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
     structure_editor: Option<crate::editor_registry::EditorKind>,
@@ -205,6 +221,11 @@ impl CellEditor {
         if let Some(output) = self.project_settings.template_output_mut() {
             mounted_rows.push(output);
         }
+        if let Some(output) = self.debugger_ui.template_output_mut() {
+            mounted_rows.push(output);
+        }
+        mounted_rows.extend(self.behavior_reuse.outputs_mut());
+        mounted_rows.extend(self.ui_resource_author.outputs_mut());
         self.editor_documents
             .set_theme(&mut self.declarative, theme, &mut mounted_rows)?;
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
@@ -425,6 +446,9 @@ impl CellEditor {
             scene_run: Default::default(),
             application_run_ui: Default::default(),
             project_settings: Default::default(),
+            debugger_ui: Default::default(),
+            behavior_reuse: Default::default(),
+            ui_resource_author: Default::default(),
             editor_titlebar: None,
             editor_documents,
             structure_editor: None,
@@ -2661,6 +2685,8 @@ impl CellEditor {
 impl EuiApplication for CellEditor {
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
         self.project_settings.set_completion_waker(wake.clone());
+        self.behavior_reuse.set_completion_waker(wake.clone());
+        self.ui_resource_author.set_completion_waker(wake.clone());
         self.application_run_ui
             .scene_tasks
             .set_completion_waker(Some(wake.clone()));
@@ -2804,6 +2830,9 @@ impl EuiApplication for CellEditor {
         }
         self.application_run_ui.needs_frame()
             || self.project_settings.needs_frame()
+            || self.debugger_ui.needs_frame()
+            || self.behavior_reuse.needs_frame()
+            || self.ui_resource_author.needs_frame()
             || self.blueprint_run.is_running()
             || self.editor_documents.scene_animation_playing()
             || self.basic_edits.needs_frame()
@@ -2871,29 +2900,8 @@ impl EuiApplication for CellEditor {
             .or_else(|| self.basic_clipboard_context())
     }
     fn complete_clipboard(&mut self, completion: eui::ClipboardCompletion) {
-        {
-            let mut shared = self.application_run_ui.shared.borrow_mut();
-            if let Some(live) = shared.as_mut() {
-                if let Some(owner) = live.focused.filter(|_| {
-                    live.bounds.width() > 0.
-                        && live.bounds.height() > 0.
-                        && live.authorized
-                        && live.run.observe().state == cell_runtime::RunState::Running
-                        && live.surface_visible
-                        && live.window_focused
-                        && self.declarative.runtime().scene().focused_widget()
-                            == self.application_run_ui.view
-                }) {
-                    if let Ok(driver) = live.host.driver_mut(owner)
-                        && driver.scene().clipboard_session() == completion.session
-                    {
-                        if driver.complete_clipboard(completion).unwrap_or(false) {
-                            live.flush_input = true;
-                        }
-                        return;
-                    }
-                }
-            }
+        if self.complete_application_clipboard(&completion) {
+            return;
         }
         if self.basic_edits.accepts(&completion) {
             self.basic_edits.complete(completion);
@@ -2910,6 +2918,9 @@ impl EuiApplication for CellEditor {
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
         self.application_run_ui.gate = self.current_live_gate();
         self.poll_project_settings();
+        self.poll_runtime_debugger();
+        self.poll_behavior_reuse();
+        self.poll_ui_resource_author();
         let focused = input
             .window_focused()
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
@@ -3052,6 +3063,7 @@ impl EuiApplication for CellEditor {
             }
         }
         if input.cancel_requested() || input.window_focused() == Some(false) {
+            self.cancel_ui_resource_author_draft();
             self.blueprint_palette.cancel();
             self.editor_documents.cancel_scene_gestures();
             self.hierarchy_views
@@ -3386,6 +3398,52 @@ impl EuiApplication for CellEditor {
         }
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if action.source == self.ids.panel
+                && action.kind == UiActionKind::SelectionChanged
+                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "debugger")
+            {
+                if let Err(error) = self.open_runtime_debugger() {
+                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                }
+                changed = true;
+            }
+            if matches!(action.source, source if source == self.ids.activity_bar || source == self.ids.primary_side_bar)
+                && matches!(
+                    action.kind,
+                    UiActionKind::SelectionChanged | UiActionKind::Expanded
+                )
+                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "behavior-reuse")
+            {
+                if let Err(error) = self.open_behavior_reuse() {
+                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                }
+                changed = true;
+            }
+            if (action.source == self.ids.activity_bar
+                || action.source == self.ids.primary_side_bar)
+                && matches!(
+                    action.kind,
+                    UiActionKind::SelectionChanged | UiActionKind::Expanded
+                )
+                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "ui-resource-author")
+            {
+                if let Err(error) = self.open_ui_resource_author() {
+                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                }
+                changed = true;
+            }
+            if self.handle_ui_resource_author_action(action) {
+                changed = true;
+                continue;
+            }
+            if self.handle_behavior_reuse_action(action) {
+                changed = true;
+                continue;
+            }
+            if self.handle_debugger_action(action) {
+                changed = true;
+                continue;
+            }
             if self.handle_project_settings_action(action) {
                 changed = true;
                 continue;
@@ -3872,6 +3930,9 @@ impl CellEditorIds {
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
             project_settings_modal: id("project-settings-modal")?,
+            debugger_panel: id("runtime-debugger-panel")?,
+            behavior_reuse_panel: id("behavior-reuse-panel")?,
+            ui_resource_author_panel: id("ui-resource-author-panel")?,
             project_name_input: id("project-name-input")?,
             project_list: id("project-list")?,
             project_dialog_cancel: id("project-dialog-cancel")?,

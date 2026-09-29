@@ -5,6 +5,7 @@ use editor_ui_shared::{
     EditorSidebarContribution,
 };
 
+pub mod author_members;
 pub mod blueprint_actions;
 pub mod blueprint_messages;
 pub mod blueprint_paint;
@@ -13,11 +14,13 @@ pub mod blueprint_pan_cache;
 pub mod blueprint_pan_gpu;
 pub mod blueprint_runtime;
 pub mod blueprint_surface;
+pub mod debugger;
 pub mod document;
 pub mod hierarchy;
 pub mod input_intent;
 pub mod inspector_metadata;
 pub mod inspector_rows;
+pub mod slot_inspector;
 
 /// Declarative Blueprint Inspector slot; node-family fields stay domain owned.
 pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
@@ -32,7 +35,10 @@ pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
 };
 pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: DESCRIPTOR,
-    accepts: |kind, _| matches!(kind, db::AssetKind::Blueprint),
+    accepts: |kind, _| {
+        matches!(kind, db::AssetKind::Blueprint)
+            || matches!(kind, db::AssetKind::Custom(name) if name=="blueprint_library")
+    },
     inspector: Some(EditorInspectorContribution {
         xml: INSPECTOR_TEMPLATE,
         css: INSPECTOR_STYLES,

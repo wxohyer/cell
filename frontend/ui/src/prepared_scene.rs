@@ -17,11 +17,13 @@ use ui_editor::{
 pub struct PreparedUiNode {
     pub node: UiNodeId,
     pub tag: String,
+    pub name: String,
     pub visible: bool,
 }
 #[derive(Clone)]
 pub struct PreparedUiDocument {
     pub revision: u64,
+    pub binding_slot: Option<cell_id::CellId>,
     pub schema_version: u32,
     pub root: UiNodeId,
     pub(crate) ir: UiDocument,
@@ -30,6 +32,10 @@ pub struct PreparedUiDocument {
     pub(crate) nodes: BTreeMap<UiNodeId, PreparedUiNode>,
     pub(crate) parents: BTreeMap<UiNodeId, UiNodeId>,
     pub(crate) slots: BTreeMap<UiNodeId, StoredSlot>,
+    pub resource_mounts: Vec<ui_editor::resource_instance::UiResourceMountPlan>,
+    pub(crate) parts: Vec<PreparedUiDocument>,
+    pub public_slots:
+        BTreeMap<ui_editor::UiPublicSlotId, ui_editor::resource_instance::UiPublicSlot>,
 }
 impl PreparedUiDocument {
     pub fn from_layout(
@@ -38,44 +44,103 @@ impl PreparedUiDocument {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<Self, LayoutError> {
-        let lowered = document.to_ir(registry, budget)?;
-        Ok(Self {
-            revision,
-            schema_version: document.schema_version,
-            root: document.root,
-            ir: lowered.document,
-            stylesheet: document.stylesheet.clone(),
-            sources: lowered.sources.into_iter().collect(),
-            nodes: document
-                .nodes
+        let lowered_parts = document.builtin_ir_parts(registry, budget)?;
+        let mut parts = Vec::new();
+        for lowered in lowered_parts {
+            let sources: BTreeMap<_, _> = lowered.sources.into_iter().collect();
+            let ids: std::collections::BTreeSet<_> = sources.values().copied().collect();
+            let root_key = lowered.document.root.source_key;
+            // Visibility wrappers have no source; find the one authored root
+            // without reallocating keys or copying any referenced resource tree.
+            fn root_source(
+                element: &UiElement,
+                sources: &BTreeMap<SourceElementKey, UiNodeId>,
+            ) -> Option<UiNodeId> {
+                element
+                    .source_key
+                    .and_then(|key| sources.get(&key).copied())
+                    .or_else(|| {
+                        element
+                            .children
+                            .iter()
+                            .find_map(|e| root_source(e, sources))
+                    })
+            }
+            let root = root_key
+                .and_then(|key| sources.get(&key).copied())
+                .or_else(|| root_source(&lowered.document.root, &sources))
+                .ok_or_else(|| {
+                    LayoutError::new("runtime.source", "builtin part has no author root")
+                })?;
+            parts.push(Self {
+                revision,
+                binding_slot: document
+                    .attachment
+                    .as_ref()
+                    .map(|attachment| attachment.slot_id.into_raw()),
+                schema_version: document.schema_version,
+                root,
+                ir: lowered.document,
+                stylesheet: document.stylesheet.clone(),
+                sources,
+                nodes: document
+                    .nodes
+                    .iter()
+                    .filter(|(id, _)| ids.contains(id))
+                    .map(|(id, node)| {
+                        (
+                            *id,
+                            PreparedUiNode {
+                                node: *id,
+                                tag: node.tag.clone(),
+                                name: node.name.clone(),
+                                visible: node.visible,
+                            },
+                        )
+                    })
+                    .collect(),
+                parents: document
+                    .nodes
+                    .values()
+                    .flat_map(|parent| {
+                        parent
+                            .children
+                            .iter()
+                            .filter(|link| ids.contains(&parent.id) && ids.contains(&link.child))
+                            .map(|link| (link.child, parent.id))
+                    })
+                    .collect(),
+                slots: document
+                    .nodes
+                    .values()
+                    .flat_map(|parent| {
+                        parent
+                            .children
+                            .iter()
+                            .filter(|link| ids.contains(&parent.id) && ids.contains(&link.child))
+                            .map(|link| (link.child, link.slot))
+                    })
+                    .collect(),
+                resource_mounts: lowered.resource_mounts,
+                public_slots: document.public_slots.clone(),
+                parts: Vec::new(),
+            });
+        }
+        if parts.is_empty() || parts[0].root != document.root {
+            return Err(LayoutError::new(
+                "runtime.source",
+                "builtin root ordering differs",
+            ));
+        }
+        let mut main = parts.remove(0);
+        // Static plans include resource anchors in caller-owned partitions too.
+        main.resource_mounts.extend(
+            parts
                 .iter()
-                .map(|(id, node)| {
-                    (
-                        *id,
-                        PreparedUiNode {
-                            node: *id,
-                            tag: node.tag.clone(),
-                            visible: node.visible,
-                        },
-                    )
-                })
-                .collect(),
-            parents: document
-                .nodes
-                .values()
-                .flat_map(|parent| {
-                    parent
-                        .children
-                        .iter()
-                        .map(move |link| (link.child, parent.id))
-                })
-                .collect(),
-            slots: document
-                .nodes
-                .values()
-                .flat_map(|parent| parent.children.iter().map(|link| (link.child, link.slot)))
-                .collect(),
-        })
+                .flat_map(|part| part.resource_mounts.iter().cloned()),
+        );
+        main.parts = parts;
+        Ok(main)
     }
     /// UI2 uses its original legacy tree and exact coordinates. No migration or
     /// author publication takes place merely to materialize a static interface.
@@ -147,6 +212,7 @@ impl PreparedUiDocument {
         let _ = asset; // ID scope is retained in author node IDs; no destination is allocated.
         Ok(Self {
             revision,
+            binding_slot: None,
             schema_version: 2,
             root: document.root,
             ir,
@@ -161,6 +227,7 @@ impl PreparedUiDocument {
                         PreparedUiNode {
                             node: *id,
                             tag: node.kind.tag().into(),
+                            name: node.name.clone(),
                             visible: node.visible,
                         },
                     )
@@ -172,10 +239,21 @@ impl PreparedUiDocument {
                 .flat_map(|parent| parent.children.iter().map(move |child| (*child, parent.id)))
                 .collect(),
             slots: BTreeMap::new(),
+            resource_mounts: Vec::new(),
+            public_slots: BTreeMap::new(),
+            parts: Vec::new(),
         })
     }
     pub fn node_ids(&self) -> Vec<UiNodeId> {
-        self.nodes.keys().copied().collect()
+        self.nodes
+            .keys()
+            .copied()
+            .chain(
+                self.parts
+                    .iter()
+                    .flat_map(|part| part.nodes.keys().copied()),
+            )
+            .collect()
     }
     pub fn nodes(&self) -> impl Iterator<Item = &PreparedUiNode> {
         self.nodes.values()
@@ -191,6 +269,7 @@ pub(crate) struct PreparedUiScene {
     pub slots: BTreeMap<UiNodeId, StoredSlot>,
     pub slot_widgets: BTreeMap<UiNodeId, WidgetId>,
     pub visibility: BTreeMap<UiNodeId, WidgetId>,
+    pub resource_views: BTreeMap<UiNodeId, crate::resource_proxy::UiResourceProxyView>,
 }
 impl PreparedUiScene {
     pub fn build(
@@ -233,8 +312,9 @@ impl PreparedUiScene {
             remove_generated(&mut ir.root, &prepared.sources);
         }
         let mut visibility = BTreeMap::new();
+        let mut resource_views = BTreeMap::new();
         let mut transform = |element: &UiElement,
-                             widget: eui::WidgetRef|
+                             mut widget: eui::WidgetRef|
          -> Result<eui::WidgetRef, eui::DeclarativeError> {
             let Some(node) = element
                 .source_key
@@ -242,6 +322,46 @@ impl PreparedUiScene {
             else {
                 return Ok(widget);
             };
+            if let Some(plan) = prepared
+                .resource_mounts
+                .iter()
+                .find(|plan| plan.node == *node)
+            {
+                let panel = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .ok_or_else(|| eui::DeclarativeError::Build {
+                        tag: "ResourceInstance".into(),
+                        message: "expected OverlayPanel carrier".into(),
+                    })?;
+                let child = if runtime {
+                    let view = crate::resource_proxy::UiResourceProxyView::default();
+                    resource_views.insert(*node, view.clone());
+                    crate::resource_proxy::UiResourceProxy::new(view)
+                } else {
+                    crate::resource_proxy::UiResourcePlaceholder::new(
+                        &prepared.nodes[node].name,
+                        plan.resource.asset,
+                        plan.resource.pinned_revision,
+                    )
+                };
+                panel
+                    .add_child(
+                        child,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|error| eui::DeclarativeError::Build {
+                        tag: "ResourceInstance".into(),
+                        message: error.to_string(),
+                    })?;
+            }
+            if !runtime {
+                return Ok(widget);
+            }
             let mut wrapper = eui::Visibility::new(if prepared.nodes[node].visible {
                 eui::WidgetVisibility::Visible
             } else {
@@ -251,12 +371,9 @@ impl PreparedUiScene {
             wrapper.set_child(widget);
             Ok(Box::new(wrapper))
         };
-        let mut output = if runtime {
-            ir.build_with_theme_and_widget_transform(&stylesheet, registry, &theme, &mut transform)
-        } else {
-            ir.build_with_theme(&stylesheet, registry, &theme)
-        }
-        .map_err(|error| LayoutError::new("runtime.build", error.to_string()))?;
+        let mut output = ir
+            .build_with_theme_and_widget_transform(&stylesheet, registry, &theme, &mut transform)
+            .map_err(|error| LayoutError::new("runtime.build", error.to_string()))?;
         let widgets = prepared
             .sources
             .iter()
@@ -306,6 +423,7 @@ impl PreparedUiScene {
             slots: prepared.slots.clone(),
             slot_widgets,
             visibility,
+            resource_views,
         })
     }
 }

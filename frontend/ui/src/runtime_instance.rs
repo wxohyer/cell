@@ -25,8 +25,22 @@ pub enum RuntimeInputGate {
 pub struct RuntimeInputLease {
     instance: UiNodeId,
     generation: u64,
+    source_generation: u64,
+    view: UiNodeId,
     focus_generation: u64,
     focused: Option<WidgetId>,
+}
+impl RuntimeInputLease {
+    /// AX source ownership survives an ordinary focus transition, while rebuild,
+    /// gate, resize and instance changes still retire the source completely.
+    pub fn view(self) -> UiNodeId {
+        self.view
+    }
+    pub fn same_view_generation(self, other: Self) -> bool {
+        self.instance == other.instance
+            && self.source_generation == other.source_generation
+            && self.view == other.view
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuntimeUiEventKind {
@@ -44,6 +58,7 @@ pub struct RuntimeUiEvent {
 pub struct RuntimeUiFrame {
     pub frame: UiFrame,
     pub events: Vec<RuntimeUiEvent>,
+    pub navigation_consumed: bool,
 }
 #[derive(Clone, PartialEq)]
 struct NodeState {
@@ -69,10 +84,20 @@ impl fmt::Debug for NodeState {
         d.finish()
     }
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct RuntimeUiState {
     nodes: BTreeMap<UiNodeId, NodeState>,
     retained_bytes: usize,
+    capacity: usize,
+}
+impl Default for RuntimeUiState {
+    fn default() -> Self {
+        Self {
+            nodes: BTreeMap::new(),
+            retained_bytes: 0,
+            capacity: MAX_RUNTIME_STATE_BYTES,
+        }
+    }
 }
 fn value_bytes(value: &UiValue) -> usize {
     match value {
@@ -106,7 +131,7 @@ impl RuntimeUiState {
     }
     fn validate(&mut self) -> Result<(), LayoutError> {
         let bytes = self.nodes.values().map(Self::node_bytes).sum();
-        if bytes > MAX_RUNTIME_STATE_BYTES {
+        if bytes > self.capacity {
             return Err(error("runtime.capacity", "UI state exceeds 2 MiB budget"));
         }
         for node in self.nodes.values() {
@@ -119,7 +144,7 @@ impl RuntimeUiState {
         Self::validate_node(state)?;
         let bytes =
             self.retained_bytes - Self::node_bytes(self.node(node)?) + Self::node_bytes(state);
-        if bytes > MAX_RUNTIME_STATE_BYTES {
+        if bytes > self.capacity {
             return Err(error("runtime.capacity", "UI state exceeds 2 MiB budget"));
         }
         Ok(bytes)
@@ -175,9 +200,14 @@ impl RuntimeUiState {
 pub struct RuntimeUiInstance {
     prepared: PreparedUiDocument,
     built: PreparedUiScene,
+    view_root: UiNodeId,
+    other_views: BTreeMap<UiNodeId, PreparedUiScene>,
+    view_sizes: BTreeMap<UiNodeId, Vec2>,
+    view_meshes: BTreeMap<UiNodeId, eui::SharedUiMesh>,
     state: RuntimeUiState,
     instance: UiNodeId,
     generation: u64,
+    source_generation: u64,
     gate: RuntimeInputGate,
     closed: bool,
     viewport: Vec2,
@@ -188,8 +218,20 @@ pub struct RuntimeUiInstance {
     pending_ime_commit: Option<Option<RuntimeInputLease>>,
     retired_composition: bool,
     paint_revision: u64,
+    view_paint_revisions: BTreeMap<UiNodeId, u64>,
     replaying: bool,
     automation_epoch: u64,
+    proxy_geometry_cache: std::cell::RefCell<
+        BTreeMap<
+            UiNodeId,
+            (
+                u64,
+                Vec2,
+                BTreeMap<WidgetId, (math::Rect, math::Rect, bool, bool)>,
+            ),
+        >,
+    >,
+    cached_mesh: eui::SharedUiMesh,
 }
 impl RuntimeUiInstance {
     pub fn build(
@@ -199,7 +241,7 @@ impl RuntimeUiInstance {
         images: SharedImageAtlas,
         theme: Theme,
     ) -> Result<Self, LayoutError> {
-        let built = PreparedUiScene::build(
+        let mut built = PreparedUiScene::build(
             prepared,
             registry,
             font.clone(),
@@ -207,10 +249,43 @@ impl RuntimeUiInstance {
             theme,
             true,
         )?;
+        built.scene.update(
+            Vec2::ZERO,
+            UiInput {
+                window_focused: Some(false),
+                ..Default::default()
+            },
+        );
+        let mut other_views = BTreeMap::new();
+        for part in &prepared.parts {
+            let mut scene =
+                PreparedUiScene::build(part, registry, font.clone(), images.clone(), theme, true)?;
+            scene.scene.update(
+                Vec2::ZERO,
+                UiInput {
+                    window_focused: Some(false),
+                    ..Default::default()
+                },
+            );
+            if other_views.insert(part.root, scene).is_some() {
+                return Err(error("runtime.source", "duplicate caller view"));
+            }
+        }
         let mut state = RuntimeUiState::default();
         // This one-time UI construction adapter captures resolved initial configuration.
         // Runtime getters below never pull current Widget state.
-        for node in prepared.nodes() {
+        for node in prepared
+            .nodes()
+            .chain(prepared.parts.iter().flat_map(|part| part.nodes()))
+        {
+            let built = if built.widgets.contains_key(&node.node) {
+                &built
+            } else {
+                other_views
+                    .values()
+                    .find(|scene| scene.widgets.contains_key(&node.node))
+                    .ok_or_else(|| error("runtime.source", "caller-owned node has no view"))?
+            };
             let widget = built.widgets[&node.node];
             let seeded = built
                 .scene
@@ -257,9 +332,14 @@ impl RuntimeUiInstance {
         Ok(Self {
             prepared: prepared.clone(),
             built,
+            view_root: prepared.root,
+            other_views,
+            view_sizes: BTreeMap::new(),
+            view_meshes: BTreeMap::new(),
             state,
             instance: SystemIdGenerator.generate(),
             generation: 0,
+            source_generation: 0,
             gate: RuntimeInputGate::Paused,
             closed: false,
             viewport: Vec2::ZERO,
@@ -270,8 +350,11 @@ impl RuntimeUiInstance {
             pending_ime_commit: None,
             retired_composition: false,
             paint_revision: 0,
+            view_paint_revisions: Default::default(),
             replaying: false,
             automation_epoch: 0,
+            proxy_geometry_cache: Default::default(),
+            cached_mesh: Default::default(),
         })
     }
     fn live(&self) -> Result<(), LayoutError> {
@@ -308,17 +391,65 @@ impl RuntimeUiInstance {
         Ok(())
     }
     /// View-only change stamp for a mounted surface. Never author or input authority.
+    /// Read-only parent-local mount projections. UI ownership remains with this driver.
+    pub fn resource_mounts(&self) -> &[ui_editor::resource_instance::UiResourceMountPlan] {
+        &self.prepared.resource_mounts
+    }
+    pub fn binding_slot(&self) -> Option<cell_id::CellId> {
+        self.prepared.binding_slot
+    }
+    pub fn public_slots(
+        &self,
+    ) -> &BTreeMap<ui_editor::UiPublicSlotId, ui_editor::resource_instance::UiPublicSlot> {
+        &self.prepared.public_slots
+    }
+    pub fn resource_proxy(
+        &self,
+        node: UiNodeId,
+    ) -> Option<crate::resource_proxy::UiResourceProxyView> {
+        self.built
+            .resource_views
+            .get(&node)
+            .or_else(|| {
+                self.other_views
+                    .values()
+                    .find_map(|view| view.resource_views.get(&node))
+            })
+            .cloned()
+    }
+    pub fn preferred_size(&self, max: Vec2) -> Vec2 {
+        self.main_scene()
+            .root()
+            .measure(eui::LayoutConstraints::loose(max))
+    }
+    pub fn cached_mesh(&self) -> eui::SharedUiMesh {
+        if self.view_root == self.prepared.root {
+            self.cached_mesh.clone()
+        } else {
+            self.view_meshes
+                .get(&self.prepared.root)
+                .cloned()
+                .unwrap_or_default()
+        }
+    }
+    pub fn viewport(&self) -> Vec2 {
+        self.viewport
+    }
     pub fn paint_revision(&self) -> u64 {
         self.paint_revision
     }
     fn changed_paint(&mut self) {
         self.paint_revision = self.paint_revision.wrapping_add(1);
+        let stamp = self.view_paint_revisions.entry(self.view_root).or_default();
+        *stamp = stamp.wrapping_add(1);
     }
 
     pub fn input_lease(&self) -> RuntimeInputLease {
         RuntimeInputLease {
             instance: self.instance,
             generation: self.generation,
+            source_generation: self.source_generation,
+            view: self.view_root,
             focus_generation: self.built.scene.focus_generation(),
             focused: self.built.scene.focused_widget(),
         }
@@ -326,6 +457,10 @@ impl RuntimeUiInstance {
     pub fn set_input_gate(&mut self, gate: RuntimeInputGate) -> Result<(), LayoutError> {
         self.live()?;
         if self.gate != gate {
+            self.source_generation = self
+                .source_generation
+                .checked_add(1)
+                .ok_or_else(|| error("runtime.lease", "source generation exhausted"))?;
             self.retire()?;
             self.gate = gate;
         }
@@ -348,6 +483,7 @@ impl RuntimeUiInstance {
                 ..Default::default()
             },
         );
+        self.cached_mesh = frame.mesh.clone();
         if frame.mesh_changed {
             self.changed_paint();
         }
@@ -365,16 +501,43 @@ impl RuntimeUiInstance {
     pub fn retained_value_bytes(&self) -> usize {
         self.state.retained_value_bytes()
     }
+    /// The trusted composition Host partitions its aggregate value allocation.
+    /// This only changes a runtime capacity, never an author limit or document.
+    pub fn set_state_budget(&mut self, bytes: usize) -> Result<(), LayoutError> {
+        let bytes = bytes.min(MAX_RUNTIME_STATE_BYTES);
+        if self.state.retained_bytes > bytes {
+            return Err(error(
+                "runtime.capacity",
+                "UI instance cannot fit aggregate value budget",
+            ));
+        }
+        self.state.capacity = bytes;
+        Ok(())
+    }
+
     pub fn node_ids(&self) -> Vec<UiNodeId> {
         self.state.nodes.keys().copied().collect()
     }
     pub fn widget_for(&self, node: UiNodeId) -> Option<WidgetId> {
-        self.built.widgets.get(&node).copied()
+        self.built
+            .widgets
+            .get(&node)
+            .or_else(|| {
+                self.other_views
+                    .values()
+                    .find_map(|view| view.widgets.get(&node))
+            })
+            .copied()
     }
     pub fn node_for(&self, widget: WidgetId) -> Option<UiNodeId> {
         self.built
             .widgets
             .iter()
+            .chain(
+                self.other_views
+                    .values()
+                    .flat_map(|view| view.widgets.iter()),
+            )
             .find_map(|(node, id)| (*id == widget).then_some(*node))
     }
     pub fn clipboard_context(
@@ -432,6 +595,12 @@ impl RuntimeUiInstance {
         Ok(())
     }
     pub fn set_text(&mut self, node: UiNodeId, text: &str) -> Result<(), LayoutError> {
+        let root = self
+            .view_for_node(node)
+            .ok_or_else(|| error("runtime.source", "UI node has no view"))?;
+        self.with_view(root, |driver| driver.set_text_active(node, text))
+    }
+    fn set_text_active(&mut self, node: UiNodeId, text: &str) -> Result<(), LayoutError> {
         self.live()?;
         let original = self.state.node(node)?.clone();
         let mut candidate = original.clone();
@@ -484,6 +653,12 @@ impl RuntimeUiInstance {
         self.commit_state(node, candidate)
     }
     pub fn set_value(&mut self, node: UiNodeId, value: UiValue) -> Result<UiValue, LayoutError> {
+        let root = self
+            .view_for_node(node)
+            .ok_or_else(|| error("runtime.source", "UI node has no view"))?;
+        self.with_view(root, |driver| driver.set_value_active(node, value))
+    }
+    fn set_value_active(&mut self, node: UiNodeId, value: UiValue) -> Result<UiValue, LayoutError> {
         self.live()?;
         let original = self.state.node(node)?.clone();
         if matches!(value, UiValue::Text(_))
@@ -586,6 +761,12 @@ impl RuntimeUiInstance {
         Ok(normalized)
     }
     pub fn set_visible(&mut self, node: UiNodeId, visible: bool) -> Result<(), LayoutError> {
+        let root = self
+            .view_for_node(node)
+            .ok_or_else(|| error("runtime.source", "UI node has no view"))?;
+        self.with_view(root, |driver| driver.set_visible_active(node, visible))
+    }
+    fn set_visible_active(&mut self, node: UiNodeId, visible: bool) -> Result<(), LayoutError> {
         self.live()?;
         let mut state = self.state.node(node)?.clone();
         if !self.replaying && state.visible == visible {
@@ -615,6 +796,12 @@ impl RuntimeUiInstance {
         self.commit_state(node, state)
     }
     pub fn set_enabled(&mut self, node: UiNodeId, enabled: bool) -> Result<(), LayoutError> {
+        let root = self
+            .view_for_node(node)
+            .ok_or_else(|| error("runtime.source", "UI node has no view"))?;
+        self.with_view(root, |driver| driver.set_enabled_active(node, enabled))
+    }
+    fn set_enabled_active(&mut self, node: UiNodeId, enabled: bool) -> Result<(), LayoutError> {
         self.live()?;
         let mut state = self.state.node(node)?.clone();
         let id = self.built.widgets[&node];
@@ -671,6 +858,13 @@ impl RuntimeUiInstance {
         self.commit_state(node, state)
     }
     pub fn focus(&mut self, node: UiNodeId) -> Result<(), LayoutError> {
+        let root = self
+            .view_for_node(node)
+            .ok_or_else(|| error("runtime.source", "UI node has no view"))?;
+        self.focus_view(root)?;
+        self.focus_active(node)
+    }
+    fn focus_active(&mut self, node: UiNodeId) -> Result<(), LayoutError> {
         self.live()?;
         let state = self.state.node(node)?;
         if !state.visible || !state.enabled || self.viewport.x <= 0. || self.viewport.y <= 0. {
@@ -689,6 +883,10 @@ impl RuntimeUiInstance {
     }
     pub fn close(&mut self) -> Result<(), LayoutError> {
         if !self.closed {
+            self.source_generation = self
+                .source_generation
+                .checked_add(1)
+                .ok_or_else(|| error("runtime.lease", "source generation exhausted"))?;
             self.retire()?;
             self.gate = RuntimeInputGate::Closing;
             self.closed = true;
@@ -696,7 +894,7 @@ impl RuntimeUiInstance {
         Ok(())
     }
     pub fn arrange(&mut self, size: Vec2) -> Result<RuntimeUiFrame, LayoutError> {
-        self.update_with_lease(size, UiInput::default(), None, self.input_lease())
+        self.arrange_view(self.prepared.root, size)
     }
     pub fn update(&mut self, size: Vec2, input: UiInput) -> Result<RuntimeUiFrame, LayoutError> {
         self.update_with_lease(size, input, None, self.input_lease())
@@ -716,15 +914,43 @@ impl RuntimeUiInstance {
         event: Option<UiEventKind>,
         lease: RuntimeInputLease,
     ) -> Result<RuntimeUiFrame, LayoutError> {
-        self.update_input(size, input, event, None, lease)
+        self.update_input(size, input, event, None, lease, false)
+    }
+    /// Proxy intents use a structural source lease; input and IME continue to
+    /// require the exact current focus lease through update_with_lease.
+    pub fn perform_proxy_semantics(
+        &mut self,
+        size: Vec2,
+        target: WidgetId,
+        action: eui::SemanticsAction,
+        source: RuntimeInputLease,
+    ) -> Result<RuntimeUiFrame, LayoutError> {
+        self.live()?;
+        if !source.same_view_generation(self.input_lease())
+            || self.gate != RuntimeInputGate::Running
+        {
+            return Err(error("runtime.lease", "UI proxy source has retired"));
+        }
+        self.update_input(
+            size,
+            UiInput {
+                window_focused: Some(true),
+                ..Default::default()
+            },
+            None,
+            Some(eui::SemanticsActionRequest { target, action }),
+            self.input_lease(),
+            false,
+        )
     }
     fn update_input(
         &mut self,
         size: Vec2,
         mut input: UiInput,
-        event: Option<UiEventKind>,
+        mut event: Option<UiEventKind>,
         semantic: Option<eui::SemanticsActionRequest>,
         lease: RuntimeInputLease,
+        pointer_only: bool,
     ) -> Result<RuntimeUiFrame, LayoutError> {
         self.live()?;
         if lease != self.input_lease() {
@@ -762,6 +988,29 @@ impl RuntimeUiInstance {
                 delta_seconds,
                 ..Default::default()
             };
+        }
+        if let Some(UiEventKind::Wheel(wheel)) = &event {
+            input.pointer = Some(eui::PointerState {
+                position: wheel.position,
+                pressed: false,
+                released: false,
+            });
+            input.scroll_delta = wheel.delta;
+            event = None;
+        }
+        if pointer_only
+            && (input.activate
+                || input.cancel
+                || input.text_edit.is_some()
+                || semantic.is_some()
+                || event
+                    .as_ref()
+                    .is_some_and(|event| !matches!(event, UiEventKind::Pointer(_))))
+        {
+            return Err(error(
+                "runtime.pointer",
+                "passive pointer input cannot carry keyboard or edit intents",
+            ));
         }
         let accepts_input = active
             && input
@@ -840,6 +1089,11 @@ impl RuntimeUiInstance {
                 )
             })?;
         }
+        // A Host-authorized pointer route may target an unfocused mounted scene.
+        // Its Window focus and keyboard lease remain with the actual focused leaf.
+        if pointer_only && accepts_input {
+            input.window_focused = None;
+        }
         let mut frame = if accepts_input {
             if let Some(request) = semantic {
                 self.built
@@ -853,6 +1107,7 @@ impl RuntimeUiInstance {
         } else {
             self.built.scene.update(size, input)
         };
+        self.cached_mesh = frame.mesh.clone();
         if frame.mesh_changed {
             self.changed_paint();
         }
@@ -865,6 +1120,7 @@ impl RuntimeUiInstance {
             return Ok(RuntimeUiFrame {
                 frame,
                 events: Vec::new(),
+                navigation_consumed: false,
             });
         }
         let mut candidate = self.state.clone();
@@ -917,13 +1173,25 @@ impl RuntimeUiInstance {
         // outer author command dispatcher; the platform frame retains only effects.
         frame.actions.clear();
         frame.ui_events.clear();
-        Ok(RuntimeUiFrame { frame, events })
+        Ok(RuntimeUiFrame {
+            frame,
+            events,
+            navigation_consumed: false,
+        })
     }
     fn replay_state(&mut self) -> Result<(), LayoutError> {
         let state = self.state.clone();
         self.replaying = true;
         let result = (|| {
             for (node, saved) in &state.nodes {
+                let mounted = self
+                    .view_for_node(*node)
+                    .and_then(|root| self.view_scene(root))
+                    .and_then(|scene| scene.with_widget(self.widget_for(*node)?, |_| ()))
+                    .is_some();
+                if !mounted {
+                    continue;
+                }
                 if let Some(text) = &saved.text {
                     self.set_text(*node, text)?;
                 }
@@ -948,19 +1216,33 @@ impl RuntimeUiInstance {
         if format!("{:?}", self.theme) == format!("{:?}", theme) {
             return Ok(());
         }
+        self.source_generation = self
+            .source_generation
+            .checked_add(1)
+            .ok_or_else(|| error("runtime.lease", "source generation exhausted"))?;
         self.retire()?;
-        let prepared = self
-            .built
-            .output
-            .prepare_theme_update(&self.built.scene, &theme)
-            .map_err(|problem| error("runtime.theme", problem.to_string()))?;
-        self.built
-            .scene
-            .set_theme(theme)
-            .map_err(|problem| error("runtime.theme", problem.to_string()))?;
-        self.built
-            .output
-            .apply_theme_update(&mut self.built.scene, prepared);
+        let roots = std::iter::once(self.view_root)
+            .chain(self.other_views.keys().copied())
+            .collect::<Vec<_>>();
+        for root in roots {
+            self.with_view(root, |driver| {
+                let prepared = driver
+                    .built
+                    .output
+                    .prepare_theme_update(&driver.built.scene, &theme)
+                    .map_err(|e| error("runtime.theme", e.to_string()))?;
+                driver
+                    .built
+                    .scene
+                    .set_theme(theme)
+                    .map_err(|e| error("runtime.theme", e.to_string()))?;
+                driver
+                    .built
+                    .output
+                    .apply_theme_update(&mut driver.built.scene, prepared);
+                Ok(())
+            })?;
+        }
         self.theme = theme;
         self.replay_state()?;
         self.changed_paint();
@@ -971,6 +1253,12 @@ impl RuntimeUiInstance {
         registry: &WidgetFactoryRegistry,
     ) -> Result<(), LayoutError> {
         self.live()?;
+        if !self.prepared.resource_mounts.is_empty() || !self.other_views.is_empty() {
+            return Err(error(
+                "runtime.composition",
+                "composed UI rebuild requires the Host to reassemble its frozen mount leases",
+            ));
+        }
         let next = PreparedUiScene::build(
             &self.prepared,
             registry,
@@ -979,6 +1267,10 @@ impl RuntimeUiInstance {
             self.theme,
             true,
         )?;
+        self.source_generation = self
+            .source_generation
+            .checked_add(1)
+            .ok_or_else(|| error("runtime.lease", "source generation exhausted"))?;
         self.retire()?;
         let old = std::mem::replace(&mut self.built, next);
         if let Err(problem) = self.replay_state() {
@@ -990,6 +1282,7 @@ impl RuntimeUiInstance {
     }
 }
 
+mod resource_views;
 #[cfg(test)]
 mod tests;
 
@@ -999,3 +1292,6 @@ pub use automation::{
     RuntimeUiAutomationAction, RuntimeUiAutomationActionKind, RuntimeUiAutomationNode,
     RuntimeUiAutomationObservation, RuntimeUiAutomationTarget,
 };
+
+#[cfg(test)]
+mod resource_tests;

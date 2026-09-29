@@ -174,6 +174,7 @@ fn native_preview_proxy_scrolls_inner_content_without_stealing_focus_and_disable
         .unwrap()
         .children
         .push(ui_editor::layout_document::ChildLink {
+            public_slot: None,
             child: body_id,
             slot,
         });

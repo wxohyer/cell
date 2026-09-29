@@ -88,12 +88,11 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
         OperationContext::default(),
     ))
     .unwrap();
-    let definition_body = BlueprintProjectAdapter::new()
-        .decode_definition(&owner.document.bytes)
-        .unwrap();
+    let definition_body = blueprint_editor::decode_program(&owner.document.bytes).unwrap();
     let graph_b_id = definition_body
-        .behavior
-        .definition
+        .attachment
+        .inline_definition()
+        .unwrap()
         .graphs
         .iter()
         .find(|g| g.name == "Graph B")

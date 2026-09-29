@@ -113,6 +113,12 @@ feature 会话存在 unpublished edits 时，普通 durable prepare 按正式契
 操作 ID 由客户端预先生成，与启动、会话及回执关联。断连不丢弃已经开始的 Future；Host 继续
 消费迟到结果。相同 ID 再次提交会被拒绝，不会自动重放，也不构成跨重启去重保证。传输错误如附
 `operation`，先查询该 ID；Unknown/过期/InstanceChanged 都不能证明之前未执行。
+`operation.get`、`operation.wait`、`operation.ack` 的错误 `operation` 始终指向请求中的原操作，
+包括附着、读取、断连与解析失败；不会用这些读取 RPC 的随机 envelope ID 覆盖它。
+读取传输失败可对原 ID 重试 get/wait；ack 也可按原 ID 幂等重试。这些重试不重新提交原写请求。
+`operation.wait` 仅对 Pending 与读取 Busy 在原 `timeout_ms` 内退避重读同一 ID；
+预算保持 0–30000 ms，零超时只读取一次。每次私有回执仍重新授权，期限结束返回最后
+Busy；权限、来源退休、传输错误及确定终态立即返回，不自动 ack 或重新提交原意图。
 切项目后旧回执不向新的 grant 披露作者内容，但 Host 仍消费原项目已成功的结果。
 CLI 查询 Failed/Unknown 或 rejected/conflict/unsupported 结果时返回非零退出码；pending 为已交接请求。
 
@@ -228,6 +234,9 @@ M3 新程序特性最低 Project epoch **9**；旧内嵌行为格式仍最低 ep
 兼容入口保留，不能静默升级格式。收到 NeedsMigration 时先走正式迁移 review。
 `execution_budget` 来自执行内核：每次 invocation 最多 100,000 步、64 层调用、累计 16 MiB、
 单值 1 MiB；Yield、等待/恢复和子调用共享同一预算，不因调度切片重置。
+这里的累计分配是求值过程中按值大小保守计费的总量，不是当前进程的实际内存占用。
+需要长期刷新界面时，应让一次 handler/task 有限结束，再由正式事件处理器启动下一次
+独立 invocation；在同一次调用中经过 Delay 后循环不会获得新预算。
 函数可 Yield，但不能挂起；handler/task 可 Delay/WaitEvent/HostTask，Host 结果冻结注入，
 恢复不会重复调用外部操作。变量和私有生命周期事件限定自身实例；跨实例事件需公开接口。
 
@@ -308,6 +317,22 @@ Undo、SaveAll、grant/Busy、切项目、IPC 重连与 stdio 协商有可执行
 `owner, kind: "ui_widget", object: "bpruntimeobject:<UUID>", generation`。只使用观察结果，
 不能用作者 UiNodeId、裸 UUID、WidgetId 或任意对象文本构造运行目标。
 
+`run.ui.observe.nodes` 的每条节点另提供 opaque `input_generation`，操作该节点时优先将
+它完整传入 `expected_generation`。此租约绑定真实目标、Run/Owner/对象及挂载、视图、
+焦点和输入上下文；目标自身标签、值、动作、布局、可见性或启用状态变化仍会失效。
+其它控件的动态文本或进度变化不使稳定目标的租约失效。顶层 `generation` 保留原整份
+观察的严格租约，旧调用方仍可使用；任一相关节点变化时需重新观察。两种 opaque 字符串
+都不能截断、构造或与 Owner/target 的数值身份 `generation` 混用。
+
+`editor.capabilities.schemas.runtime.region` 发布区域字段结构，MCP `run.observe` 描述同一目录。
+已安装 Run 的 `run.observe` 另返回 `regions`：直接读取 RuntimeUiHost 当前注册区域，
+即使 `ui` 尚为空，也包含未挂载和正在预留的区域。每条含确切 `run`、`name`、`generation`、
+`size: { width, height }`、`available`、可空 `occupant` / `reserved`；两种 Owner 都是完整
+Run / Owner / generation 身份。`available` 仅表示当前区域没有占用者或预留者，
+不是挂载许可或事务租约；零尺寸仍按真实表报告。区域名来自当前观察，不从源码或静态
+Name choices 猜测。尺寸、挂载、预留或退休后应重新观察；整个目录沿用确切 Run 与完整
+冻结资源闭包授权，退休 Run 或授权不可用不能读取旧目录。无已安装 Run 的发现响应不含目录。
+
 `run.start` 的 operation 保持 Pending，直到正式冻结、编译及安装实际成功或失败。
 成功结果包含确切 RunId；取消、代际退休和安装失败返回确定错误。Ready 之后的业务故障在
 `run.observe` 中观察，不把“已入准备队列”当作安装完成。读取确定终态后 ack；Pending 和
@@ -317,8 +342,10 @@ Unknown 不可 ack，Unknown 不可盲目重新启动。启动后的动态导航
 
 1. 正式 `project.entrypoint` / `project.catalog` 获得当前项目基线，调用 `run.start`。
 2. `operation.wait` 读取实际安装结果，再 `operation.ack`。
-3. `run.observe {"run":null}` 获得 Owner 目录、已挂载 UI 区域及完整 Instance 身份。
-4. `run.ui.observe` 在指定 Owner 查标签、源层级、geometry、supported actions 和 opaque generation。
+3. `run.observe {"run":null}` 获得 Owner / Instance 目录、已挂载 UI 和实际注册 `regions`；
+   无 UI 挂载时也能从当前目录选择区域名，保留确切 Run 身份并在状态变化后重新观察。
+4. `run.ui.observe` 在指定 Owner 查标签、源层级、geometry、supported actions 和目标的
+   opaque `input_generation`。
 5. 如果尚未聚焦，先使用当前观察的目标执行 `focus`，随后重新观察。
 6. `activate`、`set_text`、`submit`、`toggle` 或 `set_value` 使用最新观察，动作通过正式 UI
    语义输入更新运行模型并进入共享事件 FIFO。回执只说明输入被接受；通过后续观察检查业务结果。
@@ -328,7 +355,7 @@ Unknown 不可 ack，Unknown 不可盲目重新启动。启动后的动态导航
 ```json
 {
   "owner": {"run":"bprun:<UUID>","owner":"bpowner:<UUID>","generation":1},
-  "expected_generation":"<完整 opaque generation>",
+  "expected_generation":"<目标节点完整 input_generation>",
   "target": {
     "owner":{"run":"bprun:<UUID>","owner":"bpowner:<UUID>","generation":1},
     "kind":"ui_widget","object":"bpruntimeobject:<UUID>","generation":1
@@ -400,3 +427,82 @@ review 字节额度不会替代此约束。`import3d-cancel` / `resource.import3
 未消费票据的代际退休与显式取消复用该后台清理路径，清理失败保留预算/作业，不假报成功。
 已开始 apply 的未知结果、panic 和不确定发布保留原 Session / job，不自动清理、不重试。
 已知 Applied 的资产不能通过 staging.cancel 删除，正式撤销仍属于 Project History。
+
+## M7：共享蓝图库、组合界面与受控数据
+
+`editor.capabilities.schemas.m7_authoring` 发布正式 Attachment／Type／Local operation schemas；
+模板和动态签名继续由 `blueprint_program.author_templates` 及当前文档发现。
+新增正文需要明确迁移到 Project epoch 11 / Intent 9，UI5、Blueprint4、Scene7、Prefab7。
+旧格式继续原路径，遇到 NeedsMigration 使用原 opaque migration.prepare/apply 审查流程，
+不能在普通 prepare 中隐式升级。资产分页用于发现，完整 Diff 和迁移审查不截断。
+
+所有下列作者操作使用原 `command.prepare` → 审查 `review` → `command.apply` →
+`operation.get/wait` → `operation.ack`。保留原 Project Revision 和 Document Revision；
+不能把 Runtime 代际当作者 Revision。语义 target、graph/type/member/port/slot 身份均从当前
+`document.query`／`capabilities.discover` 复制，不构造猜测 UUID。
+
+- 真正 Library 资产：CreateAsset kind 为 `{"custom":"blueprint_library"}`，domain
+  `cell.blueprint_library`。实际可用操作由该 Library 的发现结果提供。
+- 从 UI／Scene／Prefab 提取共享代码：`extract_domain_artifact` 是正式 Project Command，
+  字段为 asset、request、destination、name、pin_new_reference。request.operation 必须为
+  `behavior.extract_shared`，target 是当前 `behavior.attachment`，arguments 为空，
+  expected_revision 是原 Document Revision，dry_run=false。审查必须同时包含原宿主更新和
+  新 Library；普通 ApplySemanticAction 不执行提取，用户不供正文或缓存签名。
+- 选择共享来源：ApplySemanticAction `behavior.source_set`，按正式参数提供
+  behavior.resource 和真正 Library definition 的完整 Reference。具体宿主 Slot／局部对象
+  与 Library 的代码 Definition／Graph／Type 分开，原 Slot 配置必须仍能通过新来源校验。
+- 命名数据：`behavior.type_create/set/delete` 支持有界 Array／Struct／Enum；
+  `behavior.local_create/set/delete` 使用实际 Graph 和 lexical local Reference。
+  变量、端口和字面量的 BehaviorTypeArgument 可是标量 Text，或 query 返回的 tagged
+  named/imported SemanticValue；不可将任意 Object/Any 或 UUID 字符串转为名义类型。
+- Array／Struct／Enum 作者字面量使用 BehaviorAuthorValueArgument：外层
+  Object `{behavior.kind: Text, behavior.value: SemanticValue}`。compound value 是 Object，
+  具有 behavior.type 与分别对应的 behavior.items、behavior.fields、behavior.variant。
+  Struct field 项是 `{behavior.id: FieldId Text, behavior.value: nested literal}`；
+  Enum variant 是现有 VariantId Text。完整嵌套 schema 可在 capabilities 中读取。
+  默认深度 32／节点 16,384；Array≤4,096、Struct/Enum≤256；实际声明还会约束类型与数量。
+- 公开 Task：`behavior.task_create`／接口发现支持多个稳定输入／输出端口。编辑已有端口时
+  behavior.port 是完整现有端口 Reference。静态代码声明来源与实例实际端点分别核验，
+  参数和结果经原目标 Owner FIFO 与 HostTask 回执传递，不将异宿主图塞进 caller VM。
+- UI 资源组合：`ui.resource_instance_create/rebind` 引用真实 UI；`ui.public_slot_declare/remove`
+  宣告公开槽，`ui.slot_content_attach/detach` 管理调用方正文，`ui.constructor_property_set`
+  配置已声明公开 Property。按当前 UI schema 复制完整 UI resource、public export、Slot
+  身份与签名。派生资源子树保持只读，不扁平化为外层作者节点。自由 `on*`／`bind*`／`command*`
+  属性依然不开放；正式 typed 行为协议与 Runtime 公共能力另行验证。
+
+## M7：私有运行调试
+
+`run.debug.*` 复用运行中 GUI 的唯一 Runtime 和共享 debugger driver，Native CLI 等价命令
+为 `run-debug-targets`、`run-debug-pause`、`run-debug-step-into` 等；也可使用通用 request。
+全部 debug 工具（含 frames/variables 读取）要求独立显式 Host write/debug grant，
+`CELL_EDITOR_AUTOMATION_WRITE=1`、项目 write access 及当前完整冻结来源权限。
+它们不会将私有变量放入 `run.observe`，也不会创建作者历史。
+
+1. 使用 `run.debug.targets` 的 run/limit 发现真实 Task、code_source、endpoint_source、状态
+   和当前 lease。SourceOwner 指向代码 Library，端点指向具体 UI／Scene／Prefab。
+2. `run.debug.pause` 接受完整观测 Task；不能抢占同 Owner 的另一同步段或重排 FIFO。
+   等待一个稳定 pause／Waiting lease；pause_requested 只表示已请求。
+3. Continue／StepInto／StepOver／StepOut／Cancel 接受完整原 lease，包含 Task／Invocation、
+   pause generation、query epoch、Host generation、可空 core pause generation。
+   操作返回 control_accepted 后，CPU Yield／异步来源准备由共享 driver 继续；再次查询 targets
+   获取实际状态和新 lease，不能把 accepted 当作最终节点已经执行完成。
+4. `run.debug.frames` 按显式 frame/value/byte 预算只读真实 arguments、lexical locals、outputs、
+   temporaries；`run.debug.variables` 按 offset/limit/bytes 读取选定实例的私有变量页。
+   旧 lease、运行/Owner 退休、查询 epoch 或 Host 代际变化明确拒绝，查询不重新求值。
+5. `run.debug.breakpoints` 使用实际冻结 code source 的完整位置替换实例策略，
+   与 GUI 缓存同步；不是作者修改。Default 字段不偷偷补成当前节点或来源。
+
+Step 始终保持 Run Paused，不推进其他 Owner、输入或时钟；异步 Waiting 保留原真实 timer／
+event／ticket。真正效果安装使用内部不可构造、不可克隆的 sealed permit；异步来源准备 Pending
+时不消费它，Ready／明确 Failed 时才安装或拒绝。工具不能供 permit、自由 Host RPC 或 private
+Widget 字符串。待安装效果完成前拒绝另一控制；`operation.ack` 只回收确定终态工具回执，
+不消费安装许可、不取消 Task、不解除暂停。Unknown 不可 ack 或盲重试。
+
+Text／Name／Object 和复合值正文默认隐藏，复合值不展开，因此嵌套文本、私有对象、长度不会
+通过 Debug 格式输出。数值与布尔可见；完整类型/source 身份和声明名仍用于定位。
+受保护 UI 输入能力仍沿原 protected policy；此接口不新增密码、剪贴板或源码写入旁路。
+
+私有 debug 工具的 operation.get/wait 每次交付缓存结果也会异步核验当前完整来源权限，再在
+Host 安全点复核 write grant、Run、Session 与 Host 代际。它只授权交付原结果，
+不重新运行控制或求值。撤权／忙碌时保留已接受结果并拒绝载荷；ack／TTL 会清理私有标签。
+内部授权探针不可由 Wire 反序列化，也不是额外公开 Host RPC。

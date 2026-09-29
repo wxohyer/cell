@@ -3761,6 +3761,7 @@ mod tests {
             .unwrap()
             .children
             .push(ui_editor::layout_document::ChildLink {
+                public_slot: None,
                 child: parent_id,
                 slot: StoredSlot::Anchor {
                     item: Default::default(),
@@ -4046,6 +4047,7 @@ mod tests {
             .unwrap()
             .children
             .push(ChildLink {
+                public_slot: None,
                 child: id,
                 slot: StoredSlot::Anchor {
                     item: StoredItemLayout {
@@ -4643,6 +4645,7 @@ mod tests {
             .unwrap()
             .children
             .push(ui_editor::layout_document::ChildLink {
+                public_slot: None,
                 child: second,
                 slot,
             });

@@ -432,6 +432,7 @@ mod tests {
             .unwrap()
             .children
             .push(ChildLink {
+                public_slot: None,
                 child,
                 slot: StoredSlot::Overlay {
                     item: StoredItemLayout::default(),
@@ -471,6 +472,7 @@ mod tests {
                 .unwrap()
                 .children
                 .push(ChildLink {
+                    public_slot: None,
                     child: id,
                     slot: StoredSlot::Overlay {
                         item: StoredItemLayout {

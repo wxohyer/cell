@@ -1,0 +1,11 @@
+<ScrollView><VBox padding="12" spacing="8">
+  <Label text="共享行为来源"/>
+  <Label text="当前宿主没有可编辑的内嵌定义。共享代码在蓝图库资产中编辑。"/>
+  <Button id="library-open" text="打开共享库当前版本"/><Button id="slot-refresh" text="读取实例参数"/><OverlayPanel id="slot-panel"/>
+  <Select id="library-choice"/>
+  <Button id="library-refresh" text="读取授权蓝图库"/>
+  <Button id="library-use" text="应用来源与参数"/>
+  <Button id="library-cancel" text="取消来源配置"/><TextInput id="library-name" text="Reusable.blueprint_library"/>
+  <Button id="library-extract" text="提取当前内嵌定义"/>
+  <Label id="library-status" text="请选择来源；不会复制库正文到宿主。"/>
+</VBox></ScrollView>

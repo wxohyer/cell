@@ -43,6 +43,21 @@ fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
 impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
+    fn local_object_kind(
+        &self,
+        target: &UiBehaviorTarget,
+    ) -> Result<blueprint_definition::ObjectKind, ProjectCommandError> {
+        self.validate_local(target)?;
+        if self.document.nodes[&target.node()]
+            .resource_instance
+            .is_some()
+        {
+            return Err(invalid(
+                "resource instance anchor is not a private builtin Widget target",
+            ));
+        }
+        Ok(blueprint_definition::ObjectKind::UiWidget)
+    }
     fn local_from_reference(
         &self,
         reference: &SemanticRef,

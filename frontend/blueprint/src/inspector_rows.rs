@@ -599,6 +599,7 @@ mod tests {
         let mut definition = BlueprintDefinition::new(ids.generate());
         let graph_id = ids.generate();
         definition.graphs = vec![GraphDefinition {
+            locals: Vec::new(),
             id: graph_id,
             name: "main".into(),
             data: graph.to_graph_data().unwrap(),

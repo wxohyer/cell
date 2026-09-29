@@ -255,13 +255,13 @@ impl SceneResourceSnapshot {
         context
             .check(0)
             .map_err(|e| error(Code::Cancelled, e.to_string()))?;
-        check_generation(port, project, revision)?;
+        check_generation(port, project, revision, context.clone()).await?;
         let mut loader = Loader {
             port,
             project,
             revision,
             limits,
-            context,
+            context: context.clone(),
             stats: SceneSnapshotStats::default(),
             cache: cache.clone(),
         };
@@ -280,9 +280,11 @@ impl SceneResourceSnapshot {
         check_scene_size(&scene, &limits.projection)?;
         scene.validate().map_err(invalid)?;
         validate_static_instances(&scene).map_err(invalid)?;
-        let catalog = port.catalog(project, revision)?;
+        let catalog = port
+            .catalog_async(project, revision, context.clone())
+            .await?;
         catalog.validate_at(project, revision)?;
-        check_generation(port, project, revision)?;
+        check_generation(port, project, revision, context.clone()).await?;
         if catalog.project_id != project {
             return Err(error(Code::InvalidTarget, "Catalog project mismatch"));
         }
@@ -528,7 +530,7 @@ impl SceneResourceSnapshot {
                 "author input changed during scene load",
             ));
         }
-        check_generation(port, project, revision)?;
+        check_generation(port, project, revision, context.clone()).await?;
         snapshot.stats = loader.stats;
         SceneLoadPlan::new(
             snapshot,
@@ -750,12 +752,14 @@ fn resolve(
         revision,
     })
 }
-pub(crate) fn check_generation(
+pub(crate) async fn check_generation(
     port: &dyn SceneSnapshotReadPort,
     project: ProjectId,
     revision: ProjectRevision,
+    context: OperationContext,
 ) -> Result<(), Error> {
-    port.check_generation(project, revision)
+    port.check_generation_async(project, revision, context)
+        .await
 }
 
 fn checked_bytes(current: u64, extra: u64, max: u64) -> Result<u64, Error> {

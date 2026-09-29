@@ -104,6 +104,9 @@ impl RunBudget {
 pub(crate) fn value_bytes(value: &Value) -> usize {
     match value {
         Value::Str(s) | Value::Text(s) | Value::Name(s) | Value::Object(s) => s.len(),
+        Value::Array(value) => value.cost().bytes,
+        Value::Struct(value) => value.cost().bytes,
+        Value::Enum(value) => value.cost().bytes,
         _ => std::mem::size_of::<Value>(),
     }
 }
@@ -557,23 +560,36 @@ impl<'a> Executor<'a> {
         ctx.resolved_inputs = None;
         result
     }
+    #[inline(never)]
     pub(crate) fn eval_node_inner(
         &mut self,
         node: &Node,
         ctx: &mut ExecutionContext,
         inspected_inputs: &mut HashMap<String, Value>,
     ) -> Result<Value, String> {
+        if matches!(
+            node.kind,
+            NodeKind::Add
+                | NodeKind::Mul
+                | NodeKind::Compare { .. }
+                | NodeKind::Subtract
+                | NodeKind::Divide
+                | NodeKind::Equal
+                | NodeKind::Less
+        ) {
+            self.eval_numeric_inner(node, ctx, inspected_inputs)
+        } else {
+            self.eval_node_other_inner(node, ctx, inspected_inputs)
+        }
+    }
+    #[inline(never)]
+    fn eval_numeric_inner(
+        &mut self,
+        node: &Node,
+        ctx: &mut ExecutionContext,
+        inspected_inputs: &mut HashMap<String, Value>,
+    ) -> Result<Value, String> {
         match &node.kind {
-            NodeKind::BeginPlay | NodeKind::Branch | NodeKind::Delay => Err(format!(
-                "node {} requires execution-pin evaluation",
-                node.id
-            )),
-            NodeKind::Input { name, .. } => ctx
-                .inputs
-                .get(name)
-                .cloned()
-                .ok_or_else(|| format!("missing input {}", name)),
-            NodeKind::Const { value } => Ok(value.clone()),
             NodeKind::Add => {
                 let lhs = self.read_input(node, "lhs", ctx, inspected_inputs)?;
                 let rhs = self.read_input(node, "rhs", ctx, inspected_inputs)?;
@@ -671,6 +687,49 @@ impl<'a> Executor<'a> {
                     }
                 }
             }
+            _ => Err("node is not a numeric operation".into()),
+        }
+    }
+    #[inline(never)]
+    fn eval_node_other_inner(
+        &mut self,
+        node: &Node,
+        ctx: &mut ExecutionContext,
+        inspected_inputs: &mut HashMap<String, Value>,
+    ) -> Result<Value, String> {
+        match &node.kind {
+            NodeKind::GetLocal { .. } | NodeKind::SetLocal { .. } => {
+                Err("lexical locals require ProgramInvocation frames".into())
+            }
+            NodeKind::ArrayMake { .. }
+            | NodeKind::ArrayGet { .. }
+            | NodeKind::ArraySet { .. }
+            | NodeKind::StructMake { .. }
+            | NodeKind::StructGet { .. }
+            | NodeKind::StructSet { .. }
+            | NodeKind::EnumConst { .. }
+            | NodeKind::EnumIs { .. }
+            | NodeKind::ForEach { .. } => {
+                Err("controlled collection operations require ProgramInvocation/type table".into())
+            }
+
+            NodeKind::BeginPlay | NodeKind::Branch | NodeKind::Delay => Err(format!(
+                "node {} requires execution-pin evaluation",
+                node.id
+            )),
+            NodeKind::Input { name, .. } => ctx
+                .inputs
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("missing input {}", name)),
+            NodeKind::Const { value } => Ok(value.clone()),
+            NodeKind::Add
+            | NodeKind::Mul
+            | NodeKind::Compare { .. }
+            | NodeKind::Subtract
+            | NodeKind::Divide
+            | NodeKind::Equal
+            | NodeKind::Less => Err("numeric dispatch requires narrow helper".into()),
             NodeKind::Not => {
                 let value = self.read_input(node, "in", ctx, inspected_inputs)?;
                 let Some(Value::Bool(value)) = value.cast_to(ValueType::Bool) else {

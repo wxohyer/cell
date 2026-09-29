@@ -4,6 +4,7 @@ mod discovery;
 pub mod layout_delta;
 pub mod layout_document;
 pub mod property_discovery;
+pub mod resource_instance;
 pub mod slot_inspector;
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
@@ -16,6 +17,8 @@ pub use layout_delta::{LayoutProperty, LayoutPropertyDelta, LayoutPropertyValue}
 pub use project_adapter::{FontEditStats, LabelFontPatch, UiProjectAdapter};
 
 cell_id::define_id!(pub struct UiNodeId("uinode"));
+cell_id::define_id!(pub struct UiInstanceId("uiinst"));
+cell_id::define_id!(pub struct UiPublicSlotId("uislot"));
 pub type NodeId = UiNodeId;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 

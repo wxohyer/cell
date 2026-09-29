@@ -182,6 +182,20 @@ pub trait ProjectSessionQueryPort {
         })
     }
     /// Authorized, bounded access to one exact immutable resource revision role.
+    fn read_saved_author_document(
+        &self,
+        _request: crate::ProjectSavedAuthorDocumentRequest,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSavedAuthorDocument> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "read saved author document",
+                "provider has no exact authorized domain source reader",
+            ))
+        })
+    }
+    /// Authorized, bounded access to one exact immutable resource revision role.
     /// Remote providers without a trusted data-transfer protocol explicitly reject this read.
     fn read_resource_blob(
         &self,

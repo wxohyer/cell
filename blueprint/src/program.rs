@@ -64,16 +64,15 @@ pub enum RuntimeHandle {
     Instance(InstanceHandle),
     HostTask(HostTaskHandle),
     Object(RuntimeObjectHandle),
+    PublicSlot(RuntimePublicSlotHandle),
 }
+pub use blueprint_definition::{ObjectKind, ResourceKind};
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum ObjectKind {
-    UiInstance,
-    UiWidget,
-    SceneInstance,
-    PrefabInstance,
-    Entity,
-    Component,
-    Animator,
+pub struct RuntimePublicSlotHandle {
+    pub owner: OwnerHandle,
+    pub resource: FrozenResourceRef,
+    pub slot: CellId,
+    pub generation: u64,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct RuntimeObjectHandle {
@@ -81,19 +80,6 @@ pub struct RuntimeObjectHandle {
     pub kind: ObjectKind,
     pub object: CellId,
     pub generation: u64,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum ResourceKind {
-    Blueprint,
-    Ui,
-    Scene,
-    Prefab,
-    Model,
-    Material,
-    Texture,
-    Animation,
-    Effect,
-    Gaussian,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ResourceVersion {
@@ -156,6 +142,7 @@ pub struct SourceLocation {
 }
 #[derive(Clone, Debug, Default)]
 pub struct SourceMap {
+    pub debug_sources: HashMap<(GraphId, NodeId), crate::DebugSourceKind>,
     pub public_ports:
         HashMap<(GraphId, NodeId, String), (blueprint_definition::QualifiedInterface, PortId)>,
     pub nodes: HashMap<(GraphId, NodeId), SourceLocation>,
@@ -215,6 +202,18 @@ pub struct CompiledInterfaceImport {
 #[derive(Clone, Debug)]
 pub struct CompiledProgram {
     pub owner: SourceOwner,
+    pub definition_source: Option<crate::DefinitionSourceKey>,
+    pub types: crate::TypeTable,
+    pub locals: BTreeMap<
+        GraphId,
+        BTreeMap<blueprint_definition::LocalVariableId, crate::CompiledLocalVariable>,
+    >,
+    pub required_bindings:
+        BTreeMap<blueprint_definition::BindingId, crate::CompiledBindingRequirement>,
+    pub public_signatures: BTreeMap<ExportId, crate::CompiledPublicSignature>,
+    pub import_signatures: BTreeMap<blueprint_definition::ImportId, crate::CompiledPublicSignature>,
+    pub import_templates:
+        BTreeMap<blueprint_definition::ImportId, crate::CompiledInterfaceImportTemplate>,
     pub graphs: BTreeMap<GraphId, Arc<Graph>>,
     pub entries: BTreeMap<EntryKey, CompiledEntry>,
     pub sources: SourceMap,
@@ -230,7 +229,218 @@ pub struct CompiledProgram {
     pub bindings: BTreeMap<blueprint_definition::BindingId, CompiledBinding>,
 }
 impl CompiledProgram {
+    pub fn import_signature(
+        &self,
+        import: &blueprint_definition::ImportId,
+    ) -> Option<&blueprint_definition::PublicInterfaceSignature> {
+        self.import_templates
+            .get(import)
+            .map(|value| &value.signature)
+            .or_else(|| self.imports.get(import).map(|value| &value.signature))
+    }
+    pub fn resolve_pin_type(&self, ty: blueprint_definition::PinType) -> Result<ValueType, String> {
+        use blueprint_definition::PinType as P;
+        match ty {
+            P::NamedType(id) => {
+                let source = self
+                    .definition_source
+                    .ok_or("named type lacks code source")?;
+                let key = crate::TypeKey { source, id };
+                if !self.types.contains_key(&key) {
+                    return Err("named type is undeclared".into());
+                }
+                Ok(ValueType::Typed(key))
+            }
+            P::ImportedType { import, type_id } => {
+                let signature = self
+                    .import_signatures
+                    .get(&import)
+                    .ok_or("imported type lacks resolved import signature")?;
+                let source = Self::contract_source(signature, type_id)?;
+                let key = crate::TypeKey {
+                    source,
+                    id: type_id,
+                };
+                if !self.types.contains_key(&key) {
+                    return Err("imported type is undeclared".into());
+                }
+                Ok(ValueType::Typed(key))
+            }
+            _ => builtin_value_type(ty),
+        }
+    }
+    fn contract_source(
+        signature: &crate::CompiledPublicSignature,
+        id: blueprint_definition::TypeId,
+    ) -> Result<crate::DefinitionSourceKey, String> {
+        let (declaration, _) = signature
+            .declaration
+            .type_contract(id)
+            .map_err(|error| error.to_string())?;
+        let local = signature
+            .declaration
+            .required_types
+            .iter()
+            .any(|ty| ty.id == id);
+        let sources = std::iter::once(signature.definition_source)
+            .chain(signature.type_sources.values().copied().filter(|_| !local))
+            .filter(|source| {
+                source.resource.project == declaration.project
+                    && source.resource.resource == declaration.asset
+                    && source.definition == declaration.definition
+                    && declaration.pinned_revision.is_none_or(|revision| {
+                        source.resource.version == ResourceVersion::Published { revision }
+                    })
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        if sources.len() != 1 {
+            return Err("ambiguous or missing frozen public type source".into());
+        }
+        Ok(*sources.first().unwrap())
+    }
+    fn signature_type(
+        &self,
+        signature: &blueprint_definition::PublicInterfaceSignature,
+        port: &blueprint_definition::PortDeclaration,
+    ) -> Result<ValueType, String> {
+        use blueprint_definition::PinType as P;
+        let resolved = self
+            .public_signatures
+            .values()
+            .chain(self.import_signatures.values())
+            .find(|resolved| &resolved.declaration == signature);
+        if let Some(resolved) = resolved {
+            let compiled = resolved
+                .inputs
+                .iter()
+                .chain(&resolved.outputs)
+                .find(|candidate| candidate.id == port.id && candidate.name == port.name)
+                .ok_or("resolved public port identity missing")?;
+            let expected = match port.data_type {
+                P::NamedType(id) => ValueType::Typed(crate::TypeKey {
+                    source: Self::contract_source(resolved, id)?,
+                    id,
+                }),
+                P::ImportedType { type_id, .. } => ValueType::Typed(crate::TypeKey {
+                    source: Self::contract_source(resolved, type_id)?,
+                    id: type_id,
+                }),
+                ty => builtin_value_type(ty)?,
+            };
+            if compiled.ty != expected {
+                return Err("resolved public port type differs from declaration".into());
+            }
+            if let ValueType::Typed(key) = expected {
+                if !self.types.contains_key(&key) {
+                    return Err("public type table closure missing".into());
+                }
+            }
+            Ok(expected)
+        } else {
+            public_value_type(port.data_type)
+        }
+    }
+    fn public_ports_match(
+        &self,
+        signature: &blueprint_definition::PublicInterfaceSignature,
+        ports: &[blueprint_definition::PortDeclaration],
+        entry: &[EntryPort],
+    ) -> Result<bool, String> {
+        if ports.len() != entry.len() {
+            return Ok(false);
+        }
+        for (decl, compiled) in ports.iter().zip(entry) {
+            if decl.id != compiled.id
+                || decl.name != compiled.name
+                || self.signature_type(signature, decl)? != compiled.ty
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    fn validate_resolved_signature(
+        &self,
+        raw: &blueprint_definition::PublicInterfaceSignature,
+        resolved: &crate::CompiledPublicSignature,
+    ) -> Result<(), String> {
+        if let Some(source) = &raw.declaration_source {
+            if source.project != resolved.definition_source.resource.project
+                || source.asset != resolved.definition_source.resource.resource
+                || source.definition != resolved.definition_source.definition
+            {
+                return Err("declared public code source differs from resolved code".into());
+            }
+            if let Some(pin) = source.pinned_revision {
+                if !matches!(resolved.definition_source.resource.version,ResourceVersion::Published {revision} if revision==pin)
+                {
+                    return Err("public source pin differs from frozen code".into());
+                }
+            }
+        }
+        if raw != &resolved.declaration
+            || raw.qualified.project != resolved.definition_source.resource.project
+            || raw.qualified.definition != resolved.definition_source.definition
+            || raw.inputs.len() != resolved.inputs.len()
+            || raw.outputs.len() != resolved.outputs.len()
+        {
+            return Err("resolved signature declaration/source/arity mismatch".into());
+        }
+        for (raw, compiled) in raw
+            .inputs
+            .iter()
+            .chain(&raw.outputs)
+            .zip(resolved.inputs.iter().chain(&resolved.outputs))
+        {
+            if raw.id != compiled.id
+                || raw.name != compiled.name
+                || self.signature_type(&resolved.declaration, raw)? != compiled.ty
+            {
+                return Err("resolved signature port mismatch".into());
+            }
+        }
+        Ok(())
+    }
+    pub fn new_with_source(
+        owner: SourceOwner,
+        source: crate::DefinitionSourceKey,
+    ) -> Result<Self, String> {
+        if owner.project != source.resource.project
+            || owner.resource != source.resource.resource
+            || owner.definition != source.definition
+        {
+            return Err("definition source differs from code owner".into());
+        }
+        let mut program = Self::new(owner);
+        program.definition_source = Some(source);
+        Ok(program)
+    }
     pub fn validate(&self) -> Result<(), String> {
+        crate::validate_type_table(&self.types)?;
+        if !self.required_bindings.is_empty() && self.definition_source.is_none() {
+            return Err("static binding code requires exact definition source".into());
+        }
+        for ((graph, node), _) in &self.sources.debug_sources {
+            if !self
+                .graphs
+                .get(graph)
+                .is_some_and(|graph| graph.nodes.contains_key(node))
+            {
+                return Err("debug boundary has foreign graph/node identity".into());
+            }
+        }
+        if let Some(source) = self.definition_source {
+            if source.resource.project != self.owner.project
+                || source.resource.resource != self.owner.resource
+                || source.definition != self.owner.definition
+            {
+                return Err("definition source differs from code owner".into());
+            }
+        }
+        if !self.types.is_empty() && self.definition_source.is_none() {
+            return Err("typed program requires exact definition source".into());
+        }
+
         let limits = blueprint_definition::DefinitionLimits::default();
         if self.graphs.len() > limits.graphs
             || self
@@ -241,14 +451,57 @@ impl CompiledProgram {
                 > limits.nodes
             || self.entries.len() > limits.declarations
             || self.variables.len() > limits.declarations
-            || self.bindings.len() > limits.declarations
+            || self
+                .bindings
+                .len()
+                .saturating_add(self.required_bindings.len())
+                > limits.declarations
         {
             return Err("compiled program structure exceeds definition bounds".into());
         }
         let mut pins = 0usize;
-        let mut bytes = 0usize;
+        let mut bytes = self
+            .types
+            .values()
+            .map(|decl| match decl {
+                crate::CompiledTypeDeclaration::Array { .. } => {
+                    std::mem::size_of::<crate::CompiledTypeDeclaration>()
+                }
+                crate::CompiledTypeDeclaration::Struct { fields } => fields
+                    .values()
+                    .map(|field| {
+                        field
+                            .name
+                            .len()
+                            .saturating_add(std::mem::size_of::<crate::CompiledStructField>())
+                    })
+                    .fold(0usize, usize::saturating_add),
+                crate::CompiledTypeDeclaration::Enum { variants } => variants
+                    .values()
+                    .map(|name| name.len().saturating_add(32))
+                    .fold(0usize, usize::saturating_add),
+            })
+            .fold(0usize, usize::saturating_add);
         for graph in self.graphs.values() {
             for node in graph.nodes.values() {
+                crate::validate_collection_node(&self.types, &self.entries, node)?;
+                for ty in node.input_types.values().chain(node.output_types.values()) {
+                    if let ValueType::Typed(key) = ty {
+                        if !self.types.contains_key(key) {
+                            return Err("graph references unknown named type".into());
+                        }
+                    }
+                }
+                if let crate::NodeKind::Const { value } = &node.kind {
+                    if matches!(value.value_type(), ValueType::Typed(_)) {
+                        crate::validate_typed_value(
+                            &self.types,
+                            value.value_type(),
+                            value,
+                            Default::default(),
+                        )?;
+                    }
+                }
                 pins = pins
                     .saturating_add(node.input_types.len())
                     .saturating_add(node.output_types.len());
@@ -269,18 +522,89 @@ impl CompiledProgram {
         if pins > limits.ports || bytes > limits.text_bytes {
             return Err("compiled graph metadata exceeds pin/text budgets".into());
         }
+        for (graph, locals) in &self.locals {
+            if !self.graphs.contains_key(graph) || locals.len() > 256 {
+                return Err("local declaration graph/budget invalid".into());
+            }
+            let mut names = std::collections::BTreeSet::new();
+            for (id, local) in locals {
+                if *id != local.id
+                    || local.name.trim().is_empty()
+                    || local.name.len() > 1024
+                    || !names.insert(&local.name)
+                    || !local.data_type.can_cast_from(local.default.value_type())
+                {
+                    return Err("local declaration identity/type/name invalid".into());
+                }
+                crate::visit_value(&local.default, Default::default(), |value| {
+                    if matches!(
+                        value,
+                        Value::Handle(_) | Value::Resource(_) | Value::Object(_)
+                    ) {
+                        return Err("local defaults cannot contain runtime references".into());
+                    }
+                    Ok(())
+                })?;
+                if matches!(local.data_type, ValueType::Typed(_)) {
+                    crate::validate_typed_value(
+                        &self.types,
+                        local.data_type,
+                        &local.default,
+                        Default::default(),
+                    )?;
+                }
+                bytes = bytes
+                    .saturating_add(local.name.len())
+                    .saturating_add(crate::execution::value_bytes(&local.default));
+            }
+        }
+        for (graph, nodes) in &self.graphs {
+            for node in nodes.nodes.values() {
+                match &node.kind {
+                    crate::NodeKind::GetLocal { variable, ty }
+                    | crate::NodeKind::SetLocal { variable, ty } => {
+                        if self
+                            .locals
+                            .get(graph)
+                            .and_then(|locals| locals.get(variable))
+                            .is_none_or(|local| local.data_type != *ty)
+                        {
+                            return Err("node references undeclared/current-graph local".into());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         for (id, (ty, value)) in &self.variables {
+            if matches!(ty, ValueType::Typed(_)) {
+                crate::validate_typed_value(&self.types, *ty, value, Default::default())?;
+            }
             let pending_binding = value == &Value::None
                 && self
                     .variable_bindings
                     .get(id)
-                    .and_then(|binding| self.bindings.get(binding))
-                    .is_some_and(|binding| {
-                        ty.can_cast_from(match binding {
-                            CompiledBinding::Resource(_) => ValueType::Resource,
-                            CompiledBinding::Local(_) => ValueType::Handle,
-                        })
-                    });
+                    .and_then(|binding| {
+                        self.bindings
+                            .get(binding)
+                            .map(|binding| match binding {
+                                CompiledBinding::Resource(_) => ValueType::Resource,
+                                CompiledBinding::Local(_) => ValueType::Handle,
+                            })
+                            .or_else(|| {
+                                self.required_bindings
+                                    .get(binding)
+                                    .map(|binding| match binding {
+                                        crate::CompiledBindingRequirement::Resource { .. } => {
+                                            ValueType::Resource
+                                        }
+                                        crate::CompiledBindingRequirement::Local { .. } => {
+                                            ValueType::Handle
+                                        }
+                                    })
+                            })
+                    })
+                    .is_some_and(|binding| ty.can_cast_from(binding));
             if crate::execution::value_bytes(value) > 1024 * 1024
                 || !pending_binding && !ty.can_cast_from(value.value_type())
             {
@@ -383,6 +707,7 @@ impl CompiledProgram {
         if self
             .imports
             .len()
+            .saturating_add(self.import_templates.len())
             .saturating_add(self.public_interfaces.len())
             > limits.declarations
         {
@@ -402,7 +727,12 @@ impl CompiledProgram {
                 CompiledPublicImplementation::Property { variable } => {
                     if public.signature.kind != blueprint_definition::InterfaceKind::Property
                         || self.variables.get(variable).map(|v| v.0)
-                            != Some(public_value_type(public.signature.outputs[0].data_type)?)
+                            != Some(
+                                self.signature_type(
+                                    &public.signature,
+                                    &public.signature.outputs[0],
+                                )?,
+                            )
                     {
                         return Err("public property implementation mismatch".into());
                     }
@@ -413,9 +743,23 @@ impl CompiledProgram {
                         public.signature.kind,
                         blueprint_definition::InterfaceKind::Command
                             | blueprint_definition::InterfaceKind::Function
-                    ) || *entry != EntryKey::Function(*id)
-                        || !public_ports_match(&public.signature.inputs, &e.inputs)?
-                        || !public_ports_match(&public.signature.outputs, &e.outputs)?
+                            | blueprint_definition::InterfaceKind::Task
+                    ) || *entry
+                        != if public.signature.kind == blueprint_definition::InterfaceKind::Task {
+                            EntryKey::Task(*id)
+                        } else {
+                            EntryKey::Function(*id)
+                        }
+                        || !self.public_ports_match(
+                            &public.signature,
+                            &public.signature.inputs,
+                            &e.inputs,
+                        )?
+                        || !self.public_ports_match(
+                            &public.signature,
+                            &public.signature.outputs,
+                            &e.outputs,
+                        )?
                     {
                         return Err("public entry implementation mismatch".into());
                     }
@@ -434,7 +778,8 @@ impl CompiledProgram {
                                 .and_then(|id| ports.iter().find(|v| v.id == *id))
                                 .is_none_or(|v| {
                                     v.name != p.name
-                                        || Some(v.ty) != public_value_type(p.data_type).ok()
+                                        || Some(v.ty)
+                                            != self.signature_type(&public.signature, p).ok()
                                 })
                         })
                     {
@@ -452,6 +797,34 @@ impl CompiledProgram {
             }
             bytes = bytes.saturating_add(import.signature.text_bytes());
         }
+        for (id, template) in &self.import_templates {
+            template
+                .signature
+                .validate()
+                .map_err(|error| error.to_string())?;
+            if self.imports.contains_key(id)
+                || !self.required_bindings.contains_key(&template.binding)
+                || !self.import_signatures.contains_key(id)
+            {
+                return Err("formal import lacks static binding/resolved contract or duplicates legacy import".into());
+            }
+            bytes = bytes.saturating_add(template.signature.text_bytes());
+        }
+        for (id, signature) in &self.public_signatures {
+            let raw = &self
+                .public_interfaces
+                .get(id)
+                .ok_or("resolved public signature has no declaration")?
+                .signature;
+            self.validate_resolved_signature(raw, signature)?;
+        }
+        for (id, signature) in &self.import_signatures {
+            self.validate_resolved_signature(
+                self.import_signature(id)
+                    .ok_or("resolved import has no declaration")?,
+                signature,
+            )?;
+        }
         if bytes > limits.text_bytes {
             return Err("public interface metadata exceeds text budget".into());
         }
@@ -463,20 +836,18 @@ impl CompiledProgram {
                     crate::NodeKind::SubscribePublicSignal { import, .. } => (*import, 2),
                     _ => continue,
                 };
-                let signature = &self
-                    .imports
-                    .get(&id)
-                    .ok_or("node public import missing")?
-                    .signature;
+                let signature = self
+                    .import_signature(&id)
+                    .ok_or("node public import missing")?;
                 let expected_inputs: BTreeMap<_, _> = signature
                     .inputs
                     .iter()
-                    .map(|p| Ok((p.id.to_string(), public_value_type(p.data_type)?)))
+                    .map(|p| Ok((p.id.to_string(), self.signature_type(signature, p)?)))
                     .collect::<Result<_, String>>()?;
                 let expected_outputs: BTreeMap<_, _> = signature
                     .outputs
                     .iter()
-                    .map(|p| Ok((p.id.to_string(), public_value_type(p.data_type)?)))
+                    .map(|p| Ok((p.id.to_string(), self.signature_type(signature, p)?)))
                     .collect::<Result<_, String>>()?;
                 match (&node.kind, mode) {
                     (
@@ -499,6 +870,7 @@ impl CompiledProgram {
                                 signature.kind,
                                 blueprint_definition::InterfaceKind::Command
                                     | blueprint_definition::InterfaceKind::Function
+                                    | blueprint_definition::InterfaceKind::Task
                                     | blueprint_definition::InterfaceKind::Property
                             )
                         {
@@ -508,7 +880,7 @@ impl CompiledProgram {
                     (crate::NodeKind::GetPublicProperty { port, ty, .. }, 1) => {
                         if signature.kind != blueprint_definition::InterfaceKind::Property
                             || signature.outputs[0].id != *port
-                            || public_value_type(signature.outputs[0].data_type)? != *ty
+                            || self.signature_type(signature, &signature.outputs[0])? != *ty
                         {
                             return Err("public getter node signature mismatch".into());
                         }
@@ -522,7 +894,7 @@ impl CompiledProgram {
                             || signature.inputs.len() != e.len()
                             || signature.inputs.iter().zip(e).any(|(p, e)| {
                                 p.name != e.name
-                                    || Some(e.ty) != public_value_type(p.data_type).ok()
+                                    || Some(e.ty) != self.signature_type(signature, p).ok()
                             })
                         {
                             return Err("signal receiver signature mismatch".into());
@@ -537,14 +909,19 @@ impl CompiledProgram {
                 .sources
                 .pins
                 .contains_key(&(*graph, node.clone(), pin.clone()))
-                || !self.imports.values().any(|i| {
-                    i.signature.qualified == *qualified
-                        && i.signature
-                            .inputs
-                            .iter()
-                            .chain(&i.signature.outputs)
-                            .any(|p| p.id == *port)
-                })
+                || !self
+                    .imports
+                    .values()
+                    .map(|value| &value.signature)
+                    .chain(self.import_templates.values().map(|value| &value.signature))
+                    .any(|signature| {
+                        signature.qualified == *qualified
+                            && signature
+                                .inputs
+                                .iter()
+                                .chain(&signature.outputs)
+                                .any(|decl| decl.id == *port)
+                    })
             {
                 return Err("foreign public port source map mismatch".into());
             }
@@ -557,7 +934,10 @@ impl CompiledProgram {
             }
         }
         for (variable, binding) in &self.variable_bindings {
-            if !self.variables.contains_key(variable) || !self.bindings.contains_key(binding) {
+            if !self.variables.contains_key(variable)
+                || !(self.bindings.contains_key(binding)
+                    || self.required_bindings.contains_key(binding))
+            {
                 return Err("variable initial binding is undeclared".into());
             }
         }
@@ -566,6 +946,13 @@ impl CompiledProgram {
     pub fn new(owner: SourceOwner) -> Self {
         Self {
             owner,
+            definition_source: None,
+            types: Default::default(),
+            locals: Default::default(),
+            required_bindings: Default::default(),
+            public_signatures: Default::default(),
+            import_signatures: Default::default(),
+            import_templates: Default::default(),
             graphs: BTreeMap::new(),
             entries: BTreeMap::new(),
             sources: SourceMap::default(),
@@ -623,6 +1010,7 @@ pub enum Suspension {
 pub enum InvocationState {
     Ready,
     Yielded,
+    DebugPaused(crate::DebugPause),
     Suspended(Suspension),
     Completed(NamedValues),
     Cancelled,
@@ -747,6 +1135,20 @@ impl RuntimeMessage {
     }
 }
 pub trait Host {
+    fn validate_local_value(
+        &mut self,
+        _scope: &InvocationScope,
+        _value: &Value,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn debug_install_identity(
+        &self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+    ) -> Result<Option<crate::DebugInstallIdentity>, String> {
+        Ok(None)
+    }
     /// Receives one effect's complete bounded message batch atomically. Text is
     /// intended for the actual UI/console sink; generic observations redact it.
     fn publish_messages(
@@ -887,6 +1289,17 @@ pub fn builtin_operation_specs() -> Vec<HostOperationSpec> {
                     vec![widget(), param("value", ValueType::Text, None)],
                     vec![],
                 ),
+                UiGetResourceInstance => (
+                    vec![widget()],
+                    vec![param("instance", ValueType::Handle, None)],
+                ),
+                UiGetSlot => (
+                    vec![
+                        param("target", ValueType::Handle, None),
+                        param("slot", ValueType::Str, None),
+                    ],
+                    vec![param("slot_handle", ValueType::Handle, None)],
+                ),
                 UiGetValue => (vec![widget()], vec![param("value", ValueType::Any, None)]),
                 UiSetValue => (vec![widget(), param("value", ValueType::Any, None)], vec![]),
                 UiSetVisible | UiSetEnabled => (
@@ -985,17 +1398,49 @@ fn public_value_type(ty: blueprint_definition::PinType) -> Result<ValueType, Str
         _ => return Err("invalid public type".into()),
     })
 }
-fn public_ports_match(
-    ports: &[blueprint_definition::PortDeclaration],
-    entry: &[EntryPort],
-) -> Result<bool, String> {
-    if ports.len() != entry.len() {
-        return Ok(false);
-    }
-    for (a, b) in ports.iter().zip(entry) {
-        if a.id != b.id || a.name != b.name || public_value_type(a.data_type)? != b.ty {
-            return Ok(false);
+pub fn builtin_value_type(ty: blueprint_definition::PinType) -> Result<ValueType, String> {
+    use blueprint_definition::PinType as P;
+    Ok(match ty {
+        P::Integer => ValueType::Int,
+        P::Number => ValueType::Float,
+        P::Boolean => ValueType::Bool,
+        P::String => ValueType::Str,
+        P::Text => ValueType::Text,
+        P::Name => ValueType::Name,
+        P::Color => ValueType::Color,
+        P::Vector => ValueType::Vector,
+        P::Handle => ValueType::Handle,
+        P::Resource => ValueType::Resource,
+        P::Object => ValueType::Object,
+        P::Any => ValueType::Any,
+        _ => return Err("named/imported/flow type requires explicit context".into()),
+    })
+}
+
+#[cfg(test)]
+mod stock_catalog_tests {
+    use super::*;
+    #[test]
+    fn complete_stock_catalog_has_unique_pin_names_across_both_directions() {
+        let specs = builtin_operation_specs();
+        assert_eq!(specs.len(), HostOperation::ALL.len());
+        for spec in &specs {
+            spec.validate().unwrap();
+            let mut names = std::collections::BTreeSet::new();
+            for port in spec.inputs.iter().chain(&spec.outputs) {
+                assert!(
+                    names.insert(&port.name),
+                    "duplicate stock pin {:?} {}",
+                    spec.operation,
+                    port.name
+                );
+            }
         }
+        let spec = specs
+            .iter()
+            .find(|spec| spec.operation == HostOperation::UiGetSlot)
+            .unwrap();
+        assert_eq!(spec.inputs[1].name, "slot");
+        assert_eq!(spec.outputs[0].name, "slot_handle");
     }
-    Ok(true)
 }

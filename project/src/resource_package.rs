@@ -29,6 +29,8 @@ pub fn validate_resource_package(bytes: &[u8]) -> Result<(), ProjectSessionPortE
 #[serde(deny_unknown_fields)]
 struct Package {
     schema: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_project: Option<db::ProjectId>,
     assets: Vec<PackageAsset>,
     objects: Vec<PackageObject>,
 }
@@ -43,6 +45,17 @@ struct PackageAsset {
     document: Vec<u8>,
     #[serde(default)]
     raw_content: Option<BlobId>,
+    references: Vec<ProjectDomainAssetReference>,
+    blobs: Vec<BlobReference>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    saved_images: Vec<PackageSavedImage>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PackageSavedImage {
+    revision: db::AssetRevisionId,
+    hash: BlobId,
+    document: Vec<u8>,
     references: Vec<ProjectDomainAssetReference>,
     blobs: Vec<BlobReference>,
 }
@@ -149,7 +162,7 @@ impl<S: cell_storage::AsyncStorage, G: cell_id::IdGenerator + Clone> ProjectReso
 }
 
 /// Export selected resources/folders plus every transitive author reference at one revision.
-/// Historical pins are rejected rather than silently substituted with a current version.
+/// Exact saved images remain separate from the current confirmed author image.
 pub async fn export_resource_package(
     session: &dyn ProjectSessionPort,
     selection: &[ProjectEntryRef],
@@ -189,15 +202,125 @@ pub async fn export_resource_package(
             _ => return Err(invalid("export selection belongs to another project")),
         }
     }
-    let mut assets = BTreeMap::new();
+    let mut assets: BTreeMap<AssetId, PackageAsset> = BTreeMap::new();
     let mut objects = BTreeMap::<BlobId, Vec<u8>>::new();
     let mut pinned_targets = BTreeSet::new();
     let mut dirty = BTreeSet::new();
     let mut total = 0u64;
     let mut descriptor_bytes = 0usize;
     let mut reference_count = 0usize;
+    let mut needed_saved = BTreeSet::new();
+    let mut loaded_saved = BTreeSet::new();
     loop {
         let Some(id) = pending.pop_front() else {
+            if let Some((asset, pin)) = needed_saved
+                .iter()
+                .find(|key| !loaded_saved.contains(*key))
+                .copied()
+            {
+                let record = &catalog.assets[&asset];
+                let version = catalog
+                    .revisions
+                    .get(&pin)
+                    .filter(|r| r.asset_id == asset)
+                    .ok_or_else(|| {
+                        invalid("package exact source revision is absent or has a wrong owner")
+                    })?;
+                let (hash, document, references) = if is_opaque_package_kind(&record.kind) {
+                    let read = session
+                        .read_resource_blob(
+                            ProjectResourceBlobRequest {
+                                project: snapshot.project_id,
+                                asset,
+                                revision: pin,
+                                role: "content".into(),
+                                max_bytes: RESOURCE_PACKAGE_MAX_BYTES.saturating_sub(total),
+                                expected_project_revision: Some(revision),
+                            },
+                            context.clone(),
+                        )
+                        .await?;
+                    (read.blob, read.bytes, Vec::new())
+                } else {
+                    let read = session
+                        .read_saved_author_document(
+                            ProjectSavedAuthorDocumentRequest {
+                                project: snapshot.project_id,
+                                asset,
+                                revision: pin,
+                                expected_project_revision: revision,
+                                max_bytes: IMPORT_DESCRIPTOR_BYTES as u64,
+                            },
+                            context.clone(),
+                        )
+                        .await?;
+                    (read.hash, read.bytes, read.references)
+                };
+                total = total
+                    .checked_add(document.len() as u64)
+                    .ok_or_else(budget)?;
+                if !is_opaque_package_kind(&record.kind) {
+                    descriptor_bytes = descriptor_bytes
+                        .checked_add(document.len())
+                        .ok_or_else(budget)?;
+                }
+                reference_count = reference_count
+                    .checked_add(references.len())
+                    .ok_or_else(budget)?;
+                if total > RESOURCE_PACKAGE_MAX_BYTES
+                    || descriptor_bytes > IMPORT_GRAPH_DESCRIPTOR_BYTES
+                    || reference_count > IMPORT_GRAPH_REFERENCES
+                {
+                    return Err(budget());
+                }
+                let blobs: Vec<_> = version
+                    .blobs
+                    .iter()
+                    .filter(|b| b.role != "content")
+                    .cloned()
+                    .collect();
+                for blob in &blobs {
+                    if !objects.contains_key(&blob.blob) {
+                        let read = session
+                            .read_resource_blob(
+                                ProjectResourceBlobRequest {
+                                    project: snapshot.project_id,
+                                    asset,
+                                    revision: pin,
+                                    role: blob.role.clone(),
+                                    max_bytes: blob.len,
+                                    expected_project_revision: Some(revision),
+                                },
+                                context.clone(),
+                            )
+                            .await?;
+                        total = total
+                            .checked_add(read.bytes.len() as u64)
+                            .ok_or_else(budget)?;
+                        objects.insert(read.blob, read.bytes);
+                    }
+                }
+                for reference in &references {
+                    pending.push_back(reference.asset);
+                    if let Some(pin) = reference.pinned_revision {
+                        needed_saved.insert((reference.asset, pin));
+                    }
+                }
+                assets
+                    .get_mut(&asset)
+                    .ok_or_else(|| invalid("historical package asset has no author image"))?
+                    .saved_images
+                    .push(PackageSavedImage {
+                        revision: pin,
+                        hash,
+                        document,
+                        references,
+                        blobs,
+                    });
+                loaded_saved.insert((asset, pin));
+                check(&context, total)?;
+                continue;
+            }
             let included: Vec<_> = assets.keys().copied().collect();
             let companions = session.resource_package_companions(&included, revision)?;
             pending.extend(companions.into_iter().filter(|id| !assets.contains_key(id)));
@@ -263,8 +386,16 @@ pub async fn export_resource_package(
                     raw_content: Some(content.blob),
                     references: vec![],
                     blobs: vec![],
+                    saved_images: vec![PackageSavedImage {
+                        revision: saved,
+                        hash: content.blob,
+                        document: objects[&content.blob].clone(),
+                        references: Vec::new(),
+                        blobs: Vec::new(),
+                    }],
                 },
             );
+            loaded_saved.insert((id, saved));
             continue;
         }
         let author = session
@@ -298,14 +429,10 @@ pub async fn export_resource_package(
                 .get(&reference.asset)
                 .ok_or_else(|| invalid("package references an absent resource"))?;
             if reference.pinned_revision.is_some() {
-                if reference.pinned_revision != target.current_revision {
-                    return Err(ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Unsupported,
-                        OPERATION,
-                        "resource package contains a historical pinned version; export the matching current resources first",
-                    ));
+                needed_saved.insert((reference.asset, reference.pinned_revision.unwrap()));
+                if reference.pinned_revision == target.current_revision {
+                    pinned_targets.insert(reference.asset);
                 }
-                pinned_targets.insert(reference.asset);
             }
             pending.push_back(reference.asset);
         }
@@ -371,8 +498,12 @@ pub async fn export_resource_package(
                 raw_content: None,
                 references: author.references,
                 blobs,
+                saved_images: Vec::new(),
             },
         );
+        if let Some(pin) = record.current_revision {
+            needed_saved.insert((id, pin));
+        }
     }
     if pinned_targets.iter().any(|id| dirty.contains(id)) {
         return Err(invalid(
@@ -386,9 +517,19 @@ pub async fn export_resource_package(
             "project changed during package export",
         ));
     }
+    let legacy_raw = assets
+        .values()
+        .all(|a| is_opaque_package_kind(&a.kind) && a.saved_images.len() == 1);
+    let mut packaged_assets: Vec<_> = assets.into_values().collect();
+    if legacy_raw {
+        for asset in &mut packaged_assets {
+            asset.saved_images.clear();
+        }
+    }
     let package = Package {
-        schema: 1,
-        assets: assets.into_values().collect(),
+        schema: if legacy_raw { 1 } else { 2 },
+        source_project: (!legacy_raw).then_some(snapshot.project_id),
+        assets: packaged_assets,
         objects: objects
             .iter()
             .map(|(id, bytes)| PackageObject {
@@ -432,7 +573,10 @@ fn encode(
 }
 
 fn validate(package: &Package) -> Result<(), ProjectSessionPortError> {
-    if package.schema != 1 {
+    if !matches!(package.schema, 1 | 2)
+        || (package.schema == 2 && package.source_project.is_none())
+        || (package.schema == 1 && package.source_project.is_some())
+    {
         return Err(invalid("unsupported resource package version"));
     }
     if package.assets.is_empty()
@@ -448,6 +592,7 @@ fn validate(package: &Package) -> Result<(), ProjectSessionPortError> {
     let mut objects = BTreeMap::new();
     let mut total = 0u64;
     let mut used_objects = BTreeSet::new();
+    let mut exact = BTreeSet::new();
     for object in &package.objects {
         if object.len > RESOURCE_PACKAGE_MAX_BYTES
             || objects.insert(object.id, object.len).is_some()
@@ -457,6 +602,54 @@ fn validate(package: &Package) -> Result<(), ProjectSessionPortError> {
         total = total.checked_add(object.len).ok_or_else(budget)?;
     }
     for asset in &package.assets {
+        if package.schema == 1 && !asset.saved_images.is_empty() {
+            return Err(invalid(
+                "legacy package cannot claim historical source images",
+            ));
+        }
+        for image in &asset.saved_images {
+            if !exact.insert((asset.source.asset, image.revision))
+                || BlobId::for_bytes(&image.document) != image.hash
+            {
+                return Err(invalid("duplicate/corrupt exact package source"));
+            }
+            if !is_opaque_package_kind(&asset.kind)
+                && image.document.len() > IMPORT_DESCRIPTOR_BYTES
+            {
+                return Err(budget());
+            }
+            descriptors = descriptors
+                .checked_add(if is_opaque_package_kind(&asset.kind) {
+                    0
+                } else {
+                    image.document.len()
+                })
+                .ok_or_else(budget)?;
+            total = total
+                .checked_add(image.document.len() as u64)
+                .ok_or_else(budget)?;
+            references = references
+                .checked_add(image.references.len() + image.blobs.len())
+                .ok_or_else(budget)?;
+            let mut roles = BTreeSet::new();
+            for blob in &image.blobs {
+                if blob.role == "content"
+                    || !roles.insert(&blob.role)
+                    || objects.get(&blob.blob) != Some(&blob.len)
+                {
+                    return Err(invalid("historical package roles/blocks invalid"));
+                }
+                used_objects.insert(blob.blob);
+            }
+        }
+        if package.schema == 2
+            && asset
+                .source
+                .revision
+                .is_some_and(|pin| !exact.contains(&(asset.source.asset, pin)))
+        {
+            return Err(invalid("package source has no exact saved baseline"));
+        }
         if identities
             .insert(asset.source.asset, asset.source.revision)
             .is_some()
@@ -521,11 +714,21 @@ fn validate(package: &Package) -> Result<(), ProjectSessionPortError> {
         return Err(budget());
     }
     for asset in &package.assets {
-        for reference in &asset.references {
+        for reference in asset
+            .references
+            .iter()
+            .chain(asset.saved_images.iter().flat_map(|i| &i.references))
+        {
             let revision = identities
                 .get(&reference.asset)
                 .ok_or_else(|| invalid("package dependency is missing"))?;
-            if reference.pinned_revision.is_some() && &reference.pinned_revision != revision {
+            if reference.pinned_revision.is_some_and(|pin| {
+                if package.schema == 1 {
+                    Some(pin) != *revision
+                } else {
+                    !exact.contains(&(reference.asset, pin))
+                }
+            }) {
                 return Err(invalid("package pinned dependency version does not match"));
             }
         }
@@ -640,7 +843,13 @@ pub async fn import_resource_package(
         let auxiliary: BTreeSet<_> = package
             .assets
             .iter()
-            .flat_map(|asset| asset.blobs.iter().map(|b| b.blob))
+            .flat_map(|asset| {
+                asset
+                    .blobs
+                    .iter()
+                    .chain(asset.saved_images.iter().flat_map(|i| i.blobs.iter()))
+                    .map(|b| b.blob)
+            })
             .collect();
         for (id, bytes) in &objects {
             if !auxiliary.contains(id) {
@@ -654,6 +863,7 @@ pub async fn import_resource_package(
             );
         }
         let mut graph = ImportCandidateGraph::default();
+        graph.package_project = package.source_project;
         for asset in package.assets {
             let key = CandidateAssetKey::new(asset.source.asset.to_string()).map_err(convert)?;
             graph.package_sources.insert(key.clone(), asset.source);
@@ -667,10 +877,39 @@ pub async fn import_resource_package(
                         reference.asset,
                         reference.pinned_revision.is_some()
                     ),
-                    ImportAssetTarget::Candidate {
-                        key: target,
-                        pinned: reference.pinned_revision.is_some(),
+                    if package.schema == 2 && reference.pinned_revision.is_some() {
+                        ImportAssetTarget::CandidateRevision {
+                            key: target,
+                            source_revision: reference.pinned_revision.unwrap(),
+                        }
+                    } else {
+                        ImportAssetTarget::Candidate {
+                            key: target,
+                            pinned: reference.pinned_revision.is_some(),
+                        }
                     },
+                );
+            }
+            if !asset.saved_images.is_empty() {
+                graph.package_saved_images.insert(
+                    key.clone(),
+                    asset
+                        .saved_images
+                        .into_iter()
+                        .map(|image| ImportPackageSavedImage {
+                            revision: image.revision,
+                            hash: image.hash,
+                            document: image.document,
+                            blobs: image
+                                .blobs
+                                .into_iter()
+                                .map(|b| ImportCandidateBlob {
+                                    role: b.role,
+                                    blob: staged[&b.blob].clone(),
+                                })
+                                .collect(),
+                        })
+                        .collect(),
                 );
             }
             graph.assets.push(ImportCandidateAsset {
@@ -742,6 +981,7 @@ mod tests {
         (
             Package {
                 schema: 1,
+                source_project: None,
                 assets: vec![PackageAsset {
                     source: ImportAssetIdentity {
                         asset: ids.generate(),
@@ -755,6 +995,7 @@ mod tests {
                     raw_content: Some(hash),
                     references: vec![],
                     blobs: vec![],
+                    saved_images: Vec::new(),
                 }],
                 objects: vec![PackageObject {
                     id: hash,

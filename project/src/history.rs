@@ -12,7 +12,7 @@ use crate::{
     ProjectCommandRequest, ProjectCommandResult, ProjectCommandStatus, ProjectDiagnostic,
     ProjectDomainAdapter, ProjectErrorCode, ProjectHistoryState, ProjectResourceState,
     ProjectRevision, commit_resource_state, initialize_resource_state, prepare_commit_working_copy,
-    prepare_domain_change_set, prepare_resource_change_set, recover_resource_state,
+    prepare_resource_change_set, recover_resource_state,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -35,6 +35,8 @@ pub use entrypoint::{ProjectEntrypointPolicy, ProjectEntrypointQuery, ProjectEnt
 mod asset_query;
 #[path = "author_read.rs"]
 mod author_read;
+#[path = "extraction_prepare.rs"]
+mod extraction_prepare;
 #[path = "import_prepare.rs"]
 mod import_prepare;
 #[path = "import_staging.rs"]
@@ -1109,6 +1111,9 @@ where
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
         match &request.command {
             ProjectCommand::SaveAll => self.prepare_save_all(request, ids),
+            ProjectCommand::ExtractDomainArtifact { .. } => {
+                self.prepare_domain_extraction(request, ids).await
+            }
             ProjectCommand::DuplicateAssets { assets, .. } => {
                 self.authorize(&request.principal, "project.resource.duplicate")?;
                 self.authorize(&request.principal, "project.resource.create")?;
@@ -1183,7 +1188,29 @@ where
                 } else {
                     None
                 };
-                prepare_domain_change_set(
+                let source_bytes = self
+                    .state
+                    .working_copies
+                    .get(asset)
+                    .map(|copy| copy.bytes.as_ref().clone())
+                    .or_else(|| baseline.clone());
+                let source_bytes = match source_bytes {
+                    Some(bytes) => bytes,
+                    None => adapter.create_document(*asset)?,
+                };
+                let descriptors = crate::domain_relations::resolve_action_sources(
+                    &self.storage,
+                    &self.state,
+                    &request.principal,
+                    &self.domain_adapters,
+                    adapter.as_ref(),
+                    *asset,
+                    &source_bytes,
+                    action,
+                    &cell_storage::OperationContext::default().with_budget(64 * 1024 * 1024),
+                )
+                .await?;
+                crate::transaction::prepare_domain_change_set_with_sources(
                     &self.state,
                     *asset,
                     action,
@@ -1193,7 +1220,11 @@ where
                     &request.principal,
                     baseline,
                     ids,
+                    &descriptors,
                 )
+                .map(|change| {
+                    change.with_source_reads(&self.state.catalog, descriptors.asset_ids())
+                })
             }
             ProjectCommand::CommitWorkingCopy { asset, .. } => {
                 let adapter = self.adapter_for(*asset)?;

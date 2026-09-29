@@ -49,15 +49,39 @@ Logic 中的“局部目标”小表单提供本资源实体和 Animator 的约�
 
 ## 内嵌蓝图作者格式
 
-正式注册使用 Blueprint `definition_authoring()`、UI `behavior_authoring()`、Scene/Prefab
-`new_behavior()`：新文档分别为 schema 3/4/6。UI、Scene、Prefab 的可选定义与所属资产一起
+正式注册使用 Blueprint `reuse_authoring()`、UI `composition_authoring()`、Scene/Prefab
+`reuse_authoring()`，并注册独立 `BlueprintLibraryProjectAdapter`：新文档为 schema 4/5/7。
+旧 schema 3/4/6 仍按原 codec 保存；已有项目需要显式备份迁移。
+UI、Scene、Prefab 的可选定义或共享来源与所属资产一起
 保存、撤销与复制；公开行为及图命令由所属 Adapter 处理，不建立隐藏 Blueprint 资产。
 Controller 从完整所属文档提取指定 Definition/Graph 的只读投影，编辑仍提交同一资产。
 
-新建的空项目在发布作者资源之前通过正式迁移端口初始化到 Project epoch 10。
+新建的空项目在发布作者资源之前通过正式迁移端口初始化到 Project epoch 11。
 已有项目普通打开保持原格式；文件菜单的“升级内嵌蓝图格式（备份并归档旧历史）”
 显式准备并应用迁移。CLI/MCP 使用相同的 `domain.migration.prepare/apply`，迁移拥有备份与
 历史屏障，不能当作普通 Undo。旧格式的行为操作返回 NeedsMigration。
+
+### 资源组合、共享行为与调试
+
+左侧“UI 资源组合”面板选择授权 UI 资产，在当前界面的真实容器中插入独立资源实例。
+选中资源节点后，通过正式 `ui.resource_contract` 查询公开构造属性与内容槽；构造属性使用
+类型化草稿，确认提交一次命令，恢复默认移除覆盖。公开内容槽由实际容器的布局与基数推导；
+调用者内容保留原界面的作者身份和行为 Owner，挂入、布局和移回仍是当前界面的单次命令。
+源码入口 `ui/ui_resource_author.rs`；域格式与校验在 `editor/ui`，运行实例在 `runtime_ui_host`。
+
+“蓝图声明与实例”面板分开编辑定义、共享来源和实例 Slot。来源选择先读取授权 Library，
+带必需参数的库先建立绑定草稿，再一次提交来源与全部绑定。提取在一个 sealed Project 事务
+创建 Library 并更换宿主来源，保留原保存基线与可回退历史。共享宿主不复制或伪造作者图；
+Library 当前版本由独立资产视图编辑。源码入口 `ui/behavior_reuse.rs` 与 `ui/behavior_slots.rs`。
+声明页使用独立 Definition 上下文；没有图的 Library 也能创建函数、任务和类型，局部变量
+只针对真实存在的图。读取通过 `ui/behavior_declarations.rs` 的授权异步端口，提交通过
+原 Project prepare/apply；确认前后核验原作者游标，不创建占位作者图。
+
+底部“调试”面板可启动调试项目或当前图，在第一段 VM 执行前停住，按实际 Run / Owner /
+Invocation 选择帧、局部变量与实例变量。单步沿真实 VM 边界与租约推进，异步安装准备完成后
+消费一次许可；等待期间不恢复全局时钟。GUI 与公开调试端口共用 Kernel，私有读取需独立
+宿主授权与每次来源校验，文本及复合值默认脱敏。源码入口 `ui/debugger.rs`、
+`ui/debugger_host.rs` 与 `ui/automation_debug.rs`。当前整合验收限制见实施记录。
 
 完整设计、阶段边界和实际证据见[实施计划](../../docs/development/embedded-blueprint-implementation-plan-2026-09-29.md)
 及[实施记录](../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)。
@@ -75,7 +99,8 @@ stale。纯 Blueprint 可无窗口结束。UI、Scene、Prefab 的实例、局�
 公开跨实例接口与新增 Animator 相位查询需要 Project epoch 10 / Intent 8。接口导入包含
 Project、所属资产、Definition、Export 和稳定 Port ID，作者请求的签名通过已授权的关系读取
 验证；运行编译和调用绑定确切冻结版本。准备期 UI 只允许直接父 Owner 初始化其公开变量
-属性，挂载后再发 Ready。公开函数保持同步，跨实例 Task 与复合值按 M7 接入。
+属性，挂载后再发 Ready。公开函数保持同步；跨实例 Task、受控复合值与实例调试使用
+[M7 复用与类型合同](../../docs/architecture/embedded-blueprint-reuse-contract-2026-09-29.md)。
 
 `frozen_scene_input` 经 `SceneSnapshotReadPort` 复用原场景准备流程；未保存正文使用明确
 Author 来源及私有投影缓存身份，载荷始终读取真实发布 pin/role/hash。运行 TRS/Active 和
@@ -132,7 +157,8 @@ EditorRegistry 按 AssetKind 路由：
 文件菜单提供“将选中资源设为主入口”和“清空项目主入口”。选择当前项目的一份
 Blueprint、UI 或 Scene 后，经确切项目版本的 `SetEntrypoint` 修改 `main`，与 Agent/CLI
 共用类型政策、授权和全局历史。最新入口通过 Project 的版本绑定查询读取，不从打开时
-缓存 Manifest 推断；本项设置能力不表示三类应用运行宿主已全部接通。
+缓存 Manifest 推断；三类运行入口共用冻结、编译、安装与停止生命周期，具体结果通过
+运行面板和公开运行观察端口读取。
 
 TitleBar 中槽显示活动文档身份。UI 与 Blueprint 工具按运行、保存／撤销／重做、视图三组排列，
 缩小与放大之间提供实际倍率输入框，支持 Enter／失焦确认及 Esc 取消，fit 使用正式图标资源。
@@ -581,13 +607,13 @@ Blueprint 缓存/动态绘制的颜色契约与跨格式像素回归见
 本轮作者编辑、Native / Web 及实际 MCP 验收见[编辑能力与 AI 接入验收](../../docs/development/editor-authoring-ai-access-acceptance-2026-09-28.md)。
 运行中应用的默认只读端点、写委派、CLI / stdio MCP、预览操作及客户端配置见[自动化接口](docs/automation.md)。
 
-## UI 逻辑与独立应用运行（M4）
+## UI 逻辑与独立应用运行
 
 UI 作者文档的 Layout/Logic 独立于 Design/Preview。App 中 `UiEditorDocument` 组合
 两份独立前端，Logic 使用所属 UI 的完整 Definition/Graph；属性事件入口使用正式
 `behavior.event_handler_ensure` 一次事务，然后导航至返回的资源内图。布局/逻辑切换
 取消未确认 Draft，已确认请求继续消费。普通画幅预览仍是原有布局交互；蓝图行为执行
-通过“运行项目”的冻结 main 入口，当前支持 UI 与创建 UI 的 Blueprint；Scene 宿主在 M5 接入。
+通过“运行项目”的冻结 main 入口，支持 UI、Blueprint 与 Scene / Prefab 宿主。
 
 “运行”菜单的项目 Start/Pause/Resume/Stop 由 App Control 管理。中央运行视图拥有独立
 RunSession 与 RuntimeUiHost，作者页签切换或关闭不终止运行。停止项目/切换 Session
@@ -603,3 +629,31 @@ UiCreate 准备、UiMount 成功才 Ready，挂载/关闭在 VM 安全点完成�
 当前 Native 内部 AX 代理、安全密码载荷宿主及退休后无 preedit 来源的 IME direct commit
 兼容事项见[实施记录](../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)。
 运行区域明确声明这些限制，没有把外层 Group 观察冒充内部控件可操作能力。
+
+## 共享蓝图库、资源组合与运行调试（M7）
+
+UI5 / Scene7 / Prefab7 / BP4 作者正文通过同一 Project Adapter 接入共享
+`cell.blueprint_library`，代码来源与宿主 Slot、参数和局部绑定分开。来源提取、切换、声明、
+类型与图局部变量、UI 资源组合均使用正式 Project Command；GUI、CLI 与 MCP 共用权限、
+Revision、Diff、历史和保存路径。新格式要求 epoch 11 / Intent 9，旧项目只通过显式迁移升级。
+
+运行内核支持实例隔离、受控 Array / Struct / Enum、跨 Owner Task、公开 UI Slot 和
+真实 VM 栈调试。暂停时的单步与异步安装使用完整任务租约和一次性许可，不临时全局恢复运行。
+私有调试读取独立授权并隐藏文本、复合值和活对象；公开 run.observe 不返回私有变量。
+回执 get / wait / ack 的读取故障保留原操作 ID，Unknown 不能据此重新提交写请求。
+
+当前完整 App 单测 593 通过、0 失败、22 忽略；Project 较早完整回归 287 通过、1 忽略。
+后续窄修分别通过相关回归与 Native/wasm all-targets 检查。隔离 QA 使用公开 Command 导入
+用户 GLB、迁移必要 Prefab、保存双 UI/双模型控制作品；源码未成为作者命令的构造依据。
+目标节点输入租约保留完整身份及原 Owner 租约的严格兼容。Native 已实测 A/B 播放、
+暂停、变速、定位、重置、四阶段文本和状态隔离；独立刷新运行超过 460 秒无诊断。
+双模型经过公开尺度查询与场景平移，Native 视觉复核无重叠。保存、退出、重开后完整
+身份和全部属性一致，重开后的 A 控制也通过；运行输入未改变作者历史。
+
+公开调试已实测启动入口暂停、精确任务/调用选择、调用栈和变量脱敏、断点、步入、
+异步步过、步出、继续、取消及旧租约拒绝；异步 UI 创建后左右 UI 均 Ready、诊断为空。
+GUI 调试面板的 Run/Owner/Invocation 和控制已作 Native 视觉复核；较小 Dock 下的栈和
+变量正文仍需用户手工查看。Web 完成 wasm 编译检查，未将浏览器实际运行视为通过。
+隔离作品 `/tmp/cell-embedded-m0-qa.cell` 已保存为 ProjectRevision 595，当前原生包留有
+双 UI 的普通 Run 供手工验收；真实用户 `wcr.cell` 未改写。
+实际证据和仍未验收事项见[实施记录](../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)。

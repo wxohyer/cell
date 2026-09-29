@@ -62,6 +62,8 @@
           <ActivityItem key="scene-hierarchy-view" label="Scene Hierarchy" icon-ref="cell/editor/scene-hierarchy"/>
           <ActivityItem key="ui-hierarchy-view" label="UI Hierarchy" icon-ref="cell/editor/ui-hierarchy"/>
           <ActivityItem key="blueprint-hierarchy-view" label="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy"/>
+          <ActivityItem key="ui-resource-author" label="UI 资源组合" icon-ref="cell/navigation/layout-grid"/>
+          <ActivityItem key="behavior-reuse" label="蓝图声明与实例" icon-ref="cell/resources/blueprint-scene"/>
           <ActivityItem key="project" label="项目资源" target="panel" icon-ref="cell/resources/project-identity-thumbnail"/>
           <ActivityItem key="user" label="用户" group="global" order="0" icon-ref="cell/navigation/user"/>
           <ActivityItem key="settings" label="设置" group="global" order="1" icon-ref="cell/editor/settings"/>
@@ -84,6 +86,10 @@
           <SideBarPage key="blueprint-library-view" title="节点库" icon-ref="cell/navigation/layout-grid">
             <!-- blueprint-library-template -->
           </SideBarPage>
+          <SideBarPage key="ui-resource-author" title="资源组合" movable="true" icon-ref="cell/navigation/layout-grid"><OverlayPanel id="ui-resource-author-panel"/></SideBarPage>
+          <SideBarPage key="behavior-reuse" title="声明" movable="true" icon-ref="cell/resources/blueprint-scene">
+            <OverlayPanel id="behavior-reuse-panel"/>
+          </SideBarPage>
         </SideBarHost>
       </PrimarySideBar>
       <EditorArea>
@@ -105,6 +111,9 @@
         <SideBarHost id="panel-host" class="ce-project-panel" selected-key="project">
           <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/resources/project-identity-thumbnail">
             <ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/>
+          </SideBarPage>
+          <SideBarPage key="debugger" title="调试" movable="true" icon-ref="cell/actions/play">
+            <OverlayPanel id="runtime-debugger-panel"/>
           </SideBarPage>
         </SideBarHost>
       </PanelRegion>

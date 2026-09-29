@@ -77,6 +77,8 @@ pub struct UiCommandEvent {
 pub enum UiEventKind {
     Pointer(PointerEvent),
     Wheel(UiWheelEvent),
+    /// Device-independent keyboard-focus traversal, delegated before the outer ring.
+    FocusNavigation(input::UiFocusNavigation),
     Key(UiKeyEvent),
     Text(UiTextEvent),
     Ime(UiImeEvent),

@@ -55,7 +55,8 @@ impl Automation {
                 .map_err(BridgeError::from)?
                 .generation,
         );
-        if matches!(intent,RuntimeIntent::Start{expected_revision} if expected_revision!=revision) {
+        if matches!(intent,RuntimeIntent::Start{expected_revision,..} if expected_revision!=revision)
+        {
             return Err(BridgeError::new(
                 "revision_conflict",
                 "start requires the exact current project revision",
@@ -73,6 +74,17 @@ impl Automation {
         }
         let project = session.manifest().project_id;
         let generation = ctx.session_generation;
+        let operation_context = cell_storage::OperationContext::default()
+            .with_priority(cell_storage::OperationPriority::High);
+        self.runtime_preflights.insert(
+            request_id.clone(),
+            (
+                generation,
+                access.as_ref().map(|access| access.run),
+                project,
+                operation_context.clone(),
+            ),
+        );
         self.receipts.insert(
             request_id.clone(),
             Receipt {
@@ -82,6 +94,16 @@ impl Automation {
                 changed: Instant::now(),
             },
         );
+        if let RuntimeIntent::Debug { control } = &intent {
+            self.private_debug_receipts.insert(
+                request_id.clone(),
+                PrivateDebugReceipt {
+                    run: control.run(),
+                    generation,
+                    host_generation: control.lease().map(|lease| lease.host_generation),
+                },
+            );
+        }
         self.in_flight = true;
         self.mutating = false; // Runtime effects never hold author writer/History busy.
         let (tx, wake, id, operation) = (
@@ -93,6 +115,9 @@ impl Automation {
         std::thread::spawn(move || {
             let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 pollster::block_on(async {
+                    operation_context
+                        .check(0)
+                        .map_err(|error| BridgeError::new("cancelled", error.to_string()))?;
                     if let Some(access) = &access {
                         for asset in access
                             .assets
@@ -100,22 +125,31 @@ impl Automation {
                             .copied()
                             .collect::<std::collections::BTreeSet<_>>()
                         {
-                            session
-                                .read_asset_metadata(project, asset, revision)
-                                .await
-                                .map_err(BridgeError::from)?;
-                        }
-                    } else {
-                        // No live run. Query main policy and assignment via the formal authorized port.
-                        session
-                            .query_entrypoint(cell_project::ProjectEntrypointQuery {
-                                project,
-                                expected_revision: revision,
-                                role: "main".into(),
+                            crate::run_input::read_with_backoff(&operation_context, || {
+                                session.read_asset_metadata(project, asset, revision)
                             })
                             .await
                             .map_err(BridgeError::from)?;
+                            operation_context.check(0).map_err(|error| {
+                                BridgeError::new("cancelled", error.to_string())
+                            })?;
+                        }
+                    } else {
+                        // No live run. Query main policy and assignment via the formal authorized port.
+                        let query = cell_project::ProjectEntrypointQuery {
+                            project,
+                            expected_revision: revision,
+                            role: "main".into(),
+                        };
+                        crate::run_input::read_with_backoff(&operation_context, || {
+                            session.query_entrypoint(query.clone())
+                        })
+                        .await
+                        .map_err(BridgeError::from)?;
                     }
+                    operation_context
+                        .check(0)
+                        .map_err(|error| BridgeError::new("cancelled", error.to_string()))?;
                     Ok(())
                 })
             }))
@@ -152,6 +186,76 @@ mod tests {
     use cell_project::{
         DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator, ProjectStoreProvider,
     };
+    #[test]
+    fn runtime_preflight_uses_one_context_and_retirement_cancels_original_operation() {
+        let (_temp, session, mut app) = fixture();
+        let generation = 0;
+        let id = uuid::Uuid::new_v4().to_string();
+        let revision = cell_project::ProjectRevision::new(
+            session.current_explorer_snapshot().unwrap().generation,
+        );
+        app.start_runtime(
+            RuntimeIntent::Start {
+                debug: false,
+                expected_revision: revision,
+            },
+            id.clone(),
+            &context(&session, generation, None),
+        )
+        .unwrap();
+        let token = app.runtime_preflights[&id].3.cancellation.clone();
+        app.pump(context(&session, 1, None), &mut |_| {
+            panic!("retired preflight must not call Host or restart")
+        });
+        assert!(token.is_cancelled());
+        drain(&mut app, &session, 1, None, &mut |_| {
+            panic!("cancelled preflight must not perform an effect")
+        });
+        assert!(!app.runtime_preflights.contains_key(&id));
+        assert!(
+            matches!(&app.receipts[&id].state,OperationState::Failed{error} if matches!(error.code.as_str(),"cancelled"|"instance_changed"))
+        );
+        assert_eq!(app.receipts[&id].generation, generation);
+        assert_eq!(
+            session.current_explorer_snapshot().unwrap().generation,
+            revision.value()
+        );
+    }
+    #[test]
+    fn runtime_preflight_retired_run_cancels_without_cancelling_other_contexts() {
+        let (_temp, session, mut app) = fixture();
+        let mut ids = SystemIdGenerator;
+        let old = ids.generate();
+        let current = ids.generate();
+        let retired = cell_storage::OperationContext::default();
+        let active = cell_storage::OperationContext::default();
+        app.runtime_preflights.insert(
+            "old".into(),
+            (0, Some(old), session.manifest().project_id, retired.clone()),
+        );
+        app.runtime_preflights.insert(
+            "current".into(),
+            (
+                0,
+                Some(current),
+                session.manifest().project_id,
+                active.clone(),
+            ),
+        );
+        app.pump(
+            context(
+                &session,
+                0,
+                Some(RuntimeAccess {
+                    run: current,
+                    assets: vec![],
+                }),
+            ),
+            &mut |_| panic!("metadata retirement must not execute Host"),
+        );
+        assert!(retired.cancellation.is_cancelled());
+        assert!(!active.cancellation.is_cancelled());
+    }
     fn fixture() -> (tempfile::TempDir, ProjectSessionHandle, Automation) {
         let tmp = tempfile::tempdir().unwrap();
         let session = pollster::block_on(
@@ -201,6 +305,7 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         app.start_runtime(
             RuntimeIntent::Start {
+                debug: false,
                 expected_revision: revision,
             },
             id.clone(),
@@ -225,6 +330,7 @@ mod tests {
         assert_eq!(
             app.start_runtime(
                 RuntimeIntent::Start {
+                    debug: false,
                     expected_revision: revision
                 },
                 id.clone(),
@@ -321,6 +427,7 @@ mod tests {
         assert_eq!(
             app.start_runtime(
                 RuntimeIntent::Start {
+                    debug: false,
                     expected_revision: cell_project::ProjectRevision::new(0)
                 },
                 uuid::Uuid::new_v4().to_string(),

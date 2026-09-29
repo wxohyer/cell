@@ -327,11 +327,23 @@ pub(crate) async fn query<S: AsyncStorage>(
         || crate::external_plan::authorize(state, principal, "project.domain.edit", Some(asset.id))
             .is_err();
     let schema = adapter.operation_schema()?;
-    let mut snapshot = adapter.query_snapshot_with_project(
+    let sources = crate::domain_relations::resolve_query_sources(
+        storage,
+        state,
+        principal,
+        adapters,
+        adapter.as_ref(),
+        asset.id,
+        &bytes,
+        &OperationContext::default().with_budget(MAX_DOCUMENT),
+    )
+    .await?;
+    let mut snapshot = adapter.query_snapshot_with_sources(
         state.catalog.project_id,
         asset.id,
         &bytes,
         document_revision,
+        &sources,
     )?;
     if snapshot.nodes.len() > 100_000 {
         return Err(budget());
@@ -382,6 +394,7 @@ pub(crate) async fn query<S: AsyncStorage>(
             revision,
             document_revision,
             BlobId::for_bytes(&bytes),
+            sources.query_fingerprint()?,
             principal,
             mode,
             &filter,
@@ -423,7 +436,7 @@ pub(crate) async fn query<S: AsyncStorage>(
         .len();
     let mut kept = 0;
     for node in &mut snapshot.nodes {
-        node.state.read_only = read_only;
+        node.state.read_only |= read_only;
         node.state.status = Some(
             if dirty {
                 "project.dirty"
@@ -709,3 +722,7 @@ mod document_read_tests {
         });
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "source_query_tests.rs"]
+mod source_query_tests;

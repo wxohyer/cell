@@ -723,11 +723,22 @@ pub fn pin_color(data_type: PinType) -> Color32 {
         PinType::Any => Color32::from_rgb(82, 176, 230),
         PinType::Handle => Color32::from_rgb(166, 120, 226),
         PinType::Resource => Color32::from_rgb(220, 172, 87),
+        PinType::NamedType(_) => Color32::from_rgb(56, 184, 166),
+        PinType::ImportedType { .. } => Color32::from_rgb(111, 197, 185),
     }
 }
 
 pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
     let color = match template {
+        NodeTemplate::ArrayMake
+        | NodeTemplate::ArrayGet
+        | NodeTemplate::ArraySet
+        | NodeTemplate::StructMake
+        | NodeTemplate::StructGet
+        | NodeTemplate::StructSet
+        | NodeTemplate::EnumConst
+        | NodeTemplate::EnumIs => Color32::from_rgb(56, 115, 127),
+        NodeTemplate::ForEach => Color32::from_rgb(52, 71, 94),
         NodeTemplate::BeginPlay => Color32::from_rgb(142, 40, 49),
         NodeTemplate::Branch => Color32::from_rgb(52, 71, 94),
         NodeTemplate::Boolean => Color32::from_rgb(94, 54, 57),
@@ -743,7 +754,10 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         NodeTemplate::PrintString => Color32::from_rgb(98, 61, 124),
         NodeTemplate::Delay => Color32::from_rgb(118, 82, 37),
         NodeTemplate::FormatText | NodeTemplate::Append => Color32::from_rgb(53, 103, 138),
-        NodeTemplate::GetVariable | NodeTemplate::SetVariable => Color32::from_rgb(37, 111, 101),
+        NodeTemplate::GetLocal
+        | NodeTemplate::SetLocal
+        | NodeTemplate::GetVariable
+        | NodeTemplate::SetVariable => Color32::from_rgb(37, 111, 101),
         NodeTemplate::SelfValue | NodeTemplate::OwnerValue | NodeTemplate::GetBinding => {
             Color32::from_rgb(47, 76, 129)
         }

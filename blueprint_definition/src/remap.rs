@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub struct BehaviorIdentityMap {
+    pub types: BTreeMap<TypeId, TypeId>,
+    pub fields: BTreeMap<FieldId, FieldId>,
+    pub variants: BTreeMap<VariantId, VariantId>,
     pub node_graphs: BTreeMap<NodeId, GraphId>,
     pub pin_nodes: BTreeMap<BlueprintPinId, NodeId>,
     pub port_owners: BTreeMap<PortId, PortOwner>,
@@ -13,6 +16,7 @@ pub struct BehaviorIdentityMap {
     pub nodes: BTreeMap<NodeId, NodeId>,
     pub pins: BTreeMap<BlueprintPinId, BlueprintPinId>,
     pub variables: BTreeMap<VariableId, VariableId>,
+    pub locals: BTreeMap<LocalVariableId, LocalVariableId>,
     pub events: BTreeMap<EventId, EventId>,
     pub exports: BTreeMap<ExportId, ExportId>,
     pub ports: BTreeMap<PortId, PortId>,
@@ -40,6 +44,31 @@ impl BehaviorIdentityMap {
             };
         }
         Ok(Self {
+            locals: map!(
+                definition
+                    .graphs
+                    .iter()
+                    .flat_map(|g| g.locals.iter())
+                    .map(|v| v.id),
+                "local"
+            ),
+            types: map!(definition.types.iter().map(|t| t.id), "type"),
+            fields: map!(
+                definition.types.iter().flat_map(|t| match &t.body {
+                    TypeDeclarationKind::Struct { fields } =>
+                        fields.iter().map(|f| f.id).collect::<Vec<_>>(),
+                    _ => vec![],
+                }),
+                "field"
+            ),
+            variants: map!(
+                definition.types.iter().flat_map(|t| match &t.body {
+                    TypeDeclarationKind::Enum { variants } =>
+                        variants.iter().map(|v| v.id).collect::<Vec<_>>(),
+                    _ => vec![],
+                }),
+                "variant"
+            ),
             node_graphs: definition
                 .graphs
                 .iter()
@@ -125,8 +154,32 @@ impl BehaviorIdentityMap {
             import.id = mapped(&self.imports, import.id)?;
             import.binding = mapped(&self.bindings, import.binding)?;
         }
+        for declaration in &mut target.definition.types {
+            declaration.id = mapped(&self.types, declaration.id)?;
+            match &mut declaration.body {
+                TypeDeclarationKind::Array { element, .. } => {
+                    *element = self.remap_type(*element)?
+                }
+                TypeDeclarationKind::Struct { fields } => {
+                    for f in fields {
+                        f.id = mapped(&self.fields, f.id)?;
+                        f.data_type = self.remap_type(f.data_type)?;
+                    }
+                }
+                TypeDeclarationKind::Enum { variants } => {
+                    for v in variants {
+                        v.id = mapped(&self.variants, v.id)?;
+                    }
+                }
+            }
+        }
         for graph in &mut target.definition.graphs {
             graph.id = mapped(&self.graphs, graph.id)?;
+            for local in &mut graph.locals {
+                local.id = mapped(&self.locals, local.id)?;
+                local.data_type = self.remap_type(local.data_type)?;
+                self.remap_value(&mut local.default)?;
+            }
             for node in &mut graph.data.nodes {
                 node.id = mapped(&self.nodes, node.id)?;
                 match &mut node.property {
@@ -138,6 +191,24 @@ impl BehaviorIdentityMap {
                             p.event = Some(mapped(&self.events, id)?);
                         }
                     }
+                    NodeProperty::Type(ty) => *ty = self.remap_type(*ty)?,
+                    NodeProperty::Collection(p) => {
+                        if let Some(ty) = p.ty {
+                            p.ty = Some(self.remap_type(ty)?);
+                        }
+                        if matches!(p.ty, Some(PinType::NamedType(_))) {
+                            if let Some(id) = p.field {
+                                p.field = Some(mapped(&self.fields, id)?);
+                            }
+                            if let Some(id) = p.variant {
+                                p.variant = Some(mapped(&self.variants, id)?);
+                            }
+                        }
+                        if let Some(id) = p.body {
+                            p.body = Some(mapped(&self.exports, id)?);
+                        }
+                    }
+                    NodeProperty::Local(Some(id)) => *id = mapped(&self.locals, *id)?,
                     NodeProperty::Variable(Some(id)) => *id = mapped(&self.variables, *id)?,
                     NodeProperty::Event(Some(id)) => *id = mapped(&self.events, *id)?,
                     NodeProperty::Parameter(Some(id)) => *id = mapped(&self.ports, *id)?,
@@ -146,6 +217,11 @@ impl BehaviorIdentityMap {
                     _ => {}
                 }
                 for pin in &mut node.dynamic_pins {
+                    if !matches!(node.property, NodeProperty::PublicInterface(_))
+                        || matches!(pin.data_type, PinType::ImportedType { .. })
+                    {
+                        pin.data_type = self.remap_type(pin.data_type)?;
+                    }
                     if let Some(id) = pin
                         .port
                         .filter(|_| !matches!(node.property, NodeProperty::PublicInterface(_)))
@@ -169,20 +245,17 @@ impl BehaviorIdentityMap {
                 edge.to_pin = mapped(&self.pins, edge.to_pin)?;
             }
         }
-        let remap_value = |value: &mut AuthorValue| -> Result<(), DefinitionError> {
-            if let AuthorValue::Binding(id) = value {
-                *id = mapped(&self.bindings, *id)?;
-            }
-            Ok(())
-        };
+        let remap_value = |value: &mut AuthorValue| self.remap_value(value);
         for variable in &mut target.definition.variables {
             variable.id = mapped(&self.variables, variable.id)?;
+            variable.data_type = self.remap_type(variable.data_type)?;
             remap_value(&mut variable.default)?;
         }
         for event in &mut target.definition.events {
             event.id = mapped(&self.events, event.id)?;
             for port in &mut event.parameters {
                 port.id = mapped(&self.ports, port.id)?;
+                port.data_type = self.remap_type(port.data_type)?;
             }
         }
         for export in &mut target.definition.interfaces {
@@ -201,6 +274,7 @@ impl BehaviorIdentityMap {
                 .transpose()?;
             for port in export.inputs.iter_mut().chain(&mut export.outputs) {
                 port.id = mapped(&self.ports, port.id)?;
+                port.data_type = self.remap_type(port.data_type)?;
             }
         }
         for handler in &mut target.definition.handlers {
@@ -324,4 +398,108 @@ impl BehaviorIdentityMap {
         }
         result
     }
+}
+
+impl BehaviorIdentityMap {
+    pub fn remap_type(&self, ty: PinType) -> Result<PinType, DefinitionError> {
+        Ok(match ty {
+            PinType::NamedType(id) => {
+                PinType::NamedType(*self.types.get(&id).ok_or(DefinitionError::InvalidValue)?)
+            }
+            PinType::ImportedType { import, type_id } => PinType::ImportedType {
+                import: *self
+                    .imports
+                    .get(&import)
+                    .ok_or(DefinitionError::InvalidValue)?,
+                type_id,
+            },
+            _ => ty,
+        })
+    }
+    pub fn remap_value(&self, value: &mut AuthorValue) -> Result<(), DefinitionError> {
+        let mut work = vec![value];
+        while let Some(value) = work.pop() {
+            match value {
+                AuthorValue::Binding(id) => {
+                    *id = *self
+                        .bindings
+                        .get(id)
+                        .ok_or(DefinitionError::InvalidBinding)?
+                }
+                AuthorValue::Array { ty, items } => {
+                    *ty = self.remap_type(*ty)?;
+                    work.extend(items.iter_mut());
+                }
+                AuthorValue::Struct { ty, fields } => {
+                    let local = matches!(ty, PinType::NamedType(_));
+                    *ty = self.remap_type(*ty)?;
+                    if local {
+                        let mut mapped = BTreeMap::new();
+                        for (id, value) in std::mem::take(fields) {
+                            mapped.insert(
+                                *self.fields.get(&id).ok_or(DefinitionError::InvalidValue)?,
+                                value,
+                            );
+                        }
+                        *fields = mapped;
+                    }
+                    work.extend(fields.values_mut());
+                }
+                AuthorValue::Enum { ty, variant } => {
+                    let local = matches!(ty, PinType::NamedType(_));
+                    *ty = self.remap_type(*ty)?;
+                    if local {
+                        *variant = *self
+                            .variants
+                            .get(variant)
+                            .ok_or(DefinitionError::InvalidValue)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Declaration IDs are derived by the same role keys as the complete identity map.
+/// This does not construct a fake definition/signature just to remap slot values.
+pub fn remap_declaration_literal(
+    value: &mut AuthorValue,
+    namespace: CellId,
+) -> Result<(), DefinitionError> {
+    let remap_type = |ty| match ty {
+        PinType::NamedType(id) => Ok(PinType::NamedType(copied_behavior_identity(
+            namespace, "type", id,
+        ))),
+        PinType::ImportedType { .. } => Err(DefinitionError::InvalidDeclaration(
+            "imported literal needs its foreign declaration source map".into(),
+        )),
+        _ => Ok(ty),
+    };
+    let mut work = vec![value];
+    while let Some(value) = work.pop() {
+        match value {
+            AuthorValue::Binding(id) => *id = copied_behavior_identity(namespace, "binding", *id),
+            AuthorValue::Array { ty, items } => {
+                *ty = remap_type(*ty)?;
+                work.extend(items.iter_mut());
+            }
+            AuthorValue::Struct { ty, fields } => {
+                *ty = remap_type(*ty)?;
+                let mut mapped = BTreeMap::new();
+                for (id, value) in std::mem::take(fields) {
+                    mapped.insert(copied_behavior_identity(namespace, "field", id), value);
+                }
+                *fields = mapped;
+                work.extend(fields.values_mut());
+            }
+            AuthorValue::Enum { ty, variant } => {
+                *ty = remap_type(*ty)?;
+                *variant = copied_behavior_identity(namespace, "variant", *variant);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }

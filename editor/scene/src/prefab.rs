@@ -32,9 +32,17 @@ pub struct PrefabProjectAdapter {
     gaussian: bool,
     behavior: bool,
     public_interfaces: bool,
+    reuse: bool,
 }
 impl PrefabProjectAdapter {
     /// Opt into schema 6 author behavior; existing adapters retain their migration targets.
+    /// Explicit Scene/Prefab 7 authoring. Older images retain their own codec until migration.
+    pub fn reuse_authoring() -> Self {
+        Self {
+            reuse: true,
+            ..Self::public_interface_authoring()
+        }
+    }
     pub fn public_interface_authoring() -> Self {
         Self {
             public_interfaces: true,
@@ -48,6 +56,7 @@ impl PrefabProjectAdapter {
             gaussian: true,
             behavior: true,
             public_interfaces: false,
+            reuse: false,
         }
     }
 
@@ -58,6 +67,7 @@ impl PrefabProjectAdapter {
             gaussian: false,
             behavior: false,
             public_interfaces: false,
+            reuse: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -67,6 +77,7 @@ impl PrefabProjectAdapter {
             gaussian: false,
             behavior: false,
             public_interfaces: false,
+            reuse: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -76,6 +87,7 @@ impl PrefabProjectAdapter {
             gaussian: false,
             behavior: false,
             public_interfaces: false,
+            reuse: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -85,6 +97,7 @@ impl PrefabProjectAdapter {
             gaussian: true,
             behavior: false,
             public_interfaces: false,
+            reuse: false,
         }
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -102,13 +115,27 @@ impl PrefabProjectAdapter {
         prefab: &PrefabDocument,
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        self.snapshot_with_source(asset, prefab, revision, None)
+    }
+    fn snapshot_with_source(
+        &self,
+        asset: AssetId,
+        prefab: &PrefabDocument,
+        revision: u64,
+        resolved: Option<blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition<'_>>,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
         let adapter = if self.behavior {
             SceneProjectAdapter::new_behavior()
         } else {
             SceneProjectAdapter::new()
         };
-        let mut snapshot =
-            adapter.query_snapshot_for_owner(asset, &prefab.scene, revision, true)?;
+        let mut snapshot = adapter.query_snapshot_for_owner_with_source(
+            asset,
+            &prefab.scene,
+            revision,
+            true,
+            resolved,
+        )?;
         snapshot.domain = "cell.prefab".parse().unwrap();
         for node in &mut snapshot.nodes {
             let is_root_entity = node.reference == crate::entity_ref(asset, prefab.root);
@@ -165,7 +192,9 @@ impl PrefabProjectAdapter {
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
-        if self.public_interfaces {
+        if self.reuse {
+            11
+        } else if self.public_interfaces {
             10
         } else if self.behavior {
             9
@@ -205,8 +234,9 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         } else {
             cell_project::ProjectDomainRelationCheck::Complete
         };
+        let attachment = crate::attachment::validate_resolved(asset, &scene, true, descriptors)?;
         Ok(blueprint_editor::public_interface::merge_relation_checks([
-            a, b, behavior,
+            a, b, behavior, attachment,
         ]))
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
@@ -223,16 +253,19 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
                 .as_ref()
                 .map(|behavior| blueprint_editor::required_behavior_epoch(&behavior.definition))
                 .unwrap_or(8),
+            7 => 11,
             _ => unreachable!("validated schema"),
         })
     }
     fn migrate_document(
         &self,
-        _asset: AssetId,
+        asset: AssetId,
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         let before = self.decode(bytes)?;
-        let Some(after) = (if self.behavior {
+        let Some(after) = (if self.reuse {
+            before.migrate_reuse(crate::behavior::migration_slot(asset, &before.scene))
+        } else if self.behavior {
             before.migrate_behavior()
         } else if self.gaussian {
             before.migrate_gaussian()
@@ -289,6 +322,18 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
     }
     fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
         let mut schema = crate::discovery::schema();
+        let attached = blueprint_editor::attachment_authoring::attachment_operation_schema();
+        for operation in attached.operations {
+            if let Some(existing) = schema
+                .operations
+                .iter_mut()
+                .find(|entry| entry.action.operation == operation.action.operation)
+            {
+                existing.target_kinds.extend(operation.target_kinds);
+            } else {
+                schema.operations.push(operation);
+            }
+        }
         if !self.behavior {
             schema.operations.retain(|operation| {
                 !operation.action.operation.as_str().starts_with("behavior.")
@@ -313,6 +358,100 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
             translate_action(&mut op.action, "scene", "prefab");
         }
         Ok(schema)
+    }
+    fn action_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        request: &SemanticActionRequest,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let scene = &document.scene;
+        if scene.schema_version == 7 {
+            let current = self.query_source_requirements(asset, bytes, descriptors)?;
+            let requested =
+                blueprint_editor::attachment_authoring::requested_attachment_source_requirements(
+                    request,
+                    descriptors,
+                    &crate::behavior::SceneBehaviorHost {
+                        asset: Some(asset),
+                        scene,
+                        is_prefab: true,
+                    },
+                    crate::behavior::project_reference,
+                )?;
+            Ok(blueprint_editor::public_interface::merge_relation_checks([
+                current, requested,
+            ]))
+        } else {
+            Ok(cell_project::ProjectDomainRelationCheck::Complete)
+        }
+    }
+    fn query_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        let prefab = self.decode(bytes)?;
+        let scene = &prefab.scene;
+        if let Some(behavior) = &scene.behavior {
+            return blueprint_editor::public_interface::validate_interface_imports(
+                behavior,
+                descriptors,
+                crate::behavior::project_reference,
+            );
+        }
+        crate::attachment::validate_resolved(asset, &scene, true, descriptors)
+    }
+    fn query_snapshot_with_sources(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let prefab = self.decode(bytes)?;
+        let scene = &prefab.scene;
+        let source = crate::attachment::resolved_source(&scene, descriptors)?;
+        let resolved = crate::attachment::borrowed_source(source.as_ref());
+        let mut snapshot = self.snapshot_with_source(asset, &prefab, revision, resolved)?;
+        crate::attachment::enrich_query(&mut snapshot, project, asset, &scene, source.as_ref());
+        Ok(snapshot)
+    }
+    fn prepare_extraction(
+        &self,
+        context: &cell_project::ProjectDomainExtractionContext,
+        input: cell_project::ProjectDomainExtractionInput<'_>,
+        _descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainExtraction, ProjectCommandError> {
+        let mut prefab = self.decode(input.current)?;
+        let before = self.snapshot(context.owner, &prefab, context.expected_owner_revision)?;
+        let library = crate::attachment::extract(context, input.request, &mut prefab.scene, true)?;
+        let after = self.snapshot_with_source(
+            context.owner,
+            &prefab,
+            context
+                .expected_owner_revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("revision exhausted"))?,
+            Some(
+                blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition {
+                    document: context.new_asset.into_raw(),
+                    definition: &library.definition,
+                },
+            ),
+        )?;
+        crate::attachment::extraction_result(
+            context,
+            input,
+            self.encode(&prefab)?,
+            &library,
+            &before,
+            &after,
+        )
     }
     fn query_snapshot_with_project(
         &self,
@@ -352,7 +491,12 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
     }
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         let mut prefab = PrefabDocument::new(asset, "Prefab");
-        if self.behavior {
+        if self.reuse {
+            prefab = prefab
+                .migrate_reuse(crate::behavior::migration_slot(asset, &prefab.scene))
+                .map_err(prefab_error)?
+                .unwrap();
+        } else if self.behavior {
             prefab = prefab.migrate_behavior().map_err(prefab_error)?.unwrap();
         }
         self.encode(&prefab)
@@ -368,9 +512,21 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        self.apply_action_with_sources(asset, bytes, revision, request, &Default::default())
+    }
+    fn apply_action_with_sources(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         cell_project::validate_domain_request(&self.operation_schema()?, request)?;
         let before = self.decode(bytes)?;
-        let before_snapshot = self.snapshot(asset, &before, revision)?;
+        let source = crate::attachment::resolved_source(&before.scene, descriptors)?;
+        let resolved = crate::attachment::borrowed_source(source.as_ref());
+        let before_snapshot = self.snapshot_with_source(asset, &before, revision, resolved)?;
         let target = before_snapshot
             .nodes
             .iter()
@@ -408,9 +564,43 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
             SceneProjectAdapter::new()
         };
         let mut after = before;
-        adapter.edit_document_for_owner(asset, &mut after.scene, revision, &translated, true)?;
+        if translated.operation.as_str() == "behavior.source_set" && after.scene.schema_version == 7
+        {
+            let applied =
+                blueprint_editor::attachment_authoring::apply_attachment_request_with_sources(
+                    asset.into_raw(),
+                    revision,
+                    after.scene.attachment.as_ref(),
+                    &translated,
+                    descriptors,
+                    &crate::behavior::SceneBehaviorHost {
+                        asset: Some(asset),
+                        scene: &after.scene,
+                        is_prefab: true,
+                    },
+                    crate::behavior::project_reference,
+                )?;
+            after.scene.attachment = applied.attachment;
+        } else {
+            adapter.edit_document_for_owner_with_source(
+                asset,
+                &mut after.scene,
+                revision,
+                &translated,
+                true,
+                resolved,
+            )?;
+        }
         after.validate().map_err(prefab_error)?;
-        let after_snapshot = self.snapshot(asset, &after, revision + 1)?;
+        let next_source = crate::attachment::resolved_source(&after.scene, descriptors)?;
+        let after_snapshot = self.snapshot_with_source(
+            asset,
+            &after,
+            revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("revision exhausted"))?,
+            crate::attachment::borrowed_source(next_source.as_ref()),
+        )?;
         Ok(ProjectDomainApplyResult {
             bytes: self.encode(&after)?,
             diff: diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?,
@@ -455,6 +645,52 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         self.encode(&prefab)
     }
 
+    fn duplicate_document_with_sources(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+        sources: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut prefab = self.decode(bytes)?;
+        let adapter = SceneProjectAdapter::reuse_authoring();
+        prefab.scene = adapter.decode(&adapter.duplicate_with_identity_sources(
+            source,
+            destination,
+            &adapter.encode(&prefab.scene)?,
+            identities,
+            Some(sources),
+        )?)?;
+        prefab.root = prefab.scene.roots[0];
+        self.encode(&prefab)
+    }
+    fn prepare_package_document_with_sources(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &cell_project::ImportDocumentContext<'_>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
+        sources: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !context.blobs.is_empty() {
+            return Err(invalid("Prefab package cannot include opaque blobs"));
+        }
+        if self
+            .referenced_assets(bytes)?
+            .iter()
+            .any(|r| !identities.assets.contains_key(&r.asset))
+        {
+            return Err(invalid("package missing referenced asset"));
+        }
+        self.duplicate_document_with_sources(
+            source,
+            context.identity.asset,
+            bytes,
+            identities,
+            sources,
+        )
+    }
     fn prepare_package_document_with_identities(
         &self,
         source: AssetId,

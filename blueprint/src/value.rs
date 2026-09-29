@@ -1,3 +1,5 @@
+use crate::{TypeKey, TypedArrayValue, TypedEnumValue, TypedStructValue};
+use std::sync::Arc;
 /// 运行时值类型枚举。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ValueType {
@@ -14,12 +16,16 @@ pub enum ValueType {
     Resource,
     None,
     Any,
+    Typed(TypeKey),
 }
 
 impl ValueType {
     pub fn can_cast_from(self, from: ValueType) -> bool {
         if self == from {
             return true;
+        }
+        if matches!(self, Self::Typed(_)) || matches!(from, Self::Typed(_)) {
+            return false;
         }
         matches!(
             (self, from),
@@ -69,6 +75,9 @@ pub enum Value {
     Handle(crate::program::RuntimeHandle),
     Resource(crate::program::FrozenResourceRef),
     None,
+    Array(Arc<TypedArrayValue>),
+    Struct(Arc<TypedStructValue>),
+    Enum(Arc<TypedEnumValue>),
 }
 
 impl Value {
@@ -106,6 +115,9 @@ impl Value {
             Value::Handle(handle) => format!("{handle:?}"),
             Value::Resource(resource) => format!("{resource:?}"),
             Value::None => "<none>".into(),
+            Value::Array(value) => format!("<array: {} items>", value.items().len()),
+            Value::Struct(value) => format!("<struct: {} fields>", value.fields().len()),
+            Value::Enum(_) => "<enum>".into(),
         }
     }
 
@@ -123,11 +135,18 @@ impl Value {
             Value::Handle(_) => ValueType::Handle,
             Value::Resource(_) => ValueType::Resource,
             Value::None => ValueType::None,
+            Value::Array(value) => ValueType::Typed(value.ty()),
+            Value::Struct(value) => ValueType::Typed(value.ty()),
+            Value::Enum(value) => ValueType::Typed(value.ty()),
         }
     }
 
     pub fn cast_to(&self, target: ValueType) -> Option<Value> {
+        if matches!(self.value_type(), ValueType::Typed(_)) {
+            return (target == self.value_type()).then(|| self.clone());
+        }
         match target {
+            ValueType::Typed(_) => None,
             ValueType::Any => Some(self.clone()),
             ValueType::Int => match self {
                 Value::Int(i) => Some(Value::Int(*i)),

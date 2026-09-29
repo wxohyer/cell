@@ -1,0 +1,126 @@
+//! Nonblocking debug protocol. Scheduling and installation permits remain owned by Runtime.
+use crate::*;
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DebugSourceKind {
+    Authored,
+    GeneratedDefault,
+    ImportedProjection,
+}
+pub type DebuggerSourceKind = DebugSourceKind;
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DebugPhase {
+    BeforeNode,
+    BeforeEffect,
+    AfterEffect,
+    CallEnter,
+    CallReturn,
+    AwaitInstall,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DebugCursor {
+    pub scope: InvocationScope,
+    pub frame: FrameId,
+    pub source: SourceLocation,
+    pub runtime_node: NodeId,
+    pub ordinal: u64,
+    pub phase: DebugPhase,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DebugPauseReason {
+    Requested,
+    Breakpoint,
+    Step,
+    HostBoundary,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DebugPause {
+    pub generation: u64,
+    pub reason: DebugPauseReason,
+    pub cursor: DebugCursor,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DebugCommand {
+    PauseNext,
+    Continue,
+    StepInto,
+    StepOver,
+    StepOut,
+    Cancel,
+}
+#[derive(Clone, Debug, Default)]
+pub struct DebugPolicy {
+    pub breakpoints: Vec<SourceLocation>,
+    pub stop_on_entry: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct DebugSnapshotLimits {
+    pub frames: usize,
+    pub values: usize,
+    pub bytes: usize,
+}
+impl Default for DebugSnapshotLimits {
+    fn default() -> Self {
+        Self {
+            frames: 64,
+            values: 256,
+            bytes: 64 * 1024,
+        }
+    }
+}
+#[derive(Clone, Debug)]
+pub struct DebugValueSnapshot {
+    pub name: String,
+    pub port: Option<blueprint_definition::PortId>,
+    pub ty: ValueType,
+    pub value: Option<Value>,
+    pub truncated: bool,
+}
+#[derive(Clone, Debug)]
+pub struct DebugLocalSnapshot {
+    pub id: blueprint_definition::LocalVariableId,
+    pub name: String,
+    pub ty: ValueType,
+    pub value: Option<Value>,
+    pub truncated: bool,
+}
+#[derive(Clone, Debug)]
+pub struct DebugFrameSnapshot {
+    pub frame: FrameId,
+    pub graph: blueprint_definition::GraphId,
+    pub entry: Option<EntryKey>,
+    pub source: Option<SourceLocation>,
+    pub arguments: Vec<DebugValueSnapshot>,
+    pub locals: Vec<DebugLocalSnapshot>,
+    pub local_epoch: u64,
+    pub outputs: Vec<DebugValueSnapshot>,
+    pub temporaries: Vec<DebugValueSnapshot>,
+    pub truncated: bool,
+}
+#[derive(Clone, Debug)]
+pub struct InvocationDebugSnapshot {
+    pub scope: InvocationScope,
+    pub pause: DebugPause,
+    pub definition_source: Option<DefinitionSourceKey>,
+    pub frames: Vec<DebugFrameSnapshot>,
+    pub steps_used: u64,
+    pub charged_bytes: usize,
+    pub truncated: bool,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DebugInstallIdentity {
+    pub scope: InvocationScope,
+    pub call: EffectCallId,
+    pub ticket: Option<HostTaskHandle>,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct InvocationDebug {
+    pub policy: DebugPolicy,
+    pub generation: u64,
+    pub request: Option<DebugCommand>,
+    pub origin: Option<(FrameId, usize)>,
+    pub skip: Option<DebugCursor>,
+    pub progress: bool,
+    pub candidate: Option<DebugCursor>,
+    pub pause: Option<DebugPause>,
+    pub install: Option<DebugInstallIdentity>,
+}

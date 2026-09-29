@@ -16,6 +16,7 @@ pub enum CompileModuleKind {
     Ui,
     Scene,
     Prefab,
+    Utility,
 }
 pub struct CompileProgramInput<'a> {
     pub owner: SourceOwner,
@@ -62,6 +63,11 @@ pub fn runtime_type(ty: PinType) -> Result<ValueType, ProgramCompileError> {
         PinType::Handle => ValueType::Handle,
         PinType::Resource => ValueType::Resource,
         PinType::Any => ValueType::Any,
+        PinType::NamedType(_) | PinType::ImportedType { .. } => {
+            return Err(error(
+                "nominal runtime type requires exact definition source context",
+            ));
+        }
         PinType::Flow => return Err(error("execution pin cannot be a runtime value")),
     })
 }
@@ -79,6 +85,11 @@ pub fn author_type(ty: ValueType) -> Result<PinType, ProgramCompileError> {
         ValueType::Handle => PinType::Handle,
         ValueType::Resource => PinType::Resource,
         ValueType::Any => PinType::Any,
+        ValueType::Typed(_) => {
+            return Err(error(
+                "typed host type requires a definition-qualified contract",
+            ));
+        }
         ValueType::None => return Err(error("nil cannot define a host port")),
     })
 }
@@ -133,20 +144,23 @@ pub fn host_signatures(
         })
         .collect()
 }
-fn entry_ports(ports: &[PortDeclaration]) -> Result<Vec<EntryPort>, ProgramCompileError> {
+fn entry_ports(
+    ports: &[PortDeclaration],
+    resolver: &impl Fn(PinType) -> Result<ValueType, ProgramCompileError>,
+) -> Result<Vec<EntryPort>, ProgramCompileError> {
     ports
         .iter()
         .map(|p| {
             Ok(EntryPort {
                 id: p.id,
                 name: p.name.clone(),
-                ty: runtime_type(p.data_type)?,
+                ty: resolver(p.data_type)?,
             })
         })
         .collect()
 }
-fn author_value(value: &AuthorValue) -> Value {
-    match value {
+fn author_value(value: &AuthorValue) -> Result<Value, ProgramCompileError> {
+    Ok(match value {
         AuthorValue::Integer(v) => Value::Int(*v),
         AuthorValue::Number(v) => Value::Float(*v),
         AuthorValue::Boolean(v) => Value::Bool(*v),
@@ -156,7 +170,12 @@ fn author_value(value: &AuthorValue) -> Value {
         AuthorValue::Color(v) => Value::Color(*v),
         AuthorValue::Vector(v) => Value::Vector(*v),
         AuthorValue::None | AuthorValue::Binding(_) => Value::None,
-    }
+        AuthorValue::Array { .. } | AuthorValue::Struct { .. } | AuthorValue::Enum { .. } => {
+            return Err(error(
+                "compound literal requires exact definition source context",
+            ));
+        }
+    })
 }
 fn runtime_id(id: NodeId) -> String {
     format!("editor_{id}")
@@ -181,6 +200,7 @@ fn location(
 }
 fn port_maps(
     node: &NodeData,
+    resolver: &impl Fn(PinType) -> Result<ValueType, ProgramCompileError>,
 ) -> Result<(BTreeMap<String, ValueType>, BTreeMap<String, ValueType>), ProgramCompileError> {
     let mut input = BTreeMap::new();
     let mut output = BTreeMap::new();
@@ -192,17 +212,134 @@ fn port_maps(
             } else {
                 &mut output
             };
-            map.insert(pin.id.to_string(), runtime_type(pin.data_type)?);
+            map.insert(pin.id.to_string(), resolver(pin.data_type)?);
         }
     }
     Ok((input, output))
 }
 fn lower(
+    graph: GraphId,
     node: &NodeData,
     definition: &BlueprintDefinition,
+    resolver: &impl Fn(PinType) -> Result<ValueType, ProgramCompileError>,
 ) -> Result<NodeKind, ProgramCompileError> {
-    let (inputs, outputs) = port_maps(node)?;
+    let (inputs, outputs) = port_maps(node, resolver)?;
     Ok(match (&node.template, &node.property) {
+        (template, NodeProperty::Collection(p)) => {
+            let author_ty = p.ty.ok_or_else(|| error("collection type unselected"))?;
+            let ValueType::Typed(ty) = resolver(author_ty)? else {
+                return Err(error("collection requires exact source type"));
+            };
+            let declaration = definition
+                .type_declaration(author_ty)
+                .map_err(|e| error(e.to_string()))?;
+            let qualify = |child| match (author_ty, child) {
+                (PinType::ImportedType { import, .. }, PinType::NamedType(type_id)) => {
+                    PinType::ImportedType { import, type_id }
+                }
+                _ => child,
+            };
+            match (template, &declaration.body) {
+                (
+                    NodeTemplate::ArrayMake | NodeTemplate::ArrayGet | NodeTemplate::ArraySet,
+                    TypeDeclarationKind::Array { element, .. },
+                ) => {
+                    let element = resolver(qualify(*element))?;
+                    match template {
+                        NodeTemplate::ArrayMake => NodeKind::ArrayMake {
+                            ty,
+                            element,
+                            count: p.count,
+                        },
+                        NodeTemplate::ArrayGet => NodeKind::ArrayGet { ty, element },
+                        _ => NodeKind::ArraySet { ty, element },
+                    }
+                }
+                (NodeTemplate::StructMake, TypeDeclarationKind::Struct { fields }) => {
+                    NodeKind::StructMake {
+                        ty,
+                        fields: fields
+                            .iter()
+                            .map(|f| Ok((f.id, resolver(qualify(f.data_type))?)))
+                            .collect::<Result<_, ProgramCompileError>>()?,
+                    }
+                }
+                (
+                    NodeTemplate::StructGet | NodeTemplate::StructSet,
+                    TypeDeclarationKind::Struct { fields },
+                ) => {
+                    let field = p.field.ok_or_else(|| error("struct field unselected"))?;
+                    let field_type = resolver(qualify(
+                        fields
+                            .iter()
+                            .find(|f| f.id == field)
+                            .ok_or_else(|| error("struct field missing"))?
+                            .data_type,
+                    ))?;
+                    if *template == NodeTemplate::StructGet {
+                        NodeKind::StructGet {
+                            ty,
+                            field,
+                            field_type,
+                        }
+                    } else {
+                        NodeKind::StructSet {
+                            ty,
+                            field,
+                            field_type,
+                        }
+                    }
+                }
+                (
+                    NodeTemplate::EnumConst | NodeTemplate::EnumIs,
+                    TypeDeclarationKind::Enum { .. },
+                ) => {
+                    let variant = p.variant.ok_or_else(|| error("enum variant unselected"))?;
+                    if *template == NodeTemplate::EnumConst {
+                        NodeKind::EnumConst { ty, variant }
+                    } else {
+                        NodeKind::EnumIs { ty, variant }
+                    }
+                }
+                (NodeTemplate::ForEach, TypeDeclarationKind::Array { .. }) => {
+                    let id = p.body.ok_or_else(|| error("foreach body unselected"))?;
+                    let body = definition
+                        .interfaces
+                        .iter()
+                        .find(|e| e.id == id)
+                        .ok_or_else(|| error("foreach body missing"))?;
+                    NodeKind::ForEach {
+                        ty,
+                        body: if body.kind == InterfaceKind::Task {
+                            EntryKey::Task(id)
+                        } else {
+                            EntryKey::Function(id)
+                        },
+                    }
+                }
+                _ => return Err(error("collection type/template mismatch")),
+            }
+        }
+        (NodeTemplate::GetLocal, NodeProperty::Local(Some(variable)))
+        | (NodeTemplate::SetLocal, NodeProperty::Local(Some(variable))) => {
+            let local = definition
+                .graphs
+                .iter()
+                .find(|g| g.id == graph)
+                .and_then(|g| g.locals.iter().find(|v| v.id == *variable))
+                .ok_or_else(|| error("graph-local symbol missing"))?;
+            if node.template == NodeTemplate::GetLocal {
+                NodeKind::GetLocal {
+                    variable: *variable,
+                    ty: resolver(local.data_type)?,
+                }
+            } else {
+                NodeKind::SetLocal {
+                    variable: *variable,
+                    ty: resolver(local.data_type)?,
+                }
+            }
+        }
         (NodeTemplate::GetVariable, NodeProperty::Variable(Some(variable))) => {
             NodeKind::GetVariable {
                 variable: *variable,
@@ -236,9 +373,7 @@ fn lower(
         },
         (NodeTemplate::SelfValue, _) => NodeKind::SelfValue,
         (NodeTemplate::OwnerValue, _) => NodeKind::OwnerValue,
-        (NodeTemplate::Convert, NodeProperty::Type(ty)) => NodeKind::Cast {
-            ty: runtime_type(*ty)?,
-        },
+        (NodeTemplate::Convert, NodeProperty::Type(ty)) => NodeKind::Cast { ty: resolver(*ty)? },
         (NodeTemplate::Subtract, _) => NodeKind::Subtract,
         (NodeTemplate::Divide, _) => NodeKind::Divide,
         (NodeTemplate::Not, _) => NodeKind::Not,
@@ -313,7 +448,9 @@ fn lower(
                     NodeKind::GetPublicProperty {
                         import,
                         port: p.id,
-                        ty: runtime_type(p.data_type)?,
+                        ty: *outputs
+                            .get(&p.id.to_string())
+                            .ok_or_else(|| error("public property output signature missing"))?,
                     }
                 }
                 NodeTemplate::SubscribePublicSignal => NodeKind::SubscribePublicSignal {
@@ -389,11 +526,43 @@ pub fn compile_program_with_interfaces(
     input: CompileProgramInput<'_>,
     catalog: &ResolvedPublicInterfaceCatalog,
 ) -> Result<CompiledProgram, ProgramCompileError> {
-    compile_program_checked(input, catalog)
+    compile_program_checked(input, catalog, None, None)
+}
+pub struct CompileDefinitionInput<'a> {
+    pub owner: SourceOwner,
+    pub source: blueprint::DefinitionSourceKey,
+    pub definition: &'a BlueprintDefinition,
+    pub required_bindings: &'a BTreeMap<BindingId, blueprint::CompiledBindingRequirement>,
+    pub host_specs: &'a [HostOperationSpec],
+    pub imports: &'a BTreeMap<ImportId, blueprint::CompiledPublicSignature>,
+    pub module: CompileModuleKind,
+}
+pub fn compile_definition(
+    input: CompileDefinitionInput<'_>,
+) -> Result<CompiledProgram, ProgramCompileError> {
+    compile_definition_with_types(input, &BTreeMap::new())
+}
+pub fn compile_definition_with_types(
+    input: CompileDefinitionInput<'_>,
+    types: &blueprint::TypeTable,
+) -> Result<CompiledProgram, ProgramCompileError> {
+    let empty_values = BTreeMap::new();
+    let empty_bindings = BTreeMap::new();
+    let compatibility = CompileProgramInput {
+        owner: input.owner,
+        definition: input.definition,
+        initial_values: &empty_values,
+        bindings: &empty_bindings,
+        host_specs: input.host_specs,
+        module: input.module,
+    };
+    compile_program_checked(compatibility, &BTreeMap::new(), Some(&input), Some(types))
 }
 fn compile_program_checked(
     input: CompileProgramInput<'_>,
     catalog: &ResolvedPublicInterfaceCatalog,
+    formal: Option<&CompileDefinitionInput<'_>>,
+    extra_types: Option<&blueprint::TypeTable>,
 ) -> Result<CompiledProgram, ProgramCompileError> {
     let CompileProgramInput {
         owner,
@@ -421,7 +590,116 @@ fn compile_program_checked(
         .validate(Default::default())
         .map_err(|e| error(e.to_string()))?;
     let signatures = host_signatures(host_specs)?;
-    let mut program = CompiledProgram::new(owner);
+    let resolver = |ty: PinType| -> Result<ValueType, ProgramCompileError> {
+        if let Some(formal) = formal {
+            crate::typed_compiler::resolve_author_type(formal.source, formal.imports, ty)
+        } else {
+            runtime_type(ty)
+        }
+    };
+    let mut program = if let Some(formal) = formal {
+        CompiledProgram::new_with_source(owner, formal.source).map_err(error)?
+    } else {
+        CompiledProgram::new(owner)
+    };
+    if let Some(formal) = formal {
+        program.required_bindings = formal.required_bindings.clone();
+        if program.required_bindings.len() != definition.bindings.len() {
+            return Err(error(
+                "static required binding set differs from declaration",
+            ));
+        }
+        for binding in &definition.bindings {
+            let contract = program
+                .required_bindings
+                .get(&binding.id)
+                .ok_or_else(|| error("static binding contract missing"))?;
+            if !matches!(
+                (binding.kind, contract),
+                (
+                    BindingKind::Resource,
+                    blueprint::CompiledBindingRequirement::Resource { .. }
+                ) | (
+                    BindingKind::LocalTarget,
+                    blueprint::CompiledBindingRequirement::Local { .. }
+                )
+            ) {
+                return Err(error("static binding contract kind mismatch"));
+            }
+        }
+        program.types =
+            crate::typed_compiler::compile_type_table(formal.source, &definition.types)?;
+        program.import_signatures = formal
+            .imports
+            .iter()
+            .map(|(id, s)| Ok((*id, normalize_compiled_signature(s)?)))
+            .collect::<Result<_, ProgramCompileError>>()?;
+        for signature in formal.imports.values() {
+            let table = crate::typed_compiler::compile_type_table(
+                signature.definition_source,
+                &signature.declaration.required_types,
+            )?;
+            for (key, value) in table {
+                if let Some(prior) = program.types.insert(key, value.clone()) {
+                    if prior != value {
+                        return Err(error("conflicting frozen type contract"));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(types) = extra_types {
+        let mut pending: Vec<_> = program.types.keys().copied().collect();
+        for signature in program.import_signatures.values() {
+            pending.extend(
+                signature
+                    .inputs
+                    .iter()
+                    .chain(&signature.outputs)
+                    .filter_map(|p| {
+                        if let ValueType::Typed(key) = p.ty {
+                            Some(key)
+                        } else {
+                            None
+                        }
+                    }),
+            );
+        }
+        let mut visited = BTreeSet::new();
+        while let Some(key) = pending.pop() {
+            if !visited.insert(key) {
+                continue;
+            }
+            let value = types
+                .get(&key)
+                .or_else(|| program.types.get(&key))
+                .ok_or_else(|| error("exact imported type table missing"))?
+                .clone();
+            match &value {
+                blueprint::CompiledTypeDeclaration::Array {
+                    element: ValueType::Typed(key),
+                    ..
+                } => pending.push(*key),
+                blueprint::CompiledTypeDeclaration::Struct { fields } => {
+                    pending.extend(fields.values().filter_map(|f| {
+                        if let ValueType::Typed(key) = f.data_type {
+                            Some(key)
+                        } else {
+                            None
+                        }
+                    }))
+                }
+                _ => {}
+            }
+            if let Some(prior) = program.types.insert(key, value.clone()) {
+                if prior != value {
+                    return Err(error("conflicting exact frozen type source"));
+                }
+            }
+        }
+        blueprint::validate_type_table(&program.types).map_err(error)?;
+    }
     for (id, binding) in bindings {
         let declaration = definition
             .bindings
@@ -437,6 +715,35 @@ fn compile_program_checked(
         program.bindings.insert(*id, binding.clone());
     }
     for import in &definition.imports {
+        if let Some(formal) = formal {
+            let resolved = formal
+                .imports
+                .get(&import.id)
+                .ok_or_else(|| error("resolved code import contract missing"))?;
+            let normalized = normalize_compiled_signature(resolved)?;
+            let mut author = import.signature.clone();
+            normalize_declaration_signature(&mut author, resolved.definition_source)?;
+            if normalized.declaration != author {
+                return Err(error(
+                    "resolved import signature differs from author projection",
+                ));
+            }
+            if !matches!(
+                program.required_bindings.get(&import.binding),
+                Some(blueprint::CompiledBindingRequirement::Resource { .. })
+            ) {
+                return Err(error("import requires resource binding contract"));
+            }
+            program.import_templates.insert(
+                import.id,
+                blueprint::CompiledInterfaceImportTemplate {
+                    binding: import.binding,
+                    signature: normalized.declaration,
+                },
+            );
+            continue;
+        }
+
         let Some(CompiledBinding::Resource(resource)) = bindings.get(&import.binding) else {
             return Err(error("public import requires a resolved frozen resource"));
         };
@@ -460,6 +767,33 @@ fn compile_program_checked(
             },
         );
     }
+    for graph in &definition.graphs {
+        let mut locals = BTreeMap::new();
+        for local in &graph.locals {
+            let formal =
+                formal.ok_or_else(|| error("graph locals require formal source and M7 format"))?;
+            let default = crate::typed_compiler::compile_author_value(
+                definition,
+                formal.source,
+                formal.imports,
+                &program.types,
+                &local.default,
+                local.data_type,
+            )?;
+            locals.insert(
+                local.id,
+                blueprint::CompiledLocalVariable {
+                    id: local.id,
+                    name: local.name.clone(),
+                    data_type: resolver(local.data_type)?,
+                    default,
+                },
+            );
+        }
+        if !locals.is_empty() {
+            program.locals.insert(graph.id, locals);
+        }
+    }
     for variable in &definition.variables {
         let value = initial_values
             .get(&variable.id)
@@ -467,18 +801,26 @@ fn compile_program_checked(
         value
             .validate_type(variable.data_type)
             .map_err(|e| error(e.to_string()))?;
-        let ty = runtime_type(
+        let ty = resolver(
             blueprint_definition::variable_type(definition, variable)
                 .map_err(|e| error(e.to_string()))?,
         )?;
         if let AuthorValue::Binding(id) = value {
-            let binding = bindings
-                .get(id)
-                .ok_or_else(|| error("variable binding is unresolved"))?;
-            let actual = match binding {
-                CompiledBinding::Local(_) => ValueType::Handle,
-                CompiledBinding::Resource(_) => ValueType::Resource,
+            let actual = if let Some(contract) = program.required_bindings.get(id) {
+                match contract {
+                    blueprint::CompiledBindingRequirement::Local { .. } => ValueType::Handle,
+                    blueprint::CompiledBindingRequirement::Resource { .. } => ValueType::Resource,
+                }
+            } else {
+                let binding = bindings
+                    .get(id)
+                    .ok_or_else(|| error("variable binding is unresolved"))?;
+                match binding {
+                    CompiledBinding::Local(_) => ValueType::Handle,
+                    CompiledBinding::Resource(_) => ValueType::Resource,
+                }
             };
+
             if !ty.can_cast_from(actual) {
                 return Err(error(
                     "initial binding changes the declared variable signature",
@@ -486,9 +828,24 @@ fn compile_program_checked(
             }
             program.variable_bindings.insert(variable.id, *id);
         }
-        program
-            .variables
-            .insert(variable.id, (ty, author_value(value)));
+        program.variables.insert(
+            variable.id,
+            (
+                ty,
+                if let Some(formal) = formal {
+                    crate::typed_compiler::compile_author_value(
+                        definition,
+                        formal.source,
+                        formal.imports,
+                        &program.types,
+                        value,
+                        variable.data_type,
+                    )?
+                } else {
+                    author_value(value)?
+                },
+            ),
+        );
     }
     if initial_values
         .keys()
@@ -499,7 +856,7 @@ fn compile_program_checked(
     for event in &definition.events {
         program
             .event_schemas
-            .insert(event.id, entry_ports(&event.parameters)?);
+            .insert(event.id, entry_ports(&event.parameters, &resolver)?);
     }
     for interface in &definition.interfaces {
         if interface.kind == InterfaceKind::Event {
@@ -511,7 +868,7 @@ fn compile_program_checked(
     for graph in &definition.graphs {
         let mut runtime = Graph::new();
         for node in graph.data.nodes.iter().filter(|n| n.enabled) {
-            if matches!(node.property,NodeProperty::Binding(Some(id)) if !bindings.contains_key(&id))
+            if matches!(node.property,NodeProperty::Binding(Some(id)) if !bindings.contains_key(&id)&&!program.required_bindings.contains_key(&id))
             {
                 return Err(error("node binding is unresolved"));
             }
@@ -522,7 +879,7 @@ fn compile_program_checked(
                     return Err(error("node signature NeedsRebind"));
                 }
             }
-            let kind = lower(node, definition).map_err(|mut e| {
+            let kind = lower(graph.id, node, definition, &resolver).map_err(|mut e| {
                 e.graph = Some(graph.id);
                 e.node = Some(node.id);
                 e
@@ -531,6 +888,10 @@ fn compile_program_checked(
             let mut compiled = Node::new(&id, kind);
             compiled.label = Some(node.title.clone());
             runtime.add_node(compiled);
+            program
+                .sources
+                .debug_sources
+                .insert((graph.id, id.clone()), blueprint::DebugSourceKind::Authored);
             program.sources.nodes.insert(
                 (graph.id, id.clone()),
                 location(owner, graph.id, node, None),
@@ -610,6 +971,10 @@ fn compile_program_checked(
                     continue;
                 }
                 let default_id = format!("{id}_{key}_default");
+                program.sources.debug_sources.insert(
+                    (graph.id, default_id.clone()),
+                    blueprint::DebugSourceKind::GeneratedDefault,
+                );
                 runtime.add_node(Node::new(&default_id, NodeKind::Const { value }));
                 runtime
                     .connect(&default_id, "out", &id, &key)
@@ -688,8 +1053,21 @@ fn compile_program_checked(
         program.graphs.insert(graph.id, Arc::new(runtime));
     }
     for (order, handler) in definition.handlers.iter().enumerate() {
-        if handler.target.is_some_and(|id| !bindings.contains_key(&id)) {
-            return Err(error("handler target binding is unresolved"));
+        if let Some(id) = handler.target {
+            if formal.is_some() {
+                let Some(blueprint::CompiledBindingRequirement::Local { object_kind }) =
+                    program.required_bindings.get(&id)
+                else {
+                    return Err(error("handler target binding is unresolved"));
+                };
+                if matches!(module, CompileModuleKind::Ui)
+                    && *object_kind != blueprint::ObjectKind::UiWidget
+                {
+                    return Err(error("handler target binding category mismatch"));
+                }
+            } else if !bindings.contains_key(&id) {
+                return Err(error("handler target binding is unresolved"));
+            }
         }
         let graph = definition.graph(handler.graph).unwrap();
         if !graph
@@ -710,7 +1088,7 @@ fn compile_program_checked(
             CompiledEntry {
                 graph: handler.graph,
                 node: runtime_id(handler.entry),
-                inputs: entry_ports(&event.parameters)?,
+                inputs: entry_ports(&event.parameters, &resolver)?,
                 outputs: Vec::new(),
             },
         );
@@ -726,6 +1104,7 @@ fn compile_program_checked(
             CompileModuleKind::Ui => "ui.mount",
             CompileModuleKind::Scene => "scene.ready",
             CompileModuleKind::Prefab => "prefab.ready",
+            CompileModuleKind::Utility => "",
         };
         if handler.host_event == startup && handler.target.is_none() {
             program.startup.push(key);
@@ -758,8 +1137,8 @@ fn compile_program_checked(
                 CompiledEntry {
                     graph: gid,
                     node: runtime_id(entries[0].id),
-                    inputs: entry_ports(&export.inputs)?,
-                    outputs: entry_ports(&export.outputs)?,
+                    inputs: entry_ports(&export.inputs, &resolver)?,
+                    outputs: entry_ports(&export.outputs, &resolver)?,
                 },
             );
         }
@@ -772,7 +1151,31 @@ fn compile_program_checked(
             export: export.id,
         };
         // Older/incomplete/unrestricted interfaces remain locally usable; only valid public P0 signatures are exposed.
-        if let Ok(signature) = public_interface_signature(definition, qualified) {
+        if let Ok(mut signature) = public_interface_signature(definition, qualified) {
+            if formal.is_none() && signature.validate_legacy().is_err() {
+                continue;
+            }
+            if let Some(formal) = formal {
+                signature.declaration_source = Some(DeclarationSource {
+                    project: owner.project,
+                    asset: owner.resource,
+                    definition: definition.id,
+                    pinned_revision: match formal.source.resource.version {
+                        blueprint::ResourceVersion::Published { revision } => Some(revision),
+                        _ => None,
+                    },
+                });
+                program.public_signatures.insert(
+                    export.id,
+                    blueprint::CompiledPublicSignature {
+                        declaration: signature.clone(),
+                        definition_source: formal.source,
+                        inputs: entry_ports(&signature.inputs, &resolver)?,
+                        outputs: entry_ports(&signature.outputs, &resolver)?,
+                        type_sources: compiled_import_sources(formal.imports)?,
+                    },
+                );
+            }
             let implementation = match export.kind {
                 InterfaceKind::Property => CompiledPublicImplementation::Property {
                     variable: export.variable.unwrap(),
@@ -798,6 +1201,9 @@ fn compile_program_checked(
                             .collect(),
                     }
                 }
+                InterfaceKind::Task if formal.is_some() => CompiledPublicImplementation::Entry {
+                    entry: EntryKey::Task(export.id),
+                },
                 InterfaceKind::Task => continue,
             };
             program.public_interfaces.insert(
@@ -951,6 +1357,7 @@ pub fn compile_legacy_program(
     let graph_id = ids.derive("runtime/legacy-main");
     let mut definition = BlueprintDefinition::new(definition_id);
     definition.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: graph_id,
         name: "Legacy main".into(),
         data: editor.to_graph_data().map_err(|e| error(e.to_string()))?,
@@ -1021,4 +1428,74 @@ fn validate_entry_returns(
         }
     }
     Ok(())
+}
+
+fn normalize_declaration_signature(
+    signature: &mut PublicInterfaceSignature,
+    source: blueprint::DefinitionSourceKey,
+) -> Result<(), ProgramCompileError> {
+    let declaration = signature.declaration_source.unwrap_or(DeclarationSource {
+        project: source.resource.project,
+        asset: source.resource.resource,
+        definition: source.definition,
+        pinned_revision: match source.resource.version {
+            blueprint::ResourceVersion::Published { revision } => Some(revision),
+            _ => None,
+        },
+    });
+    signature.declaration_source = Some(DeclarationSource {
+        pinned_revision: match source.resource.version {
+            blueprint::ResourceVersion::Published { revision } => Some(revision),
+            _ => None,
+        },
+        ..declaration
+    });
+    if declaration.project != source.resource.project
+        || declaration.asset != source.resource.resource
+        || declaration.definition != source.definition
+    {
+        return Err(error(
+            "cached declaration source differs from exact frozen code source",
+        ));
+    }
+    if let Some(pin) = declaration.pinned_revision {
+        if source.resource.version != (blueprint::ResourceVersion::Published { revision: pin }) {
+            return Err(error("cached pin differs from exact code source"));
+        }
+    }
+    if signature.qualified.definition != source.definition {
+        return Err(error("public definition/source mismatch"));
+    }
+    signature.qualified.project = source.resource.project;
+    signature.qualified.owner_asset = source.resource.resource;
+    Ok(())
+}
+/// Derived Library template identity; does not mutate persistent endpoint caches.
+pub fn normalize_compiled_signature(
+    signature: &blueprint::CompiledPublicSignature,
+) -> Result<blueprint::CompiledPublicSignature, ProgramCompileError> {
+    let mut result = signature.clone();
+    normalize_declaration_signature(&mut result.declaration, result.definition_source)?;
+    Ok(result)
+}
+
+pub fn compiled_import_sources(
+    imports: &BTreeMap<ImportId, blueprint::CompiledPublicSignature>,
+) -> Result<BTreeMap<ImportId, blueprint::DefinitionSourceKey>, ProgramCompileError> {
+    let mut sources = BTreeMap::new();
+    for (id, signature) in imports {
+        if let Some(old) = sources.insert(*id, signature.definition_source) {
+            if old != signature.definition_source {
+                return Err(error("Ambiguous imported type context"));
+            }
+        }
+        for (id, source) in &signature.type_sources {
+            if let Some(old) = sources.insert(*id, *source) {
+                if old != *source {
+                    return Err(error("Ambiguous nested imported type context"));
+                }
+            }
+        }
+    }
+    Ok(sources)
 }

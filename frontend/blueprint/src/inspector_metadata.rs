@@ -82,11 +82,13 @@ mod tests {
         let second = ids.generate();
         definition.graphs = vec![
             GraphDefinition {
+                locals: Vec::new(),
                 id: first,
                 name: "first".into(),
                 data: GraphData::default(),
             },
             GraphDefinition {
+                locals: Vec::new(),
                 id: second,
                 name: "second".into(),
                 data: GraphData::default(),
@@ -182,6 +184,7 @@ mod choice_tests {
             default: AuthorValue::Integer(0),
         }];
         definition.graphs = vec![blueprint_editor::GraphDefinition {
+            locals: Vec::new(),
             id: graph,
             name: "main".into(),
             data: blueprint_editor::GraphData {
@@ -511,6 +514,9 @@ mod public_import_tests {
                 name: "Declared public member".into(),
                 binding,
                 signature: PublicInterfaceSignature {
+                    declaration_source: None,
+                    required_types: Vec::new(),
+                    required_import_types: Vec::new(),
                     qualified: QualifiedInterface {
                         project: ids.generate::<db::ProjectId>().into_raw(),
                         owner_asset: ids.generate::<db::AssetId>().into_raw(),
@@ -531,6 +537,7 @@ mod public_import_tests {
                 },
             });
             definition.graphs.push(GraphDefinition {
+                locals: Vec::new(),
                 id: graph,
                 name: "caller".into(),
                 data: GraphData {

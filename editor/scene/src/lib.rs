@@ -1,5 +1,6 @@
 //! Project adapters and semantic editing for Cell 3D documents.
 
+mod attachment;
 mod behavior;
 mod discovery;
 mod material_bindings;

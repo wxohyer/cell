@@ -190,7 +190,8 @@ impl PressableState {
                 ctx.stop_propagation();
                 PressableResponse::Activated
             }
-            UiEventKind::Wheel(_)
+            UiEventKind::FocusNavigation(_)
+            | UiEventKind::Wheel(_)
             | UiEventKind::Key(_)
             | UiEventKind::Text(_)
             | UiEventKind::Ime(_)

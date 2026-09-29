@@ -1,0 +1,469 @@
+//! Bounded nominal author types. Runtime brands add the exact frozen source.
+use crate::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+pub const MAX_TYPE_DEPTH: usize = 32;
+pub const MAX_TYPES: usize = 64;
+pub const MAX_ARRAY_ITEMS: usize = 4096;
+pub const MAX_TYPE_MEMBERS: usize = 256;
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypeDeclaration {
+    pub id: TypeId,
+    pub name: String,
+    pub body: TypeDeclarationKind,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TypeDeclarationKind {
+    Array {
+        element: PinType,
+        max_items: u32,
+    },
+    Struct {
+        fields: Vec<StructFieldDeclaration>,
+    },
+    Enum {
+        variants: Vec<EnumVariantDeclaration>,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StructFieldDeclaration {
+    pub id: FieldId,
+    pub name: String,
+    pub data_type: PinType,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnumVariantDeclaration {
+    pub id: VariantId,
+    pub name: String,
+}
+fn invalid(text: &str) -> DefinitionError {
+    DefinitionError::InvalidDeclaration(text.into())
+}
+fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 1024
+}
+fn local_child(ty: PinType) -> Result<Option<TypeId>, DefinitionError> {
+    match ty {
+        PinType::NamedType(id) => Ok(Some(id)),
+        PinType::ImportedType { .. } | PinType::Flow => {
+            Err(invalid("type tables require local data types"))
+        }
+        _ => Ok(None),
+    }
+}
+pub fn validate_type_table(
+    types: &[TypeDeclaration],
+    limits: DefinitionLimits,
+) -> Result<(), DefinitionError> {
+    if types.len() > limits.declarations.min(MAX_TYPES) {
+        return Err(DefinitionError::Budget);
+    }
+    let mut table = BTreeMap::new();
+    let mut all = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    let mut bytes = 0usize;
+    let mut members = 0usize;
+    for declaration in types {
+        if !all.insert(*declaration.id.as_raw())
+            || table.insert(declaration.id, declaration).is_some()
+        {
+            return Err(DefinitionError::DuplicateIdentity);
+        }
+        if !valid_name(&declaration.name) || !names.insert(&declaration.name) {
+            return Err(invalid("type name empty or duplicate"));
+        }
+        bytes = bytes.saturating_add(declaration.name.len());
+        match &declaration.body {
+            TypeDeclarationKind::Array { element, max_items } => {
+                local_child(*element)?;
+                if *max_items == 0 || *max_items as usize > MAX_ARRAY_ITEMS {
+                    return Err(DefinitionError::Budget);
+                }
+            }
+            TypeDeclarationKind::Struct { fields } => {
+                if fields.len() > MAX_TYPE_MEMBERS {
+                    return Err(DefinitionError::Budget);
+                }
+                let mut labels = BTreeSet::new();
+                for field in fields {
+                    local_child(field.data_type)?;
+                    if !valid_name(&field.name) || !labels.insert(&field.name) {
+                        return Err(invalid("struct field name empty or duplicate"));
+                    }
+                    if !all.insert(*field.id.as_raw()) {
+                        return Err(DefinitionError::DuplicateIdentity);
+                    }
+                    bytes = bytes.saturating_add(field.name.len());
+                    members = members.saturating_add(1);
+                }
+            }
+            TypeDeclarationKind::Enum { variants } => {
+                if variants.is_empty() || variants.len() > MAX_TYPE_MEMBERS {
+                    return Err(DefinitionError::Budget);
+                }
+                let mut labels = BTreeSet::new();
+                for variant in variants {
+                    if !valid_name(&variant.name) || !labels.insert(&variant.name) {
+                        return Err(invalid("enum variant name empty or duplicate"));
+                    }
+                    if !all.insert(*variant.id.as_raw()) {
+                        return Err(DefinitionError::DuplicateIdentity);
+                    }
+                    bytes = bytes.saturating_add(variant.name.len());
+                    members = members.saturating_add(1);
+                }
+            }
+        }
+    }
+    if bytes > limits.text_bytes || members > limits.ports {
+        return Err(DefinitionError::Budget);
+    }
+    for root in types {
+        let mut work = vec![(root.id, 0usize, false)];
+        let mut active = BTreeSet::new();
+        let mut done = BTreeSet::new();
+        while let Some((id, depth, exit)) = work.pop() {
+            if depth > MAX_TYPE_DEPTH {
+                return Err(DefinitionError::Budget);
+            }
+            if exit {
+                active.remove(&id);
+                done.insert(id);
+                continue;
+            }
+            if done.contains(&id) {
+                continue;
+            }
+            if !active.insert(id) {
+                return Err(invalid("recursive type declarations are unsupported"));
+            }
+            let declaration = table
+                .get(&id)
+                .ok_or_else(|| invalid("named type declaration missing"))?;
+            work.push((id, depth, true));
+            let children: Vec<_> = match &declaration.body {
+                TypeDeclarationKind::Array { element, .. } => vec![*element],
+                TypeDeclarationKind::Struct { fields } => {
+                    fields.iter().map(|f| f.data_type).collect()
+                }
+                TypeDeclarationKind::Enum { .. } => vec![],
+            };
+            for child in children {
+                if let Some(id) = local_child(child)? {
+                    work.push((id, depth + 1, false));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+impl BlueprintDefinition {
+    pub fn type_declaration(&self, ty: PinType) -> Result<&TypeDeclaration, DefinitionError> {
+        let (table, id) = match ty {
+            PinType::NamedType(id) => (&self.types, id),
+            PinType::ImportedType { import, type_id } => {
+                let signature = &self
+                    .imports
+                    .iter()
+                    .find(|i| i.id == import)
+                    .ok_or_else(|| invalid("type import missing"))?
+                    .signature;
+                let (_, table) = signature.type_contract(type_id)?;
+                return table
+                    .iter()
+                    .find(|t| t.id == type_id)
+                    .ok_or_else(|| invalid("imported type missing"));
+            }
+            _ => return Err(invalid("nominal type required")),
+        };
+        table
+            .iter()
+            .find(|t| t.id == id)
+            .ok_or_else(|| invalid("named type missing from its source"))
+    }
+    pub fn validate_author_value(
+        &self,
+        value: &AuthorValue,
+        ty: PinType,
+        limits: DefinitionLimits,
+    ) -> Result<(), DefinitionError> {
+        let mut work = vec![(value, ty, 0usize, false)];
+        let mut count = 0usize;
+        let mut bytes = 0usize;
+        while let Some((value, expected, depth, nested)) = work.pop() {
+            count = count.saturating_add(1);
+            if depth > MAX_TYPE_DEPTH || count > limits.ports {
+                return Err(DefinitionError::Budget);
+            }
+            if nested && matches!(value, AuthorValue::Binding(_)) {
+                return Err(invalid("compound author literals cannot contain bindings"));
+            }
+            match value {
+                AuthorValue::Array { ty, items } => {
+                    if *ty != expected {
+                        return Err(DefinitionError::InvalidValue);
+                    }
+                    let declaration = self.type_declaration(*ty)?;
+                    let TypeDeclarationKind::Array { element, max_items } = &declaration.body
+                    else {
+                        return Err(DefinitionError::InvalidValue);
+                    };
+                    if items.len() > *max_items as usize {
+                        return Err(DefinitionError::Budget);
+                    }
+                    let element = qualify_child(*element, *ty);
+                    for item in items {
+                        work.push((item, element, depth + 1, true));
+                    }
+                }
+                AuthorValue::Struct { ty, fields } => {
+                    if *ty != expected {
+                        return Err(DefinitionError::InvalidValue);
+                    }
+                    let declaration = self.type_declaration(*ty)?;
+                    let TypeDeclarationKind::Struct {
+                        fields: expected_fields,
+                    } = &declaration.body
+                    else {
+                        return Err(DefinitionError::InvalidValue);
+                    };
+                    if fields.len() != expected_fields.len() {
+                        return Err(DefinitionError::InvalidValue);
+                    }
+                    for field in expected_fields {
+                        let value = fields.get(&field.id).ok_or(DefinitionError::InvalidValue)?;
+                        work.push((value, qualify_child(field.data_type, *ty), depth + 1, true));
+                    }
+                }
+                AuthorValue::Enum { ty, variant } => {
+                    if *ty != expected {
+                        return Err(DefinitionError::InvalidValue);
+                    }
+                    let declaration = self.type_declaration(*ty)?;
+                    let TypeDeclarationKind::Enum { variants } = &declaration.body else {
+                        return Err(DefinitionError::InvalidValue);
+                    };
+                    if !variants.iter().any(|v| v.id == *variant) {
+                        return Err(DefinitionError::InvalidValue);
+                    }
+                }
+                _ => {
+                    value.validate_type(expected)?;
+                    bytes = bytes.saturating_add(value.text_bytes());
+                    if bytes > limits.text_bytes {
+                        return Err(DefinitionError::Budget);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+pub fn qualify_child(child: PinType, parent: PinType) -> PinType {
+    match (child, parent) {
+        (PinType::NamedType(type_id), PinType::ImportedType { import, .. }) => {
+            PinType::ImportedType { import, type_id }
+        }
+        _ => child,
+    }
+}
+
+impl BlueprintDefinition {
+    pub fn validate_type_reference(&self, ty: PinType) -> Result<(), DefinitionError> {
+        if matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. }) {
+            self.type_declaration(ty)?;
+        }
+        Ok(())
+    }
+    pub fn validate_all_type_references(&self) -> Result<(), DefinitionError> {
+        for local in self.graphs.iter().flat_map(|g| &g.locals) {
+            self.validate_type_reference(local.data_type)?;
+        }
+        for variable in &self.variables {
+            self.validate_type_reference(variable.data_type)?;
+        }
+        for port in self.events.iter().flat_map(|e| &e.parameters).chain(
+            self.interfaces
+                .iter()
+                .flat_map(|e| e.inputs.iter().chain(&e.outputs)),
+        ) {
+            self.validate_type_reference(port.data_type)?;
+        }
+        for node in self.graphs.iter().flat_map(|g| &g.data.nodes) {
+            for pin in &node.dynamic_pins {
+                self.validate_type_reference(pin.data_type)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    fn fixture() -> (BlueprintDefinition, TypeId, TypeId, FieldId, VariantId) {
+        let mut ids = SequenceIdGenerator::new(97_000_000);
+        let mut d = BlueprintDefinition::new(ids.generate());
+        let state = ids.generate();
+        let variant = ids.generate();
+        let array = ids.generate();
+        let structure = ids.generate();
+        let field = ids.generate();
+        d.types = vec![
+            TypeDeclaration {
+                id: state,
+                name: "State".into(),
+                body: TypeDeclarationKind::Enum {
+                    variants: vec![EnumVariantDeclaration {
+                        id: variant,
+                        name: "Ready".into(),
+                    }],
+                },
+            },
+            TypeDeclaration {
+                id: array,
+                name: "States".into(),
+                body: TypeDeclarationKind::Array {
+                    element: PinType::NamedType(state),
+                    max_items: 4,
+                },
+            },
+            TypeDeclaration {
+                id: structure,
+                name: "Record".into(),
+                body: TypeDeclarationKind::Struct {
+                    fields: vec![StructFieldDeclaration {
+                        id: field,
+                        name: "states".into(),
+                        data_type: PinType::NamedType(array),
+                    }],
+                },
+            },
+        ];
+        (d, structure, array, field, variant)
+    }
+    #[test]
+    fn bounded_nominal_tables_and_literals_validate_without_any_cast_or_nested_binding() {
+        let (d, structure, array, field, variant) = fixture();
+        d.validate(Default::default()).unwrap();
+        let state = d.types[0].id;
+        let value = AuthorValue::Struct {
+            ty: PinType::NamedType(structure),
+            fields: [(
+                field,
+                AuthorValue::Array {
+                    ty: PinType::NamedType(array),
+                    items: vec![AuthorValue::Enum {
+                        ty: PinType::NamedType(state),
+                        variant,
+                    }],
+                },
+            )]
+            .into(),
+        };
+        d.validate_author_value(&value, PinType::NamedType(structure), Default::default())
+            .unwrap();
+        assert!(value.validate_type(PinType::Any).is_err());
+        assert!(!PinType::Any.accepts(PinType::NamedType(structure)));
+        let wrong = AuthorValue::Struct {
+            ty: PinType::NamedType(structure),
+            fields: BTreeMap::new(),
+        };
+        assert!(
+            d.validate_author_value(&wrong, PinType::NamedType(structure), Default::default())
+                .is_err()
+        );
+        let binding = AuthorValue::Array {
+            ty: PinType::NamedType(array),
+            items: vec![AuthorValue::Binding(
+                SequenceIdGenerator::new(97_010_000).generate(),
+            )],
+        };
+        assert!(
+            d.validate_author_value(&binding, PinType::NamedType(array), Default::default())
+                .is_err()
+        );
+        let too_many = AuthorValue::Array {
+            ty: PinType::NamedType(array),
+            items: (0..5)
+                .map(|_| AuthorValue::Enum {
+                    ty: PinType::NamedType(state),
+                    variant,
+                })
+                .collect(),
+        };
+        assert_eq!(
+            d.validate_author_value(&too_many, PinType::NamedType(array), Default::default()),
+            Err(DefinitionError::Budget)
+        );
+    }
+    #[test]
+    fn recursive_imported_missing_and_duplicate_type_fields_reject() {
+        let (mut d, structure, array, field, _) = fixture();
+        d.types[1].body = TypeDeclarationKind::Array {
+            element: PinType::NamedType(structure),
+            max_items: 4,
+        };
+        assert!(d.validate(Default::default()).is_err());
+        d.types[1].body = TypeDeclarationKind::Array {
+            element: PinType::ImportedType {
+                import: SequenceIdGenerator::new(97_020_000).generate(),
+                type_id: array,
+            },
+            max_items: 4,
+        };
+        assert!(d.validate(Default::default()).is_err());
+        d.types[1].body = TypeDeclarationKind::Array {
+            element: PinType::NamedType(SequenceIdGenerator::new(97_030_000).generate()),
+            max_items: 4,
+        };
+        assert!(d.validate(Default::default()).is_err());
+        d.types[1].body = TypeDeclarationKind::Array {
+            element: PinType::Number,
+            max_items: 4,
+        };
+        if let TypeDeclarationKind::Struct { fields } = &mut d.types[2].body {
+            fields.push(StructFieldDeclaration {
+                id: field,
+                name: "other".into(),
+                data_type: PinType::Number,
+            });
+        }
+        assert_eq!(
+            d.validate(Default::default()),
+            Err(DefinitionError::DuplicateIdentity)
+        );
+    }
+}
+
+/// Pure controlled declaration copy uses the same persistent role derivation as
+/// the definition identity map. It never rewrites an external source namespace.
+pub fn remap_type_declarations(types: &mut [TypeDeclaration], namespace: cell_id::CellId) {
+    let local = |ty: &mut PinType| {
+        if let PinType::NamedType(id) = ty {
+            *id = copied_behavior_identity(namespace, "type", *id);
+        }
+    };
+    for declaration in types {
+        declaration.id = copied_behavior_identity(namespace, "type", declaration.id);
+        match &mut declaration.body {
+            TypeDeclarationKind::Array { element, .. } => local(element),
+            TypeDeclarationKind::Struct { fields } => {
+                for field in fields {
+                    field.id = copied_behavior_identity(namespace, "field", field.id);
+                    local(&mut field.data_type);
+                }
+            }
+            TypeDeclarationKind::Enum { variants } => {
+                for variant in variants {
+                    variant.id = copied_behavior_identity(namespace, "variant", variant.id);
+                }
+            }
+        }
+    }
+}

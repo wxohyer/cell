@@ -95,3 +95,43 @@ Host 必须先核验整批配额再接收，拒绝时 VM 保留源定位；数�
 消息在 effect 执行时立即交给宿主，不依赖调用帧仍存在，Delay、函数返回、结构安全点不会丢失。
 重复读取 effect 输出复用原结果，不重复发消息。Program 路径关闭原 stdout，旧 Executor 默认 stdout 语义保持。
 实际 UI 可显示用户程序的真实输出；RuntimeMessage Debug 和工具默认观察正文/替换键脱敏。
+
+
+## 受控复合值与代码/实例分离
+
+`DefinitionSourceKey` 保存确切 FrozenResourceRef 与 DefinitionId；`TypeKey` 再限定 TypeId。
+`ValueType::Typed` 保持 Copy，但不同 pin/作者 fingerprint 不会按同 UUID 隐式互转。
+`TypeTable` 验证有限无环 Array／Struct／tag Enum；TypedArrayValue、TypedStructValue、
+TypedEnumValue 的字段私有，只能经表验证的构造器创建。更新返回新 immutable Arc，
+遍历中的输入快照和其它实例不被修改。Typed 不能进入 Any／Object／String／None 后门。
+递归 `visit_value` 明确字节、深度和节点预算，供 Runtime 逐层检查引用、存活与公开边界。
+
+编译程序保存代码 `definition_source`、类型、静态 required_bindings 和解析后的公开签名；
+`InstanceBindingPlan` 保存真实 BindingOwner/Slot、endpoint_source、对象/资源、覆盖与 endpoint imports。
+SourceMap 和名义 TypeKey 指向代码库，不能改为宿主伪造来源。`new(owner)` 仅为旧标量兼容路径；
+新 typed/shared 程序用 `new_with_source`，不生成虚假 Published revision 或 Author fingerprint。
+
+VM 提供类型表验证的 ArrayMake/Get/Set、StructMake/Get/Set、EnumConst/Is 和 ForEach。
+ForEach 以 immutable 输入依次进入明确的 Function/Task body，参数为稳定 item/index，
+每元素共享原调用预算并可跨 CPU slice；Task body 等待不会重置 iterator 或总预算。
+旧 Executor 对这些新增类型节点明确返回 unsupported，正式执行走 ProgramInvocation。
+
+## 非阻塞调试
+
+`ProgramInvocation::set_debug_policy/debug_request_pause/debug_resume/debug_snapshot` 使用
+`DebugPaused`、单调暂停 generation、真实 FrameId 与 SourceLocation。CPU Yield 并不等于节点单步。
+Into／Over／Out 跟随真实调用帧；生成默认常量通过 SourceMap.debug_sources 与作者边界区分。
+Pause 保留求值进度与 effect 缓存，BeforeEffect 尚无效果，AfterEffect 已保存 outputs/next，
+继续不会重放。等待可读取真实帧快照，原 Suspension 和共享预算保持；快照不求值或调用 Host。
+帧数据准确区分参数、返回、临时值与真正 lexical locals。Graph 声明的 LocalVariableId
+在每个真实 Frame 独立初始化，GetLocal／SetLocal只访问当前 Graph；递归同声明拥有不同
+FrameId 和状态。局部默认值禁止自动绑定运行引用，SetLocal核验引用、计费并增加本 Frame
+local_epoch、清本 Frame数据缓存；返回/取消回收局部map，累计调用预算不因回收重置。
+调试快照 locals组保留真实ID，实例变量仍由 Runtime检查，不能互相替代。
+
+结构安全点报告 scope/effect/ticket 的 DebugInstallIdentity；Runtime 签发 sealed permit，
+应用仅安装该步计划。Core `debug_ack_install` 匹配确切已执行效果，完成前不能继续旧暂停点。
+真正 StopWorld、active_sync、私有变量授权与生命周期租约由 Runtime/App 拥有；
+Core 不同步回调 GUI，也不把整 Run resume 作为一次单步。旧 Debugger 保留兼容语义。
+
+验证仍使用 locked/offline 的 blueprint 包测试与 wasm 检查；Core 编译/回归不能代替 GUI 验收。

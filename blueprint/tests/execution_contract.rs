@@ -244,3 +244,25 @@ fn subgraphs_share_step_depth_and_cancellation_limits() {
             .contains("cancelled")
     );
 }
+
+#[test]
+fn enlarged_runtime_handles_still_respect_depth_for_unary_legacy_chains() {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new(
+        "root",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
+    let mut previous = "root".to_owned();
+    for index in 0..200 {
+        let id = format!("cast{index}");
+        graph.add_node(Node::new(&id, NodeKind::Cast { ty: ValueType::Int }));
+        graph.connect(&previous, "out", &id, "in").unwrap();
+        previous = id;
+    }
+    let mut context = ExecutionContext::new();
+    let result = Executor::new(&graph).eval_node(&previous, &mut context);
+    assert!(result.unwrap_err().contains("depth"));
+    assert!(context.call_stack.is_empty());
+}

@@ -51,6 +51,7 @@ impl RuntimeUiAutomationAction {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeUiAutomationNode {
+    pub input_generation: String,
     pub source: UiNodeId,
     pub parent: Option<UiNodeId>,
     pub tag: String,
@@ -146,19 +147,90 @@ fn hash_rect(rect: Rect, h: &mut impl Hasher) {
         x.to_bits().hash(h)
     }
 }
+fn hash_node(node: &RuntimeUiAutomationNode, h: &mut impl Hasher) {
+    node.source.hash(h);
+    node.parent.hash(h);
+    node.tag.hash(h);
+    hash_rect(node.bounds, h);
+    hash_rect(node.clip, h);
+    node.visible.hash(h);
+    node.enabled.hash(h);
+    node.focused.hash(h);
+    node.sensitive.hash(h);
+    node.actions.hash(h);
+    node.label.hash(h);
+    format!("{:?}", node.value).hash(h);
+}
 impl RuntimeUiInstance {
+    /// Actual retained proxy geometry, including ancestor scrolling/translation.
+    /// This is an Input adapter query, independent of private runtime state.
+    pub fn proxy_geometry(
+        &self,
+        root: UiNodeId,
+        widget: WidgetId,
+    ) -> Result<Option<(Rect, Rect, bool, bool)>, LayoutError> {
+        let scene = self
+            .view_scene(root)
+            .ok_or_else(|| error("runtime.view", "unknown view"))?;
+        let size = self.view_size(root).unwrap_or_default();
+        if self
+            .proxy_geometry_cache
+            .borrow()
+            .get(&root)
+            .is_none_or(|(stamp, cached_size, _)| {
+                *stamp != self.paint_revision || *cached_size != size
+            })
+        {
+            let mut info = BTreeMap::new();
+            display(
+                scene.root(),
+                Vec2::ZERO,
+                Rect::from_min_max(Vec2::ZERO, size),
+                true,
+                true,
+                &mut info,
+                &mut 0,
+            )?;
+            let geometry = info
+                .into_iter()
+                .map(|(id, d)| (id, (d.bounds, d.clip, d.visible, d.enabled)))
+                .collect();
+            self.proxy_geometry_cache
+                .borrow_mut()
+                .insert(root, (self.paint_revision, size, geometry));
+        }
+        Ok(self
+            .proxy_geometry_cache
+            .borrow()
+            .get(&root)
+            .and_then(|(_, _, map)| map.get(&widget).copied()))
+    }
     pub fn observe_automation(&self) -> Result<RuntimeUiAutomationObservation, LayoutError> {
+        self.observe_view_automation(self.view_root)
+    }
+    pub fn observe_view_automation(
+        &self,
+        root: UiNodeId,
+    ) -> Result<RuntimeUiAutomationObservation, LayoutError> {
         self.live()?;
+        let built = if root == self.view_root {
+            &self.built
+        } else {
+            self.other_views
+                .get(&root)
+                .ok_or_else(|| error("runtime.view", "unknown UI view"))?
+        };
+        let size = self.view_size(root).unwrap_or_default();
         if self.state.nodes.len() > 10_000 {
             return Err(error(
                 "runtime.automation.budget",
                 "UI source count exceeds observation budget",
             ));
         }
-        let viewport = Rect::from_min_max(Vec2::ZERO, self.viewport);
+        let viewport = Rect::from_min_max(Vec2::ZERO, size);
         let mut info = BTreeMap::new();
         display(
-            self.scene().root(),
+            built.scene.root(),
             Vec2::ZERO,
             viewport,
             true,
@@ -166,17 +238,16 @@ impl RuntimeUiInstance {
             &mut info,
             &mut 0,
         )?;
-        let blocked = !self.scene().overlay_manager().entries().is_empty();
+        let blocked = !built.scene.overlay_manager().entries().is_empty();
         let mut nodes = Vec::new();
         let mut text_bytes = 0usize;
         for (&source, state) in &self.state.nodes {
-            let widget = self.built.widgets[&source];
-            let d = info.get(&widget).ok_or_else(|| {
-                error(
-                    "runtime.automation.target",
-                    "runtime UI source missing from retained tree",
-                )
-            })?;
+            let Some(&widget) = built.widgets.get(&source) else {
+                continue;
+            };
+            let Some(d) = info.get(&widget) else {
+                continue;
+            };
             let visible = d.visible
                 && d.bounds.width() > 0.
                 && d.bounds.height() > 0.
@@ -242,20 +313,46 @@ impl RuntimeUiInstance {
                         "UI observation text budget exceeded",
                     )
                 })?;
-            nodes.push(RuntimeUiAutomationNode {
+            let mut node = RuntimeUiAutomationNode {
+                input_generation: String::new(),
                 source,
-                parent: self.prepared.parents.get(&source).copied(),
+                parent: built.parents.get(&source).copied(),
                 tag: state.tag.clone(),
                 bounds: d.bounds,
                 clip: d.clip,
                 visible,
                 enabled: d.enabled,
-                focused: self.scene().focused_widget() == Some(widget),
+                focused: built.scene.is_window_focused()
+                    && self.view_root == root
+                    && built.scene.focused_widget() == Some(widget),
                 sensitive,
                 label,
                 value,
                 actions,
-            });
+            };
+            let mut input = std::collections::hash_map::DefaultHasher::new();
+            self.input_lease().hash(&mut input);
+            self.automation_epoch.hash(&mut input);
+            self.prepared.revision.hash(&mut input);
+            root.hash(&mut input);
+            widget.hash(&mut input);
+            blocked.hash(&mut input);
+            hash_node(&node, &mut input);
+            let mut parent = node.parent;
+            for _ in 0..self.state.nodes.len() {
+                let Some(source) = parent else { break };
+                source.hash(&mut input);
+                built.widgets.get(&source).hash(&mut input);
+                parent = built.parents.get(&source).copied();
+            }
+            if parent.is_some() {
+                return Err(error(
+                    "runtime.automation.budget",
+                    "source ancestry exceeds observation budget",
+                ));
+            }
+            node.input_generation = format!("target:{}:{:016x}", self.instance, input.finish());
+            nodes.push(node);
         }
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.input_lease().hash(&mut h);
@@ -263,22 +360,11 @@ impl RuntimeUiInstance {
         self.prepared.revision.hash(&mut h);
         blocked.hash(&mut h);
         for n in &nodes {
-            n.source.hash(&mut h);
-            n.parent.hash(&mut h);
-            n.tag.hash(&mut h);
-            hash_rect(n.bounds, &mut h);
-            hash_rect(n.clip, &mut h);
-            n.visible.hash(&mut h);
-            n.enabled.hash(&mut h);
-            n.focused.hash(&mut h);
-            n.sensitive.hash(&mut h);
-            n.actions.hash(&mut h);
-            n.label.hash(&mut h);
-            format!("{:?}", n.value).hash(&mut h);
+            hash_node(n, &mut h);
         }
         Ok(RuntimeUiAutomationObservation {
             generation: format!("{}:{:016x}", self.instance, h.finish()),
-            viewport: self.viewport,
+            viewport: size,
             interaction_blocked: blocked,
             nodes,
         })
@@ -289,12 +375,6 @@ impl RuntimeUiInstance {
         action: RuntimeUiAutomationAction,
     ) -> Result<RuntimeUiFrame, LayoutError> {
         let observation = self.observe_automation()?;
-        if target.generation.len() > 256 || target.generation != observation.generation {
-            return Err(error(
-                "runtime.automation.stale",
-                "runtime UI layout/input observation has retired",
-            ));
-        }
         let node = observation
             .nodes
             .iter()
@@ -305,6 +385,15 @@ impl RuntimeUiInstance {
                     "source does not belong to runtime UI instance",
                 )
             })?;
+        if target.generation.len() > 256
+            || (target.generation != observation.generation
+                && target.generation != node.input_generation)
+        {
+            return Err(error(
+                "runtime.automation.stale",
+                "runtime UI layout/input observation has retired",
+            ));
+        }
         if node.sensitive
             && matches!(
                 action,
@@ -375,6 +464,7 @@ impl RuntimeUiInstance {
                     None,
                     None,
                     self.input_lease(),
+                    false,
                 );
             }
         };
@@ -391,6 +481,7 @@ impl RuntimeUiInstance {
                 action: semantic,
             }),
             self.input_lease(),
+            false,
         )
     }
     fn retire_automation_input(&mut self) -> Result<(), LayoutError> {

@@ -71,6 +71,40 @@ impl ProjectDocumentIdentityMap {
 }
 
 pub trait ProjectDomainAdapter: Send + Sync {
+    /// Request only the authorized source images needed to project a query.
+    /// This uses the same exact/current distinction as relation validation.
+    fn query_source_requirements(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _descriptors: &crate::ProjectDomainDescriptors,
+    ) -> Result<crate::ProjectDomainRelationCheck, ProjectCommandError> {
+        Ok(crate::ProjectDomainRelationCheck::Complete)
+    }
+
+    /// A source change may require a new resource which is absent from the
+    /// existing body. Resolve it under the same caller before invoking a reducer.
+    fn action_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        _request: &SemanticActionRequest,
+        descriptors: &crate::ProjectDomainDescriptors,
+    ) -> Result<crate::ProjectDomainRelationCheck, ProjectCommandError> {
+        self.query_source_requirements(asset, bytes, descriptors)
+    }
+
+    fn query_snapshot_with_sources(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        _descriptors: &crate::ProjectDomainDescriptors,
+    ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
+        self.query_snapshot_with_project(project, asset, bytes, revision)
+    }
+
     /// Exact-version package contract. Existing package adapters keep their old
     /// entry point when there is at most one imported version per source asset.
     fn prepare_package_document_with_identities(
@@ -109,6 +143,18 @@ pub trait ProjectDomainAdapter: Send + Sync {
             );
         }
         self.prepare_package_document(source, bytes, context, &assets)
+    }
+    /// Portable bodies and their source closure are verified from the same sealed
+    /// package. Destination catalog images never replace a source exact pin.
+    fn prepare_package_document_with_sources(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &crate::ImportDocumentContext<'_>,
+        identities: &ProjectDocumentIdentityMap,
+        _sources: &crate::ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        self.prepare_package_document_with_identities(source, bytes, context, identities)
     }
     /// A document owned by this domain accompanies any referenced resource during packaging.
     /// Used for typed ownership records that preserve a resource's associated outputs.
@@ -242,6 +288,31 @@ pub trait ProjectDomainAdapter: Send + Sync {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError>;
+    /// The same author reducer with trusted authorized source images. Shared
+    /// source declarations must never be read from a frontend or signature cache.
+    fn apply_action_with_sources(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        _descriptors: &crate::ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        self.apply_action(asset, bytes, revision, request)
+    }
+    /// A pure candidate callback for an atomic author-resource extraction. The
+    /// Project allocator and sealed command own publication and history.
+    fn prepare_extraction(
+        &self,
+        _context: &crate::ProjectDomainExtractionContext,
+        _input: crate::ProjectDomainExtractionInput<'_>,
+        _descriptors: &crate::ProjectDomainDescriptors,
+    ) -> Result<crate::ProjectDomainExtraction, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain does not support author-resource extraction",
+        ))
+    }
     /// Copies one image using a deterministic mapping shared by saved and draft images.
     /// References to assets outside `assets` must remain unchanged.
     fn duplicate_document(
@@ -274,6 +345,18 @@ pub trait ProjectDomainAdapter: Send + Sync {
             ));
         }
         self.duplicate_document(source, destination, bytes, &identities.assets)
+    }
+    /// Exact saved/confirmed author dependencies resolved with this copy's
+    /// principal and source image. This cache is evidence, never a writer.
+    fn duplicate_document_with_sources(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &ProjectDocumentIdentityMap,
+        _sources: &crate::ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        self.duplicate_document_with_identities(source, destination, bytes, identities)
     }
     fn migrate_document(
         &self,

@@ -14,7 +14,10 @@ use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
 use cell_project::*;
 use cell_storage::{MemoryStorage, Storage, StorageScheme, VirtualPath};
 use db::{AssetKind, AssetRecord, AssetRevision, ProjectManifest, ResourceCatalog};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 type Authority = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 
@@ -26,6 +29,10 @@ struct Port {
     manifest: ProjectManifest,
     after_author: RefCell<Option<ProjectCommand>>,
     reads: RefCell<Vec<ProjectResourceBlobRequest>>,
+    authorization_calls: Cell<usize>,
+    authorization_busy: Cell<usize>,
+    busy_after_payload: Cell<bool>,
+    cancel_on_authorization: RefCell<Option<cell_storage::CancellationToken>>,
     #[cfg(feature = "memory-authoring-test")]
     memory_after_author: RefCell<Option<ProjectCommand>>,
 }
@@ -97,6 +104,22 @@ impl ProjectSessionQueryPort for Port {
         assets: &[AssetId],
         revision: ProjectRevision,
     ) -> Result<(), ProjectSessionPortError> {
+        self.authorization_calls
+            .set(self.authorization_calls.get() + 1);
+        if let Some(token) = self.cancel_on_authorization.borrow_mut().take() {
+            token.cancel();
+        }
+        if self.authorization_busy.get() > 0
+            && (!self.busy_after_payload.get() || !self.reads.borrow().is_empty())
+        {
+            self.authorization_busy
+                .set(self.authorization_busy.get() - 1);
+            return Err(ProjectSessionPortError::new(
+                Code::Busy,
+                "authorize asset views",
+                "test resource session busy",
+            ));
+        }
         self.authority
             .borrow()
             .authorize_asset_views(&self.principal, project, assets, revision)
@@ -559,6 +582,10 @@ impl Fixture {
                 manifest: ProjectManifest::new(project, "Frozen Scene Formal Project"),
                 after_author: RefCell::new(None),
                 reads: RefCell::new(vec![]),
+                authorization_calls: Cell::new(0),
+                authorization_busy: Cell::new(0),
+                busy_after_payload: Cell::new(false),
+                cancel_on_authorization: RefCell::new(None),
                 #[cfg(feature = "memory-authoring-test")]
                 memory_after_author: RefCell::new(None),
             },
@@ -1100,6 +1127,187 @@ fn formal_memory_author_cursor_and_unpublished_scene_bytes_are_frozen_without_he
             matches!(prepared.source.author_provenance(),Some(SceneSourceProvenance::Author{author_cursor:Some(c),..}) if *c==cursor)
         );
         assert_eq!(f.port.authority.borrow().edit_cursor(), cursor);
+        assert_eq!(f.port.baseline(), before);
+    });
+}
+
+#[test]
+fn frozen_async_author_catalog_generation_and_blob_each_retry_only_their_authorization() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let frozen = f.freeze().await;
+        let baseline = f.port.baseline();
+        let reader = FrozenSceneReader::new(&frozen, &f.port, frozen.root).unwrap();
+        let view = *reader
+            .versions
+            .iter()
+            .find(|(_, key)| **key == frozen.root)
+            .unwrap()
+            .0;
+        for stage in 0..4 {
+            f.port.authorization_calls.set(0);
+            f.port.authorization_busy.set(2);
+            let context = OperationContext::default();
+            match stage {
+                0 => {
+                    reader
+                        .author(
+                            frozen.project,
+                            frozen.root.asset,
+                            frozen.project_revision,
+                            32 * 1024 * 1024,
+                            context,
+                        )
+                        .await
+                        .unwrap();
+                }
+                1 => {
+                    reader
+                        .catalog_async(frozen.project, frozen.project_revision, context)
+                        .await
+                        .unwrap();
+                }
+                2 => {
+                    reader
+                        .check_generation_async(frozen.project, frozen.project_revision, context)
+                        .await
+                        .unwrap();
+                }
+                _ => {
+                    reader
+                        .read(
+                            frozen.project,
+                            view,
+                            "content",
+                            32 * 1024 * 1024,
+                            frozen.project_revision,
+                            context,
+                        )
+                        .await
+                        .unwrap();
+                }
+            }
+            assert_eq!(
+                f.port.authorization_calls.get(),
+                if stage == 3 { 4 } else { 3 }
+            );
+        }
+        assert_eq!(f.port.baseline(), baseline);
+    });
+}
+#[test]
+fn frozen_authorization_exhaustion_cancel_and_sync_calls_keep_existing_boundaries() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let frozen = f.freeze().await;
+        let before = f.port.baseline();
+        let reader = FrozenSceneReader::new(&frozen, &f.port, frozen.root).unwrap();
+        f.port.authorization_busy.set(20);
+        f.port.authorization_calls.set(0);
+        assert_eq!(
+            reader
+                .catalog(frozen.project, frozen.project_revision)
+                .unwrap_err()
+                .code(),
+            Code::Busy
+        );
+        assert_eq!(
+            f.port.authorization_calls.get(),
+            1,
+            "sync catalog must never retry or sleep"
+        );
+        assert_eq!(
+            reader
+                .check_generation(frozen.project, frozen.project_revision)
+                .unwrap_err()
+                .code(),
+            Code::Busy
+        );
+        assert_eq!(f.port.authorization_calls.get(), 2);
+        f.port.authorization_calls.set(0);
+        assert_eq!(
+            reader
+                .catalog_async(
+                    frozen.project,
+                    frozen.project_revision,
+                    OperationContext::default()
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            Code::Busy
+        );
+        assert_eq!(f.port.authorization_calls.get(), 9);
+        let context = OperationContext::default();
+        *f.port.cancel_on_authorization.borrow_mut() = Some(context.cancellation.clone());
+        f.port.authorization_busy.set(9);
+        f.port.authorization_calls.set(0);
+        assert_eq!(
+            reader
+                .check_generation_async(frozen.project, frozen.project_revision, context)
+                .await
+                .unwrap_err()
+                .code(),
+            Code::Cancelled
+        );
+        assert_eq!(f.port.authorization_calls.get(), 1);
+        f.port.authorization_busy.set(0);
+        f.port.authorization_calls.set(0);
+        assert_eq!(f.port.baseline(), before);
+        f.deny(f.model).await;
+        let denied = f.port.baseline();
+        assert_eq!(
+            reader
+                .catalog_async(
+                    frozen.project,
+                    frozen.project_revision,
+                    OperationContext::default()
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            Code::PermissionDenied
+        );
+        assert_eq!(f.port.authorization_calls.get(), 1);
+        assert_eq!(f.port.baseline(), denied);
+    });
+}
+#[test]
+fn frozen_plan_late_authorization_busy_preserves_completed_payload_and_progress() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let frozen = f.freeze().await;
+        let before = f.port.baseline();
+        f.port.reads.borrow_mut().clear();
+        let baseline = prepare_scene(&frozen, &f.port, frozen.root, OperationContext::default())
+            .await
+            .unwrap();
+        let keys = |requests: &Vec<ProjectResourceBlobRequest>| {
+            requests
+                .iter()
+                .map(|r| (r.asset, r.revision, r.role.clone()))
+                .collect::<Vec<_>>()
+        };
+        let expected = keys(&f.port.reads.borrow());
+        assert!(!expected.is_empty());
+        f.port.reads.borrow_mut().clear();
+        f.port.authorization_busy.set(3);
+        f.port.busy_after_payload.set(true);
+        let retried = prepare_scene(&frozen, &f.port, frozen.root, OperationContext::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            f.port.authorization_busy.get(),
+            0,
+            "a later authorization stage must actually see contention"
+        );
+        assert_eq!(
+            keys(&f.port.reads.borrow()),
+            expected,
+            "successful earlier payloads must not be read again"
+        );
+        assert_eq!(retried.source.scene, baseline.source.scene);
+        assert_eq!(retried.source.stats, baseline.source.stats);
         assert_eq!(f.port.baseline(), before);
     });
 }

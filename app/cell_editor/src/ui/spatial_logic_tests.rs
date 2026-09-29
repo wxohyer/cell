@@ -176,14 +176,23 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
         );
         let changed = author(&app, asset);
         if asset == prefab {
-            let adapter = scene_editor::PrefabProjectAdapter::new_behavior();
+            let adapter = scene_editor::PrefabProjectAdapter::reuse_authoring();
             let before = adapter.decode(&original.document.bytes).unwrap();
             let after = adapter.decode(&changed.document.bytes).unwrap();
             assert_eq!(after.root, before.root);
             assert_eq!(after.scene.entities, before.scene.entities);
-            assert!(after.scene.behavior.is_some());
+            assert_eq!(after.schema_version, 7);
+            assert!(after.scene.behavior.is_none());
+            assert!(
+                after
+                    .scene
+                    .attachment
+                    .as_ref()
+                    .and_then(|attachment| attachment.inline_definition())
+                    .is_some()
+            );
         } else {
-            let adapter = scene_editor::SceneProjectAdapter::new_behavior();
+            let adapter = scene_editor::SceneProjectAdapter::reuse_authoring();
             assert_eq!(
                 adapter.decode(&changed.document.bytes).unwrap().entities,
                 adapter.decode(&original.document.bytes).unwrap().entities
@@ -204,10 +213,14 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
     ))
     .unwrap();
     session
-        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new_behavior()))
+        .register_domain_adapter(Arc::new(
+            scene_editor::SceneProjectAdapter::reuse_authoring(),
+        ))
         .unwrap();
     session
-        .register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new_behavior()))
+        .register_domain_adapter(Arc::new(
+            scene_editor::PrefabProjectAdapter::reuse_authoring(),
+        ))
         .unwrap();
     use cell_project::ProjectSessionQueryPort;
     for asset in [scene, prefab] {
@@ -226,10 +239,23 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
             document.document.bytes, saved_bytes[&asset],
             "cold reopen preserves exact confirmed graph bytes"
         );
-        assert!(
-            std::str::from_utf8(&document.document.bytes)
+        let scene = if asset == prefab {
+            scene_editor::PrefabProjectAdapter::reuse_authoring()
+                .decode(&document.document.bytes)
                 .unwrap()
-                .contains("behavior")
+                .scene
+        } else {
+            scene_editor::SceneProjectAdapter::reuse_authoring()
+                .decode(&document.document.bytes)
+                .unwrap()
+        };
+        assert_eq!(scene.schema_version, 7);
+        assert!(
+            scene
+                .attachment
+                .as_ref()
+                .and_then(|attachment| attachment.inline_definition())
+                .is_some()
         );
     }
 }

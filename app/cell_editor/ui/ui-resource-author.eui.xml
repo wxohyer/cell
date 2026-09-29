@@ -1,0 +1,24 @@
+<ScrollView><VBox padding="12" spacing="8">
+ <Label text="UI 资源组合"/>
+ <Label id="resource-context"/>
+ <Button id="resource-refresh" text="刷新授权资源与接口"/>
+ <Label text="UI 资源"/><Select id="resource-choice"/>
+ <Label text="本界面的容器"/><Select id="resource-parent"/>
+ <TextInput id="resource-name" text="Component" placeholder="实例名称"/>
+ <Button id="resource-create" text="插入资源实例"/>
+ <Button id="resource-rebind" text="选中实例改用此资源"/>
+ <Label text="公开构造属性"/><OverlayPanel id="resource-properties"/>
+ <Label text="公开内容槽"/>
+ <TextInput id="resource-slot-name" text="Content" placeholder="槽名称"/>
+ <Button id="resource-slot-declare" text="公开选中容器"/>
+ <Select id="resource-local-slot"/><Button id="resource-slot-remove" text="移除本界面公开槽"/>
+ <Label text="调用者提供的内容"/><Select id="resource-content"/>
+ <Label text="子资源公开槽"/><Select id="resource-child-slot"/>
+ <Label text="布局：网格填写行与列；Dock 填写边长（像素），其余槽自动选择实际布局"/>
+ <HBox spacing="6"><TextInput id="resource-row" text="0" placeholder="网格行"/><TextInput id="resource-column" text="0" placeholder="网格列"/></HBox>
+ <Select id="resource-dock"/><TextInput id="resource-dock-size" text="160" placeholder="Dock 边长（像素）"/>
+ <Button id="resource-content-attach" text="确认内容与布局"/>
+ <Button id="resource-content-detach" text="移回本界面容器"/>
+ <Button id="resource-cancel" text="取消未确认修改"/>
+ <Label id="resource-status" text="选择仅更新草稿；确认一次提交作品事务。"/>
+</VBox></ScrollView>

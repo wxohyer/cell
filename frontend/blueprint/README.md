@@ -64,7 +64,7 @@ the same key. No graph switch creates or rewrites an author definition.
 ## Runtime node author presentation
 
 The node palette preserves the original 17 templates and groups. New templates follow
-`NodeTemplate::ALL` and the shared category registry; all 37 templates have canvas and
+`NodeTemplate::ALL` and the shared category registry; all 52 templates have canvas and
 hierarchy presentation. `Handle` and `Resource` Pin colors distinguish typed runtime
 values from the legacy `Object` string. Dynamic Pins come from the authored
 `dynamic_pins` signature, including owned labels, data types and `PortId`; the frontend
@@ -101,3 +101,29 @@ Public-interface nodes (`PublicCall`, `GetPublicProperty`, `SetPublicProperty`,
 Inspector choices. The subscriber's receiving event is constrained by the import
 signature; UUID text is not an authoring input. Their palette and painting share
 the existing function/property/event visual groups (41 runtime templates).
+
+## 声明表单与运行调试
+
+`author_members::BlueprintAuthorForm` 是声明表单的 retained 投影，名称、受约束类型选择和
+端口/字段/枚举项只构成临时 Draft。确认返回完整目标引用和正式行为操作，由组合根交给
+Project Command；成员改名携带原 Port / Field / Variant 引用，不能用名称替换稳定身份。
+图局部变量单独绑定 GraphTarget，与实例变量分开。作者版本变化重建表单并退休旧控件来源。
+Library 声明使用真实 Definition 上下文，图为可选；零图资源仍可创建函数、任务和类型，
+图局部变量只有实际图可用时启用。新局部变量发送显式有界类型初值；已有变量改名保留原初值。
+应用通过授权异步读取固定项目、文档、会话和作者游标租约，Busy 保留 Draft，确认仍只提交一次 Project Command。
+
+`debugger::DebuggerView` 仅展示由 Host 授权的运行、实例和调用目录，返回暂停/继续/步进等
+设备无关意图。应用持有 Runtime 的单调调试租约，按分帧调度推进原 Invocation，不建立第二
+执行器。调用栈分别显示参数、真实图局部变量、返回值和临时值。文本默认隐藏，集合仅显示
+类型标签，私有值不进入公共 `run.observe`。新租约重建控件来源，以拒绝旧按钮/选择事件。
+
+`slot_inspector::SlotInspector` 编辑实际宿主的实例参数。值路径由已授权的类型/值元数据生成，
+提供标量、向量、颜色、数组、结构体、枚举及已声明绑定的受约束输入；禁止输入任意类型 ID
+或 JSON。路径切换、取消和结构变化退休旧字段控件。递归默认值构建限制深度 32、节点
+16384，展示路径最多 4096，字段文本最多 16 KiB、整个值文本最多 2 MiB。
+`default_value` 仅产生可丢弃的编辑候选，不代表资源默认值权威。
+
+共享来源选择先读取实际 Library 的声明和宿主局部对象，再暂存完整 BindingRef / VariableRef
+参数。点击“应用来源与参数”提交一条正式 `behavior.source_set`；不同代码来源需要明确
+`behavior.rebind`，重新建立槽身份。参数缺失或非法时整条命令拒绝，不保存空的失效实例。
+“打开共享库当前版本”经授权 metadata 读取后走正常资源导航；它不把历史 pin 冒充当前作者图。

@@ -93,6 +93,7 @@ fn fixture(tag: &str, hidden: bool) -> (LayoutDocument, UiNodeId) {
         .unwrap()
         .children
         .push(ChildLink {
+            public_slot: None,
             child,
             slot: fixed_slot(tag, 120.0),
         });
@@ -170,6 +171,7 @@ fn invalid_batch_preserves_slots_and_bounds_and_expires_old_geometry() {
         .unwrap()
         .children
         .push(ChildLink {
+            public_slot: None,
             child: second_id,
             slot: fixed_slot("AnchorPanel", 120.0),
         });
@@ -307,6 +309,7 @@ fn retained_author_drag_release() {
                 .unwrap()
                 .children
                 .push(ChildLink {
+                    public_slot: None,
                     child: node.id,
                     slot,
                 });
@@ -368,7 +371,11 @@ fn two_scroll_document() -> (LayoutDocument, UiNodeId, UiNodeId, UiNodeId) {
             .get_mut(&parent)
             .unwrap()
             .children
-            .push(ChildLink { child: id, slot });
+            .push(ChildLink {
+                public_slot: None,
+                child: id,
+                slot,
+            });
         doc.nodes.insert(id, child);
         id
     }

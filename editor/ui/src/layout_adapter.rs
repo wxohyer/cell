@@ -5,6 +5,10 @@ use crate::layout_document::{
     LayoutBudget, LayoutDocument, LayoutFragment, ReparentLayout, StoredSlot, UiLayoutNode,
 };
 use eui::WidgetFactoryRegistry;
+#[path = "resource_actions.rs"]
+mod resource_actions;
+use resource_actions::apply_resource_request;
+pub(super) use resource_actions::is_resource_operation;
 
 #[cfg(test)]
 #[path = "content_replace_action_tests.rs"]
@@ -15,6 +19,9 @@ mod fragment_action_tests;
 #[cfg(test)]
 #[path = "property_batch_tests.rs"]
 mod property_batch_tests;
+#[cfg(test)]
+#[path = "resource_action_tests.rs"]
+mod resource_action_tests;
 
 /// A complete, identity-checked change of only a Label's authored font-size override.
 /// The preview must resolve CSS and theme sources after applying this author projection.
@@ -118,10 +125,30 @@ pub(super) fn is_layout(bytes: &[u8]) -> Result<bool, ProjectCommandError> {
         return Err(adapter_failure("UI document byte budget exceeded"));
     }
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
-    Ok(matches!(value["schema_version"].as_u64(), Some(3 | 4)))
+    Ok(matches!(value["schema_version"].as_u64(), Some(3 | 4 | 5)))
 }
 
 impl UiProjectAdapter {
+    pub fn widget_reference(asset: AssetId, node: crate::UiNodeId) -> SemanticRef {
+        widget_ref(asset, node)
+    }
+    pub fn public_slot_reference(asset: AssetId, slot: crate::UiPublicSlotId) -> SemanticRef {
+        SemanticRef::document_path(
+            name("ui.public_slot"),
+            asset.into_raw(),
+            SemanticPath::new(format!("ui/public-slot/{slot}")).expect("typed UI public slot path"),
+        )
+    }
+    pub fn resource_reference_value(
+        reference: &cell_project::ProjectDomainAssetReference,
+    ) -> Result<SemanticValue, ProjectCommandError> {
+        typed_semantic(serde_json::to_value(reference).map_err(adapter_error)?)
+    }
+    pub fn constructor_property_value(
+        property: &crate::resource_instance::UiConstructorProperty,
+    ) -> Result<SemanticValue, ProjectCommandError> {
+        typed_semantic(serde_json::to_value(property).map_err(adapter_error)?)
+    }
     /// Typed Slot action value. Every nested object key uses the semantic ui. namespace.
     pub fn slot_value(slot: &StoredSlot) -> Result<SemanticValue, ProjectCommandError> {
         slot.validate().map_err(adapter_error)?;
@@ -134,7 +161,9 @@ impl UiProjectAdapter {
         let mut root = UiLayoutNode::new("OverlayPanel");
         root.id = Self::initial_root(asset);
         root.name = "root".into();
-        let document = if self.create_behavior {
+        let document = if self.create_resources {
+            LayoutDocument::new_resource_document("UI Document", root)
+        } else if self.create_behavior {
             LayoutDocument::new_behavior_document("UI Document", root)
         } else {
             LayoutDocument::new("UI Document", root)
@@ -184,18 +213,21 @@ fn validate_build(
     document: &LayoutDocument,
     registry: &WidgetFactoryRegistry,
 ) -> Result<(), ProjectCommandError> {
-    let lowered = document
-        .to_ir(registry, LayoutBudget::default())
+    let parts = document
+        .builtin_ir_parts(registry, LayoutBudget::default())
         .map_err(adapter_error)?;
     let styles = eui::StyleSheet::parse(&document.stylesheet).map_err(adapter_error)?;
-    let built = lowered
-        .document
-        .build(&styles, registry)
-        .map_err(adapter_error)?;
-    if !built.style_diagnostics().is_empty() || !built.binding_diagnostics().is_empty() {
-        return Err(adapter_failure(
-            "UI document has unresolved style or binding diagnostics",
-        ));
+    let mut pending = parts;
+    while let Some(part) = pending.pop() {
+        let built = part
+            .document
+            .build(&styles, registry)
+            .map_err(adapter_error)?;
+        if !built.style_diagnostics().is_empty() || !built.binding_diagnostics().is_empty() {
+            return Err(adapter_failure(
+                "UI document has unresolved style or binding diagnostics",
+            ));
+        }
     }
     Ok(())
 }
@@ -260,7 +292,31 @@ pub(super) fn snapshot(
                 json_semantic(serde_json::to_value(&node.children).map_err(adapter_error)?)?,
             ),
         ]);
+        if let Some(instance) = &node.resource_instance {
+            properties.insert(
+                name("ui.resource_instance"),
+                readonly_property(
+                    "ui.resource_instance",
+                    json_semantic(serde_json::to_value(instance).map_err(adapter_error)?)?,
+                )
+                .1,
+            );
+        }
         if node.id == document.root {
+            properties.extend([
+                property(
+                    "ui.public_slots",
+                    json_semantic(
+                        serde_json::to_value(&document.public_slots).map_err(adapter_error)?,
+                    )?,
+                ),
+                property(
+                    "ui.attachment",
+                    json_semantic(
+                        serde_json::to_value(&document.attachment).map_err(adapter_error)?,
+                    )?,
+                ),
+            ]);
             properties.extend([
                 readonly_property(
                     "ui.behavior_owner_events",
@@ -318,6 +374,40 @@ pub(super) fn snapshot(
                     ) && registry.layout_descriptor(&node.tag).map(|d| d.child_slot)
                         == Some(eui::declarative::SlotParentKind::None)
                 }
+                "ui.resource_instance_create" => {
+                    document.schema_version == 5
+                        && node.resource_instance.is_none()
+                        && document.default_slot(node.id, &registry).is_ok()
+                }
+                "ui.resource_instance_rebind"
+                | "ui.constructor_property_set"
+                | "ui.slot_content_attach" => {
+                    document.schema_version == 5 && node.resource_instance.is_some()
+                }
+                "ui.public_slot_declare" => {
+                    document.schema_version == 5
+                        && node.resource_instance.is_none()
+                        && registry.descriptor(&node.tag).is_some_and(|d| {
+                            matches!(
+                                d.child_policy,
+                                eui::WidgetChildPolicy::Single
+                                    | eui::WidgetChildPolicy::Multiple
+                                    | eui::WidgetChildPolicy::KeyedMultiple
+                            )
+                        })
+                }
+                "ui.public_slot_remove" => {
+                    document.schema_version == 5
+                        && node.id == document.root
+                        && !document.public_slots.is_empty()
+                }
+                "ui.slot_content_detach" => {
+                    document.schema_version == 5
+                        && index
+                            .parent_of(node.id)
+                            .is_some_and(|id| document.nodes[&id].resource_instance.is_some())
+                }
+                "ui.binding_set" => node.resource_instance.is_none(),
                 _ => true,
             })
             .map(|op| op.action)
@@ -368,6 +458,79 @@ pub(super) fn snapshot(
         }
         snapshot.nodes.extend(behavior.nodes);
     }
+    if document.schema_version == 5
+        && document
+            .attachment
+            .as_ref()
+            .is_none_or(|a| a.inline_definition().is_some())
+    {
+        let mut behavior = blueprint_editor::attachment_authoring::shared_attachment_snapshot(
+            asset.into_raw(),
+            revision,
+            document.attachment.as_ref(),
+            None,
+            &crate::behavior::UiBehaviorHost {
+                asset: Some(asset),
+                document,
+            },
+        )?;
+        if document
+            .attachment
+            .as_ref()
+            .is_some_and(|a| a.inline_definition().is_some())
+        {
+            if let Some(node) = behavior
+                .nodes
+                .iter_mut()
+                .find(|n| n.reference.kind.as_str() == "behavior.attachment")
+            {
+                node.affordances.extend(
+                    crate::discovery::schema()
+                        .operations
+                        .into_iter()
+                        .filter(|o| o.action.operation.as_str() == "behavior.extract_shared")
+                        .map(|o| o.action),
+                );
+            }
+        }
+        snapshot.nodes.extend(behavior.nodes);
+    }
+    for slot in document.public_slots.values() {
+        let reference = SemanticRef::document_path(
+            name("ui.public_slot"),
+            asset.into_raw(),
+            SemanticPath::new(format!("ui/public-slot/{}", slot.id)).map_err(adapter_error)?,
+        );
+        snapshot.nodes.push(SemanticNode {reference:reference.clone(),kind:name("ui.public_slot"),label:slot.name.clone(),description:Some("Declared local builtin container; runtime caller content retains its own author source".into()),state:Default::default(),properties:BTreeMap::from([readonly_property("ui.slot_declaration",json_semantic(serde_json::to_value(slot).map_err(adapter_error)?)?),readonly_property("ui.slot_target",SemanticValue::Reference(Box::new(widget_ref(asset,slot.target))))]),relations:vec![SemanticRelation {kind:name("semantic.contained_by"),source:reference,target:widget_ref(asset,document.root),label:None}],affordances:Vec::new(),origin:None});
+    }
+    snapshot.canonicalize();
+    Ok(snapshot)
+}
+pub(super) fn snapshot_with_attachment_source(
+    asset: AssetId,
+    revision: u64,
+    document: &LayoutDocument,
+    resolved: Option<blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition<'_>>,
+) -> Result<SemanticSnapshot, ProjectCommandError> {
+    let mut snapshot = snapshot(asset, revision, document)?;
+    if document.schema_version == 5
+        && document
+            .attachment
+            .as_ref()
+            .is_some_and(|a| a.inline_definition().is_none())
+    {
+        let behavior = blueprint_editor::attachment_authoring::shared_attachment_snapshot(
+            asset.into_raw(),
+            revision,
+            document.attachment.as_ref(),
+            resolved,
+            &crate::behavior::UiBehaviorHost {
+                asset: Some(asset),
+                document,
+            },
+        )?;
+        snapshot.nodes.extend(behavior.nodes);
+    }
     snapshot.canonicalize();
     Ok(snapshot)
 }
@@ -399,6 +562,12 @@ pub(super) fn apply(
     };
     let mut pending: Vec<_> = if property_edits.is_some() {
         Vec::new()
+    } else if request.operation.as_str().starts_with("ui.resource_")
+        || request.operation.as_str().starts_with("ui.constructor_")
+        || request.operation.as_str().starts_with("ui.public_slot_")
+        || request.operation.as_str().starts_with("ui.slot_content_")
+    {
+        Vec::new()
     } else {
         request.arguments.values().collect()
     };
@@ -415,6 +584,15 @@ pub(super) fn apply(
     let budget = LayoutBudget::default();
     let target = target_widget(request)?;
     match request.operation.as_str() {
+        "ui.resource_instance_create"
+        | "ui.resource_instance_rebind"
+        | "ui.constructor_property_set"
+        | "ui.public_slot_declare"
+        | "ui.public_slot_remove"
+        | "ui.slot_content_attach"
+        | "ui.slot_content_detach" => {
+            apply_resource_request(asset, &mut document, request, &registry, budget)?;
+        }
         "ui.layout_set" => {
             let edits = match request.arguments.get(&name("ui.edits")) {
                 None => vec![(target, argument_slot(request)?)],
@@ -746,6 +924,17 @@ fn apply_property(
     key: &str,
     value: &SemanticValue,
 ) -> Result<(), ProjectCommandError> {
+    if document
+        .nodes
+        .get(&target)
+        .is_some_and(|n| n.resource_instance.is_some())
+        && !matches!(key, "name" | "visible")
+    {
+        return Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "resource instance source/body are readonly; use typed resource rebind, constructor Property or caller Slot commands",
+        ));
+    }
     match key {
         "name" => LayoutPropertyDelta::prepare(
             document,
@@ -885,6 +1074,15 @@ pub(super) fn duplicate_with_identities(
     bytes: &[u8],
     identities: &cell_project::ProjectDocumentIdentityMap,
 ) -> Result<Vec<u8>, ProjectCommandError> {
+    duplicate_with_sources(adapter, destination, bytes, identities, None)
+}
+pub(super) fn duplicate_with_sources(
+    adapter: &UiProjectAdapter,
+    destination: AssetId,
+    bytes: &[u8],
+    identities: &cell_project::ProjectDocumentIdentityMap,
+    sources: Option<&cell_project::ProjectDomainDescriptors>,
+) -> Result<Vec<u8>, ProjectCommandError> {
     let mut document = adapter.decode_layout(bytes)?;
     let ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
     let mapping: BTreeMap<NodeId, NodeId> = document
@@ -898,35 +1096,128 @@ pub(super) fn duplicate_with_identities(
             &behavior.definition,
         )
         .map_err(adapter_error)?;
-        document.behavior = Some(blueprint_editor::behavior::remap_embedded_behavior(
-            behavior,
-            &map,
-            |reference| {
-                let remapped = identities.remap(cell_project::ImportAssetIdentity {
-                    asset: reference.asset,
-                    revision: reference.pinned_revision,
-                })?;
-                Ok(crate::behavior::UiBehaviorResource {
-                    asset: remapped.asset,
-                    expected_kind: reference.expected_kind.clone(),
-                    pinned_revision: remapped.revision,
-                })
-            },
-            |target| {
-                Ok(crate::behavior::UiBehaviorTarget::Widget {
-                    node: *mapping.get(&target.node()).ok_or_else(|| {
-                        invalid("UI behavior copy target is not part of its owner")
-                    })?,
-                })
-            },
-        )?);
+        document.behavior = Some(
+            blueprint_editor::behavior::remap_embedded_behavior_with_sources(
+                behavior,
+                &map,
+                identities,
+                |reference| {
+                    let remapped = identities.remap(cell_project::ImportAssetIdentity {
+                        asset: reference.asset,
+                        revision: reference.pinned_revision,
+                    })?;
+                    Ok(crate::behavior::UiBehaviorResource {
+                        asset: remapped.asset,
+                        expected_kind: reference.expected_kind.clone(),
+                        pinned_revision: remapped.revision,
+                    })
+                },
+                |target| {
+                    Ok(crate::behavior::UiBehaviorTarget::Widget {
+                        node: *mapping.get(&target.node()).ok_or_else(|| {
+                            invalid("UI behavior copy target is not part of its owner")
+                        })?,
+                    })
+                },
+            )?,
+        );
     }
-    if let Some(behavior) = &mut document.behavior {
-        blueprint_editor::public_interface::remap_interface_imports(
-            &mut behavior.definition,
-            identities,
-        )?;
+    if let Some(attachment) = document.attachment.take() {
+        use blueprint_definition::BehaviorSource;
+        let slot_id = blueprint_definition::copied_behavior_identity(
+            destination.into_raw(),
+            "slot",
+            attachment.slot_id,
+        );
+        let (source, slot) = match attachment.source {
+            BehaviorSource::Inline { definition } => {
+                let map = blueprint_definition::BehaviorIdentityMap::for_namespace(
+                    destination.into_raw(),
+                    &definition,
+                )
+                .map_err(adapter_error)?;
+                let remapped = blueprint_editor::behavior::remap_embedded_behavior_with_sources(
+                    &blueprint_definition::EmbeddedBehavior {
+                        definition,
+                        slot: attachment.slot,
+                    },
+                    &map,
+                    identities,
+                    |r| remap_resource(r, identities),
+                    |t| {
+                        Ok(crate::behavior::UiBehaviorTarget::Widget {
+                            node: *mapping
+                                .get(&t.node())
+                                .ok_or_else(|| invalid("UI attachment target outside owner"))?,
+                        })
+                    },
+                )?;
+                (
+                    BehaviorSource::Inline {
+                        definition: remapped.definition,
+                    },
+                    remapped.slot,
+                )
+            }
+            BehaviorSource::Shared {
+                resource,
+                definition,
+            } => {
+                let original = blueprint_definition::BehaviorAttachment {
+                    slot_id: attachment.slot_id,
+                    source: BehaviorSource::Shared {
+                        resource,
+                        definition,
+                    },
+                    slot: attachment.slot,
+                };
+                let remapped = if let Some(sources) = sources {
+                    let source =
+                        blueprint_editor::attachment_resolution::resolve_attachment_definition(
+                            &original,
+                            sources,
+                            Clone::clone,
+                        )?;
+                    blueprint_editor::attachment_resolution::remap_shared_attachment_with_definition(&original,&source.definition,destination.into_raw(),identities,|r|r.asset,|r|remap_resource(r,identities),|t|Ok(crate::behavior::UiBehaviorTarget::Widget {node:*mapping.get(&t.node()).ok_or_else(||invalid("UI attachment target outside owner"))?}))?
+                } else {
+                    blueprint_editor::attachment_resolution::remap_shared_attachment(
+                        &original,
+                        destination.into_raw(),
+                        identities,
+                        |r| r.asset,
+                        |r| remap_resource(r, identities),
+                        |t| {
+                            Ok(crate::behavior::UiBehaviorTarget::Widget {
+                                node: *mapping
+                                    .get(&t.node())
+                                    .ok_or_else(|| invalid("UI attachment target outside owner"))?,
+                            })
+                        },
+                    )?
+                };
+                (remapped.source, remapped.slot)
+            }
+        };
+        document.attachment = Some(blueprint_definition::BehaviorAttachment {
+            slot_id,
+            source,
+            slot,
+        });
     }
+    let slot_mapping: BTreeMap<_, _> = document
+        .public_slots
+        .keys()
+        .map(|id| (*id, ids.derive(format!("ui/copy/public-slot/{id}"))))
+        .collect();
+    document.public_slots = document
+        .public_slots
+        .into_values()
+        .map(|mut slot| {
+            slot.id = slot_mapping[&slot.id];
+            slot.target = mapping[&slot.target];
+            (slot.id, slot)
+        })
+        .collect();
     document.root = mapping[&document.root];
     document.nodes = document
         .nodes
@@ -936,10 +1227,99 @@ pub(super) fn duplicate_with_identities(
             for link in &mut node.children {
                 link.child = mapping[&link.child];
             }
-            (node.id, node)
+            if let Some(instance) = &mut node.resource_instance {
+                let original_reference = instance.resource.clone();
+                let original = instance.resource.asset;
+                let destination_asset = identities.assets.get(&original).copied();
+                instance.instance = ids.derive(format!("ui/copy/instance/{}", instance.instance));
+                instance.resource = remap_resource(&instance.resource, identities)?;
+                let mut properties = BTreeMap::new();
+                for (_, mut property) in std::mem::take(&mut instance.properties) {
+                    let old_signature = property.signature.clone();
+                    if old_signature.declaration_source.is_none() {
+                        return Err(invalid(
+                            "constructor copy lacks declaration-source identity proof",
+                        ));
+                    }
+                    let declaration = old_signature.declaration_source.unwrap();
+                    if let (Some(sources), Some(destination_source)) = (
+                        sources,
+                        identities.assets.get(&AssetId::from_raw(declaration.asset)),
+                    ) {
+                        let body = if let Some(pin) = original_reference.pinned_revision {
+                            sources.get(original, Some(pin)).map(|d| d.bytes.as_ref())
+                        } else {
+                            sources.get_author(original).map(|d| d.bytes.as_ref())
+                        }
+                        .ok_or_else(|| {
+                            invalid("constructor exact endpoint source proof missing")
+                        })?;
+                        let project = sources
+                            .project()
+                            .ok_or_else(|| invalid("constructor copy source Project missing"))?;
+                        let (definition, origin) =
+                            blueprint_editor::public_interface::resolve_endpoint_definition(
+                                body,
+                                project.into_raw(),
+                                original,
+                                sources,
+                            )?
+                            .map_err(|_| invalid("constructor source closure is incomplete"))?;
+                        if definition.id != declaration.definition
+                            || origin.asset != declaration.asset
+                        {
+                            return Err(invalid(
+                                "constructor declaration proof differs from actual source",
+                            ));
+                        }
+                        blueprint_editor::attachment_resolution::remap_literal_with_sources(
+                            &mut property.value,
+                            &definition,
+                            destination_source.into_raw(),
+                            identities,
+                        )?;
+                    } else {
+                        blueprint_editor::public_interface::remap_public_value(
+                            &mut property.value,
+                            &old_signature,
+                            identities,
+                        )?;
+                    }
+                    blueprint_editor::public_interface::remap_public_signature(
+                        &mut property.signature,
+                        identities,
+                    )?;
+                    properties.insert(property.signature.qualified.export, property);
+                }
+                instance.properties = properties;
+                if let Some(destination) = destination_asset {
+                    let target_ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
+                    for link in &mut node.children {
+                        if let Some(slot) = link.public_slot {
+                            link.public_slot =
+                                Some(target_ids.derive(format!("ui/copy/public-slot/{slot}")));
+                        }
+                    }
+                }
+            }
+            Ok((node.id, node))
         })
-        .collect();
+        .collect::<Result<_, ProjectCommandError>>()?;
     adapter.encode_layout(&document)
+}
+fn remap_resource(
+    reference: &crate::behavior::UiBehaviorResource,
+    identities: &cell_project::ProjectDocumentIdentityMap,
+) -> Result<crate::behavior::UiBehaviorResource, ProjectCommandError> {
+    let remapped = identities.remap(cell_project::ImportAssetIdentity {
+        asset: reference.asset,
+        revision: reference.pinned_revision,
+    })?;
+    Ok(crate::behavior::UiBehaviorResource {
+        asset: remapped.asset,
+        pinned_revision: remapped.revision,
+        expected_kind: reference.expected_kind.clone(),
+    })
 }
 
 // JSON field names are encoded as list pairs when they are arbitrary user keys.
@@ -970,11 +1350,31 @@ pub(super) fn json_semantic(
         ),
     })
 }
-fn typed_semantic(value: serde_json::Value) -> Result<SemanticValue, ProjectCommandError> {
+pub(super) fn typed_semantic(
+    value: serde_json::Value,
+) -> Result<SemanticValue, ProjectCommandError> {
     match value {
         serde_json::Value::Number(ref value) if value.is_i64() => Ok(SemanticValue::Integer(
             value.as_i64().expect("integer number"),
         )),
+        serde_json::Value::Object(v)
+            if v.keys()
+                .any(|key| SemanticName::new(format!("ui.{key}")).is_err()) =>
+        {
+            let entries = v
+                .into_iter()
+                .map(|(key, value)| {
+                    Ok(SemanticValue::Object(BTreeMap::from([
+                        (name("ui.key"), SemanticValue::Text(key)),
+                        (name("ui.value"), typed_semantic(value)?),
+                    ])))
+                })
+                .collect::<Result<Vec<_>, ProjectCommandError>>()?;
+            Ok(SemanticValue::Object(BTreeMap::from([(
+                name("ui.map_entries"),
+                SemanticValue::List(entries),
+            )])))
+        }
         serde_json::Value::Object(v) => Ok(SemanticValue::Object(
             v.into_iter()
                 .map(|(k, v)| {
@@ -993,7 +1393,37 @@ fn typed_semantic(value: serde_json::Value) -> Result<SemanticValue, ProjectComm
         v => json_semantic(v),
     }
 }
-fn semantic_json(value: &SemanticValue) -> Result<serde_json::Value, ProjectCommandError> {
+pub(super) fn semantic_json(
+    value: &SemanticValue,
+) -> Result<serde_json::Value, ProjectCommandError> {
+    if let SemanticValue::Object(fields) = value {
+        if let Some(SemanticValue::List(entries)) = fields.get(&name("ui.map_entries")) {
+            if fields.len() != 1 || entries.len() > 4096 {
+                return Err(invalid(
+                    "typed map entries exceed budget or include unknown fields",
+                ));
+            }
+            let mut object = serde_json::Map::new();
+            for entry in entries {
+                let SemanticValue::Object(fields) = entry else {
+                    return Err(invalid("typed map entry must be an object"));
+                };
+                let Some(SemanticValue::Text(key)) = fields.get(&name("ui.key")) else {
+                    return Err(invalid("typed map key must be text"));
+                };
+                if fields.len() != 2 || key.len() > 1024 {
+                    return Err(invalid("typed map entry fields invalid"));
+                }
+                let value = fields
+                    .get(&name("ui.value"))
+                    .ok_or_else(|| invalid("typed map value missing"))?;
+                if object.insert(key.clone(), semantic_json(value)?).is_some() {
+                    return Err(invalid("duplicate typed map key"));
+                }
+            }
+            return Ok(serde_json::Value::Object(object));
+        }
+    }
     Ok(match value {
         SemanticValue::Null => serde_json::Value::Null,
         SemanticValue::Bool(v) => (*v).into(),

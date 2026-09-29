@@ -10,10 +10,13 @@ pub(crate) struct BehaviorInstance {
     pub variables: BTreeMap<VariableId, Value>,
     pub bindings: BTreeMap<BindingId, Value>,
     pub variable_bytes: usize,
+    pub plan_bytes: usize,
     pub state_epoch: u64,
     pub faulted: bool,
     pub faults: usize,
     pub source_resource: Option<FrozenResourceRef>,
+    pub binding_plan: Option<InstanceBindingPlan>,
+    pub endpoints: BTreeMap<blueprint_definition::ExportId, ResolvedPublicEndpoint>,
 }
 impl BehaviorInstance {
     pub fn new(
@@ -21,6 +24,26 @@ impl BehaviorInstance {
         program: Arc<CompiledProgram>,
         overrides: BTreeMap<VariableId, Value>,
         bindings: BTreeMap<BindingId, Value>,
+        count_limit: usize,
+        bytes_limit: usize,
+    ) -> RuntimeResult<Self> {
+        let variable_bindings = program.variable_bindings.clone();
+        Self::new_with_variable_bindings(
+            handle,
+            program,
+            overrides,
+            bindings,
+            &variable_bindings,
+            count_limit,
+            bytes_limit,
+        )
+    }
+    pub(crate) fn new_with_variable_bindings(
+        handle: InstanceHandle,
+        program: Arc<CompiledProgram>,
+        overrides: BTreeMap<VariableId, Value>,
+        bindings: BTreeMap<BindingId, Value>,
+        variable_bindings: &BTreeMap<VariableId, BindingId>,
         count_limit: usize,
         bytes_limit: usize,
     ) -> RuntimeResult<Self> {
@@ -35,7 +58,7 @@ impl BehaviorInstance {
             .iter()
             .map(|(id, (_, value))| (*id, value.clone()))
             .collect::<BTreeMap<_, _>>();
-        for (variable, binding) in &program.variable_bindings {
+        for (variable, binding) in variable_bindings {
             let value = bindings
                 .get(binding)
                 .ok_or_else(|| {
@@ -60,6 +83,18 @@ impl BehaviorInstance {
             let value = checked_value(*expected, value)?;
             variables.insert(id, value);
         }
+        for (id, value) in &variables {
+            let expected = program.variables[id].0;
+            if matches!(expected, ValueType::Typed(_)) {
+                blueprint::validate_typed_value(
+                    &program.types,
+                    expected,
+                    value,
+                    Default::default(),
+                )
+                .map_err(|m| RuntimeError::new(RuntimeErrorKind::TypeMismatch, m))?;
+            }
+        }
         let variable_bytes = variables.values().try_fold(0usize, |n, v| {
             n.checked_add(value_bytes(v)?).ok_or_else(|| {
                 RuntimeError::new(RuntimeErrorKind::Budget, "variable byte overflow")
@@ -77,10 +112,13 @@ impl BehaviorInstance {
             variables,
             bindings,
             variable_bytes,
+            plan_bytes: 0,
             state_epoch: 0,
             faulted: false,
             faults: 0,
             source_resource: None,
+            binding_plan: None,
+            endpoints: Default::default(),
         })
     }
     pub fn get(&self, id: VariableId) -> RuntimeResult<Value> {
@@ -99,6 +137,16 @@ impl BehaviorInstance {
             )
         })?;
         let value = checked_value(*expected, value)?;
+        if matches!(expected, ValueType::Typed(_)) {
+            blueprint::validate_typed_value(
+                &self.program.types,
+                *expected,
+                &value,
+                Default::default(),
+            )
+            .map_err(|m| RuntimeError::new(RuntimeErrorKind::TypeMismatch, m))?;
+        }
+
         let old = self.variables.get(&id).ok_or_else(|| {
             RuntimeError::new(RuntimeErrorKind::Protocol, "variable state missing")
         })?;

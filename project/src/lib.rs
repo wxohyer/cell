@@ -10,6 +10,7 @@ pub mod delta_journal;
 mod desktop_startup;
 mod diff;
 mod domain;
+mod domain_extraction;
 mod domain_migration;
 mod domain_query;
 mod domain_relations;
@@ -34,12 +35,14 @@ pub use project_import::{
     PROJECT_IMPORT_MAX_BYTES, PROJECT_IMPORT_MAX_FILE_BYTES, PROJECT_IMPORT_MAX_FILES,
     ProjectImportFileEntry, ProjectImportRequest, project_import_includes_path,
 };
+mod package_source_read;
 pub mod publication;
 #[cfg(not(target_arch = "wasm32"))]
 mod registry;
 mod remote_http;
 mod resource_operation;
 mod resource_package;
+pub use package_source_read::{ProjectSavedAuthorDocument, ProjectSavedAuthorDocumentRequest};
 mod resource_read;
 #[cfg(feature = "memory-first-authoring")]
 pub mod session_autosave;
@@ -89,6 +92,7 @@ pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectDomainApplyResult,
     ProjectDomainAssetReference, ProjectDomainMigration,
 };
+pub use domain_extraction::*;
 pub use domain_query::{
     DOMAIN_QUERY_MAX_BYTES, ProjectDomainOperation, ProjectDomainQuery, ProjectDomainSchema,
     ProjectDomainView, domain_operation, domain_parameter, validate_domain_request,
@@ -118,7 +122,7 @@ pub use identity::ProjectEntryRef;
 pub use import_graph::{
     CandidateAssetKey, IMPORT_DESCRIPTOR_BYTES, IMPORT_GRAPH_ASSETS, IMPORT_GRAPH_DESCRIPTOR_BYTES,
     IMPORT_GRAPH_REFERENCES, ImportAssetIdentity, ImportAssetTarget, ImportCandidateAsset,
-    ImportCandidateBlob, ImportCandidateGraph, ImportDocumentContext,
+    ImportCandidateBlob, ImportCandidateGraph, ImportDocumentContext, ImportPackageSavedImage,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use lease::{ProjectLeaseError, ProjectLeaseId, ProjectWriteLease, ProjectWriteLeaseRecord};
@@ -169,9 +173,7 @@ pub use store::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use store::{WebProjectStoreProvider, web_provider_handle};
-pub(crate) use transaction::{
-    prepare_commit_working_copy, prepare_domain_change_set, prepare_resource_change_set,
-};
+pub(crate) use transaction::{prepare_commit_working_copy, prepare_resource_change_set};
 pub use user_state_writer::{
     ProjectUserStateKey, ProjectUserStateWriteCompletion, ProjectUserStateWriter,
 };

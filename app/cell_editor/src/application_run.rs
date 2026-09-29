@@ -17,6 +17,28 @@ pub trait ApplicationHost: HostDispatcher {
         owner: OwnerHandle,
         asset: &FrozenRunAsset,
     ) -> Result<Vec<LocalSource>, String>;
+    fn prepare_binding_asset(
+        &mut self,
+        _owner: OwnerHandle,
+        _asset: &FrozenRunAsset,
+        _site: blueprint::BindingOwner,
+    ) -> Result<Vec<blueprint::OwnerLocalSource>, String> {
+        Err("宿主不支持正规实例绑定计划".into())
+    }
+    fn bind_binding_objects(
+        &mut self,
+        _owner: OwnerHandle,
+        _objects: &[(blueprint::OwnerLocalSource, RuntimeObjectHandle)],
+    ) -> Result<(), String> {
+        Err("宿主不支持正规局部对象绑定".into())
+    }
+    fn declare_ui_slots(
+        &mut self,
+        _session: &mut RunSession,
+        _owner: OwnerHandle,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     fn bind_instance(
         &mut self,
         _owner: OwnerHandle,
@@ -67,63 +89,122 @@ pub fn prepare_runtime_instance_with_overrides(
     if program.is_none() && !overrides.is_empty() {
         return Err("静态资源没有可注入的行为变量".into());
     }
-    let mut resolved = BTreeMap::new();
-    if asset.kind != db::AssetKind::Blueprint {
-        session
-            .prepare_owner(owner, host)
-            .map_err(|e| e.to_string())?;
-        let sources = host.prepare_asset(owner, asset)?;
-        if sources.len() > session.limits().objects {
-            return Err("宿主局部目标映射超出预算".into());
+    let instance = if let Some(template) = input.binding_plans.get(&key) {
+        let program = program.ok_or("绑定计划缺少共享代码程序")?;
+        let mut plan = template.clone();
+        let expected = crate::run_compile::frozen_reference(&input.frozen, key.asset, key.pinned)?;
+        if plan.endpoint_source != expected
+            || plan.binding_owner.project != input.frozen.project.into_raw()
+            || plan.binding_owner.asset != key.asset.into_raw()
+            || program.definition_source != Some(plan.definition_source)
+        {
+            return Err("代码、宿主与绑定来源不匹配".into());
         }
-        let mut objects = Vec::new();
-        for source in sources {
-            if source.owner.project != input.frozen.project.into_raw()
-                || source.owner.resource != asset.key.asset.into_raw()
-            {
-                return Err("宿主局部目标来源不匹配".into());
+        if asset.kind != db::AssetKind::Blueprint {
+            session
+                .prepare_owner(owner, host)
+                .map_err(|error| error.to_string())?;
+            let sources = host.prepare_binding_asset(owner, asset, plan.binding_owner)?;
+            if sources.len() > session.limits().objects {
+                return Err("宿主局部目标映射超出预算".into());
             }
-            if program
-                .as_ref()
-                .is_some_and(|program| source.owner != program.owner)
-            {
-                return Err("宿主局部目标定义不匹配".into());
+            let mut objects = Vec::new();
+            for source in sources {
+                if source.owner != plan.binding_owner
+                    || objects.iter().any(|(existing, _)| *existing == source)
+                {
+                    return Err("宿主局部对象身份或重复映射无效".into());
+                }
+                let object = session
+                    .register_binding_object(owner, source)
+                    .map_err(|error| error.to_string())?;
+                objects.push((source, object));
             }
-            if objects.iter().any(|(existing, _)| *existing == source) {
-                return Err("宿主局部目标映射重复".into());
-            }
-            let object = session
-                .register_local_object(owner, source)
-                .map_err(|e| e.to_string())?;
-            objects.push((source, object));
-        }
-        if let Some(program) = &program {
-            for (binding, value) in &program.bindings {
-                if let CompiledBinding::Local(source) = value {
-                    let object = objects
-                        .iter()
-                        .find(|(candidate, _)| candidate == source)
-                        .ok_or("宿主没有创建声明的局部目标")?
-                        .1;
-                    resolved.insert(*binding, Value::Handle(RuntimeHandle::Object(object)));
+            for binding in plan.bindings.values().copied() {
+                if let blueprint::ResolvedBinding::Local(source) = binding {
+                    if !objects.iter().any(|(actual, _)| *actual == source) {
+                        return Err("宿主未创建声明的局部目标".into());
+                    }
                 }
             }
+            host.bind_binding_objects(owner, &objects)?;
+            host.declare_ui_slots(session, owner)?;
         }
-        host.bind_objects(owner, &objects)?;
-    }
-    let instance = program
-        .map(|program| {
+        for (id, value) in overrides {
+            if !program.variables.contains_key(&id) {
+                return Err("构造覆盖引用了未知代码变量".into());
+            }
+            plan.variable_bindings.remove(&id);
+            plan.initial_values.insert(id, value);
+        }
+        Some(
             session
-                .register_instance_with_bindings(owner, program, overrides, resolved, host)
-                .map_err(|e| e.to_string())
-        })
-        .transpose()?;
-    if let Some(instance) = instance {
-        let source = crate::run_compile::frozen_reference(&input.frozen, key.asset, key.pinned)?;
-        session
-            .attach_source_resource(instance, source)
-            .map_err(|e| e.to_string())?;
-    }
+                .register_instance_plan(owner, program, plan, host)
+                .map_err(|error| error.to_string())?,
+        )
+    } else {
+        let mut resolved = BTreeMap::new();
+        if asset.kind != db::AssetKind::Blueprint {
+            session
+                .prepare_owner(owner, host)
+                .map_err(|e| e.to_string())?;
+            let sources = host.prepare_asset(owner, asset)?;
+            if sources.len() > session.limits().objects {
+                return Err("宿主局部目标映射超出预算".into());
+            }
+            let mut objects = Vec::new();
+            for source in sources {
+                if source.owner.project != input.frozen.project.into_raw()
+                    || source.owner.resource != asset.key.asset.into_raw()
+                {
+                    return Err("宿主局部目标来源不匹配".into());
+                }
+                if program
+                    .as_ref()
+                    .is_some_and(|program| source.owner != program.owner)
+                {
+                    return Err("宿主局部目标定义不匹配".into());
+                }
+                if objects.iter().any(|(existing, _)| *existing == source) {
+                    return Err("宿主局部目标映射重复".into());
+                }
+                let object = session
+                    .register_local_object(owner, source)
+                    .map_err(|e| e.to_string())?;
+                objects.push((source, object));
+            }
+            if let Some(program) = &program {
+                for (binding, value) in &program.bindings {
+                    if let CompiledBinding::Local(source) = value {
+                        let object = objects
+                            .iter()
+                            .find(|(candidate, _)| candidate == source)
+                            .ok_or("宿主没有创建声明的局部目标")?
+                            .1;
+                        resolved.insert(*binding, Value::Handle(RuntimeHandle::Object(object)));
+                    }
+                }
+            }
+            host.bind_objects(owner, &objects)?;
+            host.declare_ui_slots(session, owner)?;
+        }
+        let instance = program
+            .map(|program| {
+                session
+                    .register_instance_with_bindings(owner, program, overrides, resolved, host)
+                    .map_err(|e| e.to_string())
+            })
+            .transpose()?;
+        if let Some(instance) = instance {
+            let source =
+                crate::run_compile::frozen_reference(&input.frozen, key.asset, key.pinned)?;
+            session
+                .attach_source_resource(instance, source)
+                .map_err(|e| e.to_string())?;
+        }
+
+        instance
+    };
     host.bind_instance(owner, instance)?;
     Ok(instance)
 }
@@ -134,6 +215,7 @@ pub struct ApplicationRun {
     application: OwnerHandle,
     root_owner: OwnerHandle,
     root_instance: Option<InstanceHandle>,
+    normal_tick_started: bool,
 }
 impl ApplicationRun {
     /// Preparation is transactional for runtime objects: failure stops and retires
@@ -197,6 +279,7 @@ impl ApplicationRun {
                 application,
                 root_owner,
                 root_instance,
+                normal_tick_started: false,
             }),
             Err(error) => {
                 // No candidate has been published to the application surface.
@@ -223,6 +306,57 @@ impl ApplicationRun {
     pub fn root_instance(&self) -> Option<InstanceHandle> {
         self.root_instance
     }
+    /// Arm the already registered startup invocations before the first normal
+    /// tick. Selecting an actual child invocation also works for a UI/Scene root
+    /// that has no behavior of its own; no synthetic root instance is introduced.
+    pub fn debug_on_start(
+        &mut self,
+        host_generation: u64,
+        host: &mut impl ApplicationHost,
+    ) -> Result<Option<cell_runtime::DebugTaskLease>, String> {
+        if self.normal_tick_started {
+            return Err("启动调试必须在首次运行时间片之前请求".into());
+        }
+        for owner in self.session.observe_owners() {
+            for instance in owner.instances {
+                self.session
+                    .set_debug_policy(
+                        instance,
+                        blueprint::DebugPolicy {
+                            stop_on_entry: true,
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        let targets = self
+            .session
+            .debug_targets(self.session.limits().tasks)
+            .map_err(|error| error.to_string())?;
+        let selected = targets
+            .iter()
+            .find(|target| Some(target.scope.instance) == self.root_instance)
+            .or_else(|| targets.first());
+        let Some(selected) = selected else {
+            self.session.pause().map_err(|error| error.to_string())?;
+            return Ok(None);
+        };
+        let lease = self
+            .session
+            .debug_pause(selected.task, host_generation)
+            .map_err(|error| error.to_string())?;
+        let report = self
+            .session
+            .debug_advance(&lease, host)
+            .map_err(|error| error.to_string())?;
+        if !matches!(report.state, cell_runtime::DebugTargetState::Paused)
+            || report.install.is_some()
+        {
+            return Err("启动调试未停在首个执行边界".into());
+        }
+        Ok(report.lease)
+    }
     pub fn session(&self) -> &RunSession {
         &self.session
     }
@@ -239,6 +373,7 @@ impl ApplicationRun {
         delta: Duration,
         host: &mut impl ApplicationHost,
     ) -> Result<TickReport, String> {
+        self.normal_tick_started = true;
         self.session.tick(delta, host).map_err(|e| e.to_string())
     }
     pub fn pause(&mut self) -> Result<(), String> {

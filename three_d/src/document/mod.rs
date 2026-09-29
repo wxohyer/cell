@@ -3,6 +3,7 @@
 mod material_bindings;
 mod prefab;
 mod scene;
+mod scene_codec;
 
 pub use material_bindings::*;
 pub use prefab::{PrefabDocument, PrefabDocumentError};
@@ -18,4 +19,6 @@ pub use effects::*;
 mod behavior_format_tests;
 
 mod behavior;
-pub use behavior::{SceneBehaviorResource, SceneBehaviorTarget, SceneEmbeddedBehavior};
+pub use behavior::{
+    SceneBehaviorAttachment, SceneBehaviorResource, SceneBehaviorTarget, SceneEmbeddedBehavior,
+};

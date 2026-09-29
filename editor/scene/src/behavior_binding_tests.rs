@@ -228,6 +228,7 @@ fn host_namespace_or_payload_mismatch_cannot_be_saved() {
     let entry = ids.generate();
     let behavior = scene.behavior.as_mut().unwrap();
     behavior.definition.graphs.push(GraphDefinition {
+        locals: Vec::new(),
         id: graph,
         name: "Ready".into(),
         data: GraphData {

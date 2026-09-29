@@ -9,6 +9,8 @@ pub enum HostOperation {
     UiGetText,
     UiSetText,
     UiGetValue,
+    UiGetResourceInstance,
+    UiGetSlot,
     UiSetValue,
     UiSetVisible,
     UiSetEnabled,
@@ -43,6 +45,8 @@ impl HostOperation {
         match self {
             Self::UiGetText
             | Self::UiGetValue
+            | Self::UiGetResourceInstance
+            | Self::UiGetSlot
             | Self::SceneGetTransform
             | Self::SceneGetPrefabInstance
             | Self::AnimatorGetPhase => HostOperationKind::Query,
@@ -56,13 +60,15 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 29] = [
         Self::UiCreate,
         Self::UiMount,
         Self::UiClose,
         Self::UiGetText,
         Self::UiSetText,
         Self::UiGetValue,
+        Self::UiGetResourceInstance,
+        Self::UiGetSlot,
         Self::UiSetValue,
         Self::UiSetVisible,
         Self::UiSetEnabled,
@@ -93,6 +99,8 @@ impl HostOperation {
             Self::UiGetText => "ui.get_text",
             Self::UiSetText => "ui.set_text",
             Self::UiGetValue => "ui.get_value",
+            Self::UiGetResourceInstance => "ui.get_resource_instance",
+            Self::UiGetSlot => "ui.get_slot",
             Self::UiSetValue => "ui.set_value",
             Self::UiSetVisible => "ui.set_visible",
             Self::UiSetEnabled => "ui.set_enabled",

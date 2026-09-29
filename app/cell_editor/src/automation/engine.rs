@@ -4,6 +4,8 @@ mod import_engine;
 #[path = "lifecycle_engine.rs"]
 mod lifecycle_engine;
 use import_engine::ImportLease;
+#[path = "private_readback.rs"]
+mod private_readback;
 #[path = "runtime_engine.rs"]
 mod runtime_engine;
 use cell_project::{
@@ -31,6 +33,12 @@ pub struct HostContext<'a> {
     pub runtime_access: Option<RuntimeAccess>,
     pub authorize: &'a dyn Fn(&str, &[AuthorizationRequirement]) -> bool,
 }
+#[derive(Clone, Copy)]
+struct PrivateDebugReceipt {
+    run: blueprint::RunId,
+    generation: u64,
+    host_generation: Option<u64>,
+}
 struct Receipt {
     bytes: usize,
     generation: u64,
@@ -55,6 +63,13 @@ struct PreparedMigration {
     created: Instant,
 }
 enum Finished {
+    PrivateReadback {
+        header: PrivateDebugReceipt,
+        response: SyncSender<Reply>,
+        access: RuntimeAccess,
+        expected_revision: cell_project::ProjectRevision,
+        check: Result<(), BridgeError>,
+    },
     ImportPrepared(Result<scene_editor::PreparedGltfImport, BridgeError>),
     ImportCleaned {
         handle: String,
@@ -97,6 +112,8 @@ pub struct Automation {
     grant: String,
     generation: u64,
     receipts: HashMap<String, Receipt>,
+    private_debug_receipts: HashMap<String, PrivateDebugReceipt>,
+    private_reads_in_flight: usize,
     tombstones: HashMap<String, Tombstone>,
     prepared: HashMap<String, Prepared>,
     migrations: HashMap<String, PreparedMigration>,
@@ -107,6 +124,15 @@ pub struct Automation {
     mutating: bool,
     completed_results: Vec<CompletedProjectResult>,
     runtime_pending: HashMap<String, (u64, u64)>,
+    runtime_preflights: HashMap<
+        String,
+        (
+            u64,
+            Option<::blueprint::RunId>,
+            db::ProjectId,
+            cell_storage::OperationContext,
+        ),
+    >,
     lifecycle_pending: HashMap<String, (u64, u64, String)>,
     imports: HashMap<String, ImportLease>,
     import_cleanup_receipts: HashMap<String, String>,
@@ -120,6 +146,8 @@ impl Automation {
             grant: uuid::Uuid::new_v4().to_string(),
             generation: 0,
             receipts: HashMap::new(),
+            private_debug_receipts: HashMap::new(),
+            private_reads_in_flight: 0,
             tombstones: HashMap::new(),
             prepared: HashMap::new(),
             migrations: HashMap::new(),
@@ -130,6 +158,7 @@ impl Automation {
             mutating: false,
             completed_results: Vec::new(),
             runtime_pending: HashMap::new(),
+            runtime_preflights: HashMap::new(),
             lifecycle_pending: HashMap::new(),
             imports: HashMap::new(),
             import_cleanup_receipts: HashMap::new(),
@@ -149,6 +178,17 @@ impl Automation {
         std::mem::take(&mut self.completed_results)
     }
     pub fn pump(&mut self, ctx: HostContext<'_>, view: &mut dyn FnMut(ViewIntent) -> Reply) {
+        for (generation, run, project, operation_context) in self.runtime_preflights.values() {
+            if *generation != ctx.session_generation
+                || *run != ctx.runtime_access.as_ref().map(|access| access.run)
+                || ctx
+                    .session
+                    .as_ref()
+                    .is_none_or(|session| session.manifest().project_id != *project)
+            {
+                operation_context.cancellation.cancel();
+            }
+        }
         if self.generation != ctx.session_generation {
             self.generation = ctx.session_generation;
             self.grant = uuid::Uuid::new_v4().to_string();
@@ -163,6 +203,8 @@ impl Automation {
             !is_acknowledgeable(&v.state)
                 || v.changed.elapsed() < Duration::from_secs(TOMBSTONE_TTL_SECONDS)
         });
+        self.private_debug_receipts
+            .retain(|id, _| self.receipts.contains_key(id));
         self.tombstones
             .retain(|_, v| v.terminal_at.elapsed() < Duration::from_secs(TOMBSTONE_TTL_SECONDS));
         self.poll_lifecycle(&ctx, view);
@@ -204,6 +246,11 @@ impl Automation {
             }
         }
         while let Ok(completion) = self.rx.try_recv() {
+            if matches!(completion.result, Finished::PrivateReadback { .. }) {
+                self.finish_private_readback(completion, &ctx, view);
+                continue;
+            }
+            self.runtime_preflights.remove(&completion.id);
             self.in_flight = false;
             self.mutating = false;
             if let Finished::ImportCleaned { handle, result } = &completion.result {
@@ -225,6 +272,9 @@ impl Automation {
                 }
             }
             let state = match completion.result {
+                Finished::PrivateReadback { .. } => {
+                    unreachable!("private reads never replace original receipts")
+                }
                 Finished::ImportPrepared(result) => {
                     self.complete_import(&completion.id, completion.generation, result, &ctx)
                 }
@@ -517,6 +567,17 @@ impl Automation {
                 }
                 state => state,
             };
+            if let OperationState::Completed { result } = &state {
+                if let Some(header) = self.private_debug_receipts.get_mut(&completion.id) {
+                    if let Some(stamp) = result.get("private_debug_context") {
+                        if stamp["run"] == json!(header.run)
+                            && stamp["session_generation"] == json!(header.generation)
+                        {
+                            header.host_generation = stamp["host_generation"].as_u64();
+                        }
+                    }
+                }
+            }
             if let Some(receipt) = self.receipts.get_mut(&completion.id) {
                 receipt.bytes = serde_json::to_vec(&state).map_or(MAX_RESULT_BYTES, |v| v.len());
                 receipt.state = state;
@@ -528,6 +589,13 @@ impl Automation {
             let Ok(incoming) = self.server.incoming.try_recv() else {
                 break;
             };
+            if let Request::Operation { operation } = &incoming.envelope.request {
+                let id = canonical_operation_id(operation);
+                if self.private_debug_receipts.contains_key(&id) {
+                    self.start_private_readback(incoming, &ctx);
+                    continue;
+                }
+            }
             let result = self.dispatch(incoming.envelope, &ctx, view);
             // Disconnection does not cancel any in-flight task or forget a receipt.
             let _ = incoming.response.send(result);
@@ -590,6 +658,9 @@ impl Automation {
             }
             Request::Operation { operation } => {
                 let operation = canonical_operation_id(&operation);
+                if self.private_debug_receipts.contains_key(&operation) {
+                    return Err(BridgeError::new("busy","private receipt retrieval requires asynchronous authorization; use the live transport").with_operation(operation));
+                }
                 Ok(match self.receipts.get(&operation) {
                     Some(receipt) if receipt.generation == ctx.session_generation => {
                         json!({"operation":operation,"session_generation":receipt.generation,"receipt":receipt.state,"runtime_preparation":self.runtime_pending.get(&operation).map(|(_,sequence)|json!({"sequence":sequence}))})
@@ -701,6 +772,7 @@ impl Automation {
             .receipts
             .remove(operation)
             .expect("checked original receipt");
+        self.private_debug_receipts.remove(operation);
         let summary = terminal_summary(&receipt.state);
         self.tombstones.insert(
             operation.to_owned(),
@@ -1124,6 +1196,7 @@ fn command_operation(command: &cell_project::ProjectCommand) -> &'static str {
     use cell_project::ProjectCommand::*;
     match command {
         ApplySemanticAction { .. } => "command.prepare.semantic",
+        ExtractDomainArtifact { .. } => "command.prepare.extract",
         CreateFolder { .. } | CreateAsset { .. } => "command.prepare.create",
         RenameEntry { .. } => "command.prepare.rename",
         DeleteEntries { .. } => "command.prepare.delete",
@@ -1174,6 +1247,19 @@ fn validate_command(command: &cell_project::ProjectCommand) -> Result<(), Bridge
             {
                 return Err(BridgeError::unsupported(
                     "external UI fragments require a formal behavior-policy adapter; use existing authorized source copy or create typed components",
+                ));
+            }
+            Ok(())
+        }
+        ExtractDomainArtifact { request, .. } => {
+            if request.expected_revision.is_none()
+                || request.dry_run
+                || request.operation.as_str() != "behavior.extract_shared"
+                || !request.arguments.is_empty()
+            {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "extraction requires the formal exact attachment revision, behavior.extract_shared and no caller-supplied body",
                 ));
             }
             Ok(())
@@ -1871,7 +1957,14 @@ mod failure_tests {
             assert!(Instant::now() < accepted_deadline);
             std::thread::yield_now();
         }
-        socket.shutdown(std::net::Shutdown::Both).unwrap();
+        // The one-envelope server may already close its side after admitting the write.
+        if let Err(error) = socket.shutdown(std::net::Shutdown::Both) {
+            assert_eq!(
+                error.kind(),
+                std::io::ErrorKind::NotConnected,
+                "unexpected disconnect failure: {error}"
+            );
+        }
         drop(socket);
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -2571,3 +2664,7 @@ mod migration_protocol_tests;
 #[cfg(test)]
 #[path = "tests/hosted_behavior_protocol_tests.rs"]
 mod hosted_behavior_protocol_tests;
+
+#[cfg(test)]
+#[path = "tests/m7_protocol_tests.rs"]
+mod m7_protocol_tests;

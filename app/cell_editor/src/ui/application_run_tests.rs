@@ -139,6 +139,168 @@ fn close_author_tab(app: &mut CellEditor, asset: db::AssetId) {
     app.process_frame(output, SIZE);
     settle(app, None);
 }
+
+fn runtime_host_diagnostic(app: &mut CellEditor, message: &str) -> String {
+    use ::blueprint::{
+        CompiledEntry, CompiledProgram, EntryKey, Graph, HostOperation, HostOperationSpec, Node,
+        NodeKind, SourceOwner, Value, ValueType,
+    };
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use cell_runtime::{HostDispatcher, OwnerKind};
+    struct FailingHost(String);
+    impl HostDispatcher for FailingHost {
+        fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+            ::blueprint::builtin_operation_specs()
+                .into_iter()
+                .find(|spec| spec.operation == operation)
+        }
+        fn command(
+            &mut self,
+            _: &::blueprint::InvocationScope,
+            _: &::blueprint::EffectCallId,
+            _: HostOperation,
+            _: ::blueprint::HostValues,
+        ) -> Result<::blueprint::HostValues, String> {
+            Err(self.0.clone())
+        }
+    }
+    let mut shared = app.application_run_ui.shared.borrow_mut();
+    let live = shared.as_mut().unwrap();
+    let frozen = live.run.frozen_input();
+    let mut program = CompiledProgram::new(SourceOwner {
+        project: frozen.project.into_raw(),
+        resource: frozen.root.asset.into_raw(),
+        definition: SystemIdGenerator.generate(),
+    });
+    let mut host = FailingHost(message.into());
+    program
+        .required_specs
+        .push(host.operation_spec(HostOperation::RuntimeLog).unwrap());
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "value",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
+    graph.add_node(Node::new(
+        "fail",
+        NodeKind::HostCommand {
+            operation: HostOperation::RuntimeLog,
+            inputs: [("value".into(), ValueType::Any)].into(),
+            outputs: Default::default(),
+        },
+    ));
+    graph.connect("value", "out", "fail", "value").unwrap();
+    graph.connect_execution("begin", "then", "fail").unwrap();
+    let graph_id = SystemIdGenerator.generate();
+    let entry = EntryKey::Task(SystemIdGenerator.generate());
+    program.graphs.insert(graph_id, Arc::new(graph));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: graph_id,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![],
+        },
+    );
+    let parent = live.run.root_owner();
+    let session = live.run.session_mut();
+    let owner = session.create_owner(OwnerKind::Ui, Some(parent)).unwrap();
+    let instance = session
+        .register_instance(owner, Arc::new(program), Default::default(), &host)
+        .unwrap();
+    session.mount_owner(owner, &mut host).unwrap();
+    session.start(instance, entry, Default::default()).unwrap();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    session
+        .observe()
+        .diagnostics
+        .last()
+        .unwrap()
+        .message
+        .clone()
+}
+
+fn runtime_status(app: &CellEditor) -> String {
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.workbench, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .chrome()
+                .status_left
+                .clone()
+        })
+        .unwrap()
+}
+
+#[test]
+fn application_control_runtime_diagnostic_survives_frames_and_retires_with_authorization() {
+    let (_temp, mut app, ui, _) = ui_main();
+    let session = port(&app);
+    let before = author(&session, ui);
+    let history = session.history_state().unwrap();
+    start(&mut app);
+    let original = runtime_host_diagnostic(&mut app, "无法安装界面：资源路径缺失");
+    assert!(original.contains("无法安装界面：资源路径缺失"));
+    let expected = format!("运行诊断：{original}");
+    for _ in 0..3 {
+        frame(&mut app);
+        assert_eq!(runtime_status(&app), expected);
+        assert_eq!(app.application_run_ui.status, expected);
+    }
+    app.pause_application_run().unwrap();
+    assert_eq!(app.application_run_ui.status, expected);
+    frame(&mut app);
+    assert_eq!(runtime_status(&app), expected);
+    app.resume_application_run().unwrap();
+    assert_eq!(app.application_run_ui.status, expected);
+    assert_eq!(author(&session, ui), before);
+    assert_eq!(session.history_state().unwrap(), history);
+
+    let original = runtime_host_diagnostic(&mut app, &"安装错误👩‍💻".repeat(2048));
+    frame(&mut app);
+    let bounded = runtime_status(&app);
+    assert_eq!(
+        bounded,
+        super::automation_runtime::bounded_start_diagnostic(&format!("运行诊断：{original}"))
+    );
+    assert!(bounded.len() <= 4096);
+    assert!(bounded.contains("安装错误👩"), "{bounded}");
+    assert_ne!(bounded, expected);
+
+    // A real pending author Command temporarily prevents the live authorization read.
+    open(&mut app, ui);
+    let outcome = app.project_controller.ui_create_widget("Label", None);
+    app.apply_project_outcome(outcome);
+    assert!(app.project_controller.has_pending_author_operation());
+    app.update_application_run(0.);
+    assert!(
+        !app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .authorized
+    );
+    assert!(!runtime_status(&app).contains("安装错误"));
+    assert!(app.application_run_ui.visible_diagnostic.is_none());
+    settle(&mut app, None);
+    assert_eq!(runtime_status(&app), bounded);
+
+    let outcome = app.project_controller.close_project();
+    app.apply_project_outcome(outcome);
+    app.update_application_run(0.);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(app.application_run_ui.visible_diagnostic.is_none());
+    assert!(!runtime_status(&app).contains("安装错误"));
+}
 fn activate_author_tab(app: &mut CellEditor, asset: db::AssetId) {
     let key = format!(
         "{}/{}",
@@ -753,6 +915,208 @@ fn request_runtime_focus(app: &mut CellEditor, node: ui_editor::UiNodeId) {
             .into(),
         )
         .unwrap();
+}
+
+#[test]
+fn public_runtime_focus_on_clean_surface_preserves_owner_leases_and_author_state() {
+    use crate::automation::{RuntimeIntent, RuntimeObjectRef, RuntimeOwnerRef, RuntimeUiAction};
+    fn observe(app: &mut CellEditor, owner: RuntimeOwnerRef) -> serde_json::Value {
+        app.automation_runtime_intent("observe input".into(), RuntimeIntent::UiObserve { owner })
+            .unwrap()
+    }
+    fn target(observation: &serde_json::Value, tag: &str) -> RuntimeObjectRef {
+        let node = observation["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["tag"] == tag)
+            .unwrap();
+        assert!(node["visible"].as_bool().unwrap());
+        serde_json::from_value(node["target"].clone()).unwrap()
+    }
+    fn perform(
+        app: &mut CellEditor,
+        owner: RuntimeOwnerRef,
+        observed: &serde_json::Value,
+        action: RuntimeUiAction,
+    ) -> crate::automation::Reply {
+        app.automation_runtime_intent(
+            "public input".into(),
+            RuntimeIntent::UiPerform {
+                owner,
+                target: target(
+                    observed,
+                    if matches!(action, RuntimeUiAction::Activate) {
+                        "Button"
+                    } else {
+                        "Switch"
+                    },
+                ),
+                expected_generation: observed["generation"].as_str().unwrap().into(),
+                action,
+            },
+        )
+    }
+    let (_temp, mut app, ui, _) = ui_main();
+    let outcome = app.project_controller.ui_create_widget("Switch", None);
+    settle(&mut app, Some(outcome));
+    let outcome = app.project_controller.ui_create_widget("Button", None);
+    settle(&mut app, Some(outcome));
+    let node = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .values()
+        .find(|node| node.tag == "Switch")
+        .unwrap()
+        .id;
+    let session = port(&app);
+    let before = author(&session, ui);
+    let history = session.history_state().unwrap();
+    let catalog = session.current_catalog().unwrap();
+    let cursor = session.author_cursor().unwrap();
+    start(&mut app);
+    let (a, b) = {
+        let mut shared = app.application_run_ui.shared.borrow_mut();
+        let live = shared.as_mut().unwrap();
+        let key = live.run.root_key();
+        let resource =
+            crate::run_compile::frozen_reference(live.run.frozen_input(), key.asset, key.pinned)
+                .unwrap();
+        let parent = live.run.application_owner();
+        let b = live
+            .host
+            .prepare_instance(live.run.session_mut(), parent, resource, Default::default())
+            .unwrap();
+        live.host
+            .mount_prepared(live.run.session_mut(), b, "right")
+            .unwrap();
+        (
+            RuntimeOwnerRef::from(live.run.root_owner()),
+            RuntimeOwnerRef::from(b),
+        )
+    };
+    frame(&mut app);
+    // Exercise real retained composition: rendering marks ApplicationRunSurface clean.
+    app.declarative.runtime_mut().scene_mut().render(SIZE);
+    let view = app.application_run_ui.view.unwrap();
+    assert!(
+        !app.declarative
+            .runtime()
+            .scene()
+            .with_widget(view, |widget| widget.is_dirty())
+            .unwrap()
+    );
+    let old_a = observe(&mut app, a);
+    assert_eq!(
+        perform(&mut app, a, &old_a, RuntimeUiAction::Focus).unwrap()["accepted"],
+        true
+    );
+    frame(&mut app);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(view)
+    );
+    assert_eq!(
+        perform(&mut app, a, &old_a, RuntimeUiAction::Activate)
+            .unwrap_err()
+            .code,
+        "stale_observation"
+    );
+    let focused_a = observe(&mut app, a);
+    assert_eq!(
+        perform(&mut app, a, &focused_a, RuntimeUiAction::Activate).unwrap()["accepted"],
+        true
+    );
+    let current_a = observe(&mut app, a);
+    assert_eq!(
+        perform(&mut app, a, &current_a, RuntimeUiAction::Toggle).unwrap()["accepted"],
+        true
+    );
+    {
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        assert_eq!(
+            live.host.driver(a.into()).unwrap().get_value(node).unwrap(),
+            eui::UiValue::Bool(true)
+        );
+        assert_eq!(
+            live.host.driver(b.into()).unwrap().get_value(node).unwrap(),
+            eui::UiValue::Bool(false)
+        );
+    }
+    frame(&mut app);
+    app.declarative.runtime_mut().scene_mut().render(SIZE);
+    let old_b = observe(&mut app, b);
+    assert_eq!(
+        perform(&mut app, b, &old_b, RuntimeUiAction::Focus).unwrap()["accepted"],
+        true
+    );
+    frame(&mut app);
+    {
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        assert_eq!(live.focused, Some(b.into()));
+        assert!(
+            !live
+                .host
+                .driver(a.into())
+                .unwrap()
+                .scene()
+                .is_window_focused()
+        );
+        assert!(
+            live.host
+                .driver(b.into())
+                .unwrap()
+                .scene()
+                .is_window_focused()
+        );
+    }
+    assert_eq!(
+        perform(&mut app, b, &old_b, RuntimeUiAction::Activate)
+            .unwrap_err()
+            .code,
+        "stale_observation"
+    );
+    let current_a = observe(&mut app, a);
+    assert_eq!(
+        perform(&mut app, a, &current_a, RuntimeUiAction::Activate)
+            .unwrap_err()
+            .code,
+        "not_focused"
+    );
+    let focused_b = observe(&mut app, b);
+    assert_eq!(
+        perform(&mut app, b, &focused_b, RuntimeUiAction::Activate).unwrap()["accepted"],
+        true
+    );
+    let current_b = observe(&mut app, b);
+    assert_eq!(
+        perform(&mut app, b, &current_b, RuntimeUiAction::Toggle).unwrap()["accepted"],
+        true
+    );
+    {
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        assert_eq!(
+            live.host.driver(a.into()).unwrap().get_value(node).unwrap(),
+            eui::UiValue::Bool(true)
+        );
+        assert_eq!(
+            live.host.driver(b.into()).unwrap().get_value(node).unwrap(),
+            eui::UiValue::Bool(true)
+        );
+    }
+    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(session.current_catalog().unwrap(), catalog);
+    assert_eq!(session.author_cursor().unwrap(), cursor);
+    assert_eq!(author(&session, ui), before);
+    app.stop_application_run();
 }
 
 #[test]

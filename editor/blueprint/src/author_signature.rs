@@ -123,6 +123,11 @@ pub fn apply_typed_node_property(
         "blueprint.host_signature" => Field::HostOperation,
         "blueprint.conversion_type" => Field::ConversionType,
         "blueprint.comparison" => Field::Comparison,
+        "blueprint.collection_type" => Field::CollectionType,
+        "blueprint.collection_field" => Field::CollectionField,
+        "blueprint.collection_variant" => Field::CollectionVariant,
+        "blueprint.collection_body" => Field::CollectionBody,
+        "blueprint.collection_count" => Field::CollectionCount,
         _ => return Err(failure("unsupported typed node property")),
     };
     let ctx = InspectorContext {
@@ -134,9 +139,10 @@ pub fn apply_typed_node_property(
         definition: std::sync::Arc::new(definition.clone()),
         host_specs: specs.to_vec(),
     };
-    if !choices(&editor.nodes[0], field, &ctx)
-        .iter()
-        .any(|c| &c.value == value)
+    if field != Field::CollectionCount
+        && !choices(&editor.nodes[0], field, &ctx)
+            .iter()
+            .any(|c| &c.value == value)
     {
         return Err(failure(
             "typed selection is stale, unavailable or belongs to another owner",
@@ -154,6 +160,53 @@ pub fn apply_typed_node_property(
             .next()
             .ok_or_else(|| failure("invalid symbol path"))
     };
+    if let NodeProperty::Collection(original) = &current.property {
+        let mut p = original.clone();
+        match field {
+            Field::CollectionType => {
+                p.ty = if matches!(value, SemanticValue::Null) {
+                    None
+                } else {
+                    Some(crate::public_interface::parse_pin_type_semantic(value)?)
+                };
+                p.field = None;
+                p.variant = None;
+                p.body = None;
+            }
+            Field::CollectionField => {
+                p.field = if matches!(value, SemanticValue::Null) {
+                    None
+                } else {
+                    Some(last()?.parse().map_err(|_| failure("invalid field"))?)
+                }
+            }
+            Field::CollectionVariant => {
+                p.variant = if matches!(value, SemanticValue::Null) {
+                    None
+                } else {
+                    Some(last()?.parse().map_err(|_| failure("invalid variant"))?)
+                }
+            }
+            Field::CollectionBody => {
+                p.body = if matches!(value, SemanticValue::Null) {
+                    None
+                } else {
+                    Some(last()?.parse().map_err(|_| failure("invalid body"))?)
+                }
+            }
+            Field::CollectionCount => {
+                let SemanticValue::Integer(count) = value else {
+                    return Err(failure("integer count required"));
+                };
+                if current.template != NodeTemplate::ArrayMake || !(0..=256).contains(count) {
+                    return Err(failure("array count out of range"));
+                }
+                p.count = *count as u32;
+            }
+            _ => return Err(failure("unsupported collection property")),
+        }
+        return configure_node(definition, graph, node, NodeProperty::Collection(p), specs);
+    }
     let property = if matches!(value, SemanticValue::Null) {
         match current.property {
             NodeProperty::PublicInterface(ref p) => {
@@ -167,6 +220,7 @@ pub fn apply_typed_node_property(
                 NodeProperty::PublicInterface(p)
             }
             NodeProperty::Variable(_) => NodeProperty::Variable(None),
+            NodeProperty::Local(_) => NodeProperty::Local(None),
             NodeProperty::Event(_) => NodeProperty::Event(None),
             NodeProperty::Parameter(_) => NodeProperty::Parameter(None),
             NodeProperty::Binding(_) => NodeProperty::Binding(None),
@@ -194,6 +248,11 @@ pub fn apply_typed_node_property(
                 }
                 NodeProperty::PublicInterface(p)
             }
+            (NodeProperty::Local(_), Field::Symbol) => NodeProperty::Local(Some(
+                last()?
+                    .parse()
+                    .map_err(|_| failure("invalid local identity"))?,
+            )),
             (NodeProperty::Variable(_), Field::Symbol) => NodeProperty::Variable(Some(
                 last()?
                     .parse()

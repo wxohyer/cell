@@ -69,3 +69,27 @@ M5 支持 Property、Command、Function、Event，最多一个输入和一个输
 `required_behavior_epoch` 对 imports、新模板、SceneGetPrefabInstance/AnimatorGetPhase 操作返回 10；
 旧正文的 8/9 门槛和原 17 模板保持。复制映射包含 ImportId，外部 Definition/Export/Port 由目标资产复制闭包
 使用同一确定性角色映射，不猜当前版本、不复用删除对象身份。
+
+
+## M7 attachment 基础合同（实施中）
+
+`BehaviorAttachment<R, L>` 具有显式 `BehaviorSlotId` 与互斥 `BehaviorSource::Inline/Shared`。
+Shared 仅保存宿主提供的资源引用和 DefinitionId，不携带第二份 Definition。
+`validate_resolved` 检查所解析 Definition 与 Slot 的符号和预算；资源身份、确切版本、权限、
+Widget 能力及保护输入须由正式宿主解析器检查，纯校验不会授予访问权。
+
+旧 `EmbeddedBehavior` 继续读取并保存原形状。只有调用者选择明确的格式迁移并提供 SlotId 时，
+`from_inline` 才转换；解码不自动分配持久身份。`BehaviorContent` 没有 untagged 反序列化回退。
+`LibraryRequirements` 描述抽象绑定类别，并拒重复键、外来 BindingId 和不匹配的宿主类别。
+静态 `ObjectKind`／`ResourceKind` 由本包拥有，运行层保留原路径 re-export。
+
+完整目标见[复用合同](../docs/architecture/embedded-blueprint-reuse-contract-2026-09-29.md)。
+这些类型尚未接入 UI/Scene 新格式、共享程序装配或公开命令，不能据此宣称 M7 已完成。
+
+## M7 受控类型与词法局部声明
+
+`PinType::NamedType/ImportedType` 保持 Copy；TypeId、FieldId、VariantId、LocalVariableId 是稳定类型化身份。类型表最多64，Array容量4096，Struct/Enum成员256、无递归；复合 AuthorValue 严格匹配声明，禁止 Any 后门与内部 Binding。
+
+`GraphDefinition.locals` 是图作用域的纯字面量声明，空字段不改变旧 wire；GetLocal/SetLocal 与9种集合模板使库存当前为52。`required_import_types` 保留多层公开类型的实际声明来源，不能展平成 callee 自有类型；同 TypeId 多源拒绝。编译器用精确冻结来源建立 runtime TypeKey。
+
+完整作者入口和格式屏障见[editor 的受控数据说明](../editor/blueprint/docs/controlled-runtime-authoring.md)。

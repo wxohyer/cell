@@ -1,4 +1,4 @@
-use crate::{bridge::RuntimeHost, events::QueuedEvent, session::validate_arguments, *};
+use crate::{bridge::RuntimeHost, events::QueuedEvent, session::validate_program_arguments, *};
 use blueprint::*;
 use blueprint_definition::EventId;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
@@ -87,7 +87,15 @@ impl RunSession {
                 "entry is not in the frozen program",
             )
         })?;
-        validate_arguments(&definition.inputs, &arguments)?;
+        validate_program_arguments(
+            &record.program,
+            &definition.inputs,
+            &arguments,
+            self.value_limits(),
+        )?;
+        for value in arguments.values() {
+            self.validate_value_references(value)?;
+        }
         if self.total_task_count() >= self.limits.tasks
             || self.scheduler.ready_count() >= self.limits.ready_items
         {
@@ -104,7 +112,7 @@ impl RunSession {
             invocation: SystemIdGenerator.generate(),
             task,
         };
-        let vm = ProgramInvocation::new(
+        let mut vm = ProgramInvocation::new(
             record.program.clone(),
             entry,
             scope,
@@ -112,6 +120,7 @@ impl RunSession {
             self.execution_limits,
         )
         .map_err(|e| RuntimeError::new(RuntimeErrorKind::Protocol, e))?;
+        self.configure_task_debug(instance, &mut vm)?;
         if self
             .live_bytes()
             .checked_add(vm.retained_bytes())
@@ -225,7 +234,12 @@ impl RunSession {
             let entry = record.program.entries.get(&handler.entry).ok_or_else(|| {
                 RuntimeError::new(RuntimeErrorKind::UnknownEntry, "handler entry missing")
             })?;
-            validate_arguments(&entry.inputs, &event.values)?;
+            validate_program_arguments(
+                &record.program,
+                &entry.inputs,
+                &event.values,
+                self.value_limits(),
+            )?;
             let task = SystemIdGenerator.generate();
             let scope = InvocationScope {
                 run: self.run,
@@ -234,7 +248,7 @@ impl RunSession {
                 invocation: SystemIdGenerator.generate(),
                 task,
             };
-            let vm = ProgramInvocation::new(
+            let mut vm = ProgramInvocation::new(
                 record.program.clone(),
                 handler.entry,
                 scope,
@@ -242,6 +256,7 @@ impl RunSession {
                 self.execution_limits,
             )
             .map_err(|e| RuntimeError::new(RuntimeErrorKind::Protocol, e))?;
+            self.configure_task_debug(event.target, &mut vm)?;
             prepared.push((task, RuntimeTask { vm, scope }));
         }
         let bytes = prepared
@@ -374,12 +389,7 @@ impl RunSession {
         }
         if let Ok(values) = &result {
             for value in values.values() {
-                if let Value::Resource(resource) = value {
-                    self.validate_resource(*resource)?;
-                }
-                if let Value::Handle(handle) = value {
-                    self.validate_handle(*handle)?;
-                }
+                self.validate_value_references(value)?;
             }
         }
         let task = *self.scheduler.host_tickets.get(&ticket).ok_or_else(|| {
@@ -433,7 +443,14 @@ impl RunSession {
             .tasks
             .get(&scope.task)
             .filter(|task| task.scope == scope)
-            .filter(|task| matches!(task.vm.state(), InvocationState::Yielded))
+            .filter(|task| {
+                matches!(task.vm.state(), InvocationState::Yielded)
+                    || self
+                        .debug
+                        .installing
+                        .as_ref()
+                        .is_some_and(|record| record.identity.scope == scope)
+            })
             .ok_or_else(|| {
                 RuntimeError::new(
                     RuntimeErrorKind::InvalidHandle,
@@ -472,6 +489,14 @@ impl RunSession {
             .is_some_and(|queue| !queue.is_empty())
         {
             self.scheduler.mark_ready(scope.owner.owner);
+        }
+        if self
+            .debug
+            .selected
+            .as_ref()
+            .is_some_and(|selection| selection.scope == scope)
+        {
+            self.clear_debug_selection();
         }
         self.update_completion();
         Ok(())
@@ -601,6 +626,14 @@ impl RunSession {
                         self.scheduler.active.insert(owner, work.task);
                         work.task
                     } else {
+                        if let Some(payload) = &work.resume {
+                            if let Err(error) = self.validate_resume_references(payload) {
+                                self.diagnose(error);
+                                self.cancel_runtime_task(work.task, host);
+                                report.faults += 1;
+                                continue;
+                            }
+                        }
                         let Some(task) = self.scheduler.tasks.get_mut(&work.task) else {
                             continue;
                         };
@@ -686,6 +719,13 @@ impl RunSession {
             }
             report.steps += u64::from(result.steps_consumed.max(1));
             match result.state {
+                InvocationState::DebugPaused(pause) => {
+                    let scope = task.scope;
+                    self.scheduler.tasks.insert(task_id, task);
+                    self.record_debug_pause(scope, &pause)?;
+                    self.scheduler.mark_ready(owner);
+                    break;
+                }
                 InvocationState::Ready | InvocationState::Yielded => {
                     report.yielded += 1;
                     self.scheduler.tasks.insert(task_id, task);
@@ -782,7 +822,7 @@ impl RunSession {
         self.update_completion();
         Ok(report)
     }
-    fn register_suspension(
+    pub(crate) fn register_suspension(
         &mut self,
         id: TaskId,
         task: &RuntimeTask,
@@ -942,12 +982,64 @@ impl RunSession {
             diagnostics: self.diagnostics.iter().cloned().collect(),
         }
     }
+    pub(crate) fn cancel_runtime_task(&mut self, id: TaskId, host: &mut dyn HostDispatcher) {
+        if self
+            .debug
+            .selected
+            .as_ref()
+            .is_some_and(|selected| selected.scope.task == id)
+        {
+            self.clear_debug_selection();
+        }
+        let owner = self
+            .scheduler
+            .tasks
+            .get(&id)
+            .map(|task| task.scope.owner.owner);
+        if let Some(mut task) = self.scheduler.tasks.remove(&id) {
+            let mut bridge = RuntimeHost {
+                session: self,
+                dispatcher: host,
+            };
+            task.vm.cancel(&mut bridge);
+        }
+        self.scheduler.waiters.retain(|waiter| waiter.task != id);
+        self.scheduler.timers.retain(|_, task| *task != id);
+        self.scheduler.host_tickets.retain(|_, task| *task != id);
+        self.scheduler.active.retain(|_, task| *task != id);
+        for queue in self.scheduler.ready.values_mut() {
+            queue.retain(|work| work.task != id);
+        }
+        if let Some(owner) = owner {
+            if self.scheduler.active.contains_key(&owner)
+                || self
+                    .scheduler
+                    .ready
+                    .get(&owner)
+                    .is_some_and(|q| !q.is_empty())
+            {
+                self.scheduler.mark_ready(owner);
+            } else {
+                self.scheduler.fair.retain(|scheduled| *scheduled != owner);
+                self.scheduler.scheduled.remove(&owner);
+            }
+        }
+    }
     pub(crate) fn cancel_owner_work(
         &mut self,
         ids: &BTreeSet<OwnerId>,
         host: &mut dyn HostDispatcher,
     ) {
-        self.retire_public_owners(ids);
+        self.debug
+            .policies
+            .retain(|instance, _| !ids.contains(&instance.owner.owner));
+        self.public_slots
+            .slots
+            .retain(|(owner, _), _| !ids.contains(&owner.owner));
+        self.public_slots
+            .sources
+            .retain(|owner, _| !ids.contains(&owner.owner));
+        self.retire_public_owners(ids, host);
         self.retire_services(ids, host);
         let tasks = self
             .scheduler
@@ -1028,6 +1120,7 @@ impl RunSession {
         }
         self.events.events.clear();
         self.events.bytes = 0;
+        self.clear_debug_selection();
         self.state = RunState::Stopped;
     }
 }

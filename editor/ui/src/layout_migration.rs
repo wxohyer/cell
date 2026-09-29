@@ -40,6 +40,7 @@ pub(super) fn migrate(
             return Err(adapter_failure("legacy UI size must be nonnegative"));
         }
         let mut node = UiLayoutNode {
+            resource_instance: None,
             id: source.id,
             tag: if source.kind == WidgetKind::Panel {
                 "AnchorPanel".into()
@@ -166,6 +167,7 @@ pub(super) fn migrate(
                 _ => return Err(adapter_failure("legacy leaf contains children")),
             };
             node.children.push(ChildLink {
+                public_slot: None,
                 child: *child,
                 slot,
             });
@@ -178,6 +180,7 @@ pub(super) fn migrate(
             }
             let content_name = format!("migration-content-{content_id}");
             let wrapper = UiLayoutNode {
+                resource_instance: None,
                 id: content_id,
                 tag: "AnchorPanel".into(),
                 name: content_name,
@@ -197,6 +200,7 @@ pub(super) fn migrate(
                 )));
             }
             node.children.push(ChildLink {
+                public_slot: None,
                 child: content_id,
                 slot: StoredSlot::Content {},
             });
@@ -209,12 +213,16 @@ pub(super) fn migrate(
         nodes.insert(node.id, node);
     }
     let document = LayoutDocument {
-        schema_version: if adapter.create_behavior {
+        schema_version: if adapter.create_resources {
+            5
+        } else if adapter.create_behavior {
             crate::layout_document::BEHAVIOR_DOCUMENT_SCHEMA_VERSION
         } else {
             crate::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION
         },
         behavior: None,
+        attachment: None,
+        public_slots: BTreeMap::new(),
         title: old.title,
         root: old.root,
         nodes,

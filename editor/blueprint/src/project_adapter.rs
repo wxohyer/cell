@@ -20,6 +20,7 @@ const BLUEPRINT_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 pub struct BlueprintProjectAdapter {
     definition_authoring: bool,
     public_interfaces: bool,
+    reuse: bool,
 }
 
 impl BlueprintProjectAdapter {
@@ -30,13 +31,28 @@ impl BlueprintProjectAdapter {
         Self {
             definition_authoring: true,
             public_interfaces: false,
+            reuse: false,
         }
     }
     pub fn public_interface_authoring() -> Self {
         Self {
             definition_authoring: true,
             public_interfaces: true,
+            reuse: false,
         }
+    }
+    pub fn reuse_authoring() -> Self {
+        Self {
+            definition_authoring: true,
+            public_interfaces: true,
+            reuse: true,
+        }
+    }
+    pub fn decode_program(
+        &self,
+        bytes: &[u8],
+    ) -> Result<crate::BlueprintProgramDocument, ProjectCommandError> {
+        crate::decode_program(bytes)
     }
     pub fn decode_definition(
         &self,
@@ -63,6 +79,28 @@ impl BlueprintProjectAdapter {
                 ));
             }
             return Ok((crate::GraphTarget::LegacyMain, self.decode(bytes)?));
+        }
+        if value["schema_version"].as_u64() == Some(4) {
+            let doc = crate::decode_program(bytes)?;
+            let d = doc.attachment.inline_definition().ok_or_else(|| {
+                invalid_request("Shared graph must be opened at its actual Library source")
+            })?;
+            let target = requested.unwrap_or(crate::GraphTarget::Definition {
+                definition: d.id,
+                graph: doc.main_graph,
+            });
+            let crate::GraphTarget::Definition { definition, graph } = target else {
+                return Err(invalid_request("legacy graph is stale"));
+            };
+            if definition != d.id {
+                return Err(invalid_request("foreign definition"));
+            }
+            let editor = BlueprintEditor::from_graph_data(
+                d.graph(graph)
+                    .ok_or_else(|| invalid_request("graph missing"))?,
+            )
+            .map_err(adapter_error)?;
+            return Ok((target, editor));
         }
         let document = crate::decode_definition(bytes)?;
         let target = requested.unwrap_or(crate::GraphTarget::Definition {
@@ -151,21 +189,30 @@ impl BlueprintProjectAdapter {
         );
         validate_identities(&editor)?;
         for connection in document.connections {
-            editor
-                .connect(
-                    connection.from_node,
-                    editor
-                        .node(connection.from_node)
-                        .and_then(|node| node.pin_index(connection.from_pin))
-                        .ok_or_else(|| adapter_failure("missing persistent source pin"))?,
-                    connection.to_node,
-                    editor
-                        .node(connection.to_node)
-                        .and_then(|node| node.pin_index(connection.to_pin))
-                        .ok_or_else(|| adapter_failure("missing persistent target pin"))?,
-                )
-                .map_err(|error| adapter_failure(format!("invalid connection: {error:?}")))?;
+            let from_pin = editor
+                .node(connection.from_node)
+                .and_then(|node| node.pin_index(connection.from_pin))
+                .ok_or_else(|| adapter_failure("missing persistent source pin"))?;
+            let to_pin = editor
+                .node(connection.to_node)
+                .and_then(|node| node.pin_index(connection.to_pin))
+                .ok_or_else(|| adapter_failure("missing persistent target pin"))?;
+            let data_type = editor
+                .node(connection.from_node)
+                .unwrap()
+                .pin(from_pin)
+                .unwrap()
+                .data_type;
+            editor.connections.push(crate::BlueprintConnection {
+                from_node: connection.from_node,
+                from_pin,
+                to_node: connection.to_node,
+                to_pin,
+                data_type,
+            });
         }
+        // Validate the entire stored inventory before author connection replacement.
+        validate_identities(&editor)?;
         Ok(editor)
     }
 
@@ -494,8 +541,123 @@ fn node_semantic_ref(asset: AssetId, node: NodeId) -> SemanticRef {
 }
 
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
+    fn duplicate_document_with_sources(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &cell_project::ProjectDocumentIdentityMap,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            crate::program_adapter::duplicate_with_sources(
+                destination,
+                bytes,
+                identities,
+                descriptors,
+            )
+        } else {
+            self.duplicate_document_with_identities(source, destination, bytes, identities)
+        }
+    }
+    fn prepare_package_document_with_sources(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &cell_project::ImportDocumentContext<'_>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !context.blobs.is_empty() {
+            return Err(invalid_request("Blueprint has no auxiliary package blocks"));
+        }
+        self.duplicate_document_with_sources(
+            source,
+            context.identity.asset,
+            bytes,
+            identities,
+            descriptors,
+        )
+    }
+    fn query_source_requirements(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            crate::program_adapter::source_requirements(bytes, descriptors)
+        } else if document_schema(bytes)? == 3 {
+            self.validate_relations(_asset, bytes, descriptors)
+        } else {
+            Ok(cell_project::ProjectDomainRelationCheck::Complete)
+        }
+    }
+    fn action_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        request: &SemanticActionRequest,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        let current = self.query_source_requirements(asset, bytes, descriptors)?;
+        let requested = crate::attachment_authoring::requested_attachment_source_requirements(
+            request,
+            descriptors,
+            &crate::StandaloneBehaviorHost,
+            Clone::clone,
+        )?;
+        Ok(crate::public_interface::merge_relation_checks([
+            current, requested,
+        ]))
+    }
+    fn query_snapshot_with_sources(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            crate::program_adapter::query(project, asset, bytes, revision, descriptors)
+        } else {
+            self.query_snapshot_with_project(project, asset, bytes, revision)
+        }
+    }
+    fn apply_action_with_sources(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            crate::program_adapter::apply(asset, bytes, revision, request, descriptors)
+        } else {
+            self.apply_action(asset, bytes, revision, request)
+        }
+    }
     fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
-        let mut schema = crate::behavior::behavior_operation_schema();
+        let mut schema = crate::attachment_authoring::attachment_operation_schema();
+        if !self.reuse {
+            for operation in &mut schema.operations {
+                for parameter in &mut operation.action.parameters {
+                    if parameter.name.as_str() == "behavior.type" {
+                        parameter.schema.kind = Some(cell_semantics::SemanticValueKind::Text);
+                        parameter.schema.allowed = [
+                            "boolean", "integer", "number", "string", "text", "name", "color",
+                            "vector", "object", "handle", "resource", "any",
+                        ]
+                        .into_iter()
+                        .map(|v| SemanticValue::Text(v.into()))
+                        .collect();
+                    }
+                }
+            }
+        }
+
         schema
             .operations
             .retain(|operation| operation.action.operation.as_str() != "behavior.remove");
@@ -508,6 +670,15 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            return crate::program_adapter::query(
+                project,
+                asset,
+                bytes,
+                revision,
+                &Default::default(),
+            );
+        }
         let mut snapshot = self.query_snapshot(asset, bytes, revision)?;
         if document_schema(bytes)? == 3 {
             let document = crate::decode_definition(bytes)?;
@@ -526,6 +697,12 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            let doc = crate::decode_program(bytes)?;
+            let mut snapshot = crate::program_adapter::snapshot(asset, revision, &doc, None)?;
+            crate::behavior::prune_behavior_snapshot_for_query(&mut snapshot);
+            return Ok(snapshot);
+        }
         if document_schema(bytes)? == 3 {
             let mut snapshot =
                 definition_snapshot(asset, revision, &crate::decode_definition(bytes)?)?;
@@ -551,7 +728,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
-        if self.public_interfaces {
+        if self.reuse {
+            11
+        } else if self.public_interfaces {
             10
         } else if self.definition_authoring {
             9
@@ -562,6 +741,10 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         match document_schema(bytes)? {
             1 | 2 => Ok(3),
+            4 => {
+                crate::decode_program(bytes)?;
+                Ok(11)
+            }
             3 => {
                 let doc = crate::decode_definition(bytes)?;
                 Ok(crate::required_behavior_epoch(&doc.behavior.definition))
@@ -578,6 +761,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         bytes: &[u8],
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            return crate::program_adapter::relations(bytes, descriptors);
+        }
         if document_schema(bytes)? != 3 {
             self.decode(bytes)?;
             return Ok(cell_project::ProjectDomainRelationCheck::Complete);
@@ -593,6 +779,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         &self,
         bytes: &[u8],
     ) -> Result<Vec<cell_project::ProjectDomainAssetReference>, ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            return crate::program_adapter::references(bytes);
+        }
         if document_schema(bytes)? != 3 {
             self.decode(bytes)?;
             return Ok(Vec::new());
@@ -610,6 +799,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     }
 
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        if self.reuse {
+            return crate::program_adapter::empty(asset);
+        }
         if self.definition_authoring {
             return crate::encode_definition(&crate::definition_document::empty_definition(
                 asset.into_raw(),
@@ -625,6 +817,15 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            return crate::program_adapter::apply(
+                asset,
+                bytes,
+                revision,
+                request,
+                &Default::default(),
+            );
+        }
         if document_schema(bytes)? == 3 {
             let mut document = crate::decode_definition(bytes)?;
             if request.operation.as_str() == "behavior.remove" {
@@ -792,6 +993,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         bytes: &[u8],
         identities: &cell_project::ProjectDocumentIdentityMap,
     ) -> Result<Vec<u8>, ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            return crate::program_adapter::duplicate(destination, bytes, identities);
+        }
         if document_schema(bytes)? != 3 {
             return self.duplicate_document(source, destination, bytes, &identities.assets);
         }
@@ -818,6 +1022,13 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             },
             |target| match *target {},
         )?;
+        for value in document.behavior.slot.initial_values.values_mut() {
+            crate::public_interface::remap_imported_literal(
+                value,
+                &document.behavior.definition,
+                identities,
+            )?;
+        }
         crate::public_interface::remap_interface_imports(
             &mut document.behavior.definition,
             identities,
@@ -885,6 +1096,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         asset: AssetId,
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
+        if self.reuse {
+            return crate::program_adapter::migrate(asset, bytes);
+        }
         if document_schema(bytes)? == 3 {
             crate::decode_definition(bytes)?;
             return Ok(None);
@@ -1014,6 +1228,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     }
 
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        if document_schema(bytes)? == 4 {
+            return crate::decode_program(bytes).map(|_| ());
+        }
         if document_schema(bytes)? == 3 {
             return crate::decode_definition(bytes).map(|_| ());
         }
@@ -1113,6 +1330,9 @@ pub(crate) fn validate_identities(editor: &BlueprintEditor) -> Result<(), Projec
             return Err(adapter_failure("connection points to missing node or pin"));
         }
     }
+    editor
+        .to_graph_data()
+        .map_err(|error| adapter_failure(format!("invalid graph: {error:?}")))?;
     Ok(())
 }
 

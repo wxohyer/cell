@@ -189,7 +189,18 @@ pub enum NodeTemplate {
     Delay,
     FormatText,
     Append,
+    ArrayMake,
+    ArrayGet,
+    ArraySet,
+    StructMake,
+    StructGet,
+    StructSet,
+    EnumConst,
+    EnumIs,
+    ForEach,
     GetVariable,
+    GetLocal,
+    SetLocal,
     SetVariable,
     SelfValue,
     OwnerValue,
@@ -236,7 +247,7 @@ impl NodeTemplate {
         Self::Append,
     ];
 
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 52] = [
         Self::BeginPlay,
         Self::Branch,
         Self::Boolean,
@@ -254,7 +265,18 @@ impl NodeTemplate {
         Self::Delay,
         Self::FormatText,
         Self::Append,
+        Self::ArrayMake,
+        Self::ArrayGet,
+        Self::ArraySet,
+        Self::StructMake,
+        Self::StructGet,
+        Self::StructSet,
+        Self::EnumConst,
+        Self::EnumIs,
+        Self::ForEach,
         Self::GetVariable,
+        Self::GetLocal,
+        Self::SetLocal,
         Self::SetVariable,
         Self::SelfValue,
         Self::OwnerValue,
@@ -286,6 +308,17 @@ impl NodeTemplate {
         matches!(
             self,
             Self::GetVariable
+                | Self::ArrayMake
+                | Self::ArrayGet
+                | Self::ArraySet
+                | Self::StructMake
+                | Self::StructGet
+                | Self::StructSet
+                | Self::EnumConst
+                | Self::EnumIs
+                | Self::ForEach
+                | Self::GetLocal
+                | Self::SetLocal
                 | Self::SetVariable
                 | Self::EventParameter
                 | Self::GetBinding
@@ -324,6 +357,17 @@ impl NodeTemplate {
             Self::FormatText => "Format Text",
             Self::Append => "Append",
             Self::GetVariable => "读取变量",
+            Self::ArrayMake => "创建数组",
+            Self::ArrayGet => "读取数组元素",
+            Self::ArraySet => "设置数组元素",
+            Self::StructMake => "创建结构",
+            Self::StructGet => "读取结构字段",
+            Self::StructSet => "设置结构字段",
+            Self::EnumConst => "枚举常量",
+            Self::EnumIs => "比较枚举",
+            Self::ForEach => "遍历数组",
+            Self::GetLocal => "读取局部变量",
+            Self::SetLocal => "设置局部变量",
             Self::SetVariable => "写入变量",
             Self::SelfValue => "当前实例",
             Self::OwnerValue => "所属宿主",
@@ -370,6 +414,17 @@ impl NodeTemplate {
             Self::FormatText => "使用 {0}、{1}… 格式化文本",
             Self::Append => "串接两个字符串",
             Self::GetVariable => "读取变量；引用声明与注册的类型签名",
+            Self::ArrayMake => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
+            Self::ArrayGet => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
+            Self::ArraySet => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
+            Self::StructMake => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
+            Self::StructGet => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
+            Self::StructSet => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
+            Self::EnumConst => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
+            Self::EnumIs => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
+            Self::ForEach => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
+            Self::GetLocal => "读取当前图调用帧的局部变量",
+            Self::SetLocal => "修改当前调用帧局部变量，不修改实例或作者状态",
             Self::SetVariable => "写入变量；引用声明与注册的类型签名",
             Self::SelfValue => "当前实例；引用声明与注册的类型签名",
             Self::OwnerValue => "所属宿主；引用声明与注册的类型签名",
@@ -403,15 +458,25 @@ impl NodeTemplate {
             | Self::EmitEvent
             | Self::WaitEvent
             | Self::SubscribePublicSignal => NodeCategory::Events,
-            Self::Branch
+            Self::ForEach
+            | Self::Branch
             | Self::SetVariable
+            | Self::SetLocal
             | Self::Yield
             | Self::CallFunction
             | Self::CallTask
             | Self::Return
             | Self::PublicCall
             | Self::SetPublicProperty => NodeCategory::Flow,
-            Self::Boolean
+            Self::ArrayMake
+            | Self::ArrayGet
+            | Self::ArraySet
+            | Self::StructMake
+            | Self::StructGet
+            | Self::StructSet
+            | Self::EnumConst
+            | Self::EnumIs
+            | Self::Boolean
             | Self::Integer
             | Self::Float
             | Self::String
@@ -421,6 +486,7 @@ impl NodeTemplate {
             | Self::Vector
             | Self::Object
             | Self::GetVariable
+            | Self::GetLocal
             | Self::SelfValue
             | Self::OwnerValue
             | Self::GetBinding
@@ -502,6 +568,11 @@ pub enum PinDirection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PinType {
+    NamedType(crate::TypeId),
+    ImportedType {
+        import: crate::ImportId,
+        type_id: crate::TypeId,
+    },
     Flow,
     Boolean,
     Integer,
@@ -520,6 +591,8 @@ pub enum PinType {
 impl PinType {
     pub const fn label(self) -> &'static str {
         match self {
+            Self::NamedType(_) => "命名类型",
+            Self::ImportedType { .. } => "导入类型",
             Self::Flow => "执行",
             Self::Boolean => "布尔",
             Self::Integer => "整数",
@@ -537,6 +610,15 @@ impl PinType {
     }
 
     pub fn accepts(self, other: Self) -> bool {
+        // Execution wires never become data wires through Any coercion.
+        if self == Self::Flow || other == Self::Flow {
+            return self == other;
+        }
+        if matches!(self, Self::NamedType(_) | Self::ImportedType { .. })
+            || matches!(other, Self::NamedType(_) | Self::ImportedType { .. })
+        {
+            return self == other;
+        }
         self == other
             || matches!(self, Self::Any)
             || matches!(other, Self::Any)
@@ -604,6 +686,8 @@ pub enum NodeProperty {
     Duration(f64),
     PrintString(PrintStringProperty),
     Variable(Option<VariableId>),
+    Local(Option<crate::LocalVariableId>),
+    Collection(CollectionProperty),
     Event(Option<EventId>),
     Parameter(Option<PortId>),
     Binding(Option<BindingId>),
@@ -615,6 +699,26 @@ pub enum NodeProperty {
     None,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CollectionProperty {
+    pub ty: Option<PinType>,
+    pub field: Option<crate::FieldId>,
+    pub variant: Option<crate::VariantId>,
+    pub body: Option<crate::ExportId>,
+    pub count: u32,
+}
+impl Default for CollectionProperty {
+    fn default() -> Self {
+        Self {
+            ty: None,
+            field: None,
+            variant: None,
+            body: None,
+            count: 0,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrintStringColor {
@@ -711,6 +815,13 @@ impl NodeProperty {
             Self::Object(value) => value.clone(),
             Self::Duration(value) => format!("{value} s"),
             Self::PrintString(settings) => settings.text.clone(),
+            Self::Collection(p) => {
+                p.ty.map(|t| t.label().to_owned())
+                    .unwrap_or_else(|| "未选择受控类型".into())
+            }
+            Self::Local(id) => id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| "未选择局部变量".into()),
             Self::Variable(id) => id
                 .map(|id| id.to_string())
                 .unwrap_or_else(|| "未选择变量".into()),
@@ -756,6 +867,16 @@ impl NodeProperty {
             NodeTemplate::Branch => Self::Boolean(true),
             NodeTemplate::Delay => Self::Duration(0.2),
             NodeTemplate::GetVariable | NodeTemplate::SetVariable => Self::Variable(None),
+            NodeTemplate::GetLocal | NodeTemplate::SetLocal => Self::Local(None),
+            NodeTemplate::ArrayMake
+            | NodeTemplate::ArrayGet
+            | NodeTemplate::ArraySet
+            | NodeTemplate::StructMake
+            | NodeTemplate::StructGet
+            | NodeTemplate::StructSet
+            | NodeTemplate::EnumConst
+            | NodeTemplate::EnumIs
+            | NodeTemplate::ForEach => Self::Collection(Default::default()),
             NodeTemplate::EventParameter => Self::Parameter(None),
             NodeTemplate::GetBinding => Self::Binding(None),
             NodeTemplate::EmitEvent | NodeTemplate::WaitEvent => Self::Event(None),

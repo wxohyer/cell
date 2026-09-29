@@ -75,10 +75,9 @@ impl EventQueue {
     }
 }
 pub(crate) fn value_bytes(value: &Value) -> RuntimeResult<usize> {
-    Ok(match value {
-        Value::Str(s) | Value::Text(s) | Value::Name(s) | Value::Object(s) => s.len(),
-        _ => std::mem::size_of::<Value>(),
-    })
+    blueprint::visit_value(value, Default::default(), |_| Ok(()))
+        .map(|cost| cost.bytes)
+        .map_err(|message| RuntimeError::new(RuntimeErrorKind::Budget, message))
 }
 pub(crate) fn values_bytes(values: &NamedValues) -> RuntimeResult<usize> {
     values.iter().try_fold(0usize, |n, (key, value)| {

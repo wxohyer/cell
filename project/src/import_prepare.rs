@@ -9,6 +9,8 @@ use cell_id::NamespacedIdGenerator;
 use cell_storage::{OperationContext, StorageError};
 use db::{AssetId, AssetPath, AssetRevisionId, BlobId, BlobReference};
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "import_package_sources.rs"]
+mod import_package_sources;
 
 fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
@@ -162,6 +164,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ));
             }
         }
+        // Source evidence is verified before deciding whether a saved-current image
+        // can share the destination current identity with its identical author image.
+        let package_sources =
+            import_package_sources::package_sources(&graph, &self.domain_adapters)?;
         let mut package_identities = crate::ProjectDocumentIdentityMap::default();
         package_identities.destination_project = Some(self.state.catalog.project_id);
         if !graph.package_sources.is_empty() {
@@ -169,6 +175,45 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 return Err(invalid(
                     "package source identities must cover the whole graph",
                 ));
+            }
+            for (key, images) in &graph.package_saved_images {
+                let source = graph
+                    .package_sources
+                    .get(key)
+                    .ok_or_else(|| invalid("historical package source key missing"))?;
+                for image in images {
+                    let node = graph
+                        .assets
+                        .iter()
+                        .find(|node| &node.key == key)
+                        .ok_or_else(|| invalid("historical source candidate missing"))?;
+                    let revision: AssetRevisionId = if import_package_sources::same_current_image(
+                        node,
+                        image,
+                        source,
+                        &package_sources,
+                        &seal,
+                        &staged,
+                    )? {
+                        identities[key]
+                            .revision
+                            .ok_or_else(|| invalid("current package identity missing"))?
+                    } else {
+                        names.derive(format!(
+                            "import/package/revision/{}/{}",
+                            key.as_str(),
+                            image.revision
+                        ))
+                    };
+                    if self.state.catalog.revisions.contains_key(&revision) {
+                        return Err(invalid(
+                            "historical import revision identity was already used",
+                        ));
+                    }
+                    package_identities
+                        .revisions
+                        .insert((source.asset, image.revision), revision);
+                }
             }
             for (key, source) in &graph.package_sources {
                 let identity = identities
@@ -181,7 +226,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 {
                     return Err(invalid("duplicate package source asset"));
                 }
-                if let Some(revision) = source.revision {
+                if let Some(revision) = source.revision.filter(|r| {
+                    !graph
+                        .package_saved_images
+                        .get(key)
+                        .is_some_and(|images| images.iter().any(|i| i.revision == *r))
+                }) {
                     package_identities.revisions.insert(
                         (source.asset, revision),
                         identity
@@ -337,6 +387,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             }
                             *identity
                         }
+                        ImportAssetTarget::CandidateRevision {
+                            key,
+                            source_revision,
+                        } => {
+                            if graph.package_project.is_none() {
+                                return Err(invalid(
+                                    "exact candidate history requires a verified version-2 package",
+                                ));
+                            }
+                            let source = graph
+                                .package_sources
+                                .get(key)
+                                .ok_or_else(|| invalid("exact package candidate source missing"))?;
+                            package_identities.remap(ImportAssetIdentity {
+                                asset: source.asset,
+                                revision: Some(*source_revision),
+                            })?
+                        }
                     };
                 bindings.insert(slot.clone(), target);
             }
@@ -382,11 +450,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         revision: reference.pinned_revision,
                     })?;
                 }
-                adapter.prepare_package_document_with_identities(
+                adapter.prepare_package_document_with_sources(
                     source.asset,
                     &node.document,
                     &import_context,
                     &package_identities,
+                    &package_sources,
                 )?
             } else {
                 adapter.prepare_import_document(&node.document, &import_context)?
@@ -456,6 +525,151 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 },
             );
             new_objects.insert(content, bytes);
+        }
+        // Exact source revisions are separate immutable destination revisions;
+        // the candidate's author image remains its current revision above.
+        for node in &graph.assets {
+            let Some(images) = graph.package_saved_images.get(&node.key) else {
+                continue;
+            };
+            let source = graph
+                .package_sources
+                .get(&node.key)
+                .ok_or_else(|| invalid("historical source identity missing"))?;
+            let asset = identities[&node.key].asset;
+            for image in images {
+                context.check(0).map_err(storage_error)?;
+                let revision = package_identities.revisions[&(source.asset, image.revision)];
+                let raw = crate::resource_package::is_opaque_package_kind(&node.kind);
+                let mut roles = BTreeSet::new();
+                let mut blobs = Vec::new();
+                for block in &image.blobs {
+                    if block.role == "content"
+                        || !limited_text(&block.role, 128)
+                        || !roles.insert(&block.role)
+                        || !seal.contains(&block.blob)
+                        || staged.get(&block.blob.blob_id()) != Some(&block.blob.len())
+                    {
+                        return Err(invalid(
+                            "historical image references an invalid staged role",
+                        ));
+                    }
+                    blobs.push(BlobReference {
+                        role: block.role.clone(),
+                        blob: block.blob.blob_id(),
+                        len: block.blob.len(),
+                    });
+                    used.insert(block.blob.blob_id(), block.blob.len());
+                }
+                let bytes = if raw {
+                    if !blobs.is_empty() {
+                        return Err(invalid("historical byte-only resource has auxiliary roles"));
+                    }
+                    image.document.clone()
+                } else {
+                    let adapter = self
+                        .domain_adapters
+                        .iter()
+                        .find(|a| a.supports(&node.kind))
+                        .ok_or_else(|| invalid("historical domain adapter missing"))?;
+                    let bindings: BTreeMap<_, _> = adapter
+                        .referenced_assets(&image.document)?
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, r)| {
+                            Ok((
+                                format!("source.{i}"),
+                                package_identities.remap(ImportAssetIdentity {
+                                    asset: r.asset,
+                                    revision: r.pinned_revision,
+                                })?,
+                            ))
+                        })
+                        .collect::<Result<_, ProjectCommandError>>()?;
+                    let ctx = ImportDocumentContext {
+                        destination_project: Some(after.catalog.project_id),
+                        identity: ImportAssetIdentity {
+                            asset,
+                            revision: Some(revision),
+                        },
+                        kind: &node.kind,
+                        blobs: &blobs,
+                        bindings: &bindings,
+                    };
+                    let bytes = adapter.prepare_package_document_with_sources(
+                        source.asset,
+                        &image.document,
+                        &ctx,
+                        &package_identities,
+                        &package_sources,
+                    )?;
+                    adapter.validate_commit(&bytes)?;
+                    output_bytes = output_bytes
+                        .checked_add(bytes.len())
+                        .ok_or_else(|| budget("historical descriptor budget overflow"))?;
+                    if bytes.len() > IMPORT_DESCRIPTOR_BYTES
+                        || output_bytes > IMPORT_GRAPH_DESCRIPTOR_BYTES
+                    {
+                        return Err(budget("historical canonical descriptors exceed budget"));
+                    }
+                    for blob in &blobs {
+                        let data = publisher
+                            .object_bounded(blob.blob, blob.len, context)
+                            .await
+                            .map_err(|e| import_error(e.into()))?;
+                        adapter.validate_import_blob(&node.kind, &bytes, &blob.role, &data)?;
+                    }
+                    bytes
+                };
+                let content = BlobId::for_bytes(&bytes);
+                blobs.insert(
+                    0,
+                    BlobReference {
+                        role: "content".into(),
+                        blob: content,
+                        len: bytes.len() as u64,
+                    },
+                );
+                if identities[&node.key].revision == Some(revision) {
+                    // Reuse is provisional until the official domain remapping and all
+                    // auxiliary-role validations above produce the same complete image.
+                    let current = after
+                        .catalog
+                        .revisions
+                        .get(&revision)
+                        .ok_or_else(|| invalid("shared current revision missing"))?;
+                    let role_map = |values: &[BlobReference]| {
+                        values
+                            .iter()
+                            .map(|b| (b.role.clone(), (b.blob, b.len)))
+                            .collect::<BTreeMap<_, _>>()
+                    };
+                    if current.asset_id != asset
+                        || role_map(&current.blobs) != role_map(&blobs)
+                        || new_objects
+                            .get(&content)
+                            .is_none_or(|current_bytes| current_bytes != &bytes)
+                    {
+                        return Err(invalid(
+                            "saved-current reuse lacks an identical canonical body and complete auxiliary roles",
+                        ));
+                    }
+                    continue;
+                }
+                after.catalog.revisions.insert(
+                    revision,
+                    db::AssetRevision {
+                        id: revision,
+                        asset_id: asset,
+                        parent: None,
+                        author: request.principal.principal(),
+                        created_at: now,
+                        message: format!("{}（历史来源 {}）", request.label, image.revision),
+                        blobs,
+                    },
+                );
+                new_objects.insert(content, bytes);
+            }
         }
         if new_objects.keys().any(|hash| staged.contains_key(hash)) {
             return Err(invalid(

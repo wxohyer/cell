@@ -1523,16 +1523,28 @@ fn canvas_ruler_value(value: f32) -> String {
     }
 }
 
-fn author_widget_icon(tag: &str) -> IconRef {
+pub(crate) fn author_widget_icon(tag: &str) -> IconRef {
     match tag {
         "Canvas" | "CanvasPanel" => builtin::widgets::CANVAS,
-        "Frame" | "AnchorPanel" | "FrameContainer" | "OverlayPanel" | "SizeBox" | "Visibility"
-        | "Panel" | "DockPanel" | "GridPanel" | "UniformGridPanel" => builtin::widgets::PANEL,
+        "Panel" => builtin::widgets::PANEL,
+        "Frame" | "FrameContainer" => builtin::widgets::FRAME,
+        "AnchorPanel" => builtin::widgets::ANCHOR_PANEL,
+        "OverlayPanel" => builtin::widgets::OVERLAY_PANEL,
+        "SizeBox" => builtin::widgets::SIZE_BOX,
+        "Visibility" => builtin::widgets::VISIBILITY,
+        "DockPanel" => builtin::widgets::DOCK_PANEL,
+        "GridPanel" => builtin::widgets::GRID_PANEL,
+        "UniformGridPanel" => builtin::widgets::UNIFORM_GRID_PANEL,
+        "WrapBox" => builtin::widgets::WRAP_BOX,
+        "ScrollView" => builtin::widgets::SCROLL_VIEW,
         "VBox" | "VerticalBox" => builtin::widgets::VBOX,
         "HBox" | "HorizontalBox" => builtin::widgets::HBOX,
         "Label" | "Text" | "Typography" => builtin::widgets::LABEL,
         "Button" => builtin::widgets::BUTTON,
         "TextInput" => builtin::widgets::TEXT_INPUT,
+        "InputNumber" => builtin::widgets::INPUT_NUMBER,
+        "Checkbox" => builtin::widgets::CHECKBOX,
+        "Switch" => builtin::widgets::SWITCH,
         "Slider" => builtin::widgets::SLIDER,
         _ => builtin::editor::NODE,
     }
@@ -3588,6 +3600,66 @@ impl AuthorView {
 mod tests {
     use super::*;
     use eui::{UiInput, UiKey};
+
+    #[test]
+    fn layout_icons_are_specific_and_aliases_keep_their_semantics() {
+        let tags = [
+            "Panel",
+            "Frame",
+            "AnchorPanel",
+            "OverlayPanel",
+            "SizeBox",
+            "Visibility",
+            "DockPanel",
+            "GridPanel",
+            "UniformGridPanel",
+            "WrapBox",
+            "ScrollView",
+            "InputNumber",
+            "Checkbox",
+            "Switch",
+        ];
+        let mut keys = std::collections::HashSet::new();
+        for tag in tags {
+            let icon = author_widget_icon(tag);
+            assert_ne!(
+                icon,
+                builtin::editor::NODE,
+                "{tag} must not use the node fallback"
+            );
+            assert!(
+                keys.insert(icon.to_string()),
+                "{tag} must have a distinct layout identity"
+            );
+        }
+        assert_eq!(
+            author_widget_icon("Frame"),
+            author_widget_icon("FrameContainer")
+        );
+        assert_eq!(
+            author_widget_icon("Canvas"),
+            author_widget_icon("CanvasPanel")
+        );
+        assert_eq!(
+            author_widget_icon("VBox"),
+            author_widget_icon("VerticalBox")
+        );
+        assert_eq!(
+            author_widget_icon("HBox"),
+            author_widget_icon("HorizontalBox")
+        );
+        for tag in ui_editor::layout_document::author_widget_tags(&WidgetFactoryRegistry::new()) {
+            assert_ne!(
+                author_widget_icon(&tag),
+                builtin::editor::NODE,
+                "{tag} is authorable"
+            );
+        }
+        assert_eq!(
+            author_widget_icon("UnknownExtension"),
+            builtin::editor::NODE
+        );
+    }
 
     fn toolbar_scene(views: &UiAuthorViews) -> eui::UiScene {
         let icons = [

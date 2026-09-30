@@ -5,16 +5,11 @@ use ui_editor::{UiNodeId, layout_document::LayoutDocument};
 
 pub fn roots(document: &LayoutDocument) -> Vec<TreeNode> {
     fn icon(tag: &str) -> IconRef {
-        use cell_icons::builtin::widgets;
-        match tag {
-            "Label" | "Typography" => widgets::LABEL,
-            "Button" => widgets::BUTTON,
-            "TextInput" => widgets::TEXT_INPUT,
-            "Slider" => widgets::SLIDER,
-            "Canvas" => widgets::CANVAS,
-            "Panel" | "AnchorPanel" | "OverlayPanel" | "VBox" | "HBox" | "GridPanel"
-            | "UniformGridPanel" | "DockPanel" | "WrapBox" => widgets::PANEL,
-            _ => cell_icons::builtin::resources::COMPONENT,
+        let icon = crate::author_view::author_widget_icon(tag);
+        if icon == cell_icons::builtin::editor::NODE {
+            cell_icons::builtin::resources::COMPONENT
+        } else {
+            icon
         }
     }
     fn build(document: &LayoutDocument, id: UiNodeId, depth: usize) -> Option<TreeNode> {
@@ -94,6 +89,33 @@ mod tests {
         };
         assert_eq!(icon("Label"), "cell/widgets/label");
         assert_eq!(icon("Button"), "cell/widgets/button");
+        for tag in [
+            "Frame",
+            "FrameContainer",
+            "AnchorPanel",
+            "OverlayPanel",
+            "SizeBox",
+            "Visibility",
+            "DockPanel",
+            "GridPanel",
+            "UniformGridPanel",
+            "WrapBox",
+            "ScrollView",
+            "InputNumber",
+            "Checkbox",
+            "Switch",
+            "VBox",
+            "HBox",
+            "CanvasPanel",
+            "Text",
+            "VerticalBox",
+            "HorizontalBox",
+        ] {
+            assert_eq!(
+                icon(tag),
+                crate::author_view::author_widget_icon(tag).as_str()
+            );
+        }
         assert_eq!(icon("UnknownWidget"), "cell/resources/component");
     }
 }

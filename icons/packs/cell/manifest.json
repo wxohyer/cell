@@ -3148,6 +3148,422 @@
         }
       ],
       "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/frame",
+      "category": "widgets",
+      "tags": [
+        "frame",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Frame",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/frame.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/frame.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/anchor-panel",
+      "category": "widgets",
+      "tags": [
+        "anchor-panel",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Anchor Panel",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/anchor-panel.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/anchor-panel.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/dock-panel",
+      "category": "widgets",
+      "tags": [
+        "dock-panel",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Dock Panel",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/dock-panel.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/dock-panel.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/grid-panel",
+      "category": "widgets",
+      "tags": [
+        "grid-panel",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Grid Panel",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/grid-panel.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/grid-panel.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/uniform-grid-panel",
+      "category": "widgets",
+      "tags": [
+        "uniform-grid-panel",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Uniform Grid Panel",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/uniform-grid-panel.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/uniform-grid-panel.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/wrap-box",
+      "category": "widgets",
+      "tags": [
+        "wrap-box",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Wrap Box",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/wrap-box.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/wrap-box.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/scroll-view",
+      "category": "widgets",
+      "tags": [
+        "scroll-view",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Scroll View",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/scroll-view.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/scroll-view.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/overlay-panel",
+      "category": "widgets",
+      "tags": [
+        "overlay-panel",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Overlay Panel",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/overlay-panel.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/overlay-panel.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/size-box",
+      "category": "widgets",
+      "tags": [
+        "size-box",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Size Box",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/size-box.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/size-box.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/visibility",
+      "category": "widgets",
+      "tags": [
+        "visibility",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Visibility",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/visibility.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/visibility.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/input-number",
+      "category": "widgets",
+      "tags": [
+        "input-number",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Number Input",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/input-number.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/input-number.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/checkbox",
+      "category": "widgets",
+      "tags": [
+        "checkbox",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Checkbox",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/checkbox.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/checkbox.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/switch",
+      "category": "widgets",
+      "tags": [
+        "switch",
+        "layout",
+        "ui-editor"
+      ],
+      "description": "Switch",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/switch.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/switch.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
     }
   ]
 }

@@ -9,7 +9,7 @@
 EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调提供。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 99 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 112 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -60,6 +60,14 @@ UI 与 Blueprint 的事件共用 `cell/editor/event`，不创建重复语义身�
 运行时仍只从正式内置包加载，不读取设计交付目录。
 
 UI 编辑器设计模式使用 `cell/editor/design`（画布与铅笔），提供独立16px源，随主题统一着色。
+
+UI 设计器的控件库、拖动预览和层级树共用 `frontend/ui/src/author_view.rs` 中的控件映射。
+布局图标新增 `frame`、`anchor-panel`、`dock-panel`、`grid-panel`、`uniform-grid-panel`、
+`wrap-box`、`scroll-view`、`overlay-panel`、`size-box`、`visibility`、`input-number`、`checkbox`、`switch`，均位于 `cell/widgets/`。
+Frame 与 FrameContainer 复用 Frame；Canvas 与横纵 Box 的别名保留同一语义。
+默认 24px 源采用 1.75 描边，16px 源采用 2.25（实际 1.5px）描边。
+Grid 用不等分格线，UniformGrid 用等分格线；ScrollView 以独立滚动轨道区别通用容器。
+未知扩展控件保留各入口原有后备图标。
 
 ## EUI 接入
 

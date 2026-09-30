@@ -220,10 +220,30 @@ struct LocalReferenceForm {
     choice: eui::Select,
     add: eui::Button,
     operation: eui::Select,
+    transform_component: eui::Select,
     operation_add: eui::Button,
     canvas: WidgetRef,
 }
 impl LocalReferenceForm {
+    fn operation_select() -> eui::Select {
+        eui::Select::from_options(
+            HOST_PRESETS
+                .iter()
+                .enumerate()
+                .map(|(i, (label, _))| eui::SelectOption::new(i.to_string(), *label))
+                .collect(),
+        )
+    }
+    fn component_select() -> eui::Select {
+        let mut select = eui::Select::new(vec![
+            "完整变换".into(),
+            "只改位置".into(),
+            "只改旋转（度）".into(),
+            "只改缩放".into(),
+        ]);
+        select.set_selected(Some(0));
+        select
+    }
     fn new(canvas: WidgetRef) -> Self {
         Self {
             id: WidgetId::new_v4(),
@@ -235,14 +255,9 @@ impl LocalReferenceForm {
                 choice
             },
             add: eui::Button::new("获取实体"),
-            operation: eui::Select::from_options(
-                HOST_PRESETS
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (label, _))| eui::SelectOption::new(i.to_string(), *label))
-                    .collect(),
-            ),
+            operation: Self::operation_select(),
             operation_add: eui::Button::new("添加操作"),
+            transform_component: Self::component_select(),
             canvas,
         }
     }
@@ -290,8 +305,12 @@ impl Widget for LocalReferenceForm {
             rect.min + Vec2::new(width, height * 2.),
         ));
         self.canvas.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(0., height * 2.),
+            rect.min + Vec2::new(0., height * 3.),
             rect.max,
+        ));
+        self.transform_component.arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(0., height * 2.),
+            rect.min + Vec2::new(width, height * 3.),
         ));
     }
     fn render(&self, r: &mut Renderer) {
@@ -303,6 +322,7 @@ impl Widget for LocalReferenceForm {
         f(&self.add);
         f(&self.operation);
         f(&self.operation_add);
+        f(&self.transform_component);
         f(self.canvas.as_ref());
     }
     fn visit_children_mut(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
@@ -311,6 +331,7 @@ impl Widget for LocalReferenceForm {
         f(&mut self.add);
         f(&mut self.operation);
         f(&mut self.operation_add);
+        f(&mut self.transform_component);
         f(self.canvas.as_mut());
     }
     fn hit_test_behavior(&self) -> eui::HitTestBehavior {
@@ -322,6 +343,7 @@ impl Widget for LocalReferenceForm {
             || self.add.is_dirty()
             || self.operation.is_dirty()
             || self.operation_add.is_dirty()
+            || self.transform_component.is_dirty()
             || self.canvas.is_dirty()
     }
     fn mark_clean(&mut self) {
@@ -330,6 +352,7 @@ impl Widget for LocalReferenceForm {
         self.add.mark_clean();
         self.operation.mark_clean();
         self.operation_add.mark_clean();
+        self.transform_component.mark_clean();
         self.canvas.mark_clean();
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -382,6 +405,9 @@ impl SpatialAuthorView {
                 );
                 form.choice.set_show_search(true);
                 form.add = eui::Button::new("获取实体");
+                form.operation = LocalReferenceForm::operation_select();
+                form.operation_add = eui::Button::new("添加操作");
+                form.transform_component = LocalReferenceForm::component_select();
             }
             form.label.set_text(if !writable {
                 "只读/忙碌"
@@ -394,8 +420,16 @@ impl SpatialAuthorView {
             } else {
                 "获取实体"
             });
-            form.operation_add
-                .set_enabled(writable && context.is_some() && form.operation.selected().is_some());
+            let partial = form.operation.selected() == Some(1)
+                && form.transform_component.selected().is_some_and(|i| i > 0);
+            form.transform_component
+                .set_enabled(writable && context.is_some() && form.operation.selected() == Some(1));
+            form.operation_add.set_enabled(
+                writable
+                    && context.is_some()
+                    && form.operation.selected().is_some()
+                    && (!partial || form.choice.selected().is_some()),
+            );
             form.add
                 .set_enabled(writable && context.is_some() && form.choice.selected().is_some());
         };
@@ -413,23 +447,40 @@ impl SpatialAuthorView {
         &self,
         ui: &eui::DeclarativeUi,
         action: &eui::UiAction,
-    ) -> Option<(crate::blueprint_actions::BlueprintEditContext, &'static str)> {
+    ) -> Option<(
+        crate::blueprint_actions::BlueprintEditContext,
+        &'static str,
+        Option<(&'static str, cell_semantics::SemanticRef)>,
+    )> {
         if self.surface.get() != SceneAuthorSurface::Logic
             || action.kind != eui::UiActionKind::Activated
         {
             return None;
         }
-        let index = ui
+        let (index, component, target) = ui
             .runtime()
             .scene()
             .with_widget(self.local_form, |w| {
                 let form = w.as_any().downcast_ref::<LocalReferenceForm>()?;
                 (form.operation_add.id() == action.source)
-                    .then(|| form.operation.selected())
+                    .then(|| {
+                        Some((
+                            form.operation.selected()?,
+                            form.transform_component.selected().unwrap_or(0),
+                            form.choice.selected(),
+                        ))
+                    })
                     .flatten()
             })
             .flatten()?;
-        Some((self.local_context?, HOST_PRESETS.get(index)?.1))
+        let partial = if index == 1 && component > 0 {
+            let component =
+                ["translation", "rotation_euler_degrees", "scale"].get(component - 1)?;
+            Some((*component, self.local_choices.get(target?)?.1.clone()))
+        } else {
+            None
+        };
+        Some((self.local_context?, HOST_PRESETS.get(index)?.1, partial))
     }
     pub fn local_reference_action(
         &self,
@@ -463,6 +514,25 @@ impl SpatialAuthorView {
 
 #[cfg(test)]
 impl SpatialAuthorView {
+    pub(crate) fn operation_controls(
+        &self,
+        ui: &eui::DeclarativeUi,
+    ) -> (WidgetId, WidgetId, WidgetId) {
+        ui.runtime()
+            .scene()
+            .with_widget(self.local_form, |widget| {
+                let form = widget
+                    .as_any()
+                    .downcast_ref::<LocalReferenceForm>()
+                    .unwrap();
+                (
+                    form.operation.id(),
+                    form.transform_component.id(),
+                    form.operation_add.id(),
+                )
+            })
+            .unwrap()
+    }
     pub(crate) fn local_controls(&self, ui: &eui::DeclarativeUi) -> (WidgetId, WidgetId) {
         ui.runtime()
             .scene()

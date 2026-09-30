@@ -357,6 +357,231 @@ struct FakeHost {
     queries: usize,
     epoch: u64,
     messages: Vec<RuntimeMessage>,
+    transform: Option<[[f64; 3]; 3]>,
+}
+
+struct TransformAuthorHost {
+    document: cell_id::CellId,
+    object: cell_id::CellId,
+}
+impl behavior::BehaviorHost<(), cell_id::CellId> for TransformAuthorHost {
+    fn local_from_reference(
+        &self,
+        target: &cell_semantics::SemanticRef,
+    ) -> Result<cell_id::CellId, cell_project::ProjectCommandError> {
+        if target == &self.target() {
+            Ok(self.object)
+        } else {
+            Err(cell_project::ProjectCommandError::new(
+                cell_project::ProjectErrorCode::InvalidTarget,
+                "foreign Entity",
+            ))
+        }
+    }
+    fn event_schema(
+        &self,
+        _: &str,
+        _: Option<&cell_id::CellId>,
+    ) -> Result<Vec<EventParameterSpec>, cell_project::ProjectCommandError> {
+        Ok(vec![])
+    }
+    fn resource_from_value(
+        &self,
+        _: &cell_semantics::SemanticValue,
+    ) -> Result<(), cell_project::ProjectCommandError> {
+        Err(cell_project::ProjectCommandError::new(
+            cell_project::ProjectErrorCode::Unsupported,
+            "unused",
+        ))
+    }
+    fn validate_resource(&self, _: &()) -> Result<(), cell_project::ProjectCommandError> {
+        Ok(())
+    }
+    fn validate_local(
+        &self,
+        target: &cell_id::CellId,
+    ) -> Result<(), cell_project::ProjectCommandError> {
+        assert_eq!(*target, self.object);
+        Ok(())
+    }
+    fn local_object_kind(
+        &self,
+        _: &cell_id::CellId,
+    ) -> Result<ObjectKind, cell_project::ProjectCommandError> {
+        Ok(ObjectKind::Entity)
+    }
+}
+impl TransformAuthorHost {
+    fn target(&self) -> cell_semantics::SemanticRef {
+        cell_semantics::SemanticRef::document_path(
+            "scene.entity".parse().unwrap(),
+            self.document,
+            cell_semantics::SemanticPath::new(format!("entities/{}", self.object)).unwrap(),
+        )
+    }
+}
+
+#[test]
+fn partial_transform_presets_create_one_candidate_and_preserve_live_other_components() {
+    use cell_semantics::{SemanticActionRequest, SemanticValue};
+    for (index, component) in ["translation", "rotation_euler_degrees", "scale"]
+        .into_iter()
+        .enumerate()
+    {
+        let (mut ids, mut definition, owner) = fixture();
+        let graph = ids.generate();
+        definition.graphs.push(GraphDefinition {
+            locals: vec![],
+            id: graph,
+            name: "partial".into(),
+            data: GraphData::default(),
+        });
+        let entry = add(&mut ids, &mut definition, graph, T::BeginPlay);
+        let body = EmbeddedBehavior::<(), cell_id::CellId> {
+            definition,
+            slot: Default::default(),
+        };
+        let author = TransformAuthorHost {
+            document: owner.resource,
+            object: ids.next_raw(),
+        };
+        let mut request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: graph_semantic_ref(
+                owner.resource,
+                GraphTarget::Definition {
+                    definition: body.definition.id,
+                    graph,
+                },
+            ),
+            operation: "behavior.host_node_create".parse().unwrap(),
+            expected_revision: Some(0),
+            dry_run: false,
+            arguments: [
+                (
+                    "behavior.operation".parse().unwrap(),
+                    SemanticValue::Text("scene.set_transform".into()),
+                ),
+                (
+                    "behavior.transform_component".parse().unwrap(),
+                    SemanticValue::Text(component.into()),
+                ),
+                (
+                    "behavior.target".parse().unwrap(),
+                    SemanticValue::Reference(Box::new(author.target())),
+                ),
+            ]
+            .into(),
+        };
+        let result =
+            behavior::apply_behavior_request(owner.resource, 0, Some(&body), &request, &author)
+                .unwrap();
+        let mut next = result.behavior.unwrap();
+        assert_eq!(next.definition.graphs[0].data.nodes.len(), 5);
+        assert_eq!(next.definition.graphs[0].data.connections.len(), 5);
+        assert_eq!(next.definition.bindings.len(), 1);
+        let binding = next.definition.bindings[0].id;
+        assert_eq!(next.slot.targets[&binding], author.object);
+        let setter = next.definition.graphs[0]
+            .data
+            .nodes
+            .iter()
+            .find(|n| n.template == T::HostCommand)
+            .unwrap()
+            .id;
+        let value = next.definition.graphs[0]
+            .data
+            .nodes
+            .iter_mut()
+            .find(|n| n.template == T::Vector)
+            .unwrap();
+        value.property = NodeProperty::Vector([10., 20., 30.]);
+        wire(&mut next.definition, graph, entry, "then", setter, "exec");
+        let program = Arc::new(
+            compile_program(CompileProgramInput {
+                owner,
+                definition: &next.definition,
+                initial_values: &BTreeMap::new(),
+                bindings: &BTreeMap::from([(
+                    binding,
+                    CompiledBinding::Local(LocalSource {
+                        owner,
+                        kind: ObjectKind::Entity,
+                        object: author.object,
+                    }),
+                )]),
+                host_specs: &builtin_operation_specs(),
+                module: CompileModuleKind::Blueprint { main_graph: graph },
+            })
+            .unwrap(),
+        );
+        let scope = scope(&mut ids);
+        let mut host = FakeHost::default();
+        host.bindings.insert(
+            binding,
+            Value::Handle(RuntimeHandle::Object(RuntimeObjectHandle {
+                owner: scope.owner,
+                kind: ObjectKind::Entity,
+                object: author.object,
+                generation: 1,
+            })),
+        );
+        for preserved in [
+            [[1., 2., 3.], [4., 5., 6.], [7., 8., 9.]],
+            [[11., 12., 13.], [14., 15., 16.], [17., 18., 19.]],
+        ] {
+            host.transform = Some(preserved);
+            let mut invocation = ProgramInvocation::new(
+                program.clone(),
+                program.startup[0],
+                scope,
+                NamedValues::new(),
+                ExecutionLimits::default(),
+            )
+            .unwrap();
+            assert!(
+                matches!(
+                    invocation.step(&mut host, 1024).state,
+                    InvocationState::Completed(_)
+                ),
+                "{:?}",
+                invocation.state()
+            );
+            let mut expected = preserved;
+            expected[index] = [10., 20., 30.];
+            assert_eq!(host.transform, Some(expected));
+        }
+        assert_eq!(host.queries, 2, "each Set reads its live target once");
+        request.arguments.insert(
+            "behavior.transform_component".parse().unwrap(),
+            SemanticValue::Text("unknown".into()),
+        );
+        assert!(
+            behavior::apply_behavior_request(owner.resource, 0, Some(&body), &request, &author)
+                .is_err()
+        );
+        request.arguments.insert(
+            "behavior.transform_component".parse().unwrap(),
+            SemanticValue::Text(component.into()),
+        );
+        let foreign = TransformAuthorHost {
+            document: ids.next_raw(),
+            object: author.object,
+        };
+        request.arguments.insert(
+            "behavior.target".parse().unwrap(),
+            SemanticValue::Reference(Box::new(foreign.target())),
+        );
+        assert!(
+            behavior::apply_behavior_request(owner.resource, 0, Some(&body), &request, &author)
+                .is_err()
+        );
+        assert_eq!(
+            body.definition.graphs[0].data.nodes.len(),
+            1,
+            "failed candidates never mutate the input"
+        );
+    }
 }
 impl Host for FakeHost {
     fn publish_messages(
@@ -412,19 +637,37 @@ impl Host for FakeHost {
             return Err("unused".into());
         }
         self.queries += 1;
-        Ok(BTreeMap::from([
-            ("translation".into(), Value::Vector([1., 2., 3.])),
-            ("rotation_euler_degrees".into(), Value::Vector([4., 5., 6.])),
-            ("scale".into(), Value::Vector([7., 8., 9.])),
-        ]))
+        let values = self
+            .transform
+            .unwrap_or([[1., 2., 3.], [4., 5., 6.], [7., 8., 9.]]);
+        Ok(["translation", "rotation_euler_degrees", "scale"]
+            .into_iter()
+            .zip(values)
+            .map(|(name, value)| (name.into(), Value::Vector(value)))
+            .collect())
     }
     fn command(
         &mut self,
         _: &InvocationScope,
         _: &EffectCallId,
-        _: HostOperation,
-        _: HostValues,
+        operation: HostOperation,
+        args: HostValues,
     ) -> Result<HostValues, String> {
+        if operation == HostOperation::SceneSetTransform {
+            let mut values = [[0.; 3]; 3];
+            for (index, name) in ["translation", "rotation_euler_degrees", "scale"]
+                .into_iter()
+                .enumerate()
+            {
+                let Value::Vector(value) = args[name] else {
+                    return Err("vector required".into());
+                };
+                values[index] = value;
+            }
+            self.transform = Some(values);
+            self.epoch += 1;
+            return Ok(BTreeMap::new());
+        }
         Err("unused".into())
     }
     fn begin_task(

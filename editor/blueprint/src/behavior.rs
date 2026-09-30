@@ -919,7 +919,18 @@ pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
         (
             "behavior.host_node_create",
             "blueprint.graph",
-            vec![text_parameter("behavior.operation", true)],
+            vec![
+                text_parameter("behavior.operation", true),
+                {
+                    let mut parameter = text_parameter("behavior.transform_component", false);
+                    parameter.schema.allowed = ["translation", "rotation_euler_degrees", "scale"]
+                        .map(|value| SemanticValue::Text(value.into()))
+                        .into();
+                    parameter.description = Some("Only scene.set_transform: preserve the other runtime components using GetTransform; requires behavior.target owner-local Entity. Omit for a full transform node.".into());
+                    parameter
+                },
+                reference_parameter("behavior.target"),
+            ],
         ),
         ("behavior.ensure", "behavior.owner", vec![]),
         (
@@ -1969,6 +1980,137 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
     });
     Ok(())
 }
+/// Build ordinary author nodes. The two preserved values are read from the runtime
+/// Entity immediately before Set, rather than copied from the saved author transform.
+fn add_partial_transform<R, L>(
+    behavior: &mut EmbeddedBehavior<R, L>,
+    graph: GraphId,
+    local: L,
+    component: &str,
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<(), ProjectCommandError> {
+    use blueprint::HostOperation;
+    let query = specs
+        .iter()
+        .find(|s| s.operation == HostOperation::SceneGetTransform)
+        .ok_or_else(|| failure("scene.get_transform is unavailable for this owner"))?;
+    let set = specs
+        .iter()
+        .find(|s| s.operation == HostOperation::SceneSetTransform)
+        .ok_or_else(|| failure("scene.set_transform is unavailable for this owner"))?;
+    let data = &mut behavior
+        .definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
+        .ok_or_else(|| failure("graph missing"))?
+        .data;
+    let y = data
+        .nodes
+        .iter()
+        .map(|n| n.position[1] + n.size[1] + 60.)
+        .fold(0_f32, f32::max);
+    let binding = SystemIdGenerator.generate();
+    let target_id = SystemIdGenerator.generate();
+    let query_id = SystemIdGenerator.generate();
+    let value_id = SystemIdGenerator.generate();
+    let set_id = SystemIdGenerator.generate();
+    let mut target = NodeData::new(target_id, NodeTemplate::GetBinding, [0., y]);
+    target.title = "获取实体".into();
+    let mut value = NodeData::new(value_id, NodeTemplate::Vector, [280., y + 260.]);
+    value.title = match component {
+        "translation" => "新位置",
+        "rotation_euler_degrees" => "新旋转（度）",
+        _ => "新缩放",
+    }
+    .into();
+    value.property = NodeProperty::Vector(if component == "scale" {
+        [1.; 3]
+    } else {
+        [0.; 3]
+    });
+    data.nodes.extend([
+        target,
+        NodeData::new(query_id, NodeTemplate::HostQuery, [280., y]),
+        value,
+        NodeData::new(set_id, NodeTemplate::HostCommand, [620., y]),
+    ]);
+    behavior.definition.bindings.push(BindingDeclaration {
+        id: binding,
+        name: "修改变换目标".into(),
+        kind: BindingKind::LocalTarget,
+    });
+    behavior.slot.targets.insert(binding, local);
+    for (id, property) in [
+        (target_id, NodeProperty::Binding(Some(binding))),
+        (
+            query_id,
+            NodeProperty::HostCall(HostCallProperty {
+                operation: Some(query.operation),
+                version: query.version,
+            }),
+        ),
+        (
+            set_id,
+            NodeProperty::HostCall(HostCallProperty {
+                operation: Some(set.operation),
+                version: set.version,
+            }),
+        ),
+    ] {
+        crate::author_signature::configure_node(
+            &mut behavior.definition,
+            graph,
+            id,
+            property,
+            specs,
+        )?;
+    }
+    let data = &mut behavior
+        .definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
+        .unwrap()
+        .data;
+    let pin = |id, name: &str, direction| -> Result<BlueprintPinId, ProjectCommandError> {
+        let node = data
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .ok_or_else(|| failure("preset node missing"))?;
+        (0..node.pin_count())
+            .find(|&i| {
+                node.pin(i)
+                    .is_some_and(|p| p.id == name && p.direction == direction)
+            })
+            .map(|i| node.pins[i])
+            .ok_or_else(|| failure("preset signature is unavailable"))
+    };
+    let mut connections = Vec::new();
+    for (from_node, from_name, to_node, to_name) in [
+        (target_id, "out", query_id, "target"),
+        (target_id, "out", set_id, "target"),
+        (value_id, "value", set_id, component),
+    ]
+    .into_iter()
+    .chain(
+        ["translation", "rotation_euler_degrees", "scale"]
+            .into_iter()
+            .filter(|name| *name != component)
+            .map(|name| (query_id, name, set_id, name)),
+    ) {
+        connections.push(ConnectionData {
+            from_node,
+            from_pin: pin(from_node, from_name, PinDirection::Output)?,
+            to_node,
+            to_pin: pin(to_node, to_name, PinDirection::Input)?,
+        });
+    }
+    data.connections.extend(connections);
+    Ok(())
+}
+
 fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
     document: CellId,
     behavior: &mut EmbeddedBehavior<R, L>,
@@ -1992,6 +2134,36 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 .iter()
                 .find(|spec| spec.operation.identifier() == operation)
                 .ok_or_else(|| failure("host operation is unavailable for this owner"))?;
+            if request
+                .arguments
+                .contains_key(&name("behavior.transform_component"))
+            {
+                if spec.operation != blueprint::HostOperation::SceneSetTransform {
+                    return Err(failure("transform component requires scene.set_transform"));
+                }
+                let component = required_text(request, "behavior.transform_component")?;
+                if !matches!(
+                    component,
+                    "translation" | "rotation_euler_degrees" | "scale"
+                ) {
+                    return Err(failure("unknown transform component"));
+                }
+                let target = reference_argument(request, "behavior.target")?.ok_or_else(|| {
+                    failure("select an owner-local Entity before adding a partial transform")
+                })?;
+                let local = host.local_from_reference(target)?;
+                host.validate_local(&local)?;
+                if host.local_object_kind(&local)? != ObjectKind::Entity {
+                    return Err(failure("partial transform requires an Entity target"));
+                }
+                add_partial_transform(behavior, graph, local, component, &specs)?;
+                return Ok(());
+            }
+            if request.arguments.contains_key(&name("behavior.target")) {
+                return Err(failure(
+                    "target is only accepted with an explicit transform component",
+                ));
+            }
             let template = match spec.kind {
                 blueprint::HostOperationKind::Query => NodeTemplate::HostQuery,
                 blueprint::HostOperationKind::Command => NodeTemplate::HostCommand,

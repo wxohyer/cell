@@ -901,6 +901,19 @@ impl EditorDocuments {
         )
     }
     #[cfg(test)]
+    pub(crate) fn spatial_operation_controls(
+        &self,
+        ui: &DeclarativeUi,
+    ) -> (WidgetId, WidgetId, WidgetId) {
+        self.records
+            .get(self.active.as_ref().unwrap())
+            .unwrap()
+            .spatial
+            .as_ref()
+            .unwrap()
+            .operation_controls(ui)
+    }
+    #[cfg(test)]
     pub(crate) fn spatial_local_controls(&self, ui: &DeclarativeUi) -> (WidgetId, WidgetId) {
         self.records
             .get(self.active.as_ref().unwrap())
@@ -2203,7 +2216,7 @@ impl EditorDocuments {
         {
             return Some(controller.create_spatial_local_reference(context, name, target));
         }
-        if let Some((context, operation)) = self
+        if let Some((context, operation, partial_transform)) = self
             .active
             .as_ref()
             .and_then(|key| self.records.get(key))
@@ -2211,27 +2224,35 @@ impl EditorDocuments {
             .and_then(|spatial| spatial.host_preset_action(ui, action))
         {
             use cell_id::IdGeneratorExt;
-            return Some(
-                controller.apply_behavior_author_request(
-                    context,
-                    cell_semantics::SemanticActionRequest {
-                        request_id: cell_id::SystemIdGenerator.generate(),
-                        target: blueprint_editor::graph_semantic_ref(
-                            context.asset.into_raw(),
-                            context.graph,
-                        ),
-                        operation: "behavior.host_node_create".parse().unwrap(),
-                        arguments: [(
-                            "behavior.operation".parse().unwrap(),
-                            cell_semantics::SemanticValue::Text(operation.into()),
-                        )]
-                        .into(),
-                        expected_revision: Some(context.document_revision),
-                        dry_run: false,
-                    },
-                    "添加基础组件操作",
-                ),
-            );
+            let mut arguments = std::collections::BTreeMap::from([(
+                "behavior.operation".parse().unwrap(),
+                cell_semantics::SemanticValue::Text(operation.into()),
+            )]);
+            if let Some((component, target)) = partial_transform {
+                arguments.insert(
+                    "behavior.transform_component".parse().unwrap(),
+                    cell_semantics::SemanticValue::Text(component.into()),
+                );
+                arguments.insert(
+                    "behavior.target".parse().unwrap(),
+                    cell_semantics::SemanticValue::Reference(Box::new(target)),
+                );
+            }
+            return Some(controller.apply_behavior_author_request(
+                context,
+                cell_semantics::SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: blueprint_editor::graph_semantic_ref(
+                        context.asset.into_raw(),
+                        context.graph,
+                    ),
+                    operation: "behavior.host_node_create".parse().unwrap(),
+                    arguments,
+                    expected_revision: Some(context.document_revision),
+                    dry_run: false,
+                },
+                "添加基础组件操作",
+            ));
         }
         let moved = action.source == self.tabs && action.kind == UiActionKind::Moved;
         let key = if moved {

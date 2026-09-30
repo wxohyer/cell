@@ -627,6 +627,100 @@ fn real_project_two_static_prefab_owners_isolate_trs_active_and_preserve_author_
     });
 }
 #[test]
+fn live_transform_read_modify_set_preserves_other_components_and_author_state() {
+    pollster::block_on(async {
+        let f = fixture().await;
+        let before = f.session.state().working_copies.clone();
+        let history = f.session.history_state();
+        let mut host = host(&f);
+        let mut run = ApplicationRun::start(f.prepared.clone(), &mut host).unwrap();
+        let root = run.root_owner();
+        let owner = child_owners(&host.scene_host, root)[0];
+        let entity = ProjectedEntityId::Prefab {
+            instance: host.scene_host.records[&owner].prefix.unwrap(),
+            entity: f.entity,
+        };
+        let target = handle(&host.scene_host, owner, Target::Entity(entity));
+        let source = scope(&host.scene_host, owner);
+        host.command(
+            &source,
+            &call(),
+            HostOperation::SceneSetTransform,
+            BTreeMap::from([
+                ("target".into(), target.clone()),
+                ("translation".into(), Value::Vector([3., 4., 5.])),
+                (
+                    "rotation_euler_degrees".into(),
+                    Value::Vector([23., 41., -17.]),
+                ),
+                ("scale".into(), Value::Vector([2., 3., 4.])),
+            ]),
+        )
+        .unwrap();
+        for (component, value) in [
+            ("translation", [10., 20., 30.]),
+            ("rotation_euler_degrees", [11., -32., 49.]),
+            ("scale", [5., 6., 7.]),
+        ] {
+            let prior = host
+                .scene_host
+                .state(root)
+                .unwrap()
+                .get_transform(entity)
+                .unwrap();
+            let mut args = host
+                .query(
+                    &source,
+                    &call(),
+                    HostOperation::SceneGetTransform,
+                    BTreeMap::from([("target".into(), target.clone())]),
+                )
+                .unwrap();
+            args.insert("target".into(), target.clone());
+            args.insert(component.into(), Value::Vector(value));
+            host.command(&source, &call(), HostOperation::SceneSetTransform, args)
+                .unwrap();
+            let next = host
+                .scene_host
+                .state(root)
+                .unwrap()
+                .get_transform(entity)
+                .unwrap();
+            if component != "translation" {
+                assert_eq!(next.translation, prior.translation);
+            }
+            if component != "scale" {
+                assert_eq!(next.scale, prior.scale);
+            }
+            if component != "rotation_euler_degrees" {
+                let dot = next
+                    .rotation
+                    .into_iter()
+                    .zip(prior.rotation)
+                    .map(|(a, b)| a * b)
+                    .sum::<f64>()
+                    .abs();
+                assert!(
+                    (dot - 1.).abs() < 1e-10,
+                    "Euler roundtrip keeps equivalent rotation"
+                );
+            }
+        }
+        let result = host
+            .scene_host
+            .state(root)
+            .unwrap()
+            .get_transform(entity)
+            .unwrap();
+        assert_eq!(result.translation, [10., 20., 30.]);
+        assert_eq!(result.scale, [5., 6., 7.]);
+        run.stop(&mut host);
+        assert_eq!(f.session.state().working_copies, before);
+        assert_eq!(f.session.history_state(), history);
+    });
+}
+
+#[test]
 fn query_static_prefab_returns_only_public_owner_and_rejects_foreign_component() {
     pollster::block_on(async {
         let f = fixture().await;

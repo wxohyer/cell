@@ -244,18 +244,24 @@ mod start_diagnostic_tests {
             crate::project_controller::ProjectAssetTemplate::Ui,
         );
         settle(&mut app, None);
+        // Settling author work may leave the original run in its bounded Busy
+        // backoff. Make the next attempt due before checking its terminal result.
+        if let Some(ready) = app.application_run_ui.deferred_start_input.as_mut() {
+            ready.retry_at = web_time::Instant::now();
+        }
         app.install_deferred_application_run();
         assert!(app.application_run_ui.deferred_start_input.is_none());
         assert!(app.application_run_ui.preparing.is_none());
         assert!(app.application_run_ui.shared.borrow().is_none());
-        assert!(
-            app.application_run_ui
-                .automation_start_outcome
-                .as_ref()
-                .unwrap()
-                .1
-                .is_err()
-        );
+        let error = app
+            .application_run_ui
+            .automation_start_outcome
+            .as_ref()
+            .unwrap()
+            .1
+            .as_ref()
+            .unwrap_err();
+        assert!(error.contains("准备期间作者版本或会话已变化"), "{error}");
         let (_temp, mut app, _) = deferred_fixture();
         app.stop_application_run();
         assert!(app.application_run_ui.deferred_start_input.is_none());

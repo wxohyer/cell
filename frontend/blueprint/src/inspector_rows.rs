@@ -42,6 +42,9 @@ type Target = (
 
 pub struct BlueprintInspectorRows {
     container: WidgetId,
+    advanced_toggle: WidgetId,
+    advanced_target: Option<Target>,
+    show_advanced: bool,
     rows: KeyedFieldRows<Target>,
     current: Vec<FieldRowKey<Target>>,
     submitted: Option<FieldRowKey<Target>>,
@@ -61,6 +64,14 @@ impl BlueprintInspectorRows {
                 })?;
         Ok(Self {
             container,
+            advanced_toggle: output.id("blueprint-inspector-advanced").ok_or_else(|| {
+                DeclarativeError::Build {
+                    tag: "BlueprintInspectorRows".into(),
+                    message: "missing advanced property toggle".into(),
+                }
+            })?,
+            advanced_target: None,
+            show_advanced: false,
             rows: KeyedFieldRows::new_stretched(container),
             current: Vec::new(),
             submitted: None,
@@ -80,7 +91,32 @@ impl BlueprintInspectorRows {
         views: &BlueprintViews,
     ) -> Result<(), DeclarativeError> {
         self.finish_cancelled_blurs(ui);
-        let snapshot = views.inspector_snapshot();
+        let mut snapshot = views.inspector_snapshot();
+        let target = snapshot
+            .as_ref()
+            .map(|s| (s.context.project, s.context.asset, s.context.graph, s.node));
+        if target != self.advanced_target {
+            self.advanced_target = target;
+            self.show_advanced = false;
+        }
+        let can_toggle = snapshot.is_some() && !self.has_unconfirmed_draft(ui.runtime().scene());
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.advanced_toggle, |widget| {
+                let toggle = widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
+                toggle.set_checked(self.show_advanced);
+                toggle.set_enabled(can_toggle);
+            });
+        if let Some(snapshot) = &mut snapshot {
+            snapshot.fields.retain(|spec| {
+                !spec.field.is_advanced()
+                    || self.show_advanced
+                    || snapshot
+                        .pending
+                        .as_ref()
+                        .is_some_and(|(field, _)| *field == spec.field)
+            });
+        }
         let desired = snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
             snapshot
                 .fields
@@ -349,6 +385,16 @@ impl BlueprintInspectorRows {
         views: &BlueprintViews,
         ui: &mut DeclarativeUi,
     ) -> bool {
+        if action.source == self.advanced_toggle {
+            if let (UiActionKind::ValueChanged, UiActionValue::Bool(value)) =
+                (&action.kind, &action.value)
+                && !self.has_unconfirmed_draft(ui.runtime().scene())
+            {
+                self.show_advanced = *value;
+                let _ = self.sync(ui, views);
+            }
+            return true;
+        }
         let Some(key) = self.rows.owner_for_widget(action.source).cloned() else {
             return false;
         };
@@ -585,6 +631,108 @@ mod tests {
             .unwrap()
             .clone();
         rows.rows.row(&key).unwrap().id(name).unwrap()
+    }
+
+    #[test]
+    fn advanced_collapse_keeps_text_and_ime_drafts_until_explicit_cancel() {
+        let (views, mut ui, mut rows, graph, node, _) = fixture_for(NodeTemplate::PrintString);
+        let toggle = rows.advanced_toggle;
+        rows.handle_action(
+            &UiAction::new(toggle, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Bool(true)),
+            &views,
+            &mut ui,
+        );
+        let x = control(&mut rows, "position.x", "blueprint-row-text");
+        ui.runtime_mut().scene_mut().request_focus(x);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(400., 600.), Default::default());
+        ui.runtime_mut().scene_mut().with_widget_mut(x, |widget| {
+            let input = widget
+                .as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap();
+            input.set_text("123");
+            input.update_interaction(eui::EventState {
+                focus: true,
+                text_edit: Some(eui::TextEditState {
+                    preedit: Some("拼音".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        });
+        rows.sync(&mut ui, &views).unwrap();
+        assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+        rows.handle_action(
+            &UiAction::new(toggle, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Bool(false)),
+            &views,
+            &mut ui,
+        );
+        assert!(rows.show_advanced);
+        assert_eq!(rows.current.len(), 10);
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(graph.node(node).unwrap().position.x, 10.);
+        assert!(rows.cancel_focused_draft(&mut ui, &views));
+        assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
+        rows.handle_action(
+            &UiAction::new(toggle, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Bool(false)),
+            &views,
+            &mut ui,
+        );
+        assert_eq!(rows.current.len(), 7);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn common_print_properties_stay_within_seven_and_advanced_toggle_is_view_only() {
+        let (views, mut ui, mut rows, graph, node, context) =
+            fixture_for(NodeTemplate::PrintString);
+        assert_eq!(rows.current.len(), 7);
+        assert!(rows.current.iter().all(|key| !matches!(
+            key.field.as_str(),
+            "position.x" | "position.y" | "print.key"
+        )));
+        let toggle = rows.advanced_toggle;
+        assert!(
+            rows.handle_action(
+                &UiAction::new(toggle, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(true)),
+                &views,
+                &mut ui
+            )
+        );
+        assert_eq!(rows.current.len(), 10);
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(views.inspector_snapshot().unwrap().fields.len(), 10);
+        assert!(
+            rows.handle_action(
+                &UiAction::new(toggle, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(false)),
+                &views,
+                &mut ui
+            )
+        );
+        assert_eq!(rows.current.len(), 7);
+        assert!(views.take_edit_actions().is_empty());
+        assert!(
+            rows.handle_action(
+                &UiAction::new(toggle, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(true)),
+                &views,
+                &mut ui
+            )
+        );
+        views.set_selections(&[], None);
+        rows.sync(&mut ui, &views).unwrap();
+        views.sync_author_snapshot(graph, context, Some(node), "ready".into());
+        views.set_selections(&[node], Some(node));
+        rows.sync(&mut ui, &views).unwrap();
+        assert_eq!(rows.current.len(), 7);
+        assert!(!rows.show_advanced);
     }
 
     #[test]

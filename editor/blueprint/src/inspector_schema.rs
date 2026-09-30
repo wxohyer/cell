@@ -30,6 +30,11 @@ pub enum Field {
 }
 
 impl Field {
+    /// Presentation only. Advanced rows keep the same author command and identity.
+    pub const fn is_advanced(self) -> bool {
+        matches!(self, Self::X | Self::Y | Self::PrintKey | Self::HostVersion)
+    }
+
     /// Stable row identity. Labels and author revisions are not row keys.
     pub const fn key(self) -> &'static str {
         match self {

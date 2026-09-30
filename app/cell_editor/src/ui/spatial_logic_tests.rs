@@ -261,6 +261,127 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
 }
 
 #[test]
+fn partial_transform_picker_confirms_one_transaction_and_reopens_exact_author_nodes() {
+    let (temp, mut app, _) = fixture();
+    let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
+    open(&mut app, scene);
+    let result = app.project_controller.scene_create_entity();
+    settle(&mut app, Some(result));
+    app.set_spatial_author_surface(SceneAuthorSurface::Logic)
+        .unwrap();
+    settle(&mut app, None);
+    run_toolbar(
+        &mut app,
+        crate::titlebar_toolbar::PrimaryAction::SpatialEnsure,
+    );
+    settle(&mut app, None);
+    let before = author(&app, scene);
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
+    let (target, _) = app
+        .editor_documents
+        .spatial_local_controls(&app.declarative);
+    let (operation, component, add) = app
+        .editor_documents
+        .spatial_operation_controls(&app.declarative);
+    for (id, index) in [(target, 0), (operation, 1), (component, 1)] {
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Select>()
+                    .unwrap()
+                    .set_selected(Some(index));
+            });
+    }
+    assert_eq!(
+        author(&app, scene),
+        before,
+        "selection is only a view draft"
+    );
+    let result = app
+        .editor_documents
+        .action(
+            &mut app.declarative,
+            &mut app.project_controller,
+            &eui::UiAction::new(add, eui::UiActionKind::Activated),
+        )
+        .unwrap();
+    settle(&mut app, Some(result));
+    let after = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(
+        after.project_revision.value(),
+        snapshot.project_revision.value() + 1
+    );
+    assert_eq!(
+        after.document.nodes.len(),
+        snapshot.document.nodes.len() + 4
+    );
+    assert_eq!(
+        after.document.connections.len(),
+        snapshot.document.connections.len() + 5
+    );
+    assert_eq!(
+        after.author_definition.as_ref().unwrap().bindings.len(),
+        snapshot.author_definition.as_ref().unwrap().bindings.len() + 1
+    );
+    assert!(
+        app.editor_documents
+            .action(
+                &mut app.declarative,
+                &mut app.project_controller,
+                &eui::UiAction::new(add, eui::UiActionKind::Activated)
+            )
+            .is_none(),
+        "old form source is retired"
+    );
+    let changed = author(&app, scene).document.bytes;
+    run_toolbar(
+        &mut app,
+        crate::titlebar_toolbar::PrimaryAction::BlueprintUndo,
+    );
+    settle(&mut app, None);
+    assert_eq!(author(&app, scene).document.bytes, before.document.bytes);
+    run_toolbar(
+        &mut app,
+        crate::titlebar_toolbar::PrimaryAction::BlueprintRedo,
+    );
+    settle(&mut app, None);
+    assert_eq!(author(&app, scene).document.bytes, changed);
+    run_toolbar(
+        &mut app,
+        crate::titlebar_toolbar::PrimaryAction::BlueprintSave,
+    );
+    settle(&mut app, None);
+    assert!(!author(&app, scene).document.dirty);
+    drop(app);
+    let session = pollster::block_on(cell_project::DesktopProjectSession::open(
+        temp.path().join("blueprint.cell"),
+        cell_project::ProjectAccessMode::ReadOnly,
+    ))
+    .unwrap();
+    session
+        .register_domain_adapter(Arc::new(
+            scene_editor::SceneProjectAdapter::main_event_authoring(),
+        ))
+        .unwrap();
+    use cell_project::ProjectSessionQueryPort;
+    let reopened = pollster::block_on(session.read_author_document(
+        ProjectAuthorDocumentRequest {
+            project: session.manifest().project_id,
+            asset: scene,
+            expected_project_revision: session.revision(),
+            max_bytes: 32 * 1024 * 1024,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap();
+    assert_eq!(reopened.document.bytes, changed);
+    assert!(!reopened.document.dirty);
+}
+
+#[test]
 fn local_target_picker_creates_one_owned_binding_and_node_and_rejects_old_form() {
     let (_temp, mut app, _) = fixture();
     let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);

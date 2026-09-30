@@ -54,14 +54,14 @@ Logic 中的“局部目标”小表单提供本资源实体和 Animator 的约�
 
 ## 内嵌蓝图作者格式
 
-正式注册使用 Blueprint `reuse_authoring()`、UI `composition_authoring()`、Scene/Prefab
-`reuse_authoring()`，并注册独立 `BlueprintLibraryProjectAdapter`：新文档为 schema 4/5/7。
+正式注册使用 Blueprint、UI、Scene/Prefab 和独立 BlueprintLibrary 的
+`main_event_authoring()`：新文档为 schema 4/5/7，主事件画布使用 epoch 12。
 旧 schema 3/4/6 仍按原 codec 保存；已有项目需要显式备份迁移。
 UI、Scene、Prefab 的可选定义或共享来源与所属资产一起
 保存、撤销与复制；公开行为及图命令由所属 Adapter 处理，不建立隐藏 Blueprint 资产。
 Controller 从完整所属文档提取指定 Definition/Graph 的只读投影，编辑仍提交同一资产。
 
-新建的空项目在发布作者资源之前通过正式迁移端口初始化到 Project epoch 11。
+新建的空项目在发布作者资源之前通过正式迁移端口初始化到 Project epoch 12。
 已有项目普通打开保持原格式；文件菜单的“升级内嵌蓝图格式（备份并归档旧历史）”
 显式准备并应用迁移。CLI/MCP 使用相同的 `domain.migration.prepare/apply`，迁移拥有备份与
 历史屏障，不能当作普通 Undo。旧格式的行为操作返回 NeedsMigration。
@@ -665,6 +665,6 @@ GUI 调试面板的 Run/Owner/Invocation 和控制已作 Native 视觉复核；�
 
 ## 本版蓝图走查修正
 
-默认作者接入使用 epoch12 主事件画布，未配置行为的资源保持无行为。Inspector 提供创建/绑定/打开/解除事件，变量及 Scene 自有 Entity 引用和七项基础操作预设。Shared 入口经正式来源读取，固定版本用独立只读画布展示。
+默认作者接入使用 epoch12 主事件画布，未配置行为的资源保持无行为。Inspector 提供创建/绑定/打开/解除事件，变量及 Scene 自有 Entity 引用和七项基础操作预设。默认节点属性隐藏位置、日志键与签名版本，通过“显示高级属性”查看。设置变换可选完整变换或只改位置/旋转/缩放，分量预设一次命令建立实体引用、运行读取、常量和设置节点，保留另两个运行分量。Shared 入口经正式来源读取，固定版本用独立只读画布展示。
 
 Scene 的“预览资源”冻结当前 Scene 及依赖，沿用 ApplicationRun 执行所属行为及 UI；不改项目 main，拒绝预览中的全局 SceneLoad/SceneReplace。项目运行和场景行为预览使用标题栏下独占正文，准备、停止、失败保留正式任务租约并恢复编辑布局。Scene 显示设置支持独立浮动、隐藏、找回和个人偏好；这些操作不写作品历史。当前证据见[修正实施记录](../../docs/development/blueprint-correction-implementation-progress-2026-09-30.md)。

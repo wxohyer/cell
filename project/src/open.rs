@@ -392,16 +392,11 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
                         "unmanaged project has no authorized asset enumeration",
                     )
                 })?
-                .try_lock()
-                .map_err(|error| match error {
-                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Busy,
-                        "query assets",
-                        "another project operation owns the resource session",
-                    ),
-                    std::sync::TryLockError::Poisoned(_) => {
-                        desktop_port_error("query assets", DesktopProjectCommandError::Poisoned)
-                    }
+                // Like query_domain, this worker read queues behind short snapshot
+                // critical sections instead of repeatedly racing try_lock().
+                .lock()
+                .map_err(|_| {
+                    desktop_port_error("query assets", DesktopProjectCommandError::Poisoned)
                 })?;
             pollster::block_on(resource.query_assets(&self.principal, &request)).map_err(|error| {
                 ProjectSessionPortError::from_command("query assets", error.code, error.message)

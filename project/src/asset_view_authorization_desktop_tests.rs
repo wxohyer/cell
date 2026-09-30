@@ -173,3 +173,64 @@ fn legacy_unmanaged_desktop_explicitly_rejects_synchronous_authorization() {
         );
     });
 }
+
+#[test]
+fn desktop_asset_query_queues_behind_snapshot_lock_and_keeps_frozen_revision() {
+    pollster::block_on(async {
+        let (_temp, session, assets) = fixture().await;
+        let session = std::sync::Arc::new(session);
+        let before = baseline(&session);
+        let mut query = crate::ProjectAssetQuery::new(session.manifest.project_id);
+        query.expected_revision = Some(session.revision());
+        let guard = session.resource.as_ref().unwrap().lock().unwrap();
+        let worker_session = session.clone();
+        let worker_query = query.clone();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let result = pollster::block_on(ProjectSessionQueryPort::query_assets(
+                worker_session.as_ref(),
+                worker_query,
+            ));
+            tx.send(result).unwrap();
+        });
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(
+            matches!(
+                rx.recv_timeout(std::time::Duration::from_millis(50)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ),
+            "instant snapshot contention must queue rather than complete Busy"
+        );
+        drop(guard);
+        let page = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(page.assets.len(), assets.len());
+        assert_eq!(baseline(&session), before);
+        let result = session
+            .execute_command(
+                ProjectCommand::CreateFolder {
+                    parent: ProjectEntryRef::Project {
+                        id: session.manifest.project_id,
+                    },
+                    name: "changed".into(),
+                },
+                "改变冻结版本",
+            )
+            .unwrap();
+        assert_eq!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(
+            ProjectSessionQueryPort::query_assets(session.as_ref(), query)
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::RevisionConflict
+        );
+    });
+}

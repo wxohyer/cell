@@ -257,6 +257,7 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                     .map(|w| w.id())
                     .collect::<Vec<_>>(),
                 vec![
+                    app.declarative.output().id("shared-event-modal").unwrap(),
                     app.ids.project_modal,
                     app.ids.project_settings_modal,
                     app.ids.effect_binding_modal,

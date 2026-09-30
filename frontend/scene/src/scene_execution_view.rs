@@ -298,6 +298,35 @@ impl SceneExecutionView {
                         && (!status.pending || status.ready_resources == status.total_resources))
             })
     }
+    /// The latest mechanical frame and its effect resources have been submitted.
+    /// An older retained image or deferred candidate is not a readiness receipt.
+    pub fn complete_frame_ready(&self, runtime: &dyn SceneRenderSource, bounds: Rect) -> bool {
+        if bounds.width() <= 0.
+            || bounds.height() <= 0.
+            || !bounds.width().is_finite()
+            || !bounds.height().is_finite()
+        {
+            return false;
+        }
+        let Some(snapshot) = runtime.render_snapshot() else {
+            return false;
+        };
+        let Ok(resources) = CompositeResources::new(&snapshot) else {
+            return false;
+        };
+        self.gpu.as_ref().is_some_and(|gpu| {
+            gpu.run == snapshot.run
+                && gpu.sample_epoch == Some(snapshot.sample_epoch)
+                && gpu.source_epochs == resources.epochs()
+                && !gpu.deferred_frame
+                && !gpu.renderer.streamed_status().pending
+                && gpu.effects.pending_resources() == 0
+                && gpu.rendered.is_some_and(|key| {
+                    key.0 == gpu.renderer.stats().update_generation
+                        && key.2 == gpu.sample_epoch.unwrap_or(0)
+                })
+        })
+    }
     pub fn resolved_plan(&self) -> Option<&ResolvedRenderPlan> {
         self.gpu.as_ref().map(|gpu| &gpu.plan)
     }

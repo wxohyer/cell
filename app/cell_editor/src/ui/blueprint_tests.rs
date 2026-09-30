@@ -359,6 +359,12 @@ fn wait_application_trial(app: &mut CellEditor) {
     );
 }
 fn activate_trial_view(app: &mut CellEditor, key: &str) {
+    if key == "application-run" {
+        assert!(app.application_run_ui.view.is_some());
+        let frame = app.update(&Default::default(), SIZE);
+        app.process_frame(frame, SIZE);
+        return;
+    }
     app.declarative
         .runtime_mut()
         .scene_mut()
@@ -638,11 +644,13 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
         ))]
     );
     let first_run = trial_id(&editor);
+    click(&mut editor, "终止运行");
     activate_author_view(&mut editor, asset);
     click(&mut editor, "试跑当前图");
     wait_application_trial(&mut editor);
     assert_ne!(trial_id(&editor), first_run);
     assert_eq!(message_texts(&editor), ["Saved author output"]);
+    click(&mut editor, "终止运行");
     activate_author_view(&mut editor, asset);
     click(&mut editor, "保存蓝图");
     assert!(
@@ -920,9 +928,19 @@ fn real_graph_trial_stop_and_frozen_author_or_document_changes_keep_explicit_tar
     advance_trial(&mut editor, 6.);
     assert_eq!(message_texts(&editor), ["edited output"]);
     open(&mut editor, other);
+    assert_eq!(message_texts(&editor), ["edited output"]);
     assert!(
-        message_texts(&editor).is_empty(),
-        "run messages never paint over another author canvas"
+        editor
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(editor.ids.workbench, |w| w
+                .as_any()
+                .downcast_ref::<eui_components::Workbench>()
+                .unwrap()
+                .has_exclusive_body())
+            .unwrap(),
+        "author tab changes remain covered by the runtime body"
     );
     let current = before_main.current_explorer_snapshot().unwrap();
     assert_eq!(

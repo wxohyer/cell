@@ -36,6 +36,7 @@ thread_local! {
     static ALIGNMENT: ParsedTemplate = parsed("alignment", include_str!("../ui/inspector_alignment_row.eui.xml"));
     static ANCHOR: ParsedTemplate = parsed("anchor", include_str!("../ui/inspector_anchor_row.eui.xml"));
     static LABEL: ParsedTemplate = parsed("label", include_str!("../ui/inspector_label_row.eui.xml"));
+    static EVENT: ParsedTemplate = parsed("event", include_str!("../ui/inspector_event_row.eui.xml"));
     static TOGGLE: ParsedTemplate = parsed("toggle", include_str!("../ui/inspector_toggle_row.eui.xml"));
 }
 
@@ -223,9 +224,8 @@ impl UiInspectorRows {
                     "choice-v1" => CHOICE.with(|row| row.instantiate(&factories, &theme)),
                     "alignment-v1" => ALIGNMENT.with(|row| row.instantiate(&factories, &theme)),
                     "anchor-v1" => ANCHOR.with(|row| row.instantiate(&factories, &theme)),
-                    "toggle-v1" | "event-v1" => {
-                        TOGGLE.with(|row| row.instantiate(&factories, &theme))
-                    }
+                    "event-v1" => EVENT.with(|row| row.instantiate(&factories, &theme)),
+                    "toggle-v1" => TOGGLE.with(|row| row.instantiate(&factories, &theme)),
                     "label-v1" => LABEL.with(|row| row.instantiate(&factories, &theme)),
                     _ if key.field == "slot.item.margin" => {
                         MARGIN_SUMMARY.with(|row| row.instantiate(&factories, &theme))
@@ -322,9 +322,38 @@ impl UiInspectorRows {
                 let Some(id) = self.rows.row(key).and_then(|row| row.id("ui-row-toggle")) else {
                     continue;
                 };
+                if let Some(row) = self.rows.row(key) {
+                    let unbind = row.id("ui-row-unbind").unwrap();
+                    ui.runtime_mut().scene_mut().with_widget_mut(unbind, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<eui::Button>()
+                            .unwrap()
+                            .set_enabled(event.has_handler && snapshot.editable);
+                    });
+                    let choice = row.id("ui-row-bind").unwrap();
+                    ui.runtime_mut().scene_mut().with_widget_mut(choice, |w| {
+                        let select = w.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+                        let mut items = vec![eui::SelectOption::new("none", "绑定已有同类事件…")];
+                        items.extend(event.candidates.iter().enumerate().map(
+                            |(i, (label, _, _))| {
+                                eui::SelectOption::new(
+                                    format!("bind:{}:{i}", snapshot.revision),
+                                    label,
+                                )
+                            },
+                        ));
+                        if select.options() != items {
+                            select.set_option_items(items);
+                            select.set_selected(Some(0));
+                        }
+                        select.set_enabled(
+                            !event.has_handler && snapshot.editable && !event.candidates.is_empty(),
+                        );
+                    });
+                }
                 let label = match event.host_event.as_str() {
-                    "ui.activate" => "激活",
-                    "ui.value_changed" => "值改变",
+                    "ui.activate" => "点击 Click",
+                    "ui.value_changed" => "值变化 ValueChanged",
                     "ui.submitted" => "提交",
                     "ui.mount" => "界面挂载",
                     "ui.unmount" => "界面移除",
@@ -337,7 +366,9 @@ impl UiInspectorRows {
                         button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
                         button.set_label(format!(
                             "{}{label}处理逻辑{}",
-                            if event.has_handler {
+                            if event.shared_source {
+                                "查看来源 · "
+                            } else if event.has_handler {
                                 "打开"
                             } else {
                                 "创建"
@@ -351,7 +382,8 @@ impl UiInspectorRows {
                             }
                         ));
                         button.set_enabled(
-                            (event.has_handler
+                            (event.shared_source
+                                || event.has_handler
                                 || (snapshot.editable
                                     && !event.needs_migration
                                     && event.runtime_supported))
@@ -625,6 +657,7 @@ impl UiInspectorRows {
                         revision: snapshot.revision,
                         target: event.target,
                         host_event: event.host_event.clone(),
+                        action: crate::author_view::UiEventHandlerAction::Ensure,
                     },
                 );
             }
@@ -869,8 +902,68 @@ impl UiInspectorRows {
                             revision: snapshot.revision,
                             target: event.target,
                             host_event: event.host_event.clone(),
+                            action: crate::author_view::UiEventHandlerAction::Ensure,
                         })
                 });
+            let captured = captured.map(|mut intent| {
+                if self.rows.row(&key).and_then(|row| row.id("ui-row-unbind"))
+                    == Some(action.source)
+                {
+                    intent.action = crate::author_view::UiEventHandlerAction::Unbind;
+                } else if self.rows.row(&key).and_then(|row| row.id("ui-row-bind"))
+                    == Some(action.source)
+                {
+                    if let UiActionValue::Selection {
+                        key: Some(UiSelectionKey::Text(key)),
+                        ..
+                    } = &action.value
+                    {
+                        if let Some((_, path, event_path)) = key
+                            .strip_prefix("bind:")
+                            .and_then(|payload| payload.split_once(':'))
+                            .filter(|(revision, _)| {
+                                revision.parse::<u64>().ok() == Some(snapshot.revision)
+                            })
+                            .and_then(|(_, index)| index.parse::<usize>().ok())
+                            .and_then(|i| event.candidates.get(i))
+                        {
+                            let reference = |kind: &str, path: &cell_semantics::SemanticPath| {
+                                cell_semantics::SemanticRef::document_path(
+                                    cell_semantics::SemanticName::new(kind).unwrap(),
+                                    asset.into_raw(),
+                                    path.clone(),
+                                )
+                            };
+                            intent.action = if let Some(event) = event_path {
+                                crate::author_view::UiEventHandlerAction::BindEntry {
+                                    event: reference("blueprint.event", event),
+                                    entry: reference("blueprint.node", path),
+                                }
+                            } else {
+                                crate::author_view::UiEventHandlerAction::Bind(reference(
+                                    "blueprint.handler",
+                                    path,
+                                ))
+                            };
+                        }
+                    }
+                }
+                intent
+            });
+            if action.kind == UiActionKind::SelectionChanged {
+                if let Some(intent) = captured.clone().filter(|i| {
+                    matches!(
+                        i.action,
+                        crate::author_view::UiEventHandlerAction::Bind(_)
+                            | crate::author_view::UiEventHandlerAction::BindEntry { .. }
+                    )
+                }) {
+                    if let Err(error) = views.request_event_handler(intent) {
+                        views.set_error(Some(error));
+                    }
+                }
+                return true;
+            }
             if action.kind == UiActionKind::Pressed {
                 if let Some(intent) = captured {
                     self.event_leases.insert(action.source, intent);

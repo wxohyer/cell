@@ -443,6 +443,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                 "behavior.ensure",
                 "behavior.remove",
                 "behavior.event_handler_ensure",
+                "behavior.event_handler_bind",
             ]
         } else {
             &["behavior.ensure", "behavior.event_handler_ensure"]
@@ -467,6 +468,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             "Blueprint definition".into(),
             &[
                 "behavior.graph_create",
+                "behavior.main_event_graph_normalize",
                 "behavior.function_create",
                 "behavior.task_create",
                 "behavior.variable_create",
@@ -480,6 +482,22 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             name("behavior.definition_id"),
             property(SemanticValue::Text(definition.id.to_string())),
         );
+        if let Some(graph) = definition.main_event_graph {
+            root.properties.insert(
+                name("blueprint.main_event_graph"),
+                SemanticProperty {
+                    value: SemanticValue::Reference(Box::new(graph_semantic_ref(
+                        document,
+                        GraphTarget::Definition {
+                            definition: definition.id,
+                            graph,
+                        },
+                    ))),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+        }
         contained(&mut root, behavior_owner_ref(document));
         snapshot.nodes.push(root);
         for graph in &definition.graphs {
@@ -533,6 +551,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                                     "behavior.graph_delete",
                                     "behavior.graph_rename",
                                     "behavior.local_reference_create",
+                                    "behavior.host_node_create",
                                 ]
                                 .contains(&op.action.operation.as_str())
                             })
@@ -897,6 +916,11 @@ pub fn behavior_operation_schema() -> ProjectDomainSchema {
 }
 pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
     let specifications: Vec<(&str, &str, Vec<SemanticParameter>)> = vec![
+        (
+            "behavior.host_node_create",
+            "blueprint.graph",
+            vec![text_parameter("behavior.operation", true)],
+        ),
         ("behavior.ensure", "behavior.owner", vec![]),
         (
             "behavior.function_create",
@@ -973,9 +997,38 @@ pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
             ],
         ),
         (
+            "behavior.event_handler_bind",
+            "behavior.owner",
+            vec![
+                text_parameter("behavior.host_event", true),
+                reference_parameter("behavior.target"),
+                reference_parameter("behavior.handler"),
+                reference_parameter("behavior.event"),
+                reference_parameter("behavior.entry"),
+            ],
+        ),
+        (
             "behavior.graph_create",
             "blueprint.definition",
             vec![text_parameter("behavior.name", true)],
+        ),
+        (
+            "behavior.main_event_graph_normalize",
+            "blueprint.definition",
+            vec![
+                {
+                    let mut graph = reference_parameter("behavior.graph");
+                    graph.schema.required = true;
+                    graph.description = Some("Explicit existing main graph reference from this definition. Moves event bodies while preserving node/pin/event/handler IDs. Callable graphs and lexical local scope changes require separate review. Project epoch 12 is required; normal open/save never converts legacy graphs.".into());
+                    graph
+                },
+                parameter(
+                    "behavior.wrap_tasks",
+                    SemanticValueKind::Bool,
+                    false,
+                    "Explicitly retain a zero-port Task body and create one event CallTask wrapper; other mixed scopes reject",
+                ),
+            ],
         ),
         (
             "behavior.graph_rename",
@@ -1579,6 +1632,16 @@ pub fn apply_behavior_request<R: Clone + Serialize, L: Clone + Serialize>(
             }
             ensure_event_handler(document, candidate.as_mut().unwrap(), request, host)?;
         }
+        "behavior.event_handler_bind" => {
+            bind_event_handler(
+                document,
+                candidate
+                    .as_mut()
+                    .ok_or_else(|| failure("behavior does not exist"))?,
+                request,
+                host,
+            )?;
+        }
         _ => {
             let behavior = candidate
                 .as_mut()
@@ -1594,6 +1657,135 @@ pub fn apply_behavior_request<R: Clone + Serialize, L: Clone + Serialize>(
         reverse_diff: diff_complete_snapshots(&after, &before)
             .map_err(|error| failure(error.to_string()))?,
     })
+}
+fn bind_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    behavior: &mut EmbeddedBehavior<R, L>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<(), ProjectCommandError> {
+    let host_event = required_text(request, "behavior.host_event")?;
+    let original = if let Some(reference) = reference_argument(request, "behavior.handler")? {
+        if reference_argument(request, "behavior.event")?.is_some()
+            || reference_argument(request, "behavior.entry")?.is_some()
+        {
+            return Err(failure(
+                "choose one existing handler or one retained event/entry pair",
+            ));
+        }
+        let id = member_id(reference, document, behavior.definition.id, "handlers")?;
+        let original = behavior
+            .definition
+            .handlers
+            .iter()
+            .find(|h| h.id == id)
+            .cloned()
+            .ok_or_else(|| failure("handler is stale"))?;
+        if original.host_event != host_event {
+            return Err(failure("host event contracts differ"));
+        }
+        original
+    } else {
+        let event_ref = reference_argument(request, "behavior.event")?
+            .ok_or_else(|| failure("complete retained event reference required"))?;
+        let entry_ref = reference_argument(request, "behavior.entry")?
+            .ok_or_else(|| failure("complete retained entry reference required"))?;
+        let event_id = member_id(event_ref, document, behavior.definition.id, "events")?;
+        let event = behavior
+            .definition
+            .events
+            .iter()
+            .find(|e| e.id == event_id)
+            .ok_or_else(|| failure("event is stale"))?;
+        let Some((owner, GraphTarget::Definition { definition, graph }, entry)) =
+            crate::parse_node_target(entry_ref)
+        else {
+            return Err(failure("complete entry identity required"));
+        };
+        if owner != document
+            || definition != behavior.definition.id
+            || behavior.definition.main_event_graph != Some(graph)
+            || event.entry != Some(entry)
+            || event.host_event.as_deref() != Some(host_event)
+        {
+            return Err(failure(
+                "retained event/entry/host provenance does not match",
+            ));
+        }
+        EventHandlerDeclaration {
+            id: SystemIdGenerator.generate(),
+            event: event_id,
+            graph,
+            entry,
+            target: None,
+            host_event: host_event.into(),
+        }
+    };
+    if host_event == "behavior.custom" {
+        return Err(failure("custom events use their declared handler contract"));
+    }
+    let local = reference_argument(request, "behavior.target")?
+        .map(|r| host.local_from_reference(r))
+        .transpose()?;
+    let specs = host.event_schema(host_event, local.as_ref())?;
+    let event = behavior
+        .definition
+        .events
+        .iter()
+        .find(|event| event.id == original.event)
+        .ok_or_else(|| failure("event is missing"))?;
+    if event.parameters.len() != specs.len()
+        || event
+            .parameters
+            .iter()
+            .zip(&specs)
+            .any(|(port, spec)| port.name != spec.name || port.data_type != spec.data_type)
+    {
+        return Err(failure("event payload contract does not match the target"));
+    }
+    let abstract_binding = local
+        .as_ref()
+        .and_then(|local| host.abstract_binding_for_local(local));
+    let duplicate = behavior.definition.handlers.iter().any(|handler| {
+        if handler.host_event != host_event {
+            return false;
+        }
+        if let Some(binding) = abstract_binding {
+            return handler.target == Some(binding);
+        }
+        handler
+            .target
+            .and_then(|binding| behavior.slot.targets.get(&binding))
+            .map(|target| serde_json::to_string(target).ok())
+            == local
+                .as_ref()
+                .map(|target| serde_json::to_string(target).ok())
+    });
+    if duplicate {
+        return Err(failure(
+            "target already has a handler; unbind it explicitly first",
+        ));
+    }
+    let target = if let Some(binding) = abstract_binding {
+        Some(binding)
+    } else if let Some(local) = local {
+        let binding = SystemIdGenerator.generate();
+        behavior.definition.bindings.push(BindingDeclaration {
+            id: binding,
+            name: format!("{} target", event.name),
+            kind: BindingKind::LocalTarget,
+        });
+        behavior.slot.targets.insert(binding, local);
+        Some(binding)
+    } else {
+        None
+    };
+    behavior.definition.handlers.push(EventHandlerDeclaration {
+        id: SystemIdGenerator.generate(),
+        target,
+        ..original
+    });
+    Ok(())
 }
 fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
     document: CellId,
@@ -1680,19 +1872,24 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
                 .find(|event| event.id == id)
                 .unwrap()
                 .name = label.into();
-            behavior
-                .definition
-                .graphs
-                .iter_mut()
-                .find(|value| value.id == graph)
-                .unwrap()
-                .name = label.into();
+            if behavior.definition.main_event_graph != Some(graph) {
+                behavior
+                    .definition
+                    .graphs
+                    .iter_mut()
+                    .find(|value| value.id == graph)
+                    .unwrap()
+                    .name = label.into();
+            }
         }
         return Ok(());
     }
     let ids = NamespacedIdGenerator::new(*behavior.definition.id.as_raw());
     let handler_id: HandlerId = SystemIdGenerator.generate();
-    let graph: GraphId = SystemIdGenerator.generate();
+    let graph: GraphId = behavior
+        .definition
+        .main_event_graph
+        .unwrap_or_else(|| SystemIdGenerator.generate());
     let entry: NodeId = SystemIdGenerator.generate();
     if !behavior
         .definition
@@ -1701,6 +1898,11 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         .any(|event| event.id == event_id)
     {
         behavior.definition.events.push(EventDeclaration {
+            host_event: behavior
+                .definition
+                .main_event_graph
+                .and_then(|_| (host_event != "behavior.custom").then(|| host_event.clone())),
+            entry: behavior.definition.main_event_graph.map(|_| entry),
             id: event_id,
             name: event_name.clone(),
             parameters: specs
@@ -1729,15 +1931,34 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
     };
     let mut node = NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.]);
     node.title = event_name.clone();
-    behavior.definition.graphs.push(GraphDefinition {
-        locals: Vec::new(),
-        id: graph,
-        name: event_name,
-        data: GraphData {
-            nodes: vec![node],
-            connections: Vec::new(),
-        },
-    });
+    if let Some(main) = behavior.definition.main_event_graph {
+        let data = &mut behavior
+            .definition
+            .graphs
+            .iter_mut()
+            .find(|value| value.id == main)
+            .ok_or_else(|| failure("main event graph is missing"))?
+            .data;
+        // Keep independently created entries apart without moving authored nodes.
+        node.position = [
+            0.,
+            data.nodes
+                .iter()
+                .map(|node| node.position[1] + node.size[1] + 80.)
+                .fold(0_f32, f32::max),
+        ];
+        data.nodes.push(node);
+    } else {
+        behavior.definition.graphs.push(GraphDefinition {
+            locals: Vec::new(),
+            id: graph,
+            name: event_name,
+            data: GraphData {
+                nodes: vec![node],
+                connections: Vec::new(),
+            },
+        });
+    }
     behavior.definition.handlers.push(EventHandlerDeclaration {
         id: handler_id,
         event: event_id,
@@ -1756,6 +1977,73 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
 ) -> Result<(), ProjectCommandError> {
     let definition_id = behavior.definition.id;
     match request.operation.as_str() {
+        "behavior.host_node_create" => {
+            let Some((owner, GraphTarget::Definition { definition, graph })) =
+                parse_graph_target(&request.target)
+            else {
+                return Err(failure("complete graph reference required"));
+            };
+            if owner != document || definition != definition_id {
+                return Err(failure("foreign graph"));
+            }
+            let operation = required_text(request, "behavior.operation")?;
+            let specs = host.host_operation_specs();
+            let spec = specs
+                .iter()
+                .find(|spec| spec.operation.identifier() == operation)
+                .ok_or_else(|| failure("host operation is unavailable for this owner"))?;
+            let template = match spec.kind {
+                blueprint::HostOperationKind::Query => NodeTemplate::HostQuery,
+                blueprint::HostOperationKind::Command => NodeTemplate::HostCommand,
+                blueprint::HostOperationKind::Task => NodeTemplate::HostTask,
+            };
+            let id = SystemIdGenerator.generate();
+            let data = &mut behavior
+                .definition
+                .graphs
+                .iter_mut()
+                .find(|g| g.id == graph)
+                .ok_or_else(|| failure("graph missing"))?
+                .data;
+            let y = data
+                .nodes
+                .iter()
+                .map(|n| n.position[1] + n.size[1] + 60.)
+                .fold(0_f32, f32::max);
+            data.nodes.push(NodeData::new(id, template, [240., y]));
+            crate::author_signature::configure_node(
+                &mut behavior.definition,
+                graph,
+                id,
+                NodeProperty::HostCall(HostCallProperty {
+                    operation: Some(spec.operation),
+                    version: spec.version,
+                }),
+                &specs,
+            )?;
+        }
+        "behavior.main_event_graph_normalize" => {
+            let reference = reference_argument(request, "behavior.graph")?
+                .ok_or_else(|| failure("explicit main event graph reference required"))?;
+            let Some((owner, GraphTarget::Definition { definition, graph })) =
+                parse_graph_target(reference)
+            else {
+                return Err(failure("complete main graph reference required"));
+            };
+            if owner != document || definition != definition_id {
+                return Err(failure("main graph belongs to another owner or definition"));
+            }
+            behavior.definition =
+                crate::main_event_graph::plan_main_event_graph_with_task_wrappers(
+                    &behavior.definition,
+                    graph,
+                    matches!(
+                        request.arguments.get(&name("behavior.wrap_tasks")),
+                        Some(SemanticValue::Bool(true))
+                    ),
+                )?
+                .definition;
+        }
         "behavior.local_reference_create" => {
             let Some((owner, GraphTarget::Definition { definition, graph })) =
                 parse_graph_target(&request.target)
@@ -1964,6 +2252,11 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     .ok_or_else(|| failure("graph missing"))?
                     .name = required_text(request, "behavior.name")?.into();
             } else {
+                if behavior.definition.main_event_graph == Some(graph) {
+                    return Err(failure(
+                        "the main event graph cannot be deleted; remove the owner behavior explicitly",
+                    ));
+                }
                 behavior.definition.graphs.retain(|value| value.id != graph);
             }
         }
@@ -2025,6 +2318,8 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
         "behavior.event_create" => {
             let inputs = ports(request, "behavior.inputs", &[])?;
             behavior.definition.events.push(EventDeclaration {
+                host_event: None,
+                entry: None,
                 id: SystemIdGenerator.generate(),
                 name: required_text(request, "behavior.name")?.into(),
                 parameters: inputs,

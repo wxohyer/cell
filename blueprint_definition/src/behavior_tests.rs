@@ -40,6 +40,8 @@ fn all_behavior_identities_and_literal_references_remap_deterministically() {
     let event = ids.generate();
     let port = ids.generate();
     definition.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
         id: event,
         name: "Ready".into(),
         parameters: vec![PortDeclaration {
@@ -155,6 +157,8 @@ fn declarations_slots_and_graphs_share_cumulative_text_and_identity_limits() {
     );
     behavior.slot.initial_values.clear();
     behavior.definition.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
         id: EventId::from_raw(*variable.as_raw()),
         name: "reuse".into(),
         parameters: vec![],

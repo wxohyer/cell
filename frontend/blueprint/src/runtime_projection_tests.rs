@@ -42,6 +42,8 @@ fn dynamic_pin_names_types_and_port_identity_survive_real_author_projection() {
     let port = ids.generate();
     let mut definition = BlueprintDefinition::new(ids.generate());
     definition.events = vec![EventDeclaration {
+        host_event: None,
+        entry: None,
         id: event,
         name: "ResultReady".into(),
         parameters: vec![

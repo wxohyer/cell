@@ -27,6 +27,7 @@ pub fn prefab_component_ref(
 
 #[derive(Default)]
 pub struct PrefabProjectAdapter {
+    main_events: bool,
     runtime: bool,
     effects: bool,
     gaussian: bool,
@@ -35,6 +36,13 @@ pub struct PrefabProjectAdapter {
     reuse: bool,
 }
 impl PrefabProjectAdapter {
+    /// Explicit epoch-12 creation and conversion support; legacy constructors remain compatible.
+    pub fn main_event_authoring() -> Self {
+        let mut adapter = Self::reuse_authoring();
+        adapter.main_events = true;
+        adapter
+    }
+
     /// Opt into schema 6 author behavior; existing adapters retain their migration targets.
     /// Explicit Scene/Prefab 7 authoring. Older images retain their own codec until migration.
     pub fn reuse_authoring() -> Self {
@@ -57,6 +65,7 @@ impl PrefabProjectAdapter {
             behavior: true,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
 
@@ -68,6 +77,7 @@ impl PrefabProjectAdapter {
             behavior: false,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -78,6 +88,7 @@ impl PrefabProjectAdapter {
             behavior: false,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -88,6 +99,7 @@ impl PrefabProjectAdapter {
             behavior: false,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -98,6 +110,7 @@ impl PrefabProjectAdapter {
             behavior: false,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -124,7 +137,9 @@ impl PrefabProjectAdapter {
         revision: u64,
         resolved: Option<blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition<'_>>,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let adapter = if self.behavior {
+        let adapter = if self.main_events {
+            SceneProjectAdapter::main_event_authoring()
+        } else if self.behavior {
             SceneProjectAdapter::new_behavior()
         } else {
             SceneProjectAdapter::new()
@@ -192,6 +207,9 @@ impl PrefabProjectAdapter {
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
+        if self.main_events {
+            return 12;
+        }
         if self.reuse {
             11
         } else if self.public_interfaces {
@@ -253,7 +271,13 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
                 .as_ref()
                 .map(|behavior| blueprint_editor::required_behavior_epoch(&behavior.definition))
                 .unwrap_or(8),
-            7 => 11,
+            7 => scene
+                .attachment
+                .as_ref()
+                .and_then(|a| a.inline_definition())
+                .map(blueprint_editor::required_behavior_epoch)
+                .unwrap_or(11)
+                .max(11),
             _ => unreachable!("validated schema"),
         })
     }
@@ -558,7 +582,9 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
                 Ok((translate_name(&name, "prefab", "scene"), value))
             })
             .collect::<Result<_, ProjectCommandError>>()?;
-        let adapter = if self.behavior {
+        let adapter = if self.main_events {
+            SceneProjectAdapter::main_event_authoring()
+        } else if self.behavior {
             SceneProjectAdapter::new_behavior()
         } else {
             SceneProjectAdapter::new()

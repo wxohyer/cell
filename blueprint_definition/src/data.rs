@@ -298,6 +298,9 @@ pub struct BlueprintDefinition {
     pub types: Vec<TypeDeclaration>,
     pub id: DefinitionId,
     pub graphs: Vec<GraphDefinition>,
+    /// Explicit event canvas identity. None preserves the legacy multi-graph wire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_event_graph: Option<GraphId>,
     #[serde(default)]
     pub variables: Vec<VariableDeclaration>,
     #[serde(default)]
@@ -317,6 +320,7 @@ impl BlueprintDefinition {
             id,
             types: Vec::new(),
             graphs: Vec::new(),
+            main_event_graph: None,
             variables: Vec::new(),
             events: Vec::new(),
             interfaces: Vec::new(),
@@ -367,6 +371,22 @@ impl BlueprintDefinition {
                 || bytes > limits.text_bytes
             {
                 return Err(DefinitionError::Budget);
+            }
+        }
+        if let Some(main) = self.main_event_graph {
+            if !graphs.contains(&main)
+                || self.handlers.iter().any(|handler| handler.graph != main)
+                || self.interfaces.iter().any(|interface| {
+                    interface.graph == Some(main)
+                        && matches!(
+                            interface.kind,
+                            InterfaceKind::Function | InterfaceKind::Task | InterfaceKind::Command
+                        )
+                })
+            {
+                return Err(DefinitionError::InvalidDeclaration(
+                    "main event graph must exist, own every handler and remain separate from callable graphs".into(),
+                ));
             }
         }
         validate_type_table(&self.types, limits)?;

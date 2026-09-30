@@ -18,12 +18,20 @@ const BLUEPRINT_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Default)]
 pub struct BlueprintProjectAdapter {
+    main_events: bool,
     definition_authoring: bool,
     public_interfaces: bool,
     reuse: bool,
 }
 
 impl BlueprintProjectAdapter {
+    /// Explicit epoch-12 creation and conversion support; legacy constructors remain compatible.
+    pub fn main_event_authoring() -> Self {
+        let mut adapter = Self::reuse_authoring();
+        adapter.main_events = true;
+        adapter
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -32,6 +40,7 @@ impl BlueprintProjectAdapter {
             definition_authoring: true,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
     pub fn public_interface_authoring() -> Self {
@@ -39,6 +48,7 @@ impl BlueprintProjectAdapter {
             definition_authoring: true,
             public_interfaces: true,
             reuse: false,
+            main_events: false,
         }
     }
     pub fn reuse_authoring() -> Self {
@@ -46,6 +56,7 @@ impl BlueprintProjectAdapter {
             definition_authoring: true,
             public_interfaces: true,
             reuse: true,
+            main_events: false,
         }
     }
     pub fn decode_program(
@@ -728,6 +739,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
+        if self.main_events {
+            return 12;
+        }
         if self.reuse {
             11
         } else if self.public_interfaces {
@@ -742,8 +756,13 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         match document_schema(bytes)? {
             1 | 2 => Ok(3),
             4 => {
-                crate::decode_program(bytes)?;
-                Ok(11)
+                let doc = crate::decode_program(bytes)?;
+                Ok(doc
+                    .attachment
+                    .inline_definition()
+                    .map(crate::required_behavior_epoch)
+                    .unwrap_or(11)
+                    .max(11))
             }
             3 => {
                 let doc = crate::decode_definition(bytes)?;
@@ -800,7 +819,11 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
 
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         if self.reuse {
-            return crate::program_adapter::empty(asset);
+            return if self.main_events {
+                crate::program_adapter::empty_in_main_event_mode(asset)
+            } else {
+                crate::program_adapter::empty(asset)
+            };
         }
         if self.definition_authoring {
             return crate::encode_definition(&crate::definition_document::empty_definition(

@@ -27,5 +27,7 @@
     <Option value="2" label="2×"/>
   </Select>
   <Checkbox id="scene-playback-loop" text="循环" checked="true"/>
+  <EditToolbarButton id="scene-display-toggle" text="显示/隐藏设置" icon-ref="cell/navigation/layout-grid" on-click="scene-display-toggle"/>
+  <EditToolbarButton id="scene-display-reset" text="找回显示设置" icon-ref="cell/navigation/refresh" on-click="scene-display-reset"/>
   <EditToolbarButton id="scene-tools-reset" text="重置位置" icon-ref="cell/navigation/refresh" on-click="scene-tools-reset"/>
 </WrapBox>

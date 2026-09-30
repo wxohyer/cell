@@ -66,6 +66,7 @@ fn inline_scene() -> SceneDocument {
         .unwrap();
     scene.behavior = Some(EmbeddedBehavior {
         definition: BlueprintDefinition {
+            main_event_graph: None,
             id: ids.generate(),
             graphs: vec![],
             variables: vec![],

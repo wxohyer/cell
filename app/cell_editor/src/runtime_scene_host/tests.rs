@@ -123,6 +123,8 @@ async fn fixture_impl(trial: bool) -> Fixture {
             data,
         });
         definition.events.push(EventDeclaration {
+            host_event: None,
+            entry: None,
             id: event,
             name: "prefab.ready".into(),
             parameters: vec![],

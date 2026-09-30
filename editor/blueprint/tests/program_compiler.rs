@@ -103,6 +103,8 @@ fn formal_widget_handler_fixture() -> (
     });
     let event = ids.generate();
     definition.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
         id: event,
         name: "Activate".into(),
         parameters: vec![],
@@ -455,6 +457,8 @@ fn two_event_entries_compile_and_execute_shared_instance_counter_with_full_sourc
         });
         let event = ids.generate();
         def.events.push(EventDeclaration {
+            host_event: None,
+            entry: None,
             id: event,
             name: format!("event{index}"),
             parameters: Vec::new(),
@@ -549,6 +553,8 @@ fn typed_signature_changes_reject_connected_removed_pin_and_stale_symbol() {
     let event = ids.generate();
     let p = ids.generate();
     def.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
         id: event,
         name: "event".into(),
         parameters: vec![PortDeclaration {
@@ -602,6 +608,8 @@ fn shared_event_parameter_fixture() -> (
     for index in 0..2 {
         let event = ids.generate();
         def.events.push(EventDeclaration {
+            host_event: None,
+            entry: None,
             id: event,
             name: if index == 0 { "Click" } else { "ValueChanged" }.into(),
             parameters: if index == 0 {
@@ -1402,6 +1410,8 @@ fn explicit_ready_in_other_graph_supersedes_empty_legacy_main_startup() {
     }
     let event = ids.generate();
     def.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
         id: event,
         name: "ready".into(),
         parameters: vec![],

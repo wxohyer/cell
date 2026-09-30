@@ -1242,6 +1242,8 @@ fn two_ui_owners_share_exact_library_program_and_keep_slot_defaults_independent(
         default: AuthorValue::Integer(0),
     });
     definition.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
         id: event,
         name: "mount".into(),
         parameters: vec![],

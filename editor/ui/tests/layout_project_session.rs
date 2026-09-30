@@ -1773,6 +1773,8 @@ fn ui_latest_writer_is_nine_but_basic_behavior_stays_eight_and_advanced_content_
             .definition
             .events
             .push(EventDeclaration {
+                host_event: None,
+                entry: None,
                 id: ids.generate(),
                 name: "resource_or_owner".into(),
                 parameters: vec![PortDeclaration {

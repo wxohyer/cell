@@ -244,6 +244,14 @@ pub fn prepare_graph_trial(
     specs: &[HostOperationSpec],
     context: crate::blueprint_actions::BlueprintEditContext,
 ) -> Result<PreparedRunInput, String> {
+    prepare_graph_trial_from_entry(input, specs, context, None)
+}
+pub fn prepare_graph_trial_from_entry(
+    input: Arc<FrozenRunInput>,
+    specs: &[HostOperationSpec],
+    context: crate::blueprint_actions::BlueprintEditContext,
+    selected: Option<blueprint_editor::NodeId>,
+) -> Result<PreparedRunInput, String> {
     if input.project != context.project
         || input.root.asset != context.asset
         || input.project_revision != context.project_revision
@@ -279,18 +287,21 @@ pub fn prepare_graph_trial(
             graph
         }
     };
+    let mut seen_entries = std::collections::BTreeSet::new();
     let entries = program
         .entries
         .iter()
         .filter_map(|(key, entry)| {
             (entry.graph == graph
                 && matches!(key, blueprint::EntryKey::Handler(_))
-                && entry.inputs.is_empty())
+                && entry.inputs.is_empty()
+                && selected.is_none_or(|node| entry.node == format!("editor_{node}"))
+                && seen_entries.insert((entry.graph, entry.node.clone())))
             .then_some(*key)
         })
         .collect::<Vec<_>>();
     if entries.len() != 1 {
-        return Err("请选择恰好一个零参数事件入口的图；函数、任务与有参数事件不能独立试跑".into());
+        return Err("请选中一个零参数事件入口；有参数事件请通过实际控件预览或运行项目".into());
     }
     let mut program = program.as_ref().clone();
     program.startup = entries;

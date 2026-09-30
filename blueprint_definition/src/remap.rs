@@ -150,6 +150,11 @@ impl BehaviorIdentityMap {
         }
         let mut target = source.clone();
         target.definition.id = mapped(&self.definitions, source.definition.id)?;
+        target.definition.main_event_graph = source
+            .definition
+            .main_event_graph
+            .map(|graph| mapped(&self.graphs, graph))
+            .transpose()?;
         for import in &mut target.definition.imports {
             import.id = mapped(&self.imports, import.id)?;
             import.binding = mapped(&self.bindings, import.binding)?;
@@ -252,6 +257,7 @@ impl BehaviorIdentityMap {
             remap_value(&mut variable.default)?;
         }
         for event in &mut target.definition.events {
+            event.entry = event.entry.map(|id| mapped(&self.nodes, id)).transpose()?;
             event.id = mapped(&self.events, event.id)?;
             for port in &mut event.parameters {
                 port.id = mapped(&self.ports, port.id)?;

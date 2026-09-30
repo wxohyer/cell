@@ -136,6 +136,11 @@ pub struct EventParameterSpec {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventDeclaration {
+    /// Epoch12 host provenance and retained main-canvas entry for safe rebinding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_event: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<NodeId>,
     pub id: EventId,
     pub name: String,
     pub parameters: Vec<PortDeclaration>,
@@ -331,7 +336,9 @@ impl BlueprintDefinition {
                     "empty event name".into(),
                 ));
             }
-            bytes = bytes.saturating_add(event.name.len());
+            bytes = bytes
+                .saturating_add(event.name.len())
+                .saturating_add(event.host_event.as_ref().map_or(0, String::len));
         }
         let mut bindings = BTreeSet::new();
         for binding in &self.bindings {
@@ -361,8 +368,48 @@ impl BlueprintDefinition {
         for import in &self.imports {
             identity!(import.id);
         }
+        for event in &self.events {
+            if event.host_event.as_ref().is_some_and(|host| {
+                host.trim().is_empty() || host.len() > 128 || host == "behavior.custom"
+            }) {
+                return Err(DefinitionError::InvalidDeclaration(
+                    "event host provenance is invalid".into(),
+                ));
+            }
+            if let Some(entry) = event.entry {
+                if !self
+                    .main_event_graph
+                    .and_then(|graph| self.graph(graph))
+                    .is_some_and(|graph| {
+                        graph.nodes.iter().any(|node| {
+                            node.id == entry && node.template == NodeTemplate::BeginPlay
+                        })
+                    })
+                {
+                    return Err(DefinitionError::InvalidDeclaration(
+                        "retained event entry must belong to the main event canvas".into(),
+                    ));
+                }
+            }
+        }
         for handler in &self.handlers {
             identity!(handler.id);
+            if self
+                .events
+                .iter()
+                .find(|event| event.id == handler.event)
+                .is_some_and(|event| {
+                    event
+                        .host_event
+                        .as_ref()
+                        .is_some_and(|host| *host != handler.host_event)
+                        || event.entry.is_some_and(|entry| entry != handler.entry)
+                })
+            {
+                return Err(DefinitionError::InvalidDeclaration(
+                    "handler differs from retained event contract".into(),
+                ));
+            }
             let graph = self.graph(handler.graph).ok_or_else(|| {
                 DefinitionError::InvalidDeclaration("handler graph is missing".into())
             })?;

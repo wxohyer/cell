@@ -298,6 +298,8 @@ fn host_namespace_or_payload_mismatch_cannot_be_saved() {
         },
     });
     behavior.definition.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
         id: event,
         name: "Ready".into(),
         parameters: Vec::new(),

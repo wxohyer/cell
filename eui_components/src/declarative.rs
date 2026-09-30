@@ -1839,13 +1839,10 @@ mod tests {
     }
 
     #[test]
-    fn declared_viewport_rejects_missing_or_multiple_floating_hosts() {
+    fn declared_viewport_rejects_missing_primary_floating_host() {
         let mut registry = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut registry).unwrap();
-        for layer in [
-            "<AnchorPanel><Button text=\"Fixed\"/></AnchorPanel>",
-            "<AnchorPanel><FloatingToolPanel><Button text=\"A\"/></FloatingToolPanel><FloatingToolPanel><Button text=\"B\"/></FloatingToolPanel></AnchorPanel>",
-        ] {
+        for layer in ["<AnchorPanel><Button text=\"Fixed\"/></AnchorPanel>"] {
             let xml = format!(
                 "<ViewportTools><Content><ImageViewport/></Content><ToolLayer>{layer}</ToolLayer></ViewportTools>"
             );

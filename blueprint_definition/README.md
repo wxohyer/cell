@@ -71,7 +71,7 @@ M5 支持 Property、Command、Function、Event，最多一个输入和一个输
 使用同一确定性角色映射，不猜当前版本、不复用删除对象身份。
 
 
-## M7 attachment 基础合同（实施中）
+## M7 attachment 基础合同
 
 `BehaviorAttachment<R, L>` 具有显式 `BehaviorSlotId` 与互斥 `BehaviorSource::Inline/Shared`。
 Shared 仅保存宿主提供的资源引用和 DefinitionId，不携带第二份 Definition。
@@ -84,7 +84,7 @@ Widget 能力及保护输入须由正式宿主解析器检查，纯校验不会�
 静态 `ObjectKind`／`ResourceKind` 由本包拥有，运行层保留原路径 re-export。
 
 完整目标见[复用合同](../docs/architecture/embedded-blueprint-reuse-contract-2026-09-29.md)。
-这些类型尚未接入 UI/Scene 新格式、共享程序装配或公开命令，不能据此宣称 M7 已完成。
+UI5、Scene7、Prefab7、BP4 和 Library4 已经通过正式 Adapter、Project Command 和共享运行装配接入；平台验收及限制见对应实施记录。
 
 ## M7 受控类型与词法局部声明
 
@@ -93,3 +93,10 @@ Widget 能力及保护输入须由正式宿主解析器检查，纯校验不会�
 `GraphDefinition.locals` 是图作用域的纯字面量声明，空字段不改变旧 wire；GetLocal/SetLocal 与9种集合模板使库存当前为52。`required_import_types` 保留多层公开类型的实际声明来源，不能展平成 callee 自有类型；同 TypeId 多源拒绝。编译器用精确冻结来源建立 runtime TypeKey。
 
 完整作者入口和格式屏障见[editor 的受控数据说明](../editor/blueprint/docs/controlled-runtime-authoring.md)。
+
+
+## 主事件画布（epoch 12）
+
+`BlueprintDefinition.main_event_graph` 保存稳定主图身份。所有宿主 Handler 属于该画布；Function/Task/Command 图保留独立作用域。`EventDeclaration.host_event/entry` 保留宿主合同与入口，解除绑定保留正文及 PortId，重新绑定不能按名称猜测身份。这三项为空时省略旧 wire；存在时要求 epoch12。Entry 随复制映射重写，当前格式打开和保存不自动归并旧图。
+
+新行为创建同一主画布，已有行为通过显式 `behavior.main_event_graph_normalize` 一次作者命令转换。一般转换保留节点、Pin、声明和连线身份；可显式保留共享零端口 Task 图，仅把原事件入口搬到主图并增加 CallTask，任务图分配新入口。图级映射与该特殊节点映射分别报告，其他混合作用域拒绝。见[本版计划](../docs/development/blueprint-correction-implementation-plan-2026-09-30.md)。

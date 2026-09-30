@@ -467,6 +467,131 @@ impl ProjectController {
                 "事件入口目标不属于当前界面",
             );
         }
+        if intent.action == ui_editor_frontend::author_view::UiEventHandlerAction::Ensure
+            && document
+                .attachment
+                .as_ref()
+                .is_some_and(|a| a.inline_definition().is_none())
+        {
+            return ProjectControllerOutcome {
+                status: "读取共享事件来源".into(),
+                ..Default::default()
+            };
+        }
+        use ui_editor_frontend::author_view::UiEventHandlerAction;
+        if intent.action != UiEventHandlerAction::Ensure {
+            let definition = document
+                .attachment
+                .as_ref()
+                .and_then(|a| a.inline_definition())
+                .or_else(|| document.behavior.as_ref().map(|b| &b.definition));
+            let Some(definition) = definition else {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    "共享来源的事件属于蓝图库；请打开来源配置，不删除其他实例的处理器",
+                );
+            };
+            let (target, operation, arguments) = match &intent.action {
+                UiEventHandlerAction::Unbind => {
+                    let Some((_, entry)) = ui_editor::behavior::event_handler_entry(
+                        document,
+                        &intent.host_event,
+                        intent.target,
+                    ) else {
+                        return scene_controller_error(
+                            ProjectSessionErrorCode::InvalidTarget,
+                            "事件绑定已变化",
+                        );
+                    };
+                    let slot = document
+                        .attachment
+                        .as_ref()
+                        .map(|a| &a.slot)
+                        .or_else(|| document.behavior.as_ref().map(|b| &b.slot))
+                        .unwrap();
+                    let handler = definition
+                        .handlers
+                        .iter()
+                        .find(|h| {
+                            h.entry == entry
+                                && h.host_event == intent.host_event
+                                && match (h.target, intent.target) {
+                                    (None, None) => true,
+                                    (Some(binding), Some(node)) => slot
+                                        .targets
+                                        .get(&binding)
+                                        .is_some_and(|target| target.node() == node),
+                                    _ => false,
+                                }
+                        })
+                        .unwrap();
+                    (
+                        blueprint_editor::behavior::member_ref(
+                            intent.asset.into_raw(),
+                            definition.id,
+                            "handlers",
+                            handler.id,
+                        ),
+                        "behavior.handler_remove",
+                        BTreeMap::new(),
+                    )
+                }
+                UiEventHandlerAction::Bind(handler)
+                | UiEventHandlerAction::BindEntry { event: handler, .. } => {
+                    let mut args = BTreeMap::from([
+                        (
+                            name("behavior.host_event"),
+                            SemanticValue::Text(intent.host_event.clone()),
+                        ),
+                        (
+                            name("behavior.handler"),
+                            SemanticValue::Reference(Box::new(handler.clone())),
+                        ),
+                    ]);
+                    if let UiEventHandlerAction::BindEntry { event, entry } = &intent.action {
+                        args.remove(&name("behavior.handler"));
+                        args.insert(
+                            name("behavior.event"),
+                            SemanticValue::Reference(Box::new(event.clone())),
+                        );
+                        args.insert(
+                            name("behavior.entry"),
+                            SemanticValue::Reference(Box::new(entry.clone())),
+                        );
+                    }
+                    if let Some(node) = intent.target {
+                        args.insert(
+                            name("behavior.target"),
+                            SemanticValue::Reference(Box::new(SemanticRef::document_path(
+                                name("ui.widget"),
+                                intent.asset.into_raw(),
+                                SemanticPath::new(format!("ui/widget/{node}")).unwrap(),
+                            ))),
+                        );
+                    }
+                    (
+                        blueprint_editor::behavior::behavior_owner_ref(intent.asset.into_raw()),
+                        "behavior.event_handler_bind",
+                        args,
+                    )
+                }
+                UiEventHandlerAction::Ensure => unreachable!(),
+            };
+            return self.execute_ui_command(
+                ProjectCommand::ApplySemanticAction {
+                    asset: intent.asset,
+                    request: SemanticActionRequest {
+                        request_id: cell_id::SystemIdGenerator.generate(),
+                        target,
+                        operation: name(operation),
+                        arguments,
+                        expected_revision: Some(intent.revision),
+                        dry_run: false,
+                    },
+                },
+                "修改 UI 事件绑定",
+            );
+        }
         if ui_editor::behavior::event_handler_graph(document, &intent.host_event, intent.target)
             .is_some()
         {
@@ -651,6 +776,17 @@ impl ProjectController {
         let snapshot = self.current_ui_snapshot().ok()?;
         let document = snapshot.document.as_ref()?;
         ui_editor::behavior::event_handler_graph(document, host_event, target)
+    }
+
+    pub fn ui_behavior_entry(
+        &self,
+        host_event: &str,
+        target: Option<ui_editor::UiNodeId>,
+    ) -> Option<(u64, blueprint_editor::GraphTarget, blueprint_editor::NodeId)> {
+        let snapshot = self.current_ui_snapshot().ok()?;
+        let document = snapshot.document.as_ref()?;
+        let (graph, node) = ui_editor::behavior::event_handler_entry(document, host_event, target)?;
+        Some((snapshot.document_revision, graph, node))
     }
 
     pub fn ui_create_widget(

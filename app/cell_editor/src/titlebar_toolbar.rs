@@ -21,6 +21,10 @@ pub(crate) enum ToolbarOwner {
         root: WidgetId,
         group: Option<String>,
     },
+    ApplicationPreparing {
+        project: db::ProjectId,
+        sequence: u64,
+    },
     ApplicationRun {
         project: db::ProjectId,
         asset: db::AssetId,
@@ -351,6 +355,12 @@ impl TitlebarToolbar {
         self.dirty = true;
         self.layout_dirty |= previous_size != self.preferred_size();
         true
+    }
+    pub fn action_kind_for_source(&self, source: WidgetId) -> Option<PrimaryAction> {
+        self.buttons
+            .iter()
+            .find(|button| button.id() == source)
+            .map(|button| button.presentation.action)
     }
     pub fn action_id(&self, action: PrimaryAction) -> Option<WidgetId> {
         self.buttons

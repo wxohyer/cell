@@ -31,6 +31,7 @@ const UI_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Default)]
 pub struct UiProjectAdapter {
+    main_events: bool,
     create_layout: bool,
     create_behavior: bool,
     public_interfaces: bool,
@@ -39,6 +40,13 @@ pub struct UiProjectAdapter {
 }
 
 impl UiProjectAdapter {
+    /// Explicit epoch-12 creation and conversion support; legacy constructors remain compatible.
+    pub fn main_event_authoring() -> Self {
+        let mut adapter = Self::composition_authoring();
+        adapter.main_events = true;
+        adapter
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -509,6 +517,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
+        if self.main_events {
+            return 12;
+        }
         if self.create_resources {
             11
         } else if self.public_interfaces {
@@ -523,8 +534,14 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         let value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
         if value["schema_version"].as_u64() == Some(5) {
-            self.decode_layout(bytes)?;
-            Ok(11)
+            let document = self.decode_layout(bytes)?;
+            Ok(document
+                .attachment
+                .as_ref()
+                .and_then(|a| a.inline_definition())
+                .map(blueprint_editor::required_behavior_epoch)
+                .unwrap_or(11)
+                .max(11))
         } else if value["schema_version"].as_u64() == Some(4) {
             let document = self.decode_layout(bytes)?;
             Ok(document

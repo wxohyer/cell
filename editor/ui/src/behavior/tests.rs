@@ -32,6 +32,7 @@ fn fixture() -> (crate::UiProjectAdapter, AssetId, LayoutDocument, UiNodeId) {
     let variable: VariableId = ids.generate();
     document.behavior = Some(UiEmbeddedBehavior {
         definition: BlueprintDefinition {
+            main_event_graph: None,
             types: Vec::new(),
             id: ids.generate(),
             graphs: vec![GraphDefinition {
@@ -1036,4 +1037,190 @@ fn existing_password_string_handler_keeps_identity_ports_and_roundtrip() {
             .map(String::as_str),
         Some("true")
     );
+}
+
+#[test]
+fn same_event_reuse_and_unbind_preserve_entry_ports_and_logic() {
+    let adapter = crate::UiProjectAdapter::main_event_authoring();
+    let registry = WidgetFactoryRegistry::default();
+    let asset: AssetId = SequenceIdGenerator::new(98200300).generate();
+    let mut document = adapter
+        .decode_layout(&adapter.create_document(asset).unwrap())
+        .unwrap();
+    let a = document
+        .add_node(
+            document.root,
+            0,
+            UiLayoutNode::new("Button"),
+            document.default_slot(document.root, &registry).unwrap(),
+            &registry,
+            LayoutBudget::default(),
+        )
+        .unwrap();
+    let b = document
+        .add_node(
+            document.root,
+            1,
+            UiLayoutNode::new("Button"),
+            document.default_slot(document.root, &registry).unwrap(),
+            &registry,
+            LayoutBudget::default(),
+        )
+        .unwrap();
+    let owner = blueprint_editor::behavior::behavior_owner_ref(asset.into_raw());
+    let arguments = |node| {
+        BTreeMap::from([
+            (
+                name("behavior.host_event"),
+                SemanticValue::Text("ui.activate".into()),
+            ),
+            (
+                name("behavior.target"),
+                SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(asset, node))),
+            ),
+        ])
+    };
+    let created = adapter
+        .apply_action(
+            asset,
+            &adapter.encode_layout(&document).unwrap(),
+            0,
+            &request(
+                owner.clone(),
+                0,
+                "behavior.event_handler_ensure",
+                arguments(a),
+            ),
+        )
+        .unwrap();
+    let document = adapter.decode_layout(&created.bytes).unwrap();
+    let def = document
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    let original = def.handlers[0].clone();
+    let events = def.events.clone();
+    let graphs = def.graphs.clone();
+    let original_ref =
+        blueprint_editor::behavior::member_ref(asset.into_raw(), def.id, "handlers", original.id);
+    let mut args = arguments(b);
+    args.insert(
+        name("behavior.handler"),
+        SemanticValue::Reference(Box::new(original_ref)),
+    );
+    let bound = adapter
+        .apply_action(
+            asset,
+            &created.bytes,
+            1,
+            &request(owner, 1, "behavior.event_handler_bind", args),
+        )
+        .unwrap();
+    let document = adapter.decode_layout(&bound.bytes).unwrap();
+    let def = document
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    assert_eq!(def.events, events);
+    assert_eq!(def.graphs, graphs);
+    assert_eq!(def.handlers.len(), 2);
+    assert_eq!(def.handlers[1].entry, original.entry);
+    assert_ne!(def.handlers[1].target, original.target);
+    let remove = blueprint_editor::behavior::member_ref(
+        asset.into_raw(),
+        def.id,
+        "handlers",
+        def.handlers[1].id,
+    );
+    let unbound = adapter
+        .apply_action(
+            asset,
+            &bound.bytes,
+            2,
+            &request(remove, 2, "behavior.handler_remove", BTreeMap::new()),
+        )
+        .unwrap();
+    let document = adapter.decode_layout(&unbound.bytes).unwrap();
+    let def = document
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    assert_eq!(def.handlers, vec![original]);
+    assert_eq!(def.events, events);
+    assert_eq!(def.graphs, graphs);
+    let event = def.events[0].clone();
+    let remaining = def.handlers[0].clone();
+    let definition = def.id;
+    let main = def.main_event_graph.unwrap();
+    let remove = blueprint_editor::behavior::member_ref(
+        asset.into_raw(),
+        definition,
+        "handlers",
+        remaining.id,
+    );
+    let orphan = adapter
+        .apply_action(
+            asset,
+            &unbound.bytes,
+            3,
+            &request(remove, 3, "behavior.handler_remove", BTreeMap::new()),
+        )
+        .unwrap();
+    let orphan_doc = adapter.decode_layout(&orphan.bytes).unwrap();
+    assert_eq!(
+        event_reuse_paths(&orphan_doc, "ui.activate", Some(b)).len(),
+        1
+    );
+    let mut args = arguments(b);
+    args.insert(
+        name("behavior.event"),
+        SemanticValue::Reference(Box::new(blueprint_editor::behavior::member_ref(
+            asset.into_raw(),
+            definition,
+            "events",
+            event.id,
+        ))),
+    );
+    args.insert(
+        name("behavior.entry"),
+        SemanticValue::Reference(Box::new(blueprint_editor::node_semantic_ref(
+            asset.into_raw(),
+            blueprint_editor::GraphTarget::Definition {
+                definition,
+                graph: main,
+            },
+            event.entry.unwrap(),
+        ))),
+    );
+    let rebound = adapter
+        .apply_action(
+            asset,
+            &orphan.bytes,
+            4,
+            &request(
+                blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+                4,
+                "behavior.event_handler_bind",
+                args,
+            ),
+        )
+        .unwrap();
+    let rebound_doc = adapter.decode_layout(&rebound.bytes).unwrap();
+    let def = rebound_doc
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    assert_eq!(def.handlers.len(), 1);
+    assert_eq!(def.handlers[0].event, event.id);
+    assert_eq!(def.handlers[0].entry, event.entry.unwrap());
+    assert_eq!(def.events[0].parameters, event.parameters);
+    assert_eq!(def.graphs, graphs);
 }

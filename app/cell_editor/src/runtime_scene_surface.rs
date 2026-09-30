@@ -200,12 +200,12 @@ impl RuntimeScenePresentation {
         frame: &mut UiGpuFrame<'_>,
         bounds: Rect,
         source: &dyn SceneRenderSource,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         self.arrange(bounds)?;
         self.view
             .encode_source(frame, self.image, bounds, source, self.observer)?;
         self.dirty = false;
-        Ok(())
+        Ok(self.view.complete_frame_ready(source, bounds))
     }
     /// The host must retire the returned image in its GPU registry, even when
     /// no further Scene frame will be encoded. Submitted pins retain themselves.

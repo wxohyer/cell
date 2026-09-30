@@ -553,17 +553,16 @@ impl CellEditor {
             self.behavior_reuse.shared_library = read
                 .nodes
                 .iter()
-                .find(|node| node.kind.as_str() == "behavior.attachment")
-                .and_then(|node| property(node, "behavior.definition_source"))
-                .and_then(|value| match value {
-                    SemanticValue::Reference(reference) => match &reference.identity {
-                        cell_semantics::SemanticIdentity::DocumentPath { document, .. } => {
-                            Some(db::AssetId::from_raw(*document))
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                });
+                .find(|n| n.kind.as_str() == "behavior.attachment")
+                .and_then(|node| property(node, "behavior.attachment_record"))
+                .and_then(|record| raw(record, 0).ok())
+                .and_then(|record| {
+                    record
+                        .get("source")
+                        .and_then(|source| source.get("resource"))
+                        .cloned()
+                })
+                .and_then(|resource| serde_json::from_value(resource).ok());
             let entries = entries(&read)?;
             let count = entries.len();
             let (root, slot) = SlotInspector::new(entries, &self.declarative.theme())?;

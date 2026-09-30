@@ -52,3 +52,5 @@ outputs, FX and Animator clocks are retired. Effects elsewhere that depend on
 that prefix stop output as well. Other instances retain their identities/phases;
 old targets cannot be reactivated. Frozen author components and `local_to_entity`
 remain unchanged.
+
+GUI Host 可为显式 Animator 时钟的特效启用首次呈现门控：仅相关 Animator 在首个完整机械/特效 GPU 帧提交前保留相位，Scene 时钟及无关动画继续。提交就绪后按之后的 elapsed 推进，不补跳等待时间；无窗口 Host 默认不启用。停止/Owner 退役释放该运行状态，不写作者正文。

@@ -2201,7 +2201,31 @@ fn scene_outline_selection_is_read_only_and_hover_respects_tool_regions() {
         .scene()
         .with_widget(ids.viewport, |w| w.bounds())
         .unwrap();
-    let point = (bounds.min + bounds.max) * 0.5;
+    let regions = f
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.tools, |w| {
+            w.as_any()
+                .downcast_ref::<eui_components::ViewportTools>()
+                .unwrap()
+                .tool_region_bounds()
+        })
+        .unwrap();
+    let point = [0.2_f32, 0.4, 0.6, 0.8]
+        .into_iter()
+        .flat_map(|x| {
+            [0.2_f32, 0.4, 0.6, 0.8]
+                .into_iter()
+                .map(move |y| bounds.min + Vec2::new(bounds.width() * x, bounds.height() * y))
+        })
+        .find(|p| {
+            !regions
+                .iter()
+                .any(|r| p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y)
+        })
+        .expect("viewport retains an exposed camera region");
     f.app
         .editor_documents
         .update_scene_hover(&f.app.declarative, Some(point));

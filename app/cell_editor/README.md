@@ -662,3 +662,9 @@ GUI 调试面板的 Run/Owner/Invocation 和控制已作 Native 视觉复核；�
 隔离作品 `/tmp/cell-embedded-m0-qa.cell` 已保存为 ProjectRevision 595，当前原生包留有
 双 UI 的普通 Run 供手工验收；真实用户 `wcr.cell` 未改写。
 实际证据和仍未验收事项见[实施记录](../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)。
+
+## 本版蓝图走查修正
+
+默认作者接入使用 epoch12 主事件画布，未配置行为的资源保持无行为。Inspector 提供创建/绑定/打开/解除事件，变量及 Scene 自有 Entity 引用和七项基础操作预设。Shared 入口经正式来源读取，固定版本用独立只读画布展示。
+
+Scene 的“预览资源”冻结当前 Scene 及依赖，沿用 ApplicationRun 执行所属行为及 UI；不改项目 main，拒绝预览中的全局 SceneLoad/SceneReplace。项目运行和场景行为预览使用标题栏下独占正文，准备、停止、失败保留正式任务租约并恢复编辑布局。Scene 显示设置支持独立浮动、隐藏、找回和个人偏好；这些操作不写作品历史。当前证据见[修正实施记录](../../docs/development/blueprint-correction-implementation-progress-2026-09-30.md)。

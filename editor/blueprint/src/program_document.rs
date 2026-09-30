@@ -29,6 +29,14 @@ impl BlueprintProgramDocument {
             if definition.graph(self.main_graph).is_none() {
                 return Err(invalid("program main graph missing"));
             }
+            if definition
+                .main_event_graph
+                .is_some_and(|main| main != self.main_graph)
+            {
+                return Err(invalid(
+                    "program main graph differs from the definition event canvas",
+                ));
+            }
         }
         if self.legacy_view.is_some_and(|s| {
             !s.zoom.is_finite() || s.zoom <= 0. || s.origin.iter().any(|x| !x.is_finite())

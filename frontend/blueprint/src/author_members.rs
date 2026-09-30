@@ -51,6 +51,7 @@ impl DeclarationContext {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemberCategory {
+    Variable,
     Function,
     Task,
     Local,
@@ -59,16 +60,18 @@ pub enum MemberCategory {
     Enum,
 }
 impl MemberCategory {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Function,
         Self::Task,
         Self::Local,
         Self::Array,
         Self::Struct,
         Self::Enum,
+        Self::Variable,
     ];
     fn label(self) -> &'static str {
         match self {
+            Self::Variable => "变量",
             Self::Function => "函数",
             Self::Task => "异步任务",
             Self::Local => "图局部变量",
@@ -90,6 +93,8 @@ struct Draft {
     name: String,
     ty: PinType,
     capacity: String,
+    initial: String,
+    original: Option<AuthorValue>,
     inputs: Vec<RowDraft>,
     outputs: Vec<RowDraft>,
 }
@@ -100,6 +105,8 @@ impl Default for Draft {
             name: String::new(),
             ty: PinType::Integer,
             capacity: "64".into(),
+            initial: "0".into(),
+            original: None,
             inputs: vec![],
             outputs: vec![],
         }
@@ -129,6 +136,15 @@ pub struct BlueprintAuthorForm {
 }
 fn name(value: &str) -> SemanticName {
     value.parse().unwrap()
+}
+fn scalar_text(value: &AuthorValue) -> Option<String> {
+    Some(match value {
+        AuthorValue::Boolean(v) => v.to_string(),
+        AuthorValue::Integer(v) => v.to_string(),
+        AuthorValue::Number(v) => v.to_string(),
+        AuthorValue::String(v) => v.clone(),
+        _ => return None,
+    })
 }
 impl BlueprintAuthorForm {
     pub fn new(
@@ -176,6 +192,7 @@ impl BlueprintAuthorForm {
         self.dirty
             || std::iter::once(self.template.id("member-name"))
                 .chain(std::iter::once(self.template.id("member-capacity")))
+                .chain(std::iter::once(self.template.id("member-initial")))
                 .chain(self.rows.iter().map(|(_, _, row)| row.id("row-name")))
                 .flatten()
                 .any(|id| {
@@ -289,6 +306,26 @@ impl BlueprintAuthorForm {
                             name: item.name.clone(),
                             inputs: item.inputs.iter().map(row).collect(),
                             outputs: item.outputs.iter().map(row).collect(),
+                            ..Default::default()
+                        },
+                    ));
+                }
+            }
+            MemberCategory::Variable => {
+                for item in &self.definition.variables {
+                    self.choices.push((
+                        item.name.clone(),
+                        Draft {
+                            target: Some(blueprint_editor::behavior::member_ref(
+                                doc,
+                                def,
+                                "variables",
+                                item.id,
+                            )),
+                            name: item.name.clone(),
+                            ty: item.data_type,
+                            initial: scalar_text(&item.default).unwrap_or_default(),
+                            original: Some(item.default.clone()),
                             ..Default::default()
                         },
                     ));
@@ -421,7 +458,11 @@ impl BlueprintAuthorForm {
                     .collect();
                 let mut options = options;
                 if key == "member-category" && self.context.graph.is_none() {
-                    options[2] = options[2].clone().with_disabled(true);
+                    let index = MemberCategory::ALL
+                        .iter()
+                        .position(|c| *c == MemberCategory::Local)
+                        .unwrap();
+                    options[index] = options[index].clone().with_disabled(true);
                 }
                 if select.options() != options.as_slice() {
                     select.set_option_items(options);
@@ -433,13 +474,24 @@ impl BlueprintAuthorForm {
         for (key, value) in [
             ("member-name", &self.draft.name),
             ("member-capacity", &self.draft.capacity),
+            ("member-initial", &self.draft.initial),
         ] {
             scene.with_widget_mut_preserving_structure(self.template.id(key).unwrap(), |w| {
                 let field = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
                 if field.text() != value {
                     field.set_text_silent(value);
                 }
-                field.set_read_only(!enabled);
+                field.set_read_only(
+                    !enabled
+                        || key == "member-initial"
+                            && !matches!(
+                                self.draft.ty,
+                                PinType::Boolean
+                                    | PinType::Integer
+                                    | PinType::Number
+                                    | PinType::String
+                            ),
+                );
             });
         }
         for (output, index, row) in &self.rows {
@@ -538,13 +590,14 @@ impl BlueprintAuthorForm {
         for (key, value) in [
             ("member-name", &mut self.draft.name),
             ("member-capacity", &mut self.draft.capacity),
+            ("member-initial", &mut self.draft.initial),
         ] {
             if self.template.id(key) == Some(action.source)
                 && action.kind == UiActionKind::ValueChanged
             {
                 if let UiActionValue::Text(text) = &action.value {
                     if text.len() > 1024 {
-                        return Err("名称或容量超出预算".into());
+                        return Err("输入超过 1024 字符预算".into());
                     }
                     *value = text.clone();
                     self.dirty = true;
@@ -577,6 +630,14 @@ impl BlueprintAuthorForm {
             }
             if self.template.id("member-type") == Some(action.source) {
                 self.draft.ty = self.types.get(index).ok_or("类型已失效")?.1;
+                if self.category == MemberCategory::Variable {
+                    self.draft.initial = match self.draft.ty {
+                        PinType::Boolean => "false".into(),
+                        PinType::String => String::new(),
+                        _ => "0".into(),
+                    };
+                    self.draft.original = None;
+                }
                 self.dirty = true;
                 return Ok(Some(MemberFormEvent::Changed));
             }
@@ -686,6 +747,15 @@ impl BlueprintAuthorForm {
                     "behavior.function_create"
                 }
             }
+            MemberCategory::Variable => {
+                if delete {
+                    "behavior.variable_delete"
+                } else if exists {
+                    "behavior.variable_set"
+                } else {
+                    "behavior.variable_create"
+                }
+            }
             MemberCategory::Local => {
                 if delete {
                     "behavior.local_delete"
@@ -774,6 +844,53 @@ impl BlueprintAuthorForm {
                             .map(|r| row_value(r, "behavior.port", true))
                             .collect(),
                     ),
+                );
+            }
+            MemberCategory::Variable => {
+                arguments.insert(
+                    name("behavior.type"),
+                    blueprint_editor::public_interface::pin_type_semantic(self.draft.ty),
+                );
+                let value = match self.draft.ty {
+                    PinType::Boolean => AuthorValue::Boolean(
+                        self.draft
+                            .initial
+                            .parse()
+                            .map_err(|_| "布尔默认值填写 true 或 false")?,
+                    ),
+                    PinType::Integer => AuthorValue::Integer(
+                        self.draft.initial.parse().map_err(|_| "默认值需要整数")?,
+                    ),
+                    PinType::Number => {
+                        let value: f64 =
+                            self.draft.initial.parse().map_err(|_| "默认值需要数值")?;
+                        if !value.is_finite() {
+                            return Err("默认值需要有限数值".into());
+                        }
+                        AuthorValue::Number(value)
+                    }
+                    PinType::String => AuthorValue::String(self.draft.initial.clone()),
+                    _ => match self
+                        .draft
+                        .original
+                        .clone()
+                        .filter(|v| v.data_type() == Some(self.draft.ty))
+                    {
+                        Some(value) => value,
+                        None => crate::slot_inspector::default_value(
+                            &crate::slot_inspector::SlotTypes {
+                                local: self.definition.types.clone(),
+                                imported: Default::default(),
+                                bindings: Vec::new(),
+                            },
+                            self.draft.ty,
+                            0,
+                        )?,
+                    },
+                };
+                arguments.insert(
+                    name("behavior.value"),
+                    blueprint_editor::behavior::author_value_semantic(&value),
                 );
             }
             MemberCategory::Local => {
@@ -885,6 +1002,66 @@ mod tests {
         };
         let (_, form) = BlueprintAuthorForm::new(context, def, &Theme::default());
         (adapter, bytes, form, ids)
+    }
+    #[test]
+    fn instance_variable_form_creates_typed_default_and_retains_identity_on_edit() {
+        let (adapter, bytes, mut form, mut ids) = fixture();
+        form.category = MemberCategory::Variable;
+        form.draft.name = "速度".into();
+        form.draft.ty = PinType::Number;
+        form.draft.initial = "1.5".into();
+        let intent = form.request(false).unwrap();
+        assert_eq!(intent.operation.as_str(), "behavior.variable_create");
+        let result = adapter
+            .apply_action(
+                form.context.asset,
+                &bytes,
+                0,
+                &cell_semantics::SemanticActionRequest {
+                    request_id: ids.generate(),
+                    target: intent.target,
+                    operation: intent.operation,
+                    arguments: intent.arguments,
+                    expected_revision: Some(0),
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        let definition = decode_program(&result.bytes)
+            .unwrap()
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .clone();
+        assert_eq!(definition.variables[0].default, AuthorValue::Number(1.5));
+        let id = definition.variables[0].id;
+        form.definition = definition;
+        form.refresh_choices();
+        form.draft = form.choices[0].1.clone();
+        form.draft.name = "播放速度".into();
+        form.draft.initial = "2".into();
+        let intent = form.request(false).unwrap();
+        let changed = adapter
+            .apply_action(
+                form.context.asset,
+                &result.bytes,
+                1,
+                &cell_semantics::SemanticActionRequest {
+                    request_id: ids.generate(),
+                    target: intent.target,
+                    operation: intent.operation,
+                    arguments: intent.arguments,
+                    expected_revision: Some(1),
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        let document = decode_program(&changed.bytes).unwrap();
+        let variable = &document.attachment.inline_definition().unwrap().variables[0];
+        assert_eq!(variable.id, id);
+        assert_eq!(variable.default, AuthorValue::Number(2.));
+        form.draft.initial = "NaN".into();
+        assert!(form.request(false).is_err());
     }
     #[test]
     fn local_create_has_explicit_literal_and_zero_graph_cannot_create_local() {
@@ -1255,6 +1432,7 @@ impl BlueprintAuthorForm {
     pub fn has_composition(&self, scene: &eui::UiScene) -> bool {
         std::iter::once(self.template.id("member-name"))
             .chain(std::iter::once(self.template.id("member-capacity")))
+            .chain(std::iter::once(self.template.id("member-initial")))
             .chain(self.rows.iter().map(|(_, _, row)| row.id("row-name")))
             .flatten()
             .any(|id| {

@@ -480,6 +480,12 @@ impl LayoutDocument {
             ));
         }
         if let Some(behavior) = &self.behavior {
+            if blueprint_editor::required_behavior_epoch(&behavior.definition) >= 12 {
+                return Err(error(
+                    "behavior",
+                    "NeedsMigration: a main event graph requires the schema-5 attachment codec",
+                ));
+            }
             blueprint_editor::behavior::validate_behavior_content(
                 behavior,
                 &crate::behavior::UiBehaviorHost {

@@ -1,0 +1,4 @@
+<VBox spacing="4" padding="4">
+  <Button id="ui-row-toggle" class="ui-inspector-toggle"/>
+  <HBox spacing="4"><Select id="ui-row-bind"/><Button id="ui-row-unbind" text="解除绑定"/></HBox>
+</VBox>

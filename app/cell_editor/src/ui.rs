@@ -41,10 +41,14 @@ mod hierarchy_tests;
 mod project_settings;
 #[path = "ui/run_targets.rs"]
 mod run_targets;
+#[path = "ui/scene_display_panel.rs"]
+mod scene_display_panel;
 #[path = "ui/scene_logic.rs"]
 mod scene_logic;
 #[path = "ui/scene_run.rs"]
 mod scene_run;
+#[path = "ui/shared_event_navigation.rs"]
+mod shared_event_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/spatial_logic_tests.rs"]
 mod spatial_logic_tests;
@@ -185,7 +189,16 @@ pub struct CellEditor {
     )>,
     preview_error: Option<String>,
     pending_preview_status: Option<String>,
+    shared_event_navigation: shared_event_navigation::Navigation,
+    display_panel_preferences: scene_display_panel::Preferences,
     pending_ui_logic_navigation: Option<ui_editor_frontend::author_view::UiEventHandlerIntent>,
+    pending_ui_entry_focus: Option<(
+        db::ProjectId,
+        db::AssetId,
+        u64,
+        blueprint_editor::GraphTarget,
+        blueprint_editor::NodeId,
+    )>,
     scene_gltf_picker: crate::scene_file_picker::GltfPicker,
     package_picker: crate::resource_package_picker::ResourcePackagePicker,
     effect_picker: crate::effect_file_picker::EffectPicker,
@@ -460,7 +473,10 @@ impl CellEditor {
             presented_document: None,
             preview_error: None,
             pending_preview_status: None,
+            shared_event_navigation: Default::default(),
+            display_panel_preferences: Default::default(),
             pending_ui_logic_navigation: None,
+            pending_ui_entry_focus: None,
             scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
             package_picker: Default::default(),
             effect_picker: Default::default(),
@@ -1026,7 +1042,10 @@ impl CellEditor {
                             .cancel_canvas_drafts(self.declarative.runtime_mut().scene_mut());
                     }
                     let outcome = self.project_controller.ui_ensure_event_handler(&intent);
-                    if outcome.error_code.is_none() {
+                    if outcome.error_code.is_none()
+                        && intent.action
+                            != ui_editor_frontend::author_view::UiEventHandlerAction::Unbind
+                    {
                         self.pending_ui_logic_navigation = Some(intent);
                     }
                     outcome
@@ -1251,9 +1270,9 @@ impl CellEditor {
             if self.project_controller.current_project_id() == Some(intent.project)
                 && self.project_controller.active_document() == Some((intent.asset, EditorKind::Ui))
             {
-                if let Some(graph) = self
+                if let Some((revision, graph, node)) = self
                     .project_controller
-                    .ui_behavior_graph(&intent.host_event, intent.target)
+                    .ui_behavior_entry(&intent.host_event, intent.target)
                 {
                     self.ui_inspector_rows.cancel_focused_draft_for_transition(
                         &mut self.declarative,
@@ -1262,6 +1281,8 @@ impl CellEditor {
                     self.blueprint_inspector_rows
                         .cancel_focused_draft(&mut self.declarative, &self.blueprint_views);
                     self.project_controller.select_blueprint_graph_target(graph);
+                    self.pending_ui_entry_focus =
+                        Some((intent.project, intent.asset, revision, graph, node));
                     self.editor_documents.set_ui_author_surface(
                         &mut self.declarative,
                         ui_editor_frontend::author_view::UiAuthorSurface::Logic,
@@ -1269,6 +1290,8 @@ impl CellEditor {
                     self.inspector_owner = InspectorOwner::Editor;
                     self.basic_edits.retire_view_offers();
                     opened_ui_logic = true;
+                } else if let Err(error) = self.start_shared_event_navigation(intent) {
+                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
                 }
             }
         }
@@ -1439,6 +1462,42 @@ impl CellEditor {
         self.sync_hierarchy_trees();
         self.sync_graph_directory();
         self.sync_blueprint_palette();
+        if let Some((project, asset, revision, graph, node)) = self.pending_ui_entry_focus {
+            if self.project_controller.current_project_id() != Some(project)
+                || self.project_controller.active_document() != Some((asset, EditorKind::Ui))
+                || self.project_controller.blueprint_graph_target() != graph
+                || !self
+                    .editor_documents
+                    .active_ui_views()
+                    .is_some_and(|views| {
+                        views.surface() == ui_editor_frontend::author_view::UiAuthorSurface::Logic
+                    })
+                || self
+                    .project_controller
+                    .ui_snapshot()
+                    .is_some_and(|snapshot| snapshot.document_revision != revision)
+            {
+                self.pending_ui_entry_focus = None;
+            } else if self
+                .project_controller
+                .blueprint_snapshot()
+                .is_some_and(|snapshot| {
+                    snapshot.project == project
+                        && snapshot.asset == asset
+                        && snapshot.document_revision == revision
+                        && snapshot.graph == graph
+                        && snapshot.document.node(node).is_some()
+                })
+            {
+                self.project_controller.blueprint_select_node(Some(node));
+                if self
+                    .blueprint_views
+                    .focus_node(self.declarative.runtime_mut().scene_mut(), node)
+                {
+                    self.pending_ui_entry_focus = None;
+                }
+            }
+        }
         self.sync_blueprint_runtime(0.);
         self.refresh_scene_drop_target();
     }
@@ -1692,6 +1751,9 @@ impl CellEditor {
 
     fn handle_scene_command(&mut self, command: &str) {
         self.inspector_owner = InspectorOwner::Editor;
+        if self.display_panel_command(command) {
+            return;
+        }
         if matches!(
             command,
             "scene-create" | "scene-place" | "scene-delete" | "scene-save"
@@ -2698,7 +2760,13 @@ impl CellEditor {
 
 impl EuiApplication for CellEditor {
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.shared_event_navigation
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         self.scene_run.set_host_waker(wake.clone());
+        self.display_panel_preferences
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         self.project_settings.set_completion_waker(wake.clone());
         self.behavior_reuse.set_completion_waker(wake.clone());
         self.ui_resource_author.set_completion_waker(wake.clone());
@@ -2850,7 +2918,9 @@ impl EuiApplication for CellEditor {
         if self.scene_run.active() {
             return self.scene_run.needs_frame() || self.project_controller.needs_background_poll();
         }
-        self.application_run_ui.needs_frame()
+        self.shared_event_navigation.tasks.is_pending()
+            || self.display_panel_preferences.tasks.is_pending()
+            || self.application_run_ui.needs_frame()
             || self.project_settings.needs_frame()
             || self.debugger_ui.needs_frame()
             || self.behavior_reuse.needs_frame()
@@ -2950,27 +3020,25 @@ impl EuiApplication for CellEditor {
         self.application_run_ui.gate = self.current_live_gate();
         self.poll_project_settings();
         self.poll_runtime_debugger();
+        self.poll_shared_event_navigation();
+        self.poll_display_panel_preferences();
         self.poll_behavior_reuse();
         self.poll_ui_resource_author();
         let focused = input
             .window_focused()
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
         self.author_views.set_preview_host_window_focused(focused);
-        let run_view_visible =
+        let run_view_visible = self.application_run_ui.view.is_some_and(|id| {
             self.declarative
                 .runtime()
                 .scene()
-                .with_widget(self.editor_documents.tabs, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<eui_components::WorkbenchViewGrid>()
-                        .is_some_and(|grid| {
-                            grid.snapshot().groups.iter().any(|group| {
-                                group.active_view.as_deref() == Some("application-run")
-                            })
-                        })
+                .with_widget(id, |w| {
+                    w.visibility().is_visible()
+                        && w.bounds().width() > 0.
+                        && w.bounds().height() > 0.
                 })
-                .unwrap_or(false);
+                .unwrap_or(false)
+        });
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             let retire_scene_input =
                 (!focused && live.window_focused) || (!run_view_visible && live.surface_visible);
@@ -3533,6 +3601,14 @@ impl EuiApplication for CellEditor {
                 continue;
             }
 
+            if self.shared_event_action(action) {
+                changed = true;
+                continue;
+            }
+            if self.display_panel_action(action) {
+                changed = true;
+                continue;
+            }
             let tool_action = self
                 .editor_documents
                 .active_scene_ids()
@@ -3918,6 +3994,9 @@ impl EuiApplication for CellEditor {
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        if let Some(views) = &self.shared_event_navigation.views {
+            let _ = views.encode_grid(self.declarative.runtime().scene(), frame);
+        }
         self.encode_application_scene(frame);
         self.asset_thumbnail_host
             .set_device_resources(frame.context.device_resources().clone());

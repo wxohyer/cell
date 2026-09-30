@@ -21,6 +21,7 @@ impl CellEditor {
         // Visibility can change earlier in this same action batch, before overlays are rebuilt.
         let modal_blocked = !self.scene_run.active()
             && [
+                self.declarative.output().id("shared-event-modal").unwrap(),
                 self.ids.project_modal,
                 self.ids.effect_binding_modal,
                 self.ids.project_settings_modal,
@@ -99,16 +100,40 @@ impl CellEditor {
                 ],
             });
         }
-        let run_view_active = self
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(self.editor_documents.tabs, |w| {
-                w.as_any()
-                    .downcast_ref::<eui_components::WorkbenchViewGrid>()
-                    .is_some_and(|g| g.active_view_key() == Some("application-run"))
-            })
-            .unwrap_or(false);
+        if let Some(preparing) = &self.application_run_ui.preparing {
+            return Some(ToolbarModel {
+                owner: ToolbarOwner::ApplicationPreparing {
+                    project: preparing.project,
+                    sequence: preparing.sequence,
+                },
+                zoom: None,
+                name: if self.application_run_ui.scene_preview.is_some() {
+                    "场景预览 · 准备中"
+                } else if preparing.graph.is_some() {
+                    "图试跑 · 准备中"
+                } else {
+                    "项目运行 · 准备中"
+                }
+                .into(),
+                description: "正在读取并冻结正式运行目标".into(),
+                icon: "cell/actions/play",
+                status: self.application_run_ui.status.clone(),
+                actions: vec![action(
+                    PrimaryAction::ApplicationStop,
+                    "终止准备",
+                    "cell/actions/stop",
+                    true,
+                    false,
+                )],
+            });
+        }
+        let run_view_active = self.application_run_ui.view.is_some_and(|id| {
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| w.visibility().is_visible())
+                .unwrap_or(false)
+        });
         if run_view_active {
             let shared = self.application_run_ui.shared.borrow();
             let live = shared.as_ref()?;
@@ -130,7 +155,9 @@ impl CellEditor {
                 zoom: None,
                 name: format!(
                     "{} · {name}",
-                    if input.trial_graph.is_some() {
+                    if self.application_run_ui.scene_preview.is_some() {
+                        "场景预览"
+                    } else if input.trial_graph.is_some() {
                         "图试跑"
                     } else {
                         "项目运行"
@@ -876,6 +903,7 @@ impl CellEditor {
             if matches!(
                 current.owner,
                 ToolbarOwner::ApplicationRun { .. }
+                    | ToolbarOwner::ApplicationPreparing { .. }
                     | ToolbarOwner::Document {
                         kind: EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab,
                         ..

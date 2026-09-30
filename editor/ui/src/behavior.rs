@@ -28,12 +28,41 @@ pub fn event_handler_graph(
     host_event: &str,
     target: Option<UiNodeId>,
 ) -> Option<blueprint_editor::GraphTarget> {
+    event_handler_entry(document, host_event, target).map(|entry| entry.0)
+}
+
+/// Exact event entry within a shared event canvas; navigation is read-only.
+pub fn event_handler_entry(
+    document: &LayoutDocument,
+    host_event: &str,
+    target: Option<UiNodeId>,
+) -> Option<(blueprint_editor::GraphTarget, blueprint_editor::NodeId)> {
     let (definition, slot) = if let Some(attachment) = document.attachment.as_ref() {
         (attachment.inline_definition()?, &attachment.slot)
     } else {
         let behavior = document.behavior.as_ref()?;
         (&behavior.definition, &behavior.slot)
     };
+    entry_from_parts(definition, slot, host_event, target)
+}
+pub fn event_handler_entry_resolved(
+    document: &LayoutDocument,
+    definition: &blueprint_editor::BlueprintDefinition,
+    host_event: &str,
+    target: Option<UiNodeId>,
+) -> Option<(blueprint_editor::GraphTarget, blueprint_editor::NodeId)> {
+    let attachment = document.attachment.as_ref()?;
+    if attachment.source.definition_id() != definition.id {
+        return None;
+    }
+    entry_from_parts(definition, &attachment.slot, host_event, target)
+}
+fn entry_from_parts(
+    definition: &blueprint_editor::BlueprintDefinition,
+    slot: &blueprint_editor::BehaviorSlot<UiBehaviorResource, UiBehaviorTarget>,
+    host_event: &str,
+    target: Option<UiNodeId>,
+) -> Option<(blueprint_editor::GraphTarget, blueprint_editor::NodeId)> {
     let handler = definition.handlers.iter().find(|handler| {
         handler.host_event == host_event
             && match (handler.target, target) {
@@ -49,12 +78,111 @@ pub fn event_handler_graph(
                 .iter()
                 .any(|graph| graph.id == handler.graph)
     })?;
-    Some(blueprint_editor::GraphTarget::Definition {
-        definition: definition.id,
-        graph: handler.graph,
-    })
+    Some((
+        blueprint_editor::GraphTarget::Definition {
+            definition: definition.id,
+            graph: handler.graph,
+        },
+        handler.entry,
+    ))
 }
 
+/// Existing same-event entries exposed as stable relative identities; the Host
+/// supplies the actual authorized owner asset when constructing a complete Ref.
+pub fn event_reuse_paths(
+    document: &LayoutDocument,
+    host_event: &str,
+    target: Option<UiNodeId>,
+) -> Vec<(
+    String,
+    cell_semantics::SemanticPath,
+    Option<cell_semantics::SemanticPath>,
+)> {
+    let Some(definition) = document
+        .attachment
+        .as_ref()
+        .and_then(|a| a.inline_definition())
+        .or_else(|| document.behavior.as_ref().map(|b| &b.definition))
+    else {
+        return Vec::new();
+    };
+    let target = target.map(|node| UiBehaviorTarget::Widget { node });
+    let Ok(specs) = (UiBehaviorHost {
+        asset: None,
+        document,
+    })
+    .event_schema(host_event, target.as_ref()) else {
+        return Vec::new();
+    };
+    let compatible = |event: &blueprint_definition::EventDeclaration| {
+        event.parameters.len() == specs.len()
+            && event
+                .parameters
+                .iter()
+                .zip(&specs)
+                .all(|(port, spec)| port.name == spec.name && port.data_type == spec.data_type)
+    };
+    let mut candidates: Vec<_> = definition
+        .handlers
+        .iter()
+        .filter(|h| {
+            h.host_event == host_event
+                && definition
+                    .events
+                    .iter()
+                    .find(|e| e.id == h.event)
+                    .is_some_and(&compatible)
+        })
+        .map(|h| {
+            (
+                definition
+                    .events
+                    .iter()
+                    .find(|e| e.id == h.event)
+                    .map(|e| e.name.clone())
+                    .unwrap_or_else(|| host_event.into()),
+                cell_semantics::SemanticPath::new(format!(
+                    "behavior/{}/handlers/{}",
+                    definition.id, h.id
+                ))
+                .unwrap(),
+                None,
+            )
+        })
+        .collect();
+    if let Some(graph) = definition.main_event_graph {
+        for event in definition.events.iter().filter(|event| {
+            event.host_event.as_deref() == Some(host_event)
+                && compatible(event)
+                && !definition
+                    .handlers
+                    .iter()
+                    .any(|handler| handler.event == event.id)
+        }) {
+            if let Some(entry) = event.entry {
+                candidates.push((
+                    format!("{} · 未绑定", event.name),
+                    cell_semantics::SemanticPath::new(
+                        blueprint_editor::GraphTarget::Definition {
+                            definition: definition.id,
+                            graph,
+                        }
+                        .node_path(entry),
+                    )
+                    .unwrap(),
+                    Some(
+                        cell_semantics::SemanticPath::new(format!(
+                            "behavior/{}/events/{}",
+                            definition.id, event.id
+                        ))
+                        .unwrap(),
+                    ),
+                ));
+            }
+        }
+    }
+    candidates
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UiBehaviorTarget {

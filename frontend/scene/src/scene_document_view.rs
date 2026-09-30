@@ -43,6 +43,8 @@ fn toolbar_template(theme: &Theme) -> TemplateInstance {
 pub struct SceneCanvasIds {
     pub viewport: WidgetId,
     pub tools: WidgetId,
+    pub display_panel: WidgetId,
+    pub display_collapse: WidgetId,
     pub import_button: WidgetId,
     pub write_buttons: [WidgetId; 4],
     pub transform_tools: WidgetId,
@@ -363,11 +365,22 @@ impl SceneViewParts {
             .borrow_mut()
             .take()
             .expect("Scene display controls");
-        let root = document_template.take_root();
+        let mut root = document_template.take_root();
+        if let Some(panel) = root
+            .as_any_mut()
+            .downcast_mut::<eui_components::ViewportTools>()
+            .and_then(|tools| {
+                tools.secondary_panel_mut(document_template.id("scene-display-floating").unwrap())
+            })
+        {
+            let _ = panel.restore(&scene_display::default_panel_state());
+        }
         assert!(root.as_any().is::<eui_components::ViewportTools>());
         let ids = SceneCanvasIds {
             viewport: viewport_id,
             tools: document_template.id("scene-tools").unwrap(),
+            display_panel: document_template.id("scene-display-floating").unwrap(),
+            display_collapse: display_controls.panel_id(),
             import_button: toolbar_template.id("scene-import").unwrap(),
             write_buttons: ["scene-create", "scene-place", "scene-delete", "scene-save"].map(
                 |name| {

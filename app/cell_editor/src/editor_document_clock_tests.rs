@@ -81,6 +81,8 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                     ids: SceneCanvasIds {
                         viewport: id,
                         tools: id,
+                        display_panel: id,
+                        display_collapse: id,
                         import_button: id,
                         write_buttons: [id; 4],
                         transform_tools: id,

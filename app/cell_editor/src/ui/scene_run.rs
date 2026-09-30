@@ -888,12 +888,25 @@ mod tests {
         assert!(
             app.handle_editor_titlebar_action(&eui::UiAction::new(run, UiActionKind::Activated))
         );
-        assert!(app.scene_run.active());
-        let stop = app.scene_run.buttons.unwrap()[2];
+        assert!(app.application_run_ui.running());
+        app.sync_editor_titlebar();
+        let stop = app
+            .editor_titlebar
+            .as_ref()
+            .and_then(|(id, _)| {
+                app.declarative.runtime().scene().with_widget(*id, |w| {
+                    w.as_any()
+                        .downcast_ref::<crate::titlebar_toolbar::TitlebarToolbar>()
+                        .unwrap()
+                        .action_id(crate::titlebar_toolbar::PrimaryAction::ApplicationStop)
+                })
+            })
+            .flatten()
+            .unwrap();
         assert!(
             app.handle_editor_titlebar_action(&eui::UiAction::new(stop, UiActionKind::Activated))
         );
-        assert!(!app.scene_run.active());
+        assert!(!app.application_run_ui.running());
         super::super::blueprint_tests::settle(&mut app, None);
         assert_eq!(
             app.declarative.runtime().scene().focused_widget(),

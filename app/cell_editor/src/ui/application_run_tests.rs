@@ -1143,6 +1143,7 @@ fn application_control_runtime_focus_accepts_keyboard_without_pointer_and_never_
         revision: snapshot.document_revision,
         target: None,
         host_event: "ui.mount".into(),
+        action: ui_editor_frontend::author_view::UiEventHandlerAction::Ensure,
     };
     let outcome = app.project_controller.ui_ensure_event_handler(&intent);
     settle(&mut app, Some(outcome));
@@ -1217,6 +1218,10 @@ fn application_control_runtime_focus_accepts_keyboard_without_pointer_and_never_
         "typed without pointer"
     );
     assert_eq!(author(&session, ui), before);
+    // Exclusive runtime body survives tab changes. Detach the presentation here
+    // to cover the existing hidden-surface input lease without stopping the VM.
+    let mut detached = None;
+    app.with_workbench_mut(|w| detached = w.set_exclusive_body(None));
     activate_author_tab(&mut app, ui);
     app.set_ui_author_surface(ui_editor_frontend::author_view::UiAuthorSurface::Layout)
         .unwrap();
@@ -1404,4 +1409,89 @@ fn application_control_runtime_input_scope_never_falls_back_to_project_undo_or_r
     assert_eq!(session.history_state().unwrap(), history);
     assert_eq!(session.current_catalog().unwrap(), catalog);
     app.stop_application_run();
+}
+
+#[test]
+fn scene_behavior_preview_freezes_current_scene_keeps_main_and_restores_exclusive_layout() {
+    let (_temp, mut app, ui, _) = ui_main();
+    let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
+    open(&mut app, scene);
+    let session = port(&app);
+    let revision =
+        cell_project::ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
+    let entry = pollster::block_on(session.query_entrypoint(
+        cell_project::ProjectEntrypointQuery {
+            project: session.manifest().project_id,
+            expected_revision: revision,
+            role: "main".into(),
+        },
+    ))
+    .unwrap()
+    .entry
+    .unwrap()
+    .asset;
+    assert_eq!(entry, ui);
+    let before = author(&session, scene);
+    let history = session.history_state().unwrap();
+    let ready = completion(&mut app);
+    app.start_scene_behavior_preview(scene).unwrap();
+    ready.recv_timeout(Duration::from_secs(30)).unwrap();
+    frame(&mut app);
+    let shared = app.application_run_ui.shared.borrow();
+    let live = shared.as_ref().unwrap();
+    assert_eq!(live.run.root_key().asset, scene);
+    assert!(live.host.scene_preview);
+    drop(shared);
+    assert!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |w| w
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .has_exclusive_body())
+            .unwrap()
+    );
+    let bounds = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.application_run_ui.view.unwrap(), |w| w.bounds())
+        .unwrap();
+    assert_eq!(bounds.width(), SIZE.x);
+    assert!(bounds.height() > SIZE.y - 80.);
+    app.pause_application_run().unwrap();
+    app.resume_application_run().unwrap();
+    app.stop_application_run();
+    frame(&mut app);
+    assert!(
+        !app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |w| w
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .has_exclusive_body())
+            .unwrap()
+    );
+    assert_eq!(author(&session, scene), before);
+    assert_eq!(session.history_state().unwrap(), history);
+    let revision =
+        cell_project::ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
+    assert_eq!(
+        pollster::block_on(
+            session.query_entrypoint(cell_project::ProjectEntrypointQuery {
+                project: session.manifest().project_id,
+                expected_revision: revision,
+                role: "main".into()
+            })
+        )
+        .unwrap()
+        .entry
+        .unwrap()
+        .asset,
+        ui
+    );
 }

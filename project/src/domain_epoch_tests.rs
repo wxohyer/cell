@@ -1495,3 +1495,145 @@ fn epoch_eleven_barrier_rejects_writer_ten_and_recovers_intent_nine_at_every_bou
         assert!(seen_intent && seen_barrier);
     });
 }
+
+struct EpochTwelveAdapter;
+impl ProjectDomainAdapter for EpochTwelveAdapter {
+    fn domain(&self) -> cell_semantics::SemanticName {
+        EpochEightAdapter.domain()
+    }
+    fn supports(&self, kind: &AssetKind) -> bool {
+        EpochEightAdapter.supports(kind)
+    }
+    fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        EpochEightAdapter.create_document(asset)
+    }
+    fn apply_action(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: u64,
+        _: &cell_semantics::SemanticActionRequest,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        unreachable!()
+    }
+    fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        EpochEightAdapter.validate_document(bytes)
+    }
+    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+        self.validate_document(bytes)?;
+        Ok(if bytes.starts_with(b"v2 ") { 12 } else { 2 })
+    }
+    fn migrate_document(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<ProjectDomainMigration>, ProjectCommandError> {
+        EpochEightAdapter.migrate_document(asset, bytes)
+    }
+}
+async fn epoch_twelve_fixture() -> Fixture {
+    let mut f = migration_fixture().await;
+    f.session.domain_adapters.clear();
+    f.session
+        .register_domain_adapter(Arc::new(EpochTwelveAdapter))
+        .unwrap();
+    f
+}
+#[test]
+fn epoch_twelve_barrier_rejects_writer_eleven_and_recovers_intent_ten_at_every_boundary() {
+    pollster::block_on(async {
+        let mut successful = epoch_twelve_fixture().await;
+        let before = head(&successful.session).await;
+        let plan = successful
+            .session
+            .prepare_domain_migration(successful.principal.clone(), &[successful.asset])
+            .await
+            .unwrap();
+        assert_eq!(plan.target_epoch(), 12);
+        assert_eq!(head(&successful.session).await, before);
+        assert_eq!(
+            successful.session.apply_domain_migration(plan).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let boundaries = successful.session.storage().writes.load(Ordering::SeqCst);
+        let mut seen_intent = false;
+        let mut seen_barrier = false;
+        for fail_at in 1..=boundaries {
+            let mut f = epoch_twelve_fixture().await;
+            let plan = f
+                .session
+                .prepare_domain_migration(f.principal.clone(), &[f.asset])
+                .await
+                .unwrap();
+            let barrier: crate::ProjectCommitId =
+                NamespacedIdGenerator::new(*plan.id.as_raw()).derive("domain-migration/barrier");
+            f.session.storage().fail_at.store(fail_at, Ordering::SeqCst);
+            let _ = f.session.apply_domain_migration(plan).await;
+            f.session.storage().fail_at.store(0, Ordering::SeqCst);
+            if let Some(intent) = read_json(f.session.storage(), ACTIVE) {
+                seen_intent = true;
+                assert_eq!(intent["schema"], 10);
+                assert_eq!(intent["target_epoch"], 12);
+                // Compatibility predicates of the epoch-11 writer: this does
+                // not claim execution of a historical client binary.
+                assert!(!matches!(intent["schema"].as_u64(), Some(1..=9)));
+            }
+            for directory in ["journal", "archive"] {
+                if let Some(journal) = read_json(
+                    f.session.storage(),
+                    &format!(".cell/publication/{directory}/{}.json", barrier.as_raw()),
+                ) {
+                    seen_barrier = true;
+                    assert_eq!(journal["after"]["schema_version"], 12);
+                    assert!(!matches!(
+                        journal["after"]["schema_version"].as_u64(),
+                        Some(2..=11)
+                    ));
+                }
+            }
+            let mut reopened = Session::open(
+                f.session.into_storage(),
+                ProjectAccessMode::Writable,
+                SequenceIdGenerator::new(3_800_000),
+                HistoryLimits::default(),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("boundary {fail_at}: {error}"));
+            reopened
+                .register_domain_adapter(Arc::new(EpochTwelveAdapter))
+                .unwrap();
+            let retry = reopened
+                .prepare_domain_migration(f.principal.clone(), &[f.asset])
+                .await
+                .unwrap();
+            assert_eq!(retry.target_epoch(), 12);
+            if retry.needs_migration() {
+                let result = reopened.apply_domain_migration(retry).await;
+                assert_eq!(
+                    result.status,
+                    ProjectCommandStatus::Applied,
+                    "boundary {fail_at}: {result:?}"
+                );
+            }
+            assert_eq!(head(&reopened).await.schema_version, 12);
+            assert_eq!(
+                reopened.state().working_copies[&f.asset].bytes.as_ref(),
+                b"v2 draft"
+            );
+            assert!(reopened.state().working_copies[&f.asset].dirty);
+            assert!(!reopened.history_state().can_undo);
+            let revision = reopened.revision();
+            let noop = reopened
+                .prepare_domain_migration(f.principal, &[f.asset])
+                .await
+                .unwrap();
+            assert!(!noop.needs_migration());
+            assert_eq!(
+                reopened.apply_domain_migration(noop).await.status,
+                ProjectCommandStatus::Validated
+            );
+            assert_eq!(reopened.revision(), revision);
+        }
+        assert!(seen_intent && seen_barrier);
+    });
+}

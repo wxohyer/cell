@@ -125,6 +125,7 @@
     </Workbench>
   </Content>
   <GlobalOverlays>
+    <Modal id="shared-event-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true"><Label text="历史蓝图库 · 只读"/></Modal>
     <Modal id="project-modal" class="ce-project-modal" open="false" dismiss-on-background="true" dismiss-on-escape="true">
       <SizeBox width="560" height="500" padding="0">
         <Frame class="ce-project-dialog">

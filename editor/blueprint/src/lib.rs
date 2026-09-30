@@ -11,6 +11,7 @@ mod definition_document;
 mod fragment;
 pub mod graph_address;
 pub mod inspector_schema;
+pub mod main_event_graph;
 pub mod program_compiler;
 pub use program_compiler::{
     CompileModuleKind, CompileProgramInput, ProgramCompileError, ResolvedPublicInterfaceCatalog,

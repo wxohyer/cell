@@ -508,11 +508,18 @@ impl EditorDocuments {
                                     Some(current)
                                 } else {
                                     definition_data
-                                        .graphs
-                                        .iter()
-                                        .find(|entry| {
-                                            !entry.data.nodes.is_empty()
-                                                || !entry.data.connections.is_empty()
+                                        .main_event_graph
+                                        .and_then(|id| {
+                                            definition_data
+                                                .graphs
+                                                .iter()
+                                                .find(|entry| entry.id == id)
+                                        })
+                                        .or_else(|| {
+                                            definition_data.graphs.iter().find(|entry| {
+                                                !entry.data.nodes.is_empty()
+                                                    || !entry.data.connections.is_empty()
+                                            })
                                         })
                                         .or_else(|| definition_data.graphs.first())
                                         .map(|entry| blueprint_editor::GraphTarget::Definition {
@@ -2100,6 +2107,16 @@ impl EditorDocuments {
                 if let Surface::Preview(document) = &mut record.surface {
                     document.encode(ui, frame);
                 }
+                if let Surface::Ui(document) = &record.surface {
+                    if document.views.surface()
+                        == ui_editor_frontend::author_view::UiAuthorSurface::Logic
+                    {
+                        encoded |= document
+                            .logic
+                            .views
+                            .encode_grid(ui.runtime().scene(), frame)?;
+                    }
+                }
                 if let Surface::Blueprint(document) = &record.surface {
                     encoded |= document.views.encode_grid(ui.runtime().scene(), frame)?;
                 }
@@ -2185,6 +2202,36 @@ impl EditorDocuments {
             .and_then(|spatial| spatial.local_reference_action(ui, action))
         {
             return Some(controller.create_spatial_local_reference(context, name, target));
+        }
+        if let Some((context, operation)) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get(key))
+            .and_then(|record| record.spatial.as_ref())
+            .and_then(|spatial| spatial.host_preset_action(ui, action))
+        {
+            use cell_id::IdGeneratorExt;
+            return Some(
+                controller.apply_behavior_author_request(
+                    context,
+                    cell_semantics::SemanticActionRequest {
+                        request_id: cell_id::SystemIdGenerator.generate(),
+                        target: blueprint_editor::graph_semantic_ref(
+                            context.asset.into_raw(),
+                            context.graph,
+                        ),
+                        operation: "behavior.host_node_create".parse().unwrap(),
+                        arguments: [(
+                            "behavior.operation".parse().unwrap(),
+                            cell_semantics::SemanticValue::Text(operation.into()),
+                        )]
+                        .into(),
+                        expected_revision: Some(context.document_revision),
+                        dry_run: false,
+                    },
+                    "添加基础组件操作",
+                ),
+            );
         }
         let moved = action.source == self.tabs && action.kind == UiActionKind::Moved;
         let key = if moved {

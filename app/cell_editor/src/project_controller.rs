@@ -352,6 +352,16 @@ enum ProjectTaskFailure {
 }
 
 impl ProjectController {
+    #[cfg(test)]
+    pub(crate) fn use_legacy_ui_authoring_for_test(&self) {
+        self.session
+            .as_ref()
+            .expect("test project session")
+            .configure_domain_adapter(Arc::new(
+                ui_editor::UiProjectAdapter::composition_authoring(),
+            ))
+            .expect("test legacy UI registration");
+    }
     pub(crate) fn application_resource_cache(
         &self,
     ) -> Arc<editor_resources::resource_cache::ResourceCache> {
@@ -2508,6 +2518,34 @@ impl ProjectController {
     }
 
     /// Restored workspace preference; absent/invalid data uses the component default.
+    pub(crate) fn workspace_preference_provider(&self) -> Option<ProjectStoreProviderHandle> {
+        self.provider.clone()
+    }
+    pub(crate) fn persist_workspace_preference(
+        &mut self,
+        project: ProjectId,
+        key: &str,
+        bytes: Vec<u8>,
+    ) -> Option<ProjectControllerOutcome> {
+        if self.current_project_id() != Some(project) || bytes.len() > 16 * 1024 {
+            return Some(controller_error(
+                ProjectControllerErrorCode::StaleSource,
+                "偏好所属项目已变化或数据超出预算",
+            ));
+        }
+        let provider = self.provider.clone()?;
+        match self.browser_state_writer.queue(
+            provider,
+            ProjectUserStateKey::new(project, key),
+            bytes,
+        ) {
+            Ok(_) => {
+                self.browser_state_poll_pending = true;
+                None
+            }
+            Err(error) => Some(scene_tool_write_warning(error)),
+        }
+    }
     pub fn restored_scene_tool_state(&self) -> Option<FloatingToolPanelState> {
         self.restored_scene_tool_state
     }
@@ -4197,11 +4235,11 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         Err(error) => return Err(error.to_string()),
     };
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
-        Arc::new(blueprint_editor::BlueprintProjectAdapter::reuse_authoring()),
-        Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::new()),
-        Arc::new(ui_editor::UiProjectAdapter::composition_authoring()),
-        Arc::new(scene_editor::SceneProjectAdapter::reuse_authoring()),
-        Arc::new(scene_editor::PrefabProjectAdapter::reuse_authoring()),
+        Arc::new(blueprint_editor::BlueprintProjectAdapter::main_event_authoring()),
+        Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::main_event_authoring()),
+        Arc::new(ui_editor::UiProjectAdapter::main_event_authoring()),
+        Arc::new(scene_editor::SceneProjectAdapter::main_event_authoring()),
+        Arc::new(scene_editor::PrefabProjectAdapter::main_event_authoring()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),

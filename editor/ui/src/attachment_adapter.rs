@@ -33,7 +33,7 @@ impl UiProjectAdapter {
         let before =
             layout_adapter::snapshot_with_attachment_source(asset, revision, &document, resolved)?;
         let applied =
-            blueprint_editor::attachment_authoring::apply_attachment_request_with_sources(
+            blueprint_editor::attachment_authoring::apply_attachment_request_with_sources_mode(
                 asset.into_raw(),
                 revision,
                 document.attachment.as_ref(),
@@ -44,6 +44,7 @@ impl UiProjectAdapter {
                     document: &document,
                 },
                 Clone::clone,
+                self.main_events,
             )?;
         document.attachment = applied.attachment;
         let output = self.encode_layout(&document)?;

@@ -78,7 +78,7 @@ impl CellEditor {
                 self.sync_editor_titlebar();
                 Ok(())
             }
-            EditorKind::Scene => self.start_scene_run(),
+            EditorKind::Scene => self.start_scene_behavior_preview(asset),
             EditorKind::Prefab => self.set_spatial_author_surface(
                 crate::spatial_author_document::SceneAuthorSurface::Layout,
             ),

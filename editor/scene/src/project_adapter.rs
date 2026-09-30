@@ -21,6 +21,7 @@ mod asset_slots;
 
 #[derive(Default)]
 pub struct SceneProjectAdapter {
+    main_events: bool,
     runtime: bool,
     effects: bool,
     gaussian: bool,
@@ -30,6 +31,13 @@ pub struct SceneProjectAdapter {
 }
 
 impl SceneProjectAdapter {
+    /// Explicit epoch-12 creation and conversion support; legacy constructors remain compatible.
+    pub fn main_event_authoring() -> Self {
+        let mut adapter = Self::reuse_authoring();
+        adapter.main_events = true;
+        adapter
+    }
+
     pub(crate) fn duplicate_with_identity_map(
         &self,
         source: AssetId,
@@ -337,6 +345,7 @@ impl SceneProjectAdapter {
             behavior: true,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
 
@@ -348,6 +357,7 @@ impl SceneProjectAdapter {
             behavior: false,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -358,6 +368,7 @@ impl SceneProjectAdapter {
             behavior: false,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -368,6 +379,7 @@ impl SceneProjectAdapter {
             behavior: false,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -378,6 +390,7 @@ impl SceneProjectAdapter {
             behavior: false,
             public_interfaces: false,
             reuse: false,
+            main_events: false,
         }
     }
 
@@ -440,13 +453,14 @@ impl SceneProjectAdapter {
                     scene,
                     is_prefab,
                 };
-                let result = blueprint_editor::attachment_authoring::apply_attachment_request(
+                let result = blueprint_editor::attachment_authoring::apply_attachment_request_mode(
                     asset.into_raw(),
                     revision,
                     scene.attachment.as_ref(),
                     request,
                     resolved,
                     &host,
+                    self.main_events,
                 )?;
                 scene.attachment = result.attachment;
                 scene.validate().map_err(adapter_error)?;
@@ -748,6 +762,9 @@ impl SceneProjectAdapter {
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
+        if self.main_events {
+            return 12;
+        }
         if self.reuse {
             11
         } else if self.public_interfaces {
@@ -808,7 +825,13 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                 .as_ref()
                 .map(|behavior| blueprint_editor::required_behavior_epoch(&behavior.definition))
                 .unwrap_or(8),
-            7 => 11,
+            7 => scene
+                .attachment
+                .as_ref()
+                .and_then(|a| a.inline_definition())
+                .map(blueprint_editor::required_behavior_epoch)
+                .unwrap_or(11)
+                .max(11),
             _ => unreachable!("validated schema"),
         })
     }

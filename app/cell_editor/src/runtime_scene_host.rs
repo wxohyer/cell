@@ -94,6 +94,32 @@ pub(crate) struct RuntimeSceneRenderRef<'a> {
     epoch: u64,
     effect_ids: &'a BTreeMap<(OwnerHandle, u64), u64>,
 }
+#[derive(Clone, Debug)]
+pub(crate) struct PresentationReceipt {
+    owner: OwnerHandle,
+    run: SceneRunId,
+    epoch: u64,
+    owners: Vec<OwnerHandle>,
+}
+impl RuntimeSceneRenderRef<'_> {
+    pub(crate) fn presentation_receipt(&self) -> PresentationReceipt {
+        PresentationReceipt {
+            owner: self.owner,
+            run: self.root.render,
+            epoch: self.epoch,
+            owners: std::iter::once(self.owner)
+                .chain(self.children.iter().map(|(owner, _)| *owner))
+                .collect(),
+        }
+    }
+    pub(crate) fn waiting_animators(&self) -> usize {
+        std::iter::once(self.root)
+            .chain(self.children.iter().map(|(_, record)| *record))
+            .filter_map(|record| record.state.as_ref())
+            .map(RuntimeSceneState::waiting_presentation_animators)
+            .sum()
+    }
+}
 impl SceneRenderSource for RuntimeSceneRenderRef<'_> {
     fn render_snapshot(&self) -> Option<SceneRenderSnapshot<'_>> {
         let state = self.root.state.as_ref()?;
@@ -209,6 +235,7 @@ pub(crate) struct RuntimeSceneHost {
     closing_prefabs: VecDeque<RuntimePrefabClosePlan>,
     next_sequence: u64,
     paused: bool,
+    pub(crate) gate_effect_presentation: bool,
     debug_scope: Option<InvocationScope>,
     candidate: bool,
     diagnostics: VecDeque<String>,
@@ -230,6 +257,7 @@ impl RuntimeSceneHost {
             closing_prefabs: VecDeque::new(),
             next_sequence: 0,
             paused: false,
+            gate_effect_presentation: false,
             debug_scope: None,
             candidate: false,
             diagnostics: VecDeque::new(),
@@ -238,6 +266,24 @@ impl RuntimeSceneHost {
             render_epoch: 0,
             effect_ids: BTreeMap::new(),
             next_effect_id: 0,
+        }
+    }
+    pub(crate) fn effects_presented(&mut self, receipt: PresentationReceipt) {
+        if self.active != Some(receipt.owner)
+            || self.render_epoch != receipt.epoch
+            || !self
+                .records
+                .get(&receipt.owner)
+                .is_some_and(|record| record.render == receipt.run && record.mounted)
+        {
+            return;
+        }
+        for owner in receipt.owners {
+            if let Some(record) = self.records.get_mut(&owner).filter(|record| record.mounted) {
+                if let Some(state) = &mut record.state {
+                    state.effects_presented();
+                }
+            }
         }
     }
     pub(crate) fn supply_snapshot(&mut self, prepared: PreparedSceneRuntimeInput) -> Result<()> {
@@ -757,7 +803,13 @@ impl RuntimeSceneHost {
         }
         let (source, targets) = self.source_plan(key, document, prefix, parent_model.is_some())?;
         let state = if parent_model.is_none() {
-            Some(RuntimeSceneState::new(prepared.source.clone()).map_err(preparation)?)
+            let mut state = RuntimeSceneState::new(prepared.source.clone()).map_err(preparation)?;
+            if self.gate_effect_presentation {
+                state
+                    .defer_effect_animators_until_presented()
+                    .map_err(preparation)?;
+            }
+            Some(state)
         } else {
             None
         };

@@ -56,6 +56,8 @@ fn scene_prefab_latest_writer_is_nine_and_document_floor_tracks_advanced_behavio
             };
             data["definition"]["events"].as_array_mut().unwrap().push(
                 serde_json::to_value(EventDeclaration {
+                    host_event: None,
+                    entry: None,
                     id: ids.generate(),
                     name: "resource_or_owner".into(),
                     parameters: vec![PortDeclaration {

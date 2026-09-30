@@ -4,9 +4,8 @@ pub(super) use crate::application_run_control::AuthorStartGate;
 use crate::application_run_control::{LiveApplicationUi, PreparingRun};
 
 use cell_runtime::RunState;
-use eui::UiAction;
+use eui::{UiAction, Widget};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
-const RUN_VIEW: &str = "application-run";
 impl CellEditor {
     fn publish_application_run_diagnostic(&mut self, diagnostic: Option<String>) {
         let previous = self.application_run_ui.visible_diagnostic.take();
@@ -80,11 +79,20 @@ impl CellEditor {
     pub(super) fn start_application_run(&mut self) -> Result<(), String> {
         self.start_application_run_with_debug(false)
     }
+    pub(super) fn start_scene_behavior_preview(
+        &mut self,
+        asset: db::AssetId,
+    ) -> Result<(), String> {
+        if self.project_controller.active_document() != Some((asset, EditorKind::Scene)) {
+            return Err("场景预览目标已过期".into());
+        }
+        self.start_application_target(None, Some(asset), false)
+    }
     pub(super) fn start_application_run_debug(&mut self) -> Result<(), String> {
         self.start_application_run_with_debug(true)
     }
     pub(super) fn start_application_run_with_debug(&mut self, debug: bool) -> Result<(), String> {
-        self.start_application_target(None, debug)
+        self.start_application_target(None, None, debug)
     }
     pub(super) fn start_application_graph(
         &mut self,
@@ -106,7 +114,7 @@ impl CellEditor {
         if self.project_controller.blueprint_edit_context() != Some(graph) {
             return Err("图试跑来源已过期".into());
         }
-        self.start_application_target(Some(graph), debug)
+        self.start_application_target(Some(graph), None, debug)
     }
     pub(super) fn application_graph_target(
         &self,
@@ -130,8 +138,28 @@ impl CellEditor {
     fn start_application_target(
         &mut self,
         graph: Option<crate::blueprint_actions::BlueprintEditContext>,
+        scene_preview: Option<db::AssetId>,
         debug_on_start: bool,
     ) -> Result<(), String> {
+        if [
+            self.ids.project_modal,
+            self.ids.effect_binding_modal,
+            self.declarative.output().id("shared-event-modal").unwrap(),
+        ]
+        .into_iter()
+        .any(|id| {
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::Modal>()
+                        .is_some_and(eui::Modal::is_visible)
+                })
+                .unwrap_or(false)
+        }) {
+            return Err("请先关闭当前编辑对话框，再启动运行".into());
+        }
         if self.project_settings.is_open() {
             return Err("请先完成或取消项目设置，再运行".into());
         }
@@ -160,7 +188,27 @@ impl CellEditor {
             .next_sequence
             .checked_add(1)
             .ok_or("运行准备序号已耗尽")?;
+        let focus = self.declarative.runtime().scene().focused_widget();
+        self.application_run_ui.previous_focus = focus;
+        self.application_run_ui.previous_focus_action = self
+            .project_controller
+            .active_document()
+            .and_then(|(asset, _)| {
+                self.editor_titlebar.as_ref().and_then(|(id, _)| {
+                    self.declarative
+                        .runtime()
+                        .scene()
+                        .with_widget(*id, |w| {
+                            w.as_any()
+                                .downcast_ref::<crate::titlebar_toolbar::TitlebarToolbar>()
+                                .and_then(|t| focus.and_then(|f| t.action_kind_for_source(f)))
+                                .map(|action| (asset, action))
+                        })
+                        .flatten()
+                })
+            });
         self.application_run_ui.next_sequence = sequence;
+        self.application_run_ui.scene_preview = scene_preview;
         let context = cell_storage::OperationContext::default()
             .with_priority(cell_storage::OperationPriority::High);
         let token = context.cancellation.clone();
@@ -182,6 +230,20 @@ impl CellEditor {
                 session_generation: generation,
                 author_cursor,
             });
+        let trial_entry = graph.and_then(|context| {
+            self.project_controller
+                .blueprint_snapshot()
+                .filter(|snapshot| snapshot.graph == context.graph)
+                .and_then(|snapshot| {
+                    self.project_controller
+                        .blueprint_selected_node()
+                        .filter(|id| {
+                            snapshot.document.node(*id).is_some_and(|node| {
+                                node.template == blueprint_editor::NodeTemplate::BeginPlay
+                            })
+                        })
+                })
+        });
         let specs = ::blueprint::builtin_operation_specs();
         let cache = self.project_controller.application_resource_cache();
         let result = self.application_run_ui.tasks.dispatch(move || async move {
@@ -192,7 +254,17 @@ impl CellEditor {
                 if cursor != author_cursor {
                     return Err("运行准备期间作者游标已变化，请重新读取运行来源".into());
                 }
-                let input = if let Some(graph) = graph {
+                let input = if let Some(asset) = scene_preview {
+                    crate::run_input::resolve_asset(
+                        session.as_ref(),
+                        asset,
+                        revision,
+                        crate::run_input::RunReadPolicy::ConfirmedAuthor,
+                        Default::default(),
+                        context.clone(),
+                    )
+                    .await
+                } else if let Some(graph) = graph {
                     crate::run_input::resolve_asset(
                         session.as_ref(),
                         graph.asset,
@@ -218,7 +290,12 @@ impl CellEditor {
                 }
                 context.check(0).map_err(|error| error.to_string())?;
                 let mut prepared = if let Some(graph) = graph {
-                    crate::run_compile::prepare_graph_trial(Arc::new(input), &specs, graph)?
+                    crate::run_compile::prepare_graph_trial_from_entry(
+                        Arc::new(input),
+                        &specs,
+                        graph,
+                        trial_entry,
+                    )?
                 } else {
                     crate::run_compile::prepare_run(Arc::new(input), &specs)?
                 };
@@ -249,7 +326,9 @@ impl CellEditor {
             self.publish_application_start_failure(sequence, error.to_string());
             return Err(error.to_string());
         }
-        self.application_run_ui.status = if graph.is_some() {
+        self.application_run_ui.status = if scene_preview.is_some() {
+            "正在冻结当前场景与依赖…"
+        } else if graph.is_some() {
             "正在冻结当前图与依赖…"
         } else {
             "正在冻结主入口与依赖…"
@@ -303,26 +382,46 @@ impl CellEditor {
                 .push(live.scene_presentation.clear());
         }
         self.application_run_ui.bound_session_generation = None;
+        self.application_run_ui.scene_preview = None;
+        self.application_run_ui.waiting_scene_presentation = false;
         self.application_run_ui.status = "项目运行已终止".into();
         self.publish_application_run_diagnostic(None);
         if self.application_run_ui.view.take().is_some() {
-            self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                self.editor_documents.tabs,
-                |widget| {
-                    if let Some(grid) = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui_components::WorkbenchViewGrid>()
-                    {
-                        grid.close_view(RUN_VIEW);
-                    }
-                },
-            );
+            self.with_workbench_mut(|workbench| {
+                workbench.set_exclusive_body(None);
+            });
             if let Some(outcome) = self
                 .editor_documents
                 .restore_author_after_runtime(&mut self.declarative, &mut self.project_controller)
             {
                 self.apply_project_outcome(outcome);
             }
+        }
+        self.sync_editor_titlebar();
+        let action = self.application_run_ui.previous_focus_action.take();
+        let restored = action
+            .filter(|(asset, _)| {
+                self.project_controller
+                    .active_document()
+                    .is_some_and(|(current, _)| current == *asset)
+            })
+            .and_then(|(_, action)| {
+                self.editor_titlebar.as_ref().and_then(|(id, _)| {
+                    self.declarative
+                        .runtime()
+                        .scene()
+                        .with_widget(*id, |w| {
+                            w.as_any()
+                                .downcast_ref::<crate::titlebar_toolbar::TitlebarToolbar>()
+                                .and_then(|toolbar| toolbar.action_id(action))
+                        })
+                        .flatten()
+                })
+            })
+            .or_else(|| self.application_run_ui.previous_focus.take());
+        self.application_run_ui.previous_focus = None;
+        if let Some(id) = restored {
+            self.declarative.runtime_mut().focus_widget(id);
         }
     }
     fn validate_deferred_application_run(
@@ -683,21 +782,20 @@ impl CellEditor {
         );
         let mut host =
             crate::application_runtime_host::ApplicationRuntimeHost::new(input.clone(), ui_host)?;
-        let bounds = self
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(self.editor_documents.tabs, |widget| widget.bounds())
-            .ok_or("运行工作区未挂载")?;
+        let mut bounds = math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
+        self.with_workbench_mut(|workbench| {
+            let rect = workbench.bounds();
+            bounds = math::Rect::from_min_max(
+                rect.min + Vec2::new(0., workbench.style().title_bar_height.min(rect.height())),
+                rect.max,
+            );
+        });
         for region in ["main", "left", "right"] {
             host.set_region_size(region, Vec2::new(bounds.width(), bounds.height()))
                 .map_err(|error| error.to_string())?;
         }
-        let caption = if input.trial_graph.is_some() {
-            "图试跑"
-        } else {
-            "项目运行"
-        };
+        host.scene_preview = self.application_run_ui.scene_preview.is_some();
+        host.scene_host.gate_effect_presentation = true;
         let mut run = crate::application_run::ApplicationRun::start(input, &mut host)?;
         let debug_lease = if debug_on_start {
             match run.debug_on_start(self.application_run_ui.next_sequence, &mut host) {
@@ -733,37 +831,9 @@ impl CellEditor {
             self.application_run_ui.shared.clone(),
         );
         let id = surface.id();
-        let inserted = self
-            .declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.editor_documents.tabs, |widget| {
-                let grid = widget
-                    .as_any_mut()
-                    .downcast_mut::<eui_components::WorkbenchViewGrid>()
-                    .expect("editor grid");
-                let group = grid
-                    .active_group_key()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| "main".into());
-                if grid.group_count() == 0 {
-                    grid.add_group(&group);
-                }
-                grid.close_view(RUN_VIEW);
-                let inserted = grid.add_view(
-                    &group,
-                    eui_components::WorkbenchView::new(RUN_VIEW, caption, surface).closable(false),
-                );
-                if inserted {
-                    grid.set_active_view(&group, RUN_VIEW);
-                }
-                inserted
-            })
-            .unwrap_or(false);
-        if !inserted {
-            run.stop(&mut host);
-            return Err("运行区域无法挂载，候选已清理".into());
-        }
+        self.with_workbench_mut(|workbench| {
+            workbench.set_exclusive_body(Some(surface));
+        });
         *self.application_run_ui.shared.borrow_mut() = Some(LiveApplicationUi {
             run,
             host,
@@ -857,9 +927,35 @@ impl CellEditor {
             }
             live.scene_presentation_owner = Some(owner);
         }
-        if let Err(error) = live.scene_presentation.encode(frame, live.bounds, &source) {
-            self.application_run_ui.status = format!("运行场景绘制失败：{error}");
-            let _ = live.run.pause();
+        let receipt = source.presentation_receipt();
+        let waiting = source.waiting_animators();
+        match live.scene_presentation.encode(frame, live.bounds, &source) {
+            Err(error) => {
+                self.application_run_ui.status = format!("运行场景绘制失败：{error}");
+                let _ = live.run.pause();
+            }
+            Ok(true) => {
+                live.host.scene_host.effects_presented(receipt);
+                if self.application_run_ui.waiting_scene_presentation {
+                    self.application_run_ui.status =
+                        if live.run.observe().state == RunState::Paused {
+                            "已暂停"
+                        } else if self.application_run_ui.scene_preview.is_some() {
+                            "场景预览中"
+                        } else {
+                            "项目运行中"
+                        }
+                        .into();
+                    self.application_run_ui.waiting_scene_presentation = false;
+                }
+            }
+            Ok(false) => {
+                if waiting > 0 {
+                    self.application_run_ui.status =
+                        "正在准备机械/特效首帧，相关动画等待呈现".into();
+                    self.application_run_ui.waiting_scene_presentation = true;
+                }
+            }
         }
     }
 }

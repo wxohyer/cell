@@ -162,22 +162,22 @@ fn project_definition(
     definition
         .validate(DefinitionLimits::default())
         .map_err(|e| error(ProjectSessionErrorCode::InvalidRequest, format!("{e:?}")))?;
-    let graph =
-        match requested {
-            Some(GraphTarget::Definition {
-                definition: id,
-                graph,
-            }) if id == definition.id => graph,
-            Some(_) => {
-                return Err(error(
-                    ProjectSessionErrorCode::InvalidTarget,
-                    "图引用与所属行为定义不一致",
-                ));
-            }
-            None => definition.graphs.first().map(|g| g.id).ok_or_else(|| {
-                error(ProjectSessionErrorCode::NotFound, "行为定义没有可打开的图")
-            })?,
-        };
+    let graph = match requested {
+        Some(GraphTarget::Definition {
+            definition: id,
+            graph,
+        }) if id == definition.id => graph,
+        Some(_) => {
+            return Err(error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "图引用与所属行为定义不一致",
+            ));
+        }
+        None => definition
+            .main_event_graph
+            .or_else(|| definition.graphs.first().map(|g| g.id))
+            .ok_or_else(|| error(ProjectSessionErrorCode::NotFound, "行为定义没有可打开的图"))?,
+    };
     let data = definition.graph(graph).ok_or_else(|| {
         error(
             ProjectSessionErrorCode::InvalidTarget,
@@ -195,6 +195,47 @@ fn project_definition(
         definition: Some(Arc::new(definition.clone())),
         attachment_slot: None,
     })
+}
+
+#[cfg(test)]
+mod main_event_graph_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn explicit_main_event_canvas_wins_over_first_graph_without_replacing_advanced_selection() {
+        let mut ids = SequenceIdGenerator::new(941_000);
+        let main = ids.generate();
+        let advanced = ids.generate();
+        let mut definition = BlueprintDefinition::new(ids.generate());
+        for graph in [advanced, main] {
+            definition.graphs.push(blueprint_editor::GraphDefinition {
+                id: graph,
+                name: graph.to_string(),
+                locals: Vec::new(),
+                data: blueprint_editor::GraphData::default(),
+            });
+        }
+        definition.main_event_graph = Some(main);
+        let main_target = GraphTarget::Definition {
+            definition: definition.id,
+            graph: main,
+        };
+        let advanced_target = GraphTarget::Definition {
+            definition: definition.id,
+            graph: advanced,
+        };
+        assert_eq!(
+            project_definition(&definition, None).unwrap().graph,
+            main_target
+        );
+        assert_eq!(
+            project_definition(&definition, Some(advanced_target))
+                .unwrap()
+                .graph,
+            advanced_target
+        );
+    }
 }
 
 #[derive(Clone, Debug)]

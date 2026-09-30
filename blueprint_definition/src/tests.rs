@@ -1,5 +1,90 @@
 use crate::*;
-use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
+
+#[test]
+fn main_event_graph_is_explicit_validated_and_remapped_with_its_definition() {
+    let mut ids = SequenceIdGenerator::new(910_000);
+    let graph = ids.generate();
+    let mut definition = BlueprintDefinition::new(ids.generate());
+    definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: "Events".into(),
+        locals: Vec::new(),
+        data: GraphData::default(),
+    });
+    assert_eq!(required_behavior_epoch(&definition), 8);
+    definition.main_event_graph = Some(graph);
+    definition.validate(Default::default()).unwrap();
+    assert_eq!(required_behavior_epoch(&definition), 12);
+    let source = EmbeddedBehavior::<(), ()> {
+        definition,
+        slot: Default::default(),
+    };
+    let map = BehaviorIdentityMap::for_namespace(ids.next_raw(), &source.definition).unwrap();
+    let copy = map.apply(&source).unwrap();
+    assert_eq!(copy.definition.main_event_graph, Some(map.graphs[&graph]));
+    assert_ne!(
+        copy.definition.main_event_graph,
+        source.definition.main_event_graph
+    );
+    let mut invalid = source.clone();
+    invalid.definition.main_event_graph = Some(ids.generate());
+    assert!(invalid.validate(Default::default()).is_err());
+}
+
+#[test]
+fn main_event_graph_keeps_handlers_together_and_callable_scope_separate() {
+    let mut ids = SequenceIdGenerator::new(920_000);
+    let main = ids.generate();
+    let other = ids.generate();
+    let mut definition = BlueprintDefinition::new(ids.generate());
+    for graph in [main, other] {
+        definition.graphs.push(GraphDefinition {
+            id: graph,
+            name: graph.to_string(),
+            locals: Vec::new(),
+            data: GraphData::default(),
+        });
+    }
+    definition.main_event_graph = Some(main);
+    let event = ids.generate();
+    definition.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
+        id: event,
+        name: "Click".into(),
+        parameters: Vec::new(),
+    });
+    let node = NodeData::new(ids.generate(), NodeTemplate::BeginPlay, [0., 0.]);
+    definition.handlers.push(EventHandlerDeclaration {
+        id: ids.generate(),
+        event,
+        graph: other,
+        entry: node.id,
+        target: None,
+        host_event: "behavior.custom".into(),
+    });
+    definition.graphs[1].data.nodes.push(node);
+    assert!(definition.validate(Default::default()).is_err());
+    // The same valid legacy multi-graph definition remains readable without promotion.
+    definition.main_event_graph = None;
+    definition.validate(Default::default()).unwrap();
+    definition.handlers.clear();
+    definition.main_event_graph = Some(main);
+    definition.interfaces.push(InterfaceDeclaration {
+        id: ids.generate(),
+        name: "Fn".into(),
+        kind: InterfaceKind::Function,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        graph: Some(main),
+        variable: None,
+        event: None,
+    });
+    assert!(definition.validate(Default::default()).is_err());
+    definition.interfaces[0].graph = Some(other);
+    definition.validate(Default::default()).unwrap();
+}
 
 #[test]
 fn graph_paths_are_typed_canonical_and_never_alias_legacy_main() {
@@ -39,6 +124,7 @@ fn pure_definition_enforces_global_persistent_identity_and_cumulative_budgets() 
         connections: vec![],
     };
     let mut definition = BlueprintDefinition {
+        main_event_graph: None,
         types: vec![],
         variables: vec![],
         events: vec![],

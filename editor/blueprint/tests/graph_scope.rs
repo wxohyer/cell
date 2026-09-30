@@ -161,6 +161,7 @@ fn schema_two_roundtrip_and_compile_facade_keep_original_identity_and_format() {
     let mut ids = SequenceIdGenerator::new(92000);
     let graph = ids.generate();
     let definition = BlueprintDefinition {
+        main_event_graph: None,
         types: vec![],
         variables: vec![],
         events: vec![],

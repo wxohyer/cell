@@ -204,12 +204,23 @@ impl Widget for AuthorSurfaces {
 }
 
 /// A local-reference form; selection is disposable view state, confirmation is one Command.
+const HOST_PRESETS: [(&str, &str); 7] = [
+    ("读取本地变换", "scene.get_transform"),
+    ("设置完整本地变换", "scene.set_transform"),
+    ("设置启用", "scene.set_active"),
+    ("播放动画", "animator.play"),
+    ("暂停动画", "animator.pause"),
+    ("设置动画进度", "animator.seek"),
+    ("设置动画速度", "animator.set_speed"),
+];
 struct LocalReferenceForm {
     id: WidgetId,
     bounds: Rect,
     label: eui::Label,
     choice: eui::Select,
     add: eui::Button,
+    operation: eui::Select,
+    operation_add: eui::Button,
     canvas: WidgetRef,
 }
 impl LocalReferenceForm {
@@ -217,9 +228,21 @@ impl LocalReferenceForm {
         Self {
             id: WidgetId::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            label: eui::Label::new("局部目标"),
-            choice: eui::Select::new(Vec::new()),
-            add: eui::Button::new("添加引用"),
+            label: eui::Label::new("获取实体"),
+            choice: {
+                let mut choice = eui::Select::new(Vec::new());
+                choice.set_show_search(true);
+                choice
+            },
+            add: eui::Button::new("获取实体"),
+            operation: eui::Select::from_options(
+                HOST_PRESETS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, _))| eui::SelectOption::new(i.to_string(), *label))
+                    .collect(),
+            ),
+            operation_add: eui::Button::new("添加操作"),
             canvas,
         }
     }
@@ -258,8 +281,16 @@ impl Widget for LocalReferenceForm {
             rect.min + Vec2::new(width - button, 0.),
             rect.min + Vec2::new(width, height),
         ));
-        self.canvas.arrange_in_slot(Rect::from_min_max(
+        self.operation.arrange_in_slot(Rect::from_min_max(
             rect.min + Vec2::new(0., height),
+            rect.min + Vec2::new(width - button, height * 2.),
+        ));
+        self.operation_add.arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(width - button, height),
+            rect.min + Vec2::new(width, height * 2.),
+        ));
+        self.canvas.arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(0., height * 2.),
             rect.max,
         ));
     }
@@ -270,12 +301,16 @@ impl Widget for LocalReferenceForm {
         f(&self.label);
         f(&self.choice);
         f(&self.add);
+        f(&self.operation);
+        f(&self.operation_add);
         f(self.canvas.as_ref());
     }
     fn visit_children_mut(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
         f(&mut self.label);
         f(&mut self.choice);
         f(&mut self.add);
+        f(&mut self.operation);
+        f(&mut self.operation_add);
         f(self.canvas.as_mut());
     }
     fn hit_test_behavior(&self) -> eui::HitTestBehavior {
@@ -285,12 +320,16 @@ impl Widget for LocalReferenceForm {
         self.label.is_dirty()
             || self.choice.is_dirty()
             || self.add.is_dirty()
+            || self.operation.is_dirty()
+            || self.operation_add.is_dirty()
             || self.canvas.is_dirty()
     }
     fn mark_clean(&mut self) {
         self.label.mark_clean();
         self.choice.mark_clean();
         self.add.mark_clean();
+        self.operation.mark_clean();
+        self.operation_add.mark_clean();
         self.canvas.mark_clean();
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -324,12 +363,39 @@ impl SpatialAuthorView {
                         .iter()
                         .enumerate()
                         .map(|(index, c)| {
-                            eui::SelectOption::new(format!("local:{index}"), c.0.clone())
+                            eui::SelectOption::new(
+                                format!("local:{index}"),
+                                format!(
+                                    "{} · {}",
+                                    c.0,
+                                    match &c.1.identity {
+                                        cell_semantics::SemanticIdentity::DocumentPath {
+                                            path,
+                                            ..
+                                        } => path.as_str(),
+                                        _ => "",
+                                    }
+                                ),
+                            )
                         })
                         .collect(),
                 );
-                form.add = eui::Button::new("添加引用");
+                form.choice.set_show_search(true);
+                form.add = eui::Button::new("获取实体");
             }
+            form.label.set_text(if !writable {
+                "只读/忙碌"
+            } else if context.is_none() {
+                "请打开逻辑"
+            } else if self.local_choices.is_empty() {
+                "没有自有实体"
+            } else if form.choice.selected().is_none() {
+                "先选择实体"
+            } else {
+                "获取实体"
+            });
+            form.operation_add
+                .set_enabled(writable && context.is_some() && form.operation.selected().is_some());
             form.add
                 .set_enabled(writable && context.is_some() && form.choice.selected().is_some());
         };
@@ -342,6 +408,28 @@ impl SpatialAuthorView {
                 .scene_mut()
                 .with_widget_mut_preserving_structure(self.local_form, update);
         }
+    }
+    pub fn host_preset_action(
+        &self,
+        ui: &eui::DeclarativeUi,
+        action: &eui::UiAction,
+    ) -> Option<(crate::blueprint_actions::BlueprintEditContext, &'static str)> {
+        if self.surface.get() != SceneAuthorSurface::Logic
+            || action.kind != eui::UiActionKind::Activated
+        {
+            return None;
+        }
+        let index = ui
+            .runtime()
+            .scene()
+            .with_widget(self.local_form, |w| {
+                let form = w.as_any().downcast_ref::<LocalReferenceForm>()?;
+                (form.operation_add.id() == action.source)
+                    .then(|| form.operation.selected())
+                    .flatten()
+            })
+            .flatten()?;
+        Some((self.local_context?, HOST_PRESETS.get(index)?.1))
     }
     pub fn local_reference_action(
         &self,

@@ -12,6 +12,7 @@ pub struct RuntimeSceneState {
     local: BTreeMap<ProjectedEntityId, (SceneTransform, bool)>,
     animator_entities: BTreeMap<ProjectedComponentId, ProjectedEntityId>,
     animators: BTreeMap<ProjectedComponentId, AnimatorPlayback>,
+    presentation_waiting: std::collections::BTreeSet<ProjectedComponentId>,
     clock: PlaybackGroup,
     effects: SceneEffects,
     projection: SceneProjection,
@@ -146,6 +147,7 @@ impl RuntimeSceneState {
             local,
             animator_entities,
             animators,
+            presentation_waiting: Default::default(),
             clock,
             overrides: Default::default(),
             effects: Default::default(),
@@ -330,6 +332,25 @@ impl RuntimeSceneState {
             Ok(true)
         })
     }
+    /// GUI-only first-presentation gate for explicitly Animator-bound effects.
+    /// Unrelated clocks and animations continue; headless hosts never enable it.
+    pub fn defer_effect_animators_until_presented(&mut self) -> Result<(), String> {
+        self.presentation_waiting = self
+            .source
+            .effect_instances()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|instance| instance.binding.enabled)
+            .filter_map(|instance| instance.animator)
+            .collect();
+        Ok(())
+    }
+    pub fn waiting_presentation_animators(&self) -> usize {
+        self.presentation_waiting.len()
+    }
+    pub fn effects_presented(&mut self) {
+        self.presentation_waiting.clear();
+    }
     pub fn advance(&mut self, elapsed: f64) -> Result<bool, String> {
         if !elapsed.is_finite() || elapsed < 0. {
             return Err("运行时间必须为非负有限数".into());
@@ -343,6 +364,9 @@ impl RuntimeSceneState {
                 .advance(elapsed)
                 .map_err(|e| e.to_string())?;
             for (&id, a) in &mut candidate.animators {
+                if candidate.presentation_waiting.contains(&id) {
+                    continue;
+                }
                 if candidate
                     .projection
                     .entities
@@ -460,6 +484,34 @@ impl RuntimeSceneState {
 mod effect_fit_tests {
     use super::*;
 
+    #[test]
+    fn presentation_wait_holds_only_effect_animator_without_catchup_or_cross_instance_state() {
+        let fixture = crate::scene_effects::tests::fixture(true, true);
+        let source = Arc::new(fixture.snapshot);
+        let mut a = RuntimeSceneState::new(source.clone()).unwrap();
+        let mut b = RuntimeSceneState::new(source).unwrap();
+        let id = *a.animators.keys().next().unwrap();
+        let before = a.animator(id).unwrap().sample();
+        a.defer_effect_animators_until_presented().unwrap();
+        assert!(a.presentation_waiting.contains(&id));
+        a.advance(0.5).unwrap();
+        b.advance(0.5).unwrap();
+        assert_eq!(a.animator(id).unwrap().sample(), before);
+        assert_ne!(b.animator(id).unwrap().sample(), before);
+        assert_eq!(
+            a.sample(),
+            b.sample(),
+            "unrelated Scene clock keeps advancing"
+        );
+        a.effects_presented();
+        a.advance(0.125).unwrap();
+        assert_eq!(a.animator(id).unwrap().sample().seconds, 0.125);
+        assert_eq!(b.animator(id).unwrap().sample().seconds, 0.5);
+        a.pause();
+        let stopped = a.animator(id).unwrap().sample();
+        a.advance(1.).unwrap();
+        assert_eq!(a.animator(id).unwrap().sample(), stopped);
+    }
     #[test]
     fn runtime_samples_current_effect_frame_without_editor_whole_cycle_fit() {
         let fixture = crate::scene_effects::tests::fixture(true, true);

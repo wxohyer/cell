@@ -608,6 +608,8 @@ pub(super) fn handler(
     let g = graph(def, ids, event_name);
     let event = ids.generate();
     def.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
         id: event,
         name: event_name.into(),
         parameters: vec![],

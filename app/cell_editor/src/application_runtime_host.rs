@@ -19,6 +19,7 @@ use std::{
 
 pub(crate) struct ApplicationRuntimeHost {
     input: Arc<PreparedRunInput>,
+    pub(crate) scene_preview: bool,
     ui: RuntimeUiHost,
     pub(crate) scene_host: RuntimeSceneHost,
     owners: BTreeMap<OwnerHandle, (OwnerKind, Option<OwnerHandle>)>,
@@ -46,6 +47,7 @@ impl ApplicationRuntimeHost {
         }
         Ok(Self {
             input,
+            scene_preview: false,
             ui,
             scene_host,
             owners: BTreeMap::new(),
@@ -724,6 +726,14 @@ impl HostDispatcher for ApplicationRuntimeHost {
         operation: HostOperation,
         arguments: HostValues,
     ) -> Result<HostTaskHandle, String> {
+        if self.scene_preview
+            && matches!(
+                operation,
+                HostOperation::SceneLoad | HostOperation::SceneReplace
+            )
+        {
+            return Err("场景预览不允许切换全局场景；请使用运行项目".into());
+        }
         if self.ui.operation_spec(operation).is_some() {
             self.ui.begin_task(scope, call, operation, arguments)
         } else {

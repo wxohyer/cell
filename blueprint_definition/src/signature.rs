@@ -502,7 +502,14 @@ pub fn uses_program_features(definition: &BlueprintDefinition) -> bool {
             .any(|i| matches!(i.kind, InterfaceKind::Function | InterfaceKind::Task))
 }
 pub fn required_behavior_epoch(definition: &BlueprintDefinition) -> u32 {
-    if uses_reuse_features(definition) {
+    if definition.main_event_graph.is_some()
+        || definition
+            .events
+            .iter()
+            .any(|e| e.host_event.is_some() || e.entry.is_some())
+    {
+        12
+    } else if uses_reuse_features(definition) {
         11
     } else if uses_public_interface_features(definition) {
         10
@@ -517,6 +524,14 @@ pub fn required_behavior_epoch(definition: &BlueprintDefinition) -> u32 {
 /// Existing local Function/Task declarations and their old many-port signatures
 /// remain M3; only cross-owner imports/new nominal facts raise this floor.
 pub fn uses_reuse_features(definition: &BlueprintDefinition) -> bool {
+    if definition.main_event_graph.is_some()
+        || definition
+            .events
+            .iter()
+            .any(|e| e.host_event.is_some() || e.entry.is_some())
+    {
+        return true;
+    }
     if definition.graphs.iter().any(|g| {
         !g.locals.is_empty()
             || g.data.nodes.iter().any(|n| {

@@ -128,6 +128,51 @@ pub fn apply(
     let mut document = decode_program(bytes)?;
     let oldsource = resolve(&document, descriptors)?;
     let before = snapshot(asset, revision, &document, oldsource.as_ref())?;
+    if request.operation.as_str() == "behavior.main_event_graph_normalize"
+        && let Some(definition) = document.attachment.inline_definition_mut()
+        && !definition
+            .handlers
+            .iter()
+            .any(|handler| handler.host_event == "blueprint.ready" && handler.target.is_none())
+        && !definition
+            .handlers
+            .iter()
+            .any(|handler| handler.graph == document.main_graph)
+        && !definition
+            .interfaces
+            .iter()
+            .any(|interface| interface.graph == Some(document.main_graph))
+    {
+        let entries: Vec<_> = definition
+            .graph(document.main_graph)
+            .unwrap()
+            .nodes
+            .iter()
+            .filter(|node| node.enabled && node.template == NodeTemplate::BeginPlay)
+            .map(|node| node.id)
+            .collect();
+        if let [entry] = entries.as_slice() {
+            // Preserve the exact legacy startup rule before adding any handlers
+            // to its graph. New declarations and the conversion publish together.
+            use cell_id::IdGeneratorExt;
+            let event = cell_id::SystemIdGenerator.generate();
+            definition.events.push(EventDeclaration {
+                host_event: None,
+                entry: None,
+                id: event,
+                name: "Blueprint ready".into(),
+                parameters: Vec::new(),
+            });
+            definition.handlers.push(EventHandlerDeclaration {
+                id: cell_id::SystemIdGenerator.generate(),
+                event,
+                graph: document.main_graph,
+                entry: *entry,
+                target: None,
+                host_event: "blueprint.ready".into(),
+            });
+        }
+    }
     let result = attachment_authoring::apply_attachment_request_with_sources(
         asset.into_raw(),
         revision,
@@ -146,7 +191,22 @@ pub fn apply(
         .map(|s| &s.definition)
         .or_else(|| document.attachment.inline_definition())
         .unwrap();
-    if definition.graph(document.main_graph).is_none() {
+    if let Some(main) = definition.main_event_graph {
+        if document.main_graph != main
+            && !matches!(
+                request.operation.as_str(),
+                "behavior.source_set" | "behavior.main_event_graph_normalize"
+            )
+        {
+            return Err(fail(
+                "program main graph differs from the definition event canvas; explicitly rebind the source",
+            ));
+        }
+        if document.main_graph != main {
+            document.legacy_view = None;
+        }
+        document.main_graph = main;
+    } else if definition.graph(document.main_graph).is_none() {
         document.main_graph = definition
             .graphs
             .first()
@@ -202,6 +262,14 @@ pub fn relations(
     if definition.graph(document.main_graph).is_none() {
         return Err(fail("resolved main graph missing"));
     }
+    if definition
+        .main_event_graph
+        .is_some_and(|main| main != document.main_graph)
+    {
+        return Err(fail(
+            "resolved main graph differs from the definition event canvas",
+        ));
+    }
     if matches!(document.attachment.source, BehaviorSource::Shared { .. }) {
         public_interface::validate_interface_imports_template_parts(
             definition,
@@ -232,6 +300,19 @@ pub fn empty(asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         cell_id::NamespacedIdGenerator::new(asset.into_raw())
             .derive("behavior/schema4/default-slot"),
     )?)
+}
+pub fn empty_in_main_event_mode(asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+    let mut document = BlueprintProgramDocument::from_legacy(
+        definition_document::empty_definition(asset.into_raw()),
+        cell_id::NamespacedIdGenerator::new(asset.into_raw())
+            .derive("behavior/schema4/default-slot"),
+    )?;
+    document
+        .attachment
+        .inline_definition_mut()
+        .unwrap()
+        .main_event_graph = Some(document.main_graph);
+    encode_program(&document)
 }
 pub fn migrate(
     asset: AssetId,

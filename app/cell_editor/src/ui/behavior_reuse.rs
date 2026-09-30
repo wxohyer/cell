@@ -22,7 +22,7 @@ pub(super) struct BehaviorReuseUi {
     slot_lease: Option<slots::SlotLease>,
     slot_sequence: u64,
     slot_status: String,
-    shared_library: Option<db::AssetId>,
+    shared_library: Option<cell_project::ProjectDomainAssetReference>,
     slot_projection: Option<slots::SlotRead>,
     source_parameter_asset: Option<db::AssetId>,
     source_parameters: std::collections::BTreeMap<
@@ -319,8 +319,7 @@ impl CellEditor {
                 ready,
             );
         }
-        let can_open = enabled
-            && !self.project_controller.has_pending_operation()
+        let can_open = !self.project_controller.has_pending_operation()
             && self.behavior_reuse.shared_library.is_some()
             && self
                 .behavior_reuse
@@ -951,7 +950,13 @@ impl CellEditor {
                 let source = self
                     .behavior_reuse
                     .shared_library
+                    .clone()
                     .ok_or("当前宿主不是共享来源")?;
+                if let Some(pin) = source.pinned_revision {
+                    self.behavior_reuse.library_status = format!(
+                        "实例使用固定版本 {pin}；此操作明确打开共享库当前版本，查看原事件请用 Inspector 来源入口"
+                    );
+                }
                 if self.behavior_reuse.library_tasks.is_pending() {
                     return Err("来源读取尚未完成".into());
                 }
@@ -972,7 +977,7 @@ impl CellEditor {
                 self.behavior_reuse.library_read = Some(LibraryRead {
                     lease,
                     session,
-                    phase: LibraryPhase::Navigate(source),
+                    phase: LibraryPhase::Navigate(source.asset),
                     assets: Default::default(),
                     choices: vec![],
                     pages: 0,

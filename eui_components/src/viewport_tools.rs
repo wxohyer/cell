@@ -18,6 +18,7 @@ pub struct ViewportTools {
     overlay: OverlayPanel,
     layer_id: WidgetId,
     panel_id: WidgetId,
+    secondary_panels: Vec<WidgetId>,
     content_id: WidgetId,
     transform_generation: u64,
     last_error: Option<LayoutError>,
@@ -50,13 +51,15 @@ impl ViewportTools {
             overlay,
             layer_id,
             panel_id,
+            secondary_panels: Vec::new(),
             content_id,
             transform_generation: 0,
             last_error: None,
         })
     }
     /// Uses the application's declared AnchorPanel as the sole interaction layer.
-    /// Exactly one FloatingToolPanel supplies the movable primary toolbar; all
+    /// The first FloatingToolPanel supplies the primary toolbar; additional named
+    /// floating panels retain independent placement. All
     /// other children keep their declared anchor slots and input behavior.
     pub fn from_tool_layer(content: WidgetRef, layer: WidgetRef) -> Result<Self, LayoutError> {
         if content.layout_support() != LayoutSupport::Slot {
@@ -65,7 +68,7 @@ impl ViewportTools {
                 "ViewportTools requires exact slot arrangement",
             ));
         }
-        let panel_id = {
+        let (panel_id, secondary_panels) = {
             let anchor = layer
                 .as_any()
                 .downcast_ref::<AnchorPanel>()
@@ -77,13 +80,7 @@ impl ViewportTools {
                 .next()
                 .ok_or_else(|| LayoutError::new("tool-layer", "missing FloatingToolPanel"))?
                 .id();
-            if panels.next().is_some() {
-                return Err(LayoutError::new(
-                    "tool-layer",
-                    "multiple FloatingToolPanel children",
-                ));
-            }
-            panel_id
+            (panel_id, panels.map(|panel| panel.id()).collect::<Vec<_>>())
         };
         let content_id = content.id();
         let layer_id = layer.id();
@@ -99,6 +96,7 @@ impl ViewportTools {
             overlay,
             layer_id,
             panel_id,
+            secondary_panels,
             content_id,
             transform_generation: 0,
             last_error: None,
@@ -176,6 +174,22 @@ impl ViewportTools {
             .downcast_mut()
             .unwrap()
     }
+    pub fn secondary_panel(&self, id: WidgetId) -> Option<&FloatingToolPanel> {
+        if !self.secondary_panels.contains(&id) {
+            return None;
+        }
+        self.layer()
+            .children()
+            .find(|w| w.id() == id)?
+            .as_any()
+            .downcast_ref()
+    }
+    pub fn secondary_panel_mut(&mut self, id: WidgetId) -> Option<&mut FloatingToolPanel> {
+        if !self.secondary_panels.contains(&id) {
+            return None;
+        }
+        self.layer_mut().child_mut(id)?.as_any_mut().downcast_mut()
+    }
     pub fn snapshot(&self) -> FloatingToolPanelState {
         self.panel().snapshot()
     }
@@ -200,6 +214,12 @@ impl ViewportTools {
             let content = self.content_id;
             // Existing bounds have already passed positioned-layout validation.
             let _ = self.panel_mut().set_viewport(content, bounds, generation);
+            for id in self.secondary_panels.clone() {
+                let _ = self
+                    .secondary_panel_mut(id)
+                    .unwrap()
+                    .set_viewport(content, bounds, generation);
+            }
         }
     }
     pub fn last_layout_error(&self) -> Option<&LayoutError> {
@@ -213,6 +233,12 @@ impl ViewportTools {
         panel.set_viewport(content_id, rect, generation)?;
         let slot = panel.anchor_slot();
         self.layer_mut().set_slot(panel_id, slot)?;
+        for id in self.secondary_panels.clone() {
+            let panel = self.secondary_panel_mut(id).unwrap();
+            panel.set_viewport(content_id, rect, generation)?;
+            let slot = panel.anchor_slot();
+            self.layer_mut().set_slot(id, slot)?;
+        }
         self.overlay.arrange_checked(rect)?;
         self.last_error = None;
         Ok(())

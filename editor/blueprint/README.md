@@ -223,3 +223,7 @@ Delay 的回边也可与启动入口汇入同一执行输入。执行输出只�
 正文与片段加载严格拒绝重复边、执行输出分叉和数据输入多源，不会静默删边。
 保存并不要求运行图完成；实际循环仍受 Program invocation 的总预算及每帧 slice 约束。
 旧单入口编译门面保留原循环限制，正式多入口 Program 支持 Delay 续体回边。
+
+## 主事件图与人工入口
+
+App 使用 `main_event_authoring` Adapter；新建 UI/Scene/Blueprint 行为共用稳定主事件画布，多个入口按各自执行路径和数据闭包校验参数。旧行为保留原图，显式归并才能写入主图事实（epoch12）。规范化保留原事件/端口/节点身份；共享零端口 Task 可显式保留任务图并创建调用入口，其他混合作用域拒绝。GUI 与无窗口调用共用 `behavior.main_event_graph_normalize`、`event_handler_bind`、`handler_remove`、`host_node_create`。界面普通导航不写历史。

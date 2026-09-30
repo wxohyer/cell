@@ -695,6 +695,8 @@ fn ui_field_input(app: &mut CellEditor, wanted: &str) -> WidgetId {
 fn titlebar_ui_logic_navigation_is_view_only_and_retires_surface_zoom_leases() {
     use ui_editor_frontend::author_view::UiAuthorSurface;
     let (_temp, mut app, _) = fixture();
+    // Keep the legacy two-graph scenario to exercise cross-graph lease retirement.
+    app.project_controller.use_legacy_ui_authoring_for_test();
     let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
     open(&mut app, ui);
     let snapshot = app.project_controller.ui_snapshot().unwrap();
@@ -706,6 +708,7 @@ fn titlebar_ui_logic_navigation_is_view_only_and_retires_surface_zoom_leases() {
         revision: snapshot.document_revision,
         target: None,
         host_event: "ui.mount".into(),
+        action: ui_editor_frontend::author_view::UiEventHandlerAction::Ensure,
     };
     let outcome = app.project_controller.ui_ensure_event_handler(&intent);
     settle(&mut app, Some(outcome));
@@ -722,6 +725,7 @@ fn titlebar_ui_logic_navigation_is_view_only_and_retires_surface_zoom_leases() {
         revision: snapshot.document_revision,
         target: None,
         host_event: "ui.unmount".into(),
+        action: ui_editor_frontend::author_view::UiEventHandlerAction::Ensure,
     };
     let outcome = app
         .project_controller
@@ -1129,24 +1133,17 @@ fn stopping_run_workspace_restores_a_matching_author_document_owner() {
     wait_graph_trial(&mut app);
     open(&mut app, second);
     open(&mut app, first);
-    app.declarative
-        .runtime_mut()
-        .scene_mut()
-        .with_widget_mut(app.editor_documents.tabs, |w| {
-            let grid = w
-                .as_any_mut()
-                .downcast_mut::<eui_components::WorkbenchViewGrid>()
-                .unwrap();
-            let group = grid
-                .snapshot()
-                .groups
-                .iter()
-                .find(|g| g.view_order.iter().any(|view| view == "application-run"))
+    assert!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |w| w
+                .as_any()
+                .downcast_ref::<eui_components::Workbench>()
                 .unwrap()
-                .key
-                .clone();
-            grid.set_active_view(&group, "application-run");
-        });
+                .has_exclusive_body())
+            .unwrap()
+    );
     let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
     app.process_frame(frame, Vec2::new(1440., 1000.));
     let stop = action_id(&mut app, PrimaryAction::ApplicationStop);

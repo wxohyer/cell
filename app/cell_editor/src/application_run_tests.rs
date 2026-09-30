@@ -156,6 +156,8 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
     ];
     definition.graphs[0].data.connections = wires;
     definition.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
         id: event,
         name: "Ready".into(),
         parameters: vec![],

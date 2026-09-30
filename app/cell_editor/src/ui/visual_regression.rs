@@ -76,7 +76,10 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
                 if let Some(outcome) = app.project_controller.poll_async() {
                     break outcome;
                 }
-                assert!(std::time::Instant::now() < deadline, "visual fixture task timed out");
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "visual fixture task timed out"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(1));
             };
             assert!(outcome.error_code.is_none(), "{outcome:?}");
@@ -481,14 +484,44 @@ fn capture_scene_viewport_environment_gpu() {
             settle(&mut app, Some(result));
             capture(&mut app, &ctx, &info, "/tmp/cell-scene-transform-inspector", "Compact Transform Inspector with in-field axis labels, degree units and header controls.", false).await;
             if std::env::var_os("CELL_SCENE_INSPECTOR_ONLY").is_some() {
-                let component = app.project_controller.scene_snapshot().unwrap().scene.components.values()
-                    .find(|component| matches!(component.kind, cell_3d::document::SceneComponentKind::PrefabInstance { .. }))
-                    .unwrap().id;
-                let group = app.scene_ui.component_control_id(component, "scene-component-group").unwrap();
-                app.declarative.runtime_mut().scene_mut().with_widget_mut(group, |widget| {
-                    widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap().set_active_keys(std::iter::empty::<&str>());
-                });
-                capture(&mut app, &ctx, &info, "/tmp/cell-scene-component-collapsed", "Only PrefabInstance collapsed; Transform and component identity retained.", false).await;
+                let component = app
+                    .project_controller
+                    .scene_snapshot()
+                    .unwrap()
+                    .scene
+                    .components
+                    .values()
+                    .find(|component| {
+                        matches!(
+                            component.kind,
+                            cell_3d::document::SceneComponentKind::PrefabInstance { .. }
+                        )
+                    })
+                    .unwrap()
+                    .id;
+                let group = app
+                    .scene_ui
+                    .component_control_id(component, "scene-component-group")
+                    .unwrap();
+                app.declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(group, |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<eui::Collapse>()
+                            .unwrap()
+                            .set_active_keys(std::iter::empty::<&str>());
+                    });
+                capture(
+                    &mut app,
+                    &ctx,
+                    &info,
+                    "/tmp/cell-scene-component-collapsed",
+                    "Only PrefabInstance collapsed; Transform and component identity retained.",
+                    false,
+                )
+                .await;
             }
             let save = app.project_controller.scene_save();
             settle(&mut app, Some(save));

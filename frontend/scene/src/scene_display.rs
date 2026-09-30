@@ -65,6 +65,14 @@ impl DisplayIntent {
         Ok(request)
     }
 }
+pub fn default_panel_state() -> eui_components::FloatingToolPanelState {
+    eui_components::FloatingToolPanelState {
+        corner: eui_components::FloatingToolCorner::TopRight,
+        offset: [-14., 132.],
+        direction: eui_components::FloatingToolDirection::Vertical,
+        ..Default::default()
+    }
+}
 pub struct DisplayControls {
     template: TemplateInstance,
     panel: WidgetId,
@@ -83,6 +91,9 @@ pub struct DisplayControls {
     shadow_status: WidgetId,
 }
 impl DisplayControls {
+    pub fn panel_id(&self) -> WidgetId {
+        self.panel
+    }
     pub fn new() -> (WidgetRef, Self) {
         Self::new_with_theme(&Theme::default())
     }

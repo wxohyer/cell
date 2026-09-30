@@ -99,6 +99,17 @@ pub enum UiAuthorSurface {
     Logic,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum UiEventHandlerAction {
+    #[default]
+    Ensure,
+    Unbind,
+    Bind(cell_semantics::SemanticRef),
+    BindEntry {
+        event: cell_semantics::SemanticRef,
+        entry: cell_semantics::SemanticRef,
+    },
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiEventHandlerIntent {
     pub project: db::ProjectId,
@@ -108,11 +119,18 @@ pub struct UiEventHandlerIntent {
     pub revision: u64,
     pub target: Option<UiNodeId>,
     pub host_event: String,
+    pub action: UiEventHandlerAction,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiBehaviorEvent {
     pub has_handler: bool,
+    pub shared_source: bool,
+    pub candidates: Vec<(
+        String,
+        cell_semantics::SemanticPath,
+        Option<cell_semantics::SemanticPath>,
+    )>,
     pub host_event: String,
     pub target: Option<UiNodeId>,
     pub needs_migration: bool,
@@ -331,6 +349,11 @@ fn behavior_events(document: &LayoutDocument, target: Option<UiNodeId>) -> Vec<U
                 Some(SemanticValue::Bool(true))
             );
             Some(UiBehaviorEvent {
+                shared_source: document
+                    .attachment
+                    .as_ref()
+                    .is_some_and(|a| a.inline_definition().is_none()),
+                candidates: ui_editor::behavior::event_reuse_paths(document, &host_event, target),
                 has_handler: ui_editor::behavior::event_handler_graph(
                     document,
                     &host_event,
@@ -485,7 +508,10 @@ impl UiAuthorViews {
             .into_iter()
             .find(|event| event.host_event == intent.host_event)
             .ok_or("目标不支持该事件")?;
-        if !event.has_handler && (state.read_only || state.busy) {
+        if (intent.action != UiEventHandlerAction::Ensure
+            || !event.has_handler && !event.shared_source)
+            && (state.read_only || state.busy)
+        {
             return Err("当前界面不可创建处理逻辑".into());
         }
         if !event.has_handler && event.needs_migration {

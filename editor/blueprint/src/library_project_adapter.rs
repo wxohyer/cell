@@ -2,6 +2,7 @@
 //! contain the host Widget/entity identity.
 use crate::behavior::*;
 use crate::*;
+use cell_id::IdGeneratorExt;
 use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainDescriptors,
     ProjectDomainRelationCheck, ProjectDomainSchema, ProjectErrorCode,
@@ -147,10 +148,16 @@ impl BehaviorHost<cell_project::ProjectDomainAssetReference, BindingId> for Libr
             .collect())
     }
 }
-pub struct BlueprintLibraryProjectAdapter;
+pub struct BlueprintLibraryProjectAdapter {
+    main_events: bool,
+}
 impl BlueprintLibraryProjectAdapter {
+    pub fn main_event_authoring() -> Self {
+        Self { main_events: true }
+    }
+
     pub fn new() -> Self {
-        Self
+        Self { main_events: false }
     }
     fn view_body(
         &self,
@@ -297,11 +304,11 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
         *kind == library_document::library_asset_kind()
     }
     fn minimum_project_epoch(&self) -> u32 {
-        11
+        if self.main_events { 12 } else { 11 }
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
-        library_document::decode_library(bytes)?;
-        Ok(11)
+        let document = library_document::decode_library(bytes)?;
+        Ok(crate::required_behavior_epoch(&document.definition).max(11))
     }
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         let definition = crate::behavior::deterministic_initial_behavior::<
@@ -528,13 +535,43 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
             document: Some(asset.into_raw()),
             library: &document,
         };
-        let applied = apply_behavior_request(
-            asset.into_raw(),
-            revision,
-            Some(&self.view_body(&document)),
-            request,
-            &host,
-        )?;
+        let mut body = self.view_body(&document);
+        if self.main_events
+            && request.operation.as_str() == "behavior.event_handler_ensure"
+            && body.definition.main_event_graph.is_none()
+            && body.definition.handlers.is_empty()
+        {
+            let empty: Vec<_> = body
+                .definition
+                .graphs
+                .iter()
+                .filter(|graph| {
+                    graph.data.nodes.is_empty()
+                        && graph.locals.is_empty()
+                        && !body
+                            .definition
+                            .interfaces
+                            .iter()
+                            .any(|i| i.graph == Some(graph.id))
+                })
+                .map(|graph| graph.id)
+                .collect();
+            let main = if empty.len() == 1 {
+                empty[0]
+            } else {
+                let id = cell_id::SystemIdGenerator.generate();
+                body.definition.graphs.push(GraphDefinition {
+                    id,
+                    name: "主事件图".into(),
+                    locals: vec![],
+                    data: GraphData::default(),
+                });
+                id
+            };
+            body.definition.main_event_graph = Some(main);
+        }
+        let applied =
+            apply_behavior_request(asset.into_raw(), revision, Some(&body), request, &host)?;
         document.definition = applied
             .behavior
             .ok_or_else(|| error("Library body cannot be removed by host action"))?

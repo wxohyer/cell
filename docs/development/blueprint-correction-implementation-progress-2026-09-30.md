@@ -8,10 +8,10 @@
 | --- | --- | --- |
 | 基线与中文提交约定 | 已提交约定，完整作者备份已导出 | `4cac4fb8`；只读 ProjectSession 导出修订719的81资源包，包含 Scene119 未保存内容 |
 | 同图多事件参数作用域 | 源码及无窗口运行回归通过 | Blueprint Editor 全包 118 通过，0 失败；其中 program_compiler 25 通过，新增 5 项；wasm 检查通过 |
-| 主事件图创建、格式和转换 | 尚未实施 | 继续沿用现有正文，尚未新增主图事实或迁移原工程 |
+| 主事件图创建、格式和转换 | 已实现，隔离工程保存重开通过 | epoch12；UI8图变为主图＋原任务图，Scene2图变为1图，保留原Node/Pin及声明 |
 | 当前双发动机用例启动故障 | 已定位并恢复启动 | ForEach 与两个 CallTask 未配置且启用，导致依赖 UI 编译失败；真实运行已恢复 Ready，暂停后的双面板和模型画面已确认 |
 | 运行时整周期特效取景扫描 | 窄修与回归通过，完整流畅性仍未验收 | Scene View46通过/1既有忽略，App运行调用方50通过，完整App wasm检查通过；新采样无旧扫描热点，运行期间原生读取仍慢 |
-| Inspector 简化、Scene Preview、布局与就绪依赖 | 尚未实施 | 不将前述窄修记为整个计划完成 |
+| 人工入口、Scene Preview、布局与首帧门控 | 代码及相关回归通过，原生交互待完成 | App609通过/22既有忽略；前端697通过/4既有忽略；完整wasm通过。Mac锁屏阻止新包窗口读取 |
 
 ## 只读基线
 
@@ -66,3 +66,41 @@ cargo check --locked -p blueprint_editor --target wasm32-unknown-unknown
 可恢复内容保存到 `/Volumes/App/Cell Projects/Backups/蓝图修正-2026-09-30-修订719/qa-author-baseline.cellpack`，同目录含两份完整作者正文及版本摘要。资源包保留当前已确认作者内容与依赖，不冒充原项目历史、偏好及入口配置的完整克隆。后续验证项目导入仍需正式命令、身份映射和入口设置。
 
 本机原始证据位于 `/tmp/cell-stage0-baseline/`，编译与测试日志为 `/tmp/blueprint-correction-*.log`。这些临时文件不保证长期保留，上述正文保留此次结论及限制。
+
+
+## 2026-10-01 联合实现与回归
+
+本版新增稳定 `main_event_graph` 以及事件保留合同 `host_event/entry`，格式门槛为 Project epoch12 / Intent10。旧字段为空时保留旧 wire；旧正文不会因打开、保存、导航而自动归并。新 UI/Scene/Blueprint/Library 采用同一主画布作者模式，函数/任务图继续独立。
+
+`behavior.main_event_graph_normalize` 明确指定原有主图，一次正式命令归并事件。普通合图保留 Node、Pin、连接和声明身份，按组平移保持相对位置。原 UI 的 Mounted 与 RefreshOnce 任务共图，不能直接迁移：显式 `wrap_tasks` 保留原任务图和主体，原事件入口移到主图，通过新 CallTask 调用；原任务分配新入口并重写对应出边。其他混合作用域、非零端口和跨图局部变量仍拒绝。保留任务图不列入整图重写映射，其节点变更单独记录。
+
+Inspector 提供创建、兼容绑定、打开和解除绑定。主画布中的孤立入口保留合同与 Port，能够重新绑定。候选按真实控件 payload 筛选，选择键含作者修订；Shared 正文导航至实际来源，固定版本经 `read_saved_author_document` 进入独立只读画布，不绑定作者 Inspector。宿主 Slot 与 Library 正文分开，必需 Slot 不被清空。新增变量表单使用正式 variable_create/set/delete；复合默认值保留原值，普通默认值只开放四类简单输入。
+
+Scene Logic 提供按名称/ID 搜索自有实体、明确选择及禁用原因，并提供七项现有 Host 操作预设，一次命令创建且配置节点。UI Logic 补齐同一蓝图网格编码。图试跑按选中零参数入口启动，同入口多 Handler 去重，只执行一次；有参数事件需要实际控件输入。
+
+场景行为预览冻结当前 Scene 及依赖，复用 ApplicationRun，不修改 main，拒绝全局 SceneLoad/SceneReplace。运行表面采用 Workbench 独占正文，准备阶段有独立停止租约，停止恢复文档布局及等价工具栏焦点。个人显示面板作为 secondary FloatingToolPanel，可拖动、折叠、隐藏和找回；偏好经原 user-state 端口保存，快速切项目时消费旧读回执后读取新项目。
+
+首次呈现使用窄门控：GUI 仅暂留显式特效时钟所关联 Animator 的相位，不冻结其他时钟。成功 GPU 编码后必须匹配 Run、sample epoch、全部资源来源及有效视口，运行 Host 再核验 active Owner、render epoch 与本次实际 root/children，才能释放。旧图、零尺寸、绘制失败或其他未呈现 Scene 不能当作回执。等待有明确状态文案，停止退役状态。通用资源依赖 DAG 留下一版。
+
+### 隔离工程与转换证据
+
+通过正式 Create / MigrateDomains / sealed resource-package import / SetEntrypoint 建立 `/Volumes/App/Cell Projects/cell-blueprint-correction-qa-2026-10-01-v2.cell`。包导入发现并修复合法公开 Task 自引用被通用 DAG 拒绝的问题，提交 `fbe0ff8e`。原转换图环仍拒绝，领域关系继续校验 UI 递归组合。
+
+隔离工程 ProjectRevision10 已保存并以只读会话重开，两个正文逐字节一致。UI 从8图到2图（主事件画布＋原任务图），62节点66边7 Handler；原60节点全部保留，增加两个明确的任务入口/调用节点。Scene 从2图到1图，22节点28边1 Handler。原工程 Scene119 未被保存或覆盖。
+
+转换清单 `/tmp/blueprint-correction-normalization-report.json` 记录身份、图映射与 Task 特例。临时工具只通过正式 Project ports 操作隔离工程，不成为正式写通道。
+
+### 当前验证结果
+
+- `cargo test --locked -p blueprint_definition -p blueprint_editor -p ui_editor`：256通过、0失败；随后 Library 首次事件主图补充回归使核心合计257通过。
+- `cargo test --locked -p blueprint_editor_frontend -p ui_editor_frontend -p scene_editor_frontend -p eui_components -p scene_view`：697通过、0失败、4既有忽略。
+- `cargo test --locked -p cell_project --test resource_package --test import_graph`：11通过、0失败，含自引用复制、保存重开及原转换图环拒绝。
+- `cargo test --locked -p cell_editor --lib`：609通过、0失败、22既有忽略。嵌套子进程单测不重复累计。
+- 完整 `cell_editor` wasm检查通过；环境检查确认LFS实体化；文档、依赖边界与diff检查通过。修正过程中曾有失败，以上为后续通过的最终日志，不将早期失败日志计为通过。
+
+新的隔离 release 包为 `target/blueprint-correction-v2-qa/Cell Editor.app`，Bundle ID `dev.cell.blueprint-correction-v2-qa`，Startup 指向上述隔离工程。源码和运行包已构建，2026-10-01窗口工具报告 Mac 锁屏且无法自动解锁；已请求用户解锁。新版真实窗口的双面板交互、网格、浮动面板及浏览器运行尚未记为通过。此前旧只读包的 Ready 和暂停截图属于此前证据，不能替代新版验收。
+
+常见修改步骤见[人工流程](blueprint-correction-human-workflows-2026-10-01.md)。本版不会以“整个课件只能七次点击”或“任意复杂图只能七节点”限制现有作品。
+
+
+转换复核已通过正式只读 Project port 完成：原 UI 的全部节点字段（除报告中的图组位置）及全部连线端点逐项一致，任务入口出边按明确新入口映射比较。复核后的转换报告与两份导入摘要已保存在 `/Volumes/App/Cell Projects/Backups/蓝图修正-2026-10-01-隔离验收/`。Library 首次事件也通过同一正式作者入口建立主画布；只含函数/类型的空 Library 不提前制造事件图，已有多入口正文仍需显式转换。临时导入、转换、只读复核工具源码已移除。

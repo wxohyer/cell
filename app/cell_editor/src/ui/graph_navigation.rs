@@ -23,7 +23,7 @@ impl CellEditor {
     pub(super) fn sync_graph_directory(&mut self) {
         let snapshot = self.project_controller.blueprint_snapshot();
         let definition = snapshot.and_then(|s| s.author_definition.as_ref());
-        let options: Vec<_> = snapshot
+        let mut options: Vec<_> = snapshot
             .zip(definition)
             .map(|(snapshot, definition)| {
                 definition
@@ -43,6 +43,20 @@ impl CellEditor {
                     .collect()
             })
             .unwrap_or_default();
+        if let Some((snapshot, definition)) = snapshot.zip(definition)
+            && self.project_controller.can_modify_project()
+            && definition.main_event_graph.is_none()
+            && let blueprint_editor::GraphTarget::Definition { graph, .. } = snapshot.graph
+            && blueprint_editor::main_event_graph::plan_main_event_graph_with_task_wrappers(
+                definition, graph, true,
+            )
+            .is_ok()
+        {
+            options.push(eui::SelectOption::new(
+                format!("normalize:{}", graph_key(snapshot, definition.id, graph)),
+                "归并事件到当前图并保留任务作用域（修改作品）",
+            ));
+        }
         let selected = snapshot.zip(definition).and_then(|(snapshot, definition)| {
             definition
                 .graphs
@@ -68,7 +82,7 @@ impl CellEditor {
                         && graph.data.nodes.is_empty()
                 })
             });
-        let caption = format!("图目录 · {} 张图", options.len());
+        let caption = format!("图目录 · {} 张图", definition.map_or(0, |d| d.graphs.len()));
         let hint = if empty {
             "当前图为空，可从图目录打开已有逻辑。"
         } else {
@@ -125,6 +139,8 @@ impl CellEditor {
         else {
             return true;
         };
+        let conversion = key.strip_prefix("normalize:");
+        let lookup = conversion.unwrap_or(key);
         let target = self
             .project_controller
             .blueprint_snapshot()
@@ -143,7 +159,7 @@ impl CellEditor {
                 definition
                     .graphs
                     .iter()
-                    .find(|graph| graph_key(snapshot, definition.id, graph.id) == *key)
+                    .find(|graph| graph_key(snapshot, definition.id, graph.id) == lookup)
                     .map(|graph| blueprint_editor::GraphTarget::Definition {
                         definition: definition.id,
                         graph: graph.id,
@@ -159,6 +175,47 @@ impl CellEditor {
             .cancel_focused_draft(&mut self.declarative, &self.blueprint_views);
         self.blueprint_views
             .cancel_input_drafts(self.declarative.runtime_mut().scene_mut());
+        if conversion.is_some() {
+            let Some(context) = self.project_controller.blueprint_edit_context() else {
+                return true;
+            };
+            let blueprint_editor::GraphTarget::Definition { definition, graph } = target else {
+                return true;
+            };
+            let request = cell_semantics::SemanticActionRequest {
+                request_id: cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
+                target: blueprint_editor::behavior::definition_ref(
+                    context.asset.into_raw(),
+                    definition,
+                ),
+                operation: "behavior.main_event_graph_normalize".parse().unwrap(),
+                arguments: std::collections::BTreeMap::from([
+                    (
+                        "behavior.graph".parse().unwrap(),
+                        cell_semantics::SemanticValue::Reference(Box::new(
+                            blueprint_editor::graph_semantic_ref(
+                                context.asset.into_raw(),
+                                blueprint_editor::GraphTarget::Definition { definition, graph },
+                            ),
+                        )),
+                    ),
+                    (
+                        "behavior.wrap_tasks".parse().unwrap(),
+                        cell_semantics::SemanticValue::Bool(true),
+                    ),
+                ]),
+                expected_revision: Some(context.document_revision),
+                dry_run: false,
+            };
+            let outcome = self.project_controller.apply_behavior_author_request(
+                context,
+                request,
+                "将所属资源事件归并到选定主图",
+            );
+            self.apply_project_outcome(outcome);
+            self.refresh_scene_ui();
+            return true;
+        }
         self.project_controller
             .select_blueprint_graph_target(target);
         self.basic_edits.retire_view_offers();

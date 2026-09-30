@@ -415,7 +415,9 @@ impl RuntimeSceneState {
             self.clock.sample(),
             &self.overrides,
             &samples,
-            true,
+            // Runtime cameras use the sampled projection. Whole-cycle FX
+            // bounds are only consumed by explicit editor viewport fitting.
+            false,
         )?;
         Ok(())
     }
@@ -451,6 +453,55 @@ impl RuntimeSceneState {
         next.sample_epoch = self.sample_epoch.checked_add(1).ok_or("运行采样代际耗尽")?;
         *self = next;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod effect_fit_tests {
+    use super::*;
+
+    #[test]
+    fn runtime_samples_current_effect_frame_without_editor_whole_cycle_fit() {
+        let fixture = crate::scene_effects::tests::fixture(true, true);
+        let source = Arc::new(fixture.snapshot);
+        let mut runtime = RuntimeSceneState::new(source.clone()).unwrap();
+        runtime.advance(0.25).unwrap();
+        assert!(runtime.effects.bounds.is_none());
+        let frames: Vec<_> = runtime
+            .effect_inputs()
+            .into_iter()
+            .map(|input| input.frame)
+            .collect();
+        assert!(!frames.is_empty());
+        let samples = runtime
+            .animators
+            .iter()
+            .map(|(&id, animator)| (id, animator.sample()))
+            .collect();
+        let mut fitted = SceneEffects::default();
+        let projection = fitted
+            .sample_runtime(
+                &source,
+                runtime.clock.sample(),
+                &runtime.overrides,
+                &samples,
+                true,
+            )
+            .unwrap();
+        assert!(
+            fitted.bounds.is_some(),
+            "explicit viewport fit still computes bounds"
+        );
+        let fitted_frames: Vec<_> = fitted
+            .inputs()
+            .into_iter()
+            .map(|input| input.frame)
+            .collect();
+        assert_eq!(
+            fitted_frames, frames,
+            "fitting does not change the current FX frame"
+        );
+        assert_eq!(projection, runtime.projection);
     }
 }
 fn entity_id(id: SceneEntityId, instance: Option<PrefabInstanceId>) -> ProjectedEntityId {

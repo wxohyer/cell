@@ -7,8 +7,8 @@ use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use serde_json::json;
 use std::sync::Arc;
 
-struct Fixture {
-    snapshot: SceneResourceSnapshot,
+pub(crate) struct Fixture {
+    pub(crate) snapshot: SceneResourceSnapshot,
     entity: SceneEntityId,
     clip: Option<ResourceVersion>,
     animator: Option<SceneComponentId>,
@@ -106,7 +106,7 @@ fn tiny_model() -> (ModelAsset, Vec<u8>) {
         .unwrap();
     (model, bytes)
 }
-fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
+pub(crate) fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
     let mut ids = SystemIdGenerator;
     let scene_asset = ids.generate();
     let effect_version = version();

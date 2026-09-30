@@ -6,10 +6,11 @@
 
 | 工作 | 状态 | 实际证据和限制 |
 | --- | --- | --- |
-| 基线与中文提交约定 | 已提交约定，基线已读；安全副本未完成 | `4cac4fb8`；原工程有已确认未保存内容，正式 GUI 导出曾两次返回 Busy |
+| 基线与中文提交约定 | 已提交约定，完整作者备份已导出 | `4cac4fb8`；只读 ProjectSession 导出修订719的81资源包，包含 Scene119 未保存内容 |
 | 同图多事件参数作用域 | 源码及无窗口运行回归通过 | Blueprint Editor 全包 118 通过，0 失败；其中 program_compiler 25 通过，新增 5 项；wasm 检查通过 |
 | 主事件图创建、格式和转换 | 尚未实施 | 继续沿用现有正文，尚未新增主图事实或迁移原工程 |
-| 当前双发动机用例启动故障 | 已定位并恢复启动 | ForEach 与两个 CallTask 未配置且启用，导致依赖 UI 编译失败；真实运行已恢复 Ready，但窗口响应另有性能问题 |
+| 当前双发动机用例启动故障 | 已定位并恢复启动 | ForEach 与两个 CallTask 未配置且启用，导致依赖 UI 编译失败；真实运行已恢复 Ready，暂停后的双面板和模型画面已确认 |
+| 运行时整周期特效取景扫描 | 窄修与回归通过，完整流畅性仍未验收 | Scene View46通过/1既有忽略，App运行调用方50通过，完整App wasm检查通过；新采样无旧扫描热点，运行期间原生读取仍慢 |
 | Inspector 简化、Scene Preview、布局与就绪依赖 | 尚未实施 | 不将前述窄修记为整个计划完成 |
 
 ## 只读基线
@@ -50,6 +51,18 @@ cargo check --locked -p blueprint_editor --target wasm32-unknown-unknown
 
 随后工具明确报告用户操作了窗口，最新图变为4节点3连线，三试验节点已被移除。按该最新状态再次运行：ProjectRevision719、UI349 dirty=false、Scene119 dirty=true；Scene、2个Prefab、2个UI实例均 Ready，UI挂载到left/right，诊断为空、故障实例0、运行输入未改作者历史。原Scene未被保存。
 
-原生截图请求随后超时。进程采样表明主线程停留在 `RuntimeSceneState::resample → SceneEffects::sample_inner → program_bounds_instance`：运行每帧重算整周期特效包围盒，该结果只供编辑器取景消费。正在进行最窄的运行采样修正及相关回归；实际窗口响应尚未验收，不能宣称完整运行和视觉验收全部通过。
+原生截图请求随后超时。进程采样表明主线程停留在 `RuntimeSceneState::resample → SceneEffects::sample_inner → program_bounds_instance`：运行每帧重算整周期特效包围盒，该结果只供编辑器取景消费。
+
+窄修将运行采样的 fit 参数设为 false，保留编辑器显式取景。回归对照相同时间、Animator状态和实体变换：当前特效帧与场景投影相等，编辑取景仍生成包围盒。Scene View 全库46通过/1既有忽略，App运行相关50通过，`cargo check --locked -p cell_editor --target wasm32-unknown-unknown`通过。
+
+独立只读 QA 包位于 `target/blueprint-correction-qa/Cell Editor.app`，Bundle ID 为 `dev.cell.blueprint-correction-qa`，读取同一原工程但禁止作者写入。运行超过400秒，Scene/2Prefab/2UI均 Ready、诊断为空、故障0；新进程采样中不再出现旧整周期 bounds 热点。原生暂停控制成功，暂停后截图确认左右面板、Engine A/B标题和两个发动机模型均出现。
+
+运行期间截图仍曾超时，AX读取约86秒、暂停交互约37秒；暂停后截图约0.5秒。这些实测不支持“完整流畅性已通过”。新短采样不足以将剩余延迟归为某个动画函数，不继续凭猜测修改动画算法。双面板的全部播放/速度/进度交互还需后续验收。
+
+## 完整作者备份
+
+原 GUI 导出受 Busy 限制后，临时无窗口工具通过 `DesktopProjectSession::open(..., ReadOnly)` 和正式 `read_author_document`、`export_resource_package` 完成导出，源存储明确只读。按同一 ProjectRevision719 获取 UI349（dirty=false）与 Scene119（dirty=true），导出结束复核版本，资源包校验通过；81资源，32,098,084字节。临时工具源码已移除，未增加正式写入通道。
+
+可恢复内容保存到 `/Volumes/App/Cell Projects/Backups/蓝图修正-2026-09-30-修订719/qa-author-baseline.cellpack`，同目录含两份完整作者正文及版本摘要。资源包保留当前已确认作者内容与依赖，不冒充原项目历史、偏好及入口配置的完整克隆。后续验证项目导入仍需正式命令、身份映射和入口设置。
 
 本机原始证据位于 `/tmp/cell-stage0-baseline/`，编译与测试日志为 `/tmp/blueprint-correction-*.log`。这些临时文件不保证长期保留，上述正文保留此次结论及限制。

@@ -651,4 +651,4 @@ fn apply_draft(
 
 #[cfg(test)]
 #[path = "scene_effects_tests.rs"]
-mod tests;
+pub(crate) mod tests;

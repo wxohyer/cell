@@ -41,6 +41,11 @@ Nested Prefab definitions remain unsupported. GPU submission and cameras stay
 outside this module; `sample_epoch` includes paused pose/control changes and
 resident-resource updates so a renderer can invalidate a cached frame.
 
+Runtime sampling only assembles the current mechanical pose and FX frame. It
+does not scan whole effect lifecycles for viewport-fit bounds on every advance.
+Explicit editor viewport fitting retains that bounds calculation; disabling it
+in runtime changes neither simulation output nor the sampled projection.
+
 `RuntimeSceneState::retire_prefab` adds a permanent instance-prefix tombstone in
 one sampled candidate. Internal projected entities, geometry, lights, Gaussian
 outputs, FX and Animator clocks are retired. Effects elsewhere that depend on

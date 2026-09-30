@@ -574,6 +574,265 @@ fn typed_signature_changes_reject_connected_removed_pin_and_stale_symbol() {
     assert!(def.validate(Default::default()).is_err());
     assert!(compile(&def, owner, CompileModuleKind::Ui).is_err());
 }
+
+fn shared_event_parameter_fixture() -> (
+    SequenceIdGenerator,
+    BlueprintDefinition,
+    SourceOwner,
+    GraphId,
+    PortId,
+    VariableId,
+) {
+    let (mut ids, mut def, owner) = fixture();
+    let graph = ids.generate();
+    def.graphs.push(GraphDefinition {
+        id: graph,
+        name: "Main events".into(),
+        locals: vec![],
+        data: GraphData::default(),
+    });
+    let variable = ids.generate();
+    def.variables.push(VariableDeclaration {
+        id: variable,
+        name: "value".into(),
+        data_type: PinType::Number,
+        default: AuthorValue::Number(0.),
+    });
+    let port = ids.generate();
+    for index in 0..2 {
+        let event = ids.generate();
+        def.events.push(EventDeclaration {
+            id: event,
+            name: if index == 0 { "Click" } else { "ValueChanged" }.into(),
+            parameters: if index == 0 {
+                vec![]
+            } else {
+                vec![PortDeclaration {
+                    id: port,
+                    name: "value".into(),
+                    data_type: PinType::Number,
+                }]
+            },
+        });
+        let entry = add(&mut ids, &mut def, graph, T::BeginPlay);
+        let set = add(&mut ids, &mut def, graph, T::SetVariable);
+        author_signature::configure_node(
+            &mut def,
+            graph,
+            set,
+            NodeProperty::Variable(Some(variable)),
+            &[],
+        )
+        .unwrap();
+        wire(&mut def, graph, entry, "then", set, "exec");
+        def.handlers.push(EventHandlerDeclaration {
+            id: ids.generate(),
+            event,
+            graph,
+            entry,
+            target: None,
+            host_event: "behavior.custom".into(),
+        });
+        let value = if index == 0 {
+            add(&mut ids, &mut def, graph, T::Float)
+        } else {
+            let parameter = add(&mut ids, &mut def, graph, T::EventParameter);
+            author_signature::configure_node(
+                &mut def,
+                graph,
+                parameter,
+                NodeProperty::Parameter(Some(port)),
+                &[],
+            )
+            .unwrap();
+            let sum = add(&mut ids, &mut def, graph, T::Add);
+            let one = add(&mut ids, &mut def, graph, T::Float);
+            wire(&mut def, graph, parameter, "out", sum, "a");
+            wire(&mut def, graph, one, "value", sum, "b");
+            wire(&mut def, graph, sum, "result", set, "value");
+            continue;
+        };
+        wire(&mut def, graph, value, "value", set, "value");
+    }
+    (ids, def, owner, graph, port, variable)
+}
+
+#[test]
+fn shared_graph_event_parameters_compile_and_execute_only_their_own_entry() {
+    let (mut ids, def, owner, graph, port, variable) = shared_event_parameter_fixture();
+    let before = def.clone();
+    let program = Arc::new(compile(&def, owner, CompileModuleKind::Ui).unwrap());
+    assert_eq!(program.graphs.len(), 1);
+    assert!(program.entries.values().all(|entry| entry.graph == graph));
+    let mut host = FakeHost::default();
+    host.variables.insert(variable, Value::Float(0.));
+    for (handler, arguments, expected) in [
+        (def.handlers[0].id, BTreeMap::new(), 1.),
+        (
+            def.handlers[1].id,
+            BTreeMap::from([(port, Value::Float(12.5))]),
+            13.5,
+        ),
+        (def.handlers[0].id, BTreeMap::new(), 1.),
+    ] {
+        let mut invocation = ProgramInvocation::new(
+            program.clone(),
+            EntryKey::Handler(handler),
+            scope(&mut ids),
+            arguments,
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            invocation.step(&mut host, 1024).state,
+            InvocationState::Completed(_)
+        ));
+        assert_eq!(host.variables[&variable], Value::Float(expected));
+    }
+    assert_eq!(host.epoch, 3, "each event performs exactly its own write");
+    assert_eq!(
+        def, before,
+        "compilation and execution do not edit author data"
+    );
+}
+
+#[test]
+fn shared_graph_rejects_another_events_parameter_through_transitive_data_dependencies() {
+    let (_, mut def, owner, graph, _, _) = shared_event_parameter_fixture();
+    let sum = def
+        .graph(graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.template == T::Add)
+        .unwrap()
+        .id;
+    let sets: Vec<_> = def
+        .graph(graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .filter(|n| n.template == T::SetVariable)
+        .map(|n| n.id)
+        .collect();
+    let input = pin(&def, graph, sets[0], "value");
+    def.graphs[0]
+        .data
+        .connections
+        .retain(|edge| edge.to_pin != input);
+    wire(&mut def, graph, sum, "result", sets[0], "value");
+    let parameter = def
+        .graph(graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.template == T::EventParameter)
+        .unwrap()
+        .id;
+    let error = compile(&def, owner, CompileModuleKind::Ui).unwrap_err();
+    assert_eq!(error.graph, Some(graph));
+    assert_eq!(error.node, Some(parameter));
+    assert!(error.message.contains("this execution entry"));
+}
+
+#[test]
+fn shared_graph_rejects_parameter_leak_when_event_flows_join() {
+    let (_, mut def, owner, graph, _, _) = shared_event_parameter_fixture();
+    let sets: Vec<_> = def
+        .graph(graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .filter(|n| n.template == T::SetVariable)
+        .map(|n| n.id)
+        .collect();
+    let click = def.handlers[0].entry;
+    let output = pin(&def, graph, click, "then");
+    def.graphs[0]
+        .data
+        .connections
+        .retain(|edge| edge.from_pin != output);
+    wire(&mut def, graph, click, "then", sets[1], "exec");
+    assert!(
+        compile(&def, owner, CompileModuleKind::Ui)
+            .unwrap_err()
+            .message
+            .contains("this execution entry")
+    );
+}
+
+#[test]
+fn shared_graph_parameter_remains_valid_after_an_async_delay() {
+    let (mut ids, mut def, owner, graph, port, variable) = shared_event_parameter_fixture();
+    let changed = def.handlers[1].entry;
+    let set = def
+        .graph(graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .filter(|n| n.template == T::SetVariable)
+        .nth(1)
+        .unwrap()
+        .id;
+    let output = pin(&def, graph, changed, "then");
+    def.graphs[0]
+        .data
+        .connections
+        .retain(|edge| edge.from_pin != output);
+    let delay = add(&mut ids, &mut def, graph, T::Delay);
+    wire(&mut def, graph, changed, "then", delay, "exec");
+    wire(&mut def, graph, delay, "completed", set, "exec");
+    let program = Arc::new(compile(&def, owner, CompileModuleKind::Ui).unwrap());
+    let mut host = FakeHost::default();
+    host.variables.insert(variable, Value::Float(0.));
+    let mut invocation = ProgramInvocation::new(
+        program,
+        EntryKey::Handler(def.handlers[1].id),
+        scope(&mut ids),
+        BTreeMap::from([(port, Value::Float(5.))]),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        invocation.step(&mut host, 1024).state,
+        InvocationState::Suspended(Suspension::Delay(_))
+    ));
+    assert_eq!(host.variables[&variable], Value::Float(0.));
+    invocation.resume(ResumePayload::DelayElapsed).unwrap();
+    assert!(matches!(
+        invocation.step(&mut host, 1024).state,
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.variables[&variable], Value::Float(6.));
+}
+
+#[test]
+fn shared_graph_unconnected_parameter_does_not_block_an_unrelated_event() {
+    let (_, mut def, owner, graph, _, _) = shared_event_parameter_fixture();
+    let parameter = def
+        .graph(graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|node| node.template == T::EventParameter)
+        .unwrap()
+        .id;
+    let output = pin(&def, graph, parameter, "out");
+    def.graphs[0]
+        .data
+        .connections
+        .retain(|edge| edge.from_pin != output);
+    // Add uses the existing scalar default for this now-unconnected input.
+    let before = def.clone();
+    assert_eq!(
+        compile(&def, owner, CompileModuleKind::Ui)
+            .unwrap()
+            .entries
+            .len(),
+        2
+    );
+    assert_eq!(def, before);
+}
 #[test]
 fn incomplete_program_is_saveable_but_not_executable_and_new_floor_is_nine() {
     let (mut ids, mut def, owner) = fixture();

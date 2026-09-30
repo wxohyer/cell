@@ -1261,12 +1261,19 @@ fn compile_program_checked(
     validate_sync_entries(definition)?;
     for entry in program.entries.values() {
         let data = definition.graph(entry.graph).unwrap();
-        for node in data.nodes.iter().filter(|n| n.enabled) {
+        let reachable = entry_data_closure(&program.graphs[&entry.graph], &entry.node)?;
+        for node in data
+            .nodes
+            .iter()
+            .filter(|n| n.enabled && reachable.contains(&runtime_id(n.id)))
+        {
             if let NodeProperty::Parameter(Some(port)) = node.property {
                 if !entry.inputs.iter().any(|p| p.id == port) {
-                    return Err(error(
-                        "parameter is not declared by every entry sharing this graph",
-                    ));
+                    return Err(ProgramCompileError {
+                        graph: Some(entry.graph),
+                        node: Some(node.id),
+                        message: "parameter is not declared by this execution entry".into(),
+                    });
                 }
             }
         }
@@ -1277,6 +1284,38 @@ fn compile_program_checked(
         graph.validate().map_err(error)?;
     }
     Ok(program)
+}
+
+/// Execution follows only flow edges. Each executed node may additionally read
+/// a transitive data dependency, whose flow successors are not executed by that
+/// read. Keep the two walks separate so another handler's unrelated parameters
+/// do not leak into this entry's parameter contract.
+fn entry_data_closure(graph: &Graph, entry: &str) -> Result<BTreeSet<String>, ProgramCompileError> {
+    let mut executed = BTreeSet::new();
+    let mut pending = vec![entry.to_owned()];
+    while let Some(id) = pending.pop() {
+        if !executed.insert(id.clone()) {
+            continue;
+        }
+        let node = graph
+            .nodes
+            .get(&id)
+            .ok_or_else(|| error("execution entry references a missing node"))?;
+        pending.extend(node.execution_outputs.values().cloned());
+    }
+    let mut reachable = BTreeSet::new();
+    pending.extend(executed);
+    while let Some(id) = pending.pop() {
+        if !reachable.insert(id.clone()) {
+            continue;
+        }
+        let node = graph
+            .nodes
+            .get(&id)
+            .ok_or_else(|| error("entry data dependency references a missing node"))?;
+        pending.extend(node.inputs.values().map(|(source, _)| source.clone()));
+    }
+    Ok(reachable)
 }
 fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), ProgramCompileError> {
     fn visit(

@@ -135,6 +135,11 @@ Blueprint 定义中任意图已有显式 `blueprint.ready` Handler 时，以这�
 按各自 mount/ready 生命周期启动。`compile_legacy_program` 为 schema 2 派生运行专用来源标签，
 不写作者正文，不把它们当成迁移后的正式 Definition/Graph 身份。
 
+同图的多个事件入口分别校验自己的参数合同：先沿该入口的执行边确定可执行节点，
+再检查这些节点的完整数据依赖闭包。无参数 Click 不受另一入口的 ValueChanged 参数影响；
+真正跨入口取值、执行分支交汇造成的非法参数读取仍拒绝，并定位到作者图与参数节点。
+延迟后的执行边保留同一次调用的参数；编译与运行均不修改作者正文。
+
 新程序模板要求显式 schema 3 与 Project epoch 9；schema 2 writer 拒绝存入新节点。
 `definition_authoring()` 的项目能力门槛为 9，旧 17 模板和原 schema 3 正文的每文档门槛不变。
 普通保存不迁移。旧图运行接口继续保留。

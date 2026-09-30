@@ -1645,10 +1645,6 @@ impl Widget for WorkbenchViewGrid {
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.bounds = Rect::from_min_max(origin, origin + max_size);
         self.splitters.clear();
-        for group in &mut self.groups {
-            group.bounds = zero_rect();
-            group.tabs.layout(origin, Vec2::ZERO);
-        }
         let mut placements = Vec::new();
         if let Some(group) = &self.maximized_group {
             placements.push((group.clone(), self.bounds));
@@ -1661,10 +1657,16 @@ impl Widget for WorkbenchViewGrid {
                 &mut self.splitters,
             );
         }
-        for (group_key, bounds) in placements {
-            if let Some(index) = self.group_index(&group_key) {
-                self.groups[index].bounds = bounds;
-                self.groups[index].tabs.layout(bounds.min, bounds.size());
+        // Arrange each group once at its final bounds. An active group's
+        // temporary zero layout would cancel captured child gestures before
+        // restoring the same viewport later in this layout pass.
+        for group in &mut self.groups {
+            if let Some((_, bounds)) = placements.iter().find(|(key, _)| key == &group.key) {
+                group.bounds = *bounds;
+                group.tabs.layout(bounds.min, bounds.size());
+            } else {
+                group.bounds = zero_rect();
+                group.tabs.layout(origin, Vec2::ZERO);
             }
         }
         self.layout_dirty = false;
@@ -2345,6 +2347,124 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn active_view_relayout_preserves_captured_tool_drag_but_hidden_group_cancels() {
+        use crate::{FloatingToolPanel, FloatingToolPanelAction, ImageViewport, ViewportTools};
+        let tools = ViewportTools::new(
+            Box::new(ImageViewport::new(
+                cell_graphics::paint_image::ExternalImageId::new(),
+            )),
+            Box::new(eui::Button::new("Tool")),
+        )
+        .unwrap();
+        let panel = tools.panel_id();
+        let mut grid = WorkbenchViewGrid::new();
+        grid.add_group("main");
+        grid.add_view(
+            "main",
+            WorkbenchView::new("tools", "Tools", Box::new(tools)),
+        );
+        grid.split_group("main", "other", ViewDropDirection::Right, 0.5);
+        grid.add_view(
+            "other",
+            WorkbenchView::new("other", "Other", Box::new(Label::new("Other"))),
+        );
+        grid.toggle_maximize_group("main");
+        let grid_id = grid.id();
+        let mut scene = UiScene::new(grid);
+        let size = Vec2::new(900., 600.);
+        scene.update(size, UiInput::default());
+        let handle = scene
+            .with_widget(panel, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<FloatingToolPanel>()
+                    .unwrap()
+                    .handle_bounds()
+            })
+            .unwrap();
+        let start = (handle.min + handle.max) * 0.5;
+        let pointer = |position: Vec2, pressed: bool, released: bool| UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: !released,
+                released,
+            }),
+            pointer_pressed: pressed,
+            ..Default::default()
+        };
+        let mut actions = scene.update(size, pointer(start, true, false)).actions;
+        actions.extend(
+            scene
+                .update(size, pointer(start + Vec2::new(30., 40.), false, false))
+                .actions,
+        );
+        actions.extend(
+            scene
+                .update(size, pointer(start + Vec2::new(30., 40.), false, true))
+                .actions,
+        );
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|action| matches!(
+                    FloatingToolPanelAction::from_ui(action, panel),
+                    Some(FloatingToolPanelAction::Committed(_))
+                ))
+                .count(),
+            1
+        );
+        assert!(actions.iter().all(|action| !matches!(
+            FloatingToolPanelAction::from_ui(action, panel),
+            Some(FloatingToolPanelAction::Cancelled)
+        )));
+        let saved = scene
+            .with_widget(panel, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<FloatingToolPanel>()
+                    .unwrap()
+                    .snapshot()
+            })
+            .unwrap();
+        let handle = scene
+            .with_widget(panel, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<FloatingToolPanel>()
+                    .unwrap()
+                    .handle_bounds()
+            })
+            .unwrap();
+        let start = (handle.min + handle.max) * 0.5;
+        scene.update(size, pointer(start, true, false));
+        scene.update(size, pointer(start + Vec2::new(10., 10.), false, false));
+        scene.with_widget_mut(grid_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<WorkbenchViewGrid>()
+                .unwrap()
+                .toggle_maximize_group("other");
+        });
+        let actions = scene
+            .update(size, pointer(start + Vec2::new(15., 15.), false, true))
+            .actions;
+        assert!(actions.iter().all(|action| !matches!(
+            FloatingToolPanelAction::from_ui(action, panel),
+            Some(FloatingToolPanelAction::Committed(_))
+        )));
+        assert_eq!(
+            scene
+                .with_widget(panel, |widget| widget
+                    .as_any()
+                    .downcast_ref::<FloatingToolPanel>()
+                    .unwrap()
+                    .snapshot())
+                .unwrap(),
+            saved
+        );
+    }
 
     #[test]
     fn split_views_added_and_transferred_after_theme_change_inherit_the_destination_theme() {

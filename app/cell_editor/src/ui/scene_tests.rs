@@ -583,6 +583,88 @@ fn same_frame_axes_commit_together_and_undo_as_one_edit() {
 }
 
 #[test]
+fn display_secondary_panel_drag_commits_once_across_ordered_and_split_input_frames() {
+    use eui_components::{FloatingToolPanel, FloatingToolPanelAction, FloatingToolPanelState};
+    for batched in [true, false] {
+        let mut fixture = Fixture::new("DisplaySecondaryDrag");
+        let app = &mut fixture.app;
+        for _ in 0..4 {
+            let frame = app.update(&eui::UiInputFrame::default(), SIZE);
+            app.process_frame(frame, SIZE);
+        }
+        let ids = app.editor_documents.active_scene_ids().unwrap();
+        let state = |app: &CellEditor| -> (FloatingToolPanelState, math::Rect) {
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.display_panel, |widget| {
+                    let panel = widget.as_any().downcast_ref::<FloatingToolPanel>().unwrap();
+                    (panel.snapshot(), panel.handle_bounds())
+                })
+                .unwrap()
+        };
+        let (before, handle) = state(app);
+        assert!(handle.min.x > 0. && handle.min.y > 0.);
+        let revision_before = revision(app);
+        let start = (handle.min + handle.max) * 0.5;
+        let delta = Vec2::new(-80., 50.);
+        let mut collector = UiInputCollector::default();
+        let mut commits = 0;
+        let mut cancels = 0;
+        let mut present = |app: &mut CellEditor, input: &mut UiInputCollector| {
+            let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+            assert!(
+                frame
+                    .actions
+                    .iter()
+                    .all(|action| eui_components::ImageViewportAction::from_ui(
+                        action,
+                        ids.viewport
+                    )
+                    .is_none()),
+                "display drag must not emit scene camera actions"
+            );
+            assert!(!frame.ui_events.iter().any(|record| record.phase == eui::UiEventPhase::Target && record.event.target == ids.viewport && matches!(record.event.kind, eui::UiEventKind::Pointer(event) if matches!(event.kind, eui::PointerEventKind::Down | eui::PointerEventKind::Up))), "display drag must not reach the scene viewport");
+            for action in &frame.actions {
+                match FloatingToolPanelAction::from_ui(action, ids.display_panel) {
+                    Some(FloatingToolPanelAction::Committed(_)) => commits += 1,
+                    Some(FloatingToolPanelAction::Cancelled) => cancels += 1,
+                    _ => {}
+                }
+            }
+            app.process_frame(frame, SIZE);
+        };
+        collector.pointer_moved(start);
+        collector.primary_pressed();
+        if !batched {
+            present(app, &mut collector);
+        }
+        collector.pointer_moved(start + delta);
+        if !batched {
+            present(app, &mut collector);
+        }
+        collector.primary_released();
+        present(app, &mut collector);
+        assert_eq!(commits, 1, "batched={batched}");
+        assert_eq!(cancels, 0, "batched={batched}");
+        let after = state(app).0;
+        assert_ne!(after.offset, before.offset);
+        assert_eq!(
+            after.offset,
+            [before.offset[0] + delta.x, before.offset[1] + delta.y]
+        );
+        let frame = app.update(&eui::UiInputFrame::default(), SIZE);
+        app.process_frame(frame, SIZE);
+        assert_eq!(state(app).0, after);
+        assert_eq!(
+            revision(app),
+            revision_before,
+            "personal placement never changes author revision"
+        );
+    }
+}
+
+#[test]
 fn dragging_coalesces_values_and_only_release_creates_one_undo_step() {
     let mut fixture = Fixture::new("SceneDragRelease");
     let before = revision(&fixture.app);

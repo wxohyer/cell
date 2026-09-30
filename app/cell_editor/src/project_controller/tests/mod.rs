@@ -4,6 +4,7 @@ use cell_id::IdGeneratorExt;
 mod embedded_behavior_tests;
 mod entrypoints_tests;
 mod save_all_tests;
+mod scene_read_retry_tests;
 #[cfg(feature = "memory-authoring-test")]
 #[path = "session_author_tests.rs"]
 mod session_author_tests;
@@ -2478,7 +2479,7 @@ fn stale_snapshot_and_failed_snapshot_cannot_replace_the_last_successful_picture
 }
 
 #[test]
-fn busy_scene_snapshot_read_retries_without_discarding_the_last_picture() {
+fn exhausted_busy_scene_read_releases_pending_and_manual_refresh_keeps_authority() {
     let (_temporary, mut controller, first, _) = scene_fixture("SceneSnapshotBusyRetry");
     open_scene_for_test(&mut controller, first);
     let accepted = controller.scene.snapshot.clone().unwrap();
@@ -2493,15 +2494,16 @@ fn busy_scene_snapshot_read_retries_without_discarding_the_last_picture() {
             "concurrent thumbnail read",
         )),
     });
-    assert!(busy.error_code.is_none());
-    assert!(controller.scene.refresh_requested);
-    assert!(controller.scene.refresh_retry_at.is_some());
+    assert!(busy.error_code.is_some());
+    assert!(!controller.scene.refresh_requested);
+    assert!(!controller.has_pending_operation());
+    assert!(!controller.needs_background_poll());
     assert!(Arc::ptr_eq(
         controller.scene.snapshot.as_ref().unwrap(),
         &accepted
     ));
-    controller.scene.refresh_retry_at = Some(Instant::now() - Duration::from_millis(1));
-    let initial = controller.start_scene_refresh().unwrap();
+    let before = controller.image_authority_for_test();
+    let initial = controller.scene_refresh();
     let outcomes = drain_scene_tasks(&mut controller, initial);
     assert!(
         outcomes.iter().all(|outcome| outcome.error_code.is_none()),
@@ -2509,6 +2511,7 @@ fn busy_scene_snapshot_read_retries_without_discarding_the_last_picture() {
     );
     assert!(controller.scene_error().is_none());
     assert_eq!(controller.scene_snapshot().unwrap().scene_asset, first);
+    assert_eq!(controller.image_authority_for_test(), before);
 }
 
 #[test]

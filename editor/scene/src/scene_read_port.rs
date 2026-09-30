@@ -228,7 +228,9 @@ impl SceneSnapshotReadPort for ProjectSceneReadPort<'_> {
                     context,
                 )
                 .await?;
-            if self.port.author_cursor() != Ok(cursor) {
+            // A temporarily busy cursor query is not proof that the author changed.
+            // Preserve its error code so the host can retry the authorized read stage.
+            if self.port.author_cursor()? != cursor {
                 return Err(Error::new(
                     Code::RevisionConflict,
                     "read scene projection",

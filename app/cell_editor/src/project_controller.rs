@@ -7,6 +7,7 @@ mod read_tasks;
 mod resource_packages;
 mod scene_edit_queue;
 mod scene_loading;
+mod scene_read_retry;
 pub(crate) use scene_loading::yield_scene_batch;
 mod scoped_invalidation;
 #[cfg(feature = "memory-authoring-test")]
@@ -153,8 +154,6 @@ struct SceneControllerState {
     error: Option<String>,
     generation: Arc<AtomicU64>,
     refresh_requested: bool,
-    refresh_retry_at: Option<Instant>,
-    refresh_retries: u8,
     pending: Option<SceneRequestKey>,
     pending_read: Option<(SceneRequestKey, ReadTaskControl)>,
     load_plan: Option<scene_editor::SceneLoadPlan>,
@@ -1627,8 +1626,6 @@ impl ProjectController {
             read.cancel();
         }
         self.scene.generation.fetch_add(1, Ordering::AcqRel);
-        self.scene.refresh_retry_at = None;
-        self.scene.refresh_retries = 0;
         self.scene.refresh_requested =
             self.active_scene_asset().is_some() && self.session.is_some();
         self.scene.error = self.scene.refresh_requested.then(|| "正在更新场景…".into());
@@ -2170,14 +2167,6 @@ impl ProjectController {
         {
             return None;
         }
-        if self
-            .scene
-            .refresh_retry_at
-            .is_some_and(|time| Instant::now() < time)
-        {
-            return None;
-        }
-        self.scene.refresh_retry_at = None;
         let Some(key) = self.scene_request_key() else {
             self.cancel_scene_load();
             self.scene.refresh_requested = false;
@@ -3488,8 +3477,6 @@ impl ProjectController {
                         {
                             return outcome("已忽略旧 Head 的 Scene 读取回执；会话作者视图仍保留");
                         }
-                        self.scene.refresh_retries = 0;
-                        self.scene.refresh_retry_at = None;
                         if snapshot.project != key.project || snapshot.scene_asset != key.scene {
                             self.scene.error = Some("场景快照身份与请求不一致".into());
                             return scene_controller_error(
@@ -3534,20 +3521,9 @@ impl ProjectController {
                         outcome(self.scene_status())
                     }
                     Err(error) => {
-                        if error.code() == ProjectSessionErrorCode::Busy
-                            && self.scene.refresh_retries < 16
-                        {
-                            self.scene.refresh_retries += 1;
-                            self.scene.refresh_retry_at = Some(
-                                Instant::now()
-                                    + Duration::from_millis(
-                                        200 * u64::from(self.scene.refresh_retries.min(5)),
-                                    ),
-                            );
-                            self.scene.refresh_requested = true;
-                            self.scene.error = Some("资源读取被占用，正在重试场景快照…".into());
-                            return outcome("资源读取被占用，正在重试场景快照…");
-                        }
+                        // The worker retries only the blocked read stage. Exhaustion is
+                        // terminal: reopening the descriptor must not reset a payload loop.
+                        self.scene.refresh_requested = false;
                         self.scene.error = Some(error.to_string());
                         scene_port_outcome(error)
                     }

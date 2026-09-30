@@ -1,4 +1,5 @@
 //! Disposable scene residency batches. Author commands and descriptor refreshes keep root priority.
+use super::scene_read_retry::RetryingSceneReadPort;
 use super::*;
 use scene_editor::{SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness};
 const DEFAULT_BATCH_BYTES: u64 = 16 * 1024 * 1024;
@@ -59,14 +60,16 @@ impl ProjectController {
         self.scene.pending_read = Some((key, read));
         let mut result = self.dispatch_task(
             move || async move {
+                let source = scene_editor::ProjectSceneReadPort::new(session.as_ref());
+                let reader = RetryingSceneReadPort::new(&source);
                 let result = match plan {
                     Some(mut plan) => {
                         async {
                             plan.resume(context)?;
                             plan.request_demand(demand)?;
                             let progress = plan
-                                .step_with_yield(
-                                    session.as_ref(),
+                                .step_with_reader_yield(
+                                    &reader,
                                     budget,
                                     previous.as_deref(),
                                     yield_scene_batch,
@@ -76,8 +79,8 @@ impl ProjectController {
                         }
                         .await
                     }
-                    None => SceneLoadPlan::describe(
-                        session.as_ref(),
+                    None => SceneLoadPlan::describe_with_reader(
+                        &reader,
                         key.project,
                         key.scene,
                         revision,

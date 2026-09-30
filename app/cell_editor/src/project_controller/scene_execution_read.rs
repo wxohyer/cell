@@ -1,4 +1,5 @@
 //! Separately authorized runtime resource read; never replaces the editor's scene snapshot.
+use super::scene_read_retry::RetryingSceneReadPort;
 use super::*;
 use crate::scene_execution::ScenePreparationTicket;
 
@@ -83,14 +84,16 @@ pub(crate) struct SceneExecutionReadStep {
 }
 impl SceneExecutionRead {
     pub(crate) async fn step(mut self) -> Result<SceneExecutionReadStep, String> {
+        let source = scene_editor::ProjectSceneReadPort::new(self.session.as_ref());
+        let reader = RetryingSceneReadPort::new(&source);
         let limit = if cfg!(target_arch = "wasm32") {
             512 * 1024 * 1024
         } else {
             768 * 1024 * 1024
         };
         let progress = if let Some(plan) = &mut self.plan {
-            plan.step_with_yield(
-                self.session.as_ref(),
+            plan.step_with_reader_yield(
+                &reader,
                 scene_editor::SceneLoadStepBudget {
                     max_payload_bytes: self.batch_bytes,
                     max_objects: self.batch_objects,
@@ -102,8 +105,8 @@ impl SceneExecutionRead {
             .map_err(|e| e.to_string())?
         } else {
             self.plan = Some(
-                scene_editor::SceneLoadPlan::describe(
-                    self.session.as_ref(),
+                scene_editor::SceneLoadPlan::describe_with_reader(
+                    &reader,
                     self.ticket.project,
                     self.ticket.scene,
                     self.ticket.revision,

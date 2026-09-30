@@ -3,7 +3,12 @@ use super::*;
 
 impl ProjectController {
     pub(crate) fn set_host_completion_waker(&self, wake: eui_winit::HostWaker) {
-        self.tasks.set_completion_waker(Some(wake));
+        self.tasks.set_completion_waker(Some(wake.clone()));
+        // A runtime read waiting for a cancelled editor lane also needs its receipt wake.
+        self.images.set_host_waker(wake.clone());
+        self.model_previews.set_host_waker(wake.clone());
+        self.material_previews.set_host_waker(wake.clone());
+        self.asset_thumbnails.set_host_waker(wake);
     }
 
     #[cfg(all(unix, not(target_arch = "wasm32")))]

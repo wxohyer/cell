@@ -54,6 +54,9 @@ impl Default for ImageControllerState {
 }
 
 impl ImageControllerState {
+    pub(super) fn set_host_waker(&self, wake: eui_winit::HostWaker) {
+        self.tasks.set_completion_waker(Some(wake));
+    }
     pub(super) fn cancel_read(&self) {
         self.read.cancel();
     }

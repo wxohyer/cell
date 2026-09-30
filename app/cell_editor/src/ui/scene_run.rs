@@ -53,6 +53,9 @@ impl Drop for SceneRunUi {
     }
 }
 impl SceneRunUi {
+    pub(super) fn set_host_waker(&self, wake: eui_winit::HostWaker) {
+        self.tasks.set_completion_waker(Some(wake));
+    }
     pub fn active(&self) -> bool {
         self.body.is_some()
     }
@@ -287,8 +290,10 @@ impl CellEditor {
             self.declarative.runtime_mut().focus_widget(id);
         }
     }
-    pub(super) fn update_scene_run(&mut self, dt: f32) {
+    pub(super) fn update_scene_run(&mut self, dt: f32) -> bool {
+        let mut changed = false;
         if let Some(result) = self.scene_run.tasks.poll() {
+            changed = true;
             match result {
                 Ok((id, result)) => {
                     if self.scene_run.session.run_id() == Some(id) {
@@ -374,6 +379,7 @@ impl CellEditor {
                 self.scene_run.next_read.take(),
                 self.scene_run.session.run_id(),
             ) {
+                changed = true;
                 if let Err(error) = self
                     .scene_run
                     .tasks
@@ -384,11 +390,16 @@ impl CellEditor {
             }
         }
         if self.scene_run.active() {
-            if let Err(error) = self.scene_run.session.advance(f64::from(dt)) {
-                let _ = self.scene_run.session.control(SceneExecutionControl::Pause);
-                self.set_scene_run_message(error);
+            match self.scene_run.session.advance(f64::from(dt)) {
+                Ok(advanced) => changed |= advanced,
+                Err(error) => {
+                    let _ = self.scene_run.session.control(SceneExecutionControl::Pause);
+                    self.set_scene_run_message(error);
+                    changed = true;
+                }
             }
         }
+        changed
     }
     pub(super) fn scene_run_frame(&mut self, frame: &UiFrame, size: Vec2) -> Option<FrameOutput> {
         if !self.scene_run.active() {
@@ -487,6 +498,137 @@ impl CellEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scene_preview_completion_wakes_host_and_finishes_without_advancing_window_frames() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use std::time::{Duration, Instant};
+
+        fn settle_without_frames(app: &mut CellEditor, initial: ProjectControllerOutcome) {
+            assert!(initial.error_code.is_none(), "{initial:?}");
+            app.apply_project_outcome(initial);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while app.project_controller.scene_execution_read_gate_busy() {
+                if let Some(outcome) = app.project_controller.poll_async() {
+                    assert!(outcome.error_code.is_none(), "{outcome:?}");
+                    app.apply_project_outcome(outcome);
+                }
+                assert!(Instant::now() < deadline, "fixture did not settle");
+                std::thread::yield_now();
+            }
+        }
+        let temporary = tempfile::tempdir().unwrap();
+        let mut app = CellEditor::new();
+        app.project_controller
+            .set_user_state_root_for_test(temporary.path().join("user-state"));
+        let created =
+            app.project_controller
+                .create_project(crate::command::ProjectSelection::NativePath(
+                    temporary
+                        .path()
+                        .join("scene-preview-wake.cell")
+                        .to_string_lossy()
+                        .into_owned(),
+                ));
+        settle_without_frames(&mut app, created);
+        let created = app
+            .project_controller
+            .create_asset(None, crate::project_controller::ProjectAssetTemplate::Scene);
+        settle_without_frames(&mut app, created);
+        let asset = app
+            .project_controller
+            .document_catalog()
+            .unwrap()
+            .into_iter()
+            .find(|(_, _, kind)| *kind == crate::editor_registry::EditorKind::Scene)
+            .unwrap()
+            .0;
+        let project = app.project_controller.current_project_id().unwrap();
+        let opened = app.project_controller.open_document(project, asset);
+        settle_without_frames(&mut app, opened);
+        let imported = app.project_controller.handle(
+            "project",
+            ProjectExplorerAction::ImportFiles {
+                destination_key: project.to_string(),
+                files: vec![eui_components::ProjectExplorerImportFile {
+                    name: "wake-gate.png".into(),
+                    bytes: include_bytes!("../../fixtures/import-checker.png").to_vec(),
+                }],
+            },
+        );
+        settle_without_frames(&mut app, imported);
+        let image = app
+            .project_controller
+            .current_catalog_for_test()
+            .unwrap()
+            .assets
+            .values()
+            .find(|record| record.path.as_str().ends_with("wake-gate.png"))
+            .unwrap()
+            .id;
+        let author = app.project_controller.scene_snapshot().unwrap().clone();
+        let history = app.project_controller.history_state_for_test();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = wakes.clone();
+        app.set_host_waker(Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(app.project_controller.image_preview(image).is_none());
+        assert!(app.project_controller.set_visible_images(&[image]));
+        assert!(app.project_controller.scene_execution_read_gate_busy());
+        app.start_scene_run().unwrap();
+        assert!(!app.scene_run.tasks.is_pending());
+        assert!(app.scene_run.next_read.is_some());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while wakes.load(Ordering::SeqCst) == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "Scene task did not wake its host"
+            );
+            std::thread::yield_now();
+        }
+        while app.scene_run.session.state() == SceneExecutionState::Preparing
+            || app.scene_run.tasks.is_pending()
+            || app.scene_run.next_read.is_some()
+        {
+            app.service_host_work();
+            assert!(
+                Instant::now() < deadline,
+                "{:?}",
+                app.scene_run.session.error()
+            );
+            std::thread::yield_now();
+        }
+        assert_eq!(app.scene_run.session.state(), SceneExecutionState::Running);
+        assert!(
+            wakes.load(Ordering::SeqCst) >= 2,
+            "Both editor and runtime receipts must wake the host"
+        );
+        let sample = app.scene_run.session.sample().unwrap();
+        for _ in 0..3 {
+            app.service_host_work();
+        }
+        assert_eq!(app.scene_run.session.sample(), Some(sample));
+        app.scene_run
+            .session
+            .control(SceneExecutionControl::Pause)
+            .unwrap();
+        for _ in 0..3 {
+            app.service_host_work();
+        }
+        assert_eq!(app.scene_run.session.state(), SceneExecutionState::Paused);
+        assert_eq!(app.scene_run.session.sample(), Some(sample));
+        assert_eq!(
+            app.project_controller.scene_snapshot().unwrap().scene,
+            author.scene
+        );
+        assert_eq!(app.project_controller.history_state_for_test(), history);
+        app.stop_scene_run();
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn runtime_read_waits_for_cancelled_editor_read_receipt_before_dispatch() {

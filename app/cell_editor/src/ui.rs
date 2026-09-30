@@ -2684,6 +2684,7 @@ impl CellEditor {
 
 impl EuiApplication for CellEditor {
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.scene_run.set_host_waker(wake.clone());
         self.project_settings.set_completion_waker(wake.clone());
         self.behavior_reuse.set_completion_waker(wake.clone());
         self.ui_resource_author.set_completion_waker(wake.clone());
@@ -2706,7 +2707,14 @@ impl EuiApplication for CellEditor {
     }
 
     fn service_host_work(&mut self) -> bool {
-        self.pump_automation()
+        let project_changed = self.pump_automation();
+        // Resource receipts must be consumed even when the window has no visible frames.
+        // A host notification does not advance the independent simulation clock.
+        let run_changed = self.update_scene_run(0.);
+        if run_changed {
+            self.sync_scene_run_toolbar();
+        }
+        project_changed || run_changed
     }
     fn init() -> Self {
         Self::new()

@@ -22,6 +22,39 @@ pub const UI_HOST_EVENTS: [&str; 5] = [
 pub type UiBehaviorResource = ProjectDomainAssetReference;
 pub type UiEmbeddedBehavior = EmbeddedBehavior<UiBehaviorResource, UiBehaviorTarget>;
 
+/// Read-only lookup shared by author presentation and event navigation.
+pub fn event_handler_graph(
+    document: &LayoutDocument,
+    host_event: &str,
+    target: Option<UiNodeId>,
+) -> Option<blueprint_editor::GraphTarget> {
+    let (definition, slot) = if let Some(attachment) = document.attachment.as_ref() {
+        (attachment.inline_definition()?, &attachment.slot)
+    } else {
+        let behavior = document.behavior.as_ref()?;
+        (&behavior.definition, &behavior.slot)
+    };
+    let handler = definition.handlers.iter().find(|handler| {
+        handler.host_event == host_event
+            && match (handler.target, target) {
+                (None, None) => true,
+                (Some(binding), Some(node)) => slot
+                    .targets
+                    .get(&binding)
+                    .is_some_and(|target| target.node() == node),
+                _ => false,
+            }
+            && definition
+                .graphs
+                .iter()
+                .any(|graph| graph.id == handler.graph)
+    })?;
+    Some(blueprint_editor::GraphTarget::Definition {
+        definition: definition.id,
+        graph: handler.graph,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UiBehaviorTarget {

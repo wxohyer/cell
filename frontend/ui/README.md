@@ -109,8 +109,9 @@ Inspector 事件入口由 `ui_editor::behavior::event_capabilities` 的真实宿
 挂载/移除，支持相应事件的控件提供激活/值改变/提交。旧格式显示需显式升级；Logic 表面不显示
 Layout 事件按钮。Host 用 `set_author_project_context` 提供授权快照的精确 ProjectRevision，
 `begin_action_batch` 与 Pressed 冻结项目、资产、ProjectRevision、根、作者 revision 和事件目标。
-一次激活只排队 `UiAuthorAction::EnsureEventHandler(UiEventHandlerIntent)`，Host 使用原版本进入
-所属 UI Asset Adapter 的正式 Project Command；前端不改正文、不另建资源或 Undo。
+一次激活只排队 `UiAuthorAction::EnsureEventHandler(UiEventHandlerIntent)`。Host 先校验完整身份
+与原版本：已有处理器显示“打开…处理逻辑”，直接导航到原图，不写作者正文或历史；缺失
+处理器才进入所属 UI Asset Adapter 的一次正式 Project Command。前端不另建资源或 Undo。
 
 运行前只读 `UiInspectorRows::has_unconfirmed_draft` 和
 `UiAuthorViews::has_unconfirmed_canvas_draft`，在焦点改变前冻结启动判定。
@@ -208,3 +209,22 @@ Getter/Setter 和输入事件仍按调用方的原 UiNodeId 路由。切换有�
 active focus order，按已挂载资源与调用方内容代理展开，不依赖作者树顺序或平台按键。
 有效叶节点/区域边界允许继续外层焦点环，modal scope 保留内部循环；隐藏、禁用与关闭
 目标不能接收导航。IME 来源使用有效叶节点完整租约，绘制刷新保留同批次提交回执。
+
+### 可视颜色编辑
+
+文字、背景、边框及其状态颜色提供 16 px 色块入口和原精确 HEX/token 字段。
+色块打开全场景 Modal，在紧凑 Inspector/滚动容器外显示主题色板、色相、Alpha、
+HEX/token 与 RGBA 数值。色板复用 EUI ColorPicker 的 inline palette；其拖动结束
+只是候选更新，不是作者确认。深浅主题使用原语义 theme token。
+
+Modal 在打开时冻结原字段的目标身份和作者 revision；所有拖动、HEX 和数值更新仅保留
+本地候选预览，确认后经原 `submit_inspector_field` / `ui.properties_set` 接受一次命令，
+由原作者投影刷新画布。取消、Esc、背景关闭、选择/表面或 revision 失效丢弃本地候选，
+已派发的 Pending 请求仍消费回执；Busy/Rejected 保留候选，要求明确重新确认。
+外层 HEX 字段继续使用原 Enter/blur 确认和同帧去重。打开关闭默认、CSS、token 或多选值
+不隐式写入字面值。`none` 是颜色属性的显式无色覆盖；“重置”删除覆盖恢复 CSS/主题，
+两者保留原序列化与作者校验，不能互相替代。
+
+RGB 数值使用 0–255 整数，Alpha 接受 0–1 有限数；保存继续使用原 8 位
+`#RRGGBB[AA]`，例如 0.5 量化为 `80`，读回约 0.502。非法数值或颜色不派发作者命令。
+旧文档的普通颜色修改沿用其原 schema，未新建颜色格式或独立历史。

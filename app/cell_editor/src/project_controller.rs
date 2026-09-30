@@ -21,7 +21,7 @@ mod author_graph;
 mod behavior_author;
 mod blueprint_author;
 mod declarations;
-pub(crate) use blueprint_author::BehaviorSourceContext;
+pub(crate) use blueprint_author::{BehaviorSourceContext, BlueprintAuthorSnapshot};
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
 pub(crate) use declarations::DeclarationLease;
 mod ui_author;

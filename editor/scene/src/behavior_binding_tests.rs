@@ -103,6 +103,67 @@ fn deletion_or_subtree_copy_cannot_silently_drop_owner_bindings() {
 }
 
 #[test]
+fn attached_inline_and_shared_bound_subtrees_reject_copy_without_changing_format_or_identity() {
+    for shared in [false, true] {
+        let (asset, scene, entity, _) = fixture();
+        let mut ids = SequenceIdGenerator::new(66_001_250);
+        let mut scene = scene.migrate_reuse(ids.generate()).unwrap().unwrap();
+        if shared {
+            let attachment = scene.attachment.as_mut().unwrap();
+            attachment.source = BehaviorSource::Shared {
+                definition: attachment.source.definition_id(),
+                resource: SceneBehaviorResource {
+                    asset: ids.generate(),
+                    revision: None,
+                    kind: db::AssetKind::Custom("blueprint_library".into()),
+                },
+            };
+        }
+        let parent = scene.create_entity(&mut ids, None, "parent").unwrap();
+        scene.reparent(entity, Some(parent), 0).unwrap();
+        let unbound = scene.create_entity(&mut ids, None, "unbound").unwrap();
+        scene.validate().unwrap();
+        let before = scene.clone();
+        let bytes = serde_json::to_vec(&scene).unwrap();
+        let project = ids.generate();
+        for selection in [vec![entity], vec![parent], vec![unbound, parent]] {
+            let error = crate::copy_scene_fragment(project, asset, &scene, &selection).unwrap_err();
+            assert!(error.to_string().contains("behavior-bound targets"));
+            assert!(
+                crate::fragment::duplicate_scene_entities(&mut scene, &selection, &mut ids)
+                    .is_err()
+            );
+            assert_eq!(scene, before);
+            assert_eq!(serde_json::to_vec(&scene).unwrap(), bytes);
+        }
+        let copied =
+            crate::fragment::duplicate_scene_entities(&mut scene, &[unbound], &mut ids).unwrap()[0];
+        assert_ne!(copied, unbound);
+        assert_eq!(scene.schema_version, before.schema_version);
+        assert_eq!(scene.behavior, before.behavior);
+        assert_eq!(scene.attachment, before.attachment);
+        assert_eq!(scene.transform(copied), before.transform(unbound));
+        scene.validate().unwrap();
+    }
+}
+
+#[test]
+fn scene_fragment_cannot_inject_owner_attachment() {
+    let (asset, scene, _, _) = fixture();
+    let mut ids = SequenceIdGenerator::new(66_001_290);
+    let scene = scene.migrate_reuse(ids.generate()).unwrap().unwrap();
+    let payload = serde_json::json!({
+        "version": 1,
+        "source_project": ids.generate::<db::ProjectId>(),
+        "source_scene": asset,
+        "document": scene,
+    })
+    .to_string();
+    let error = crate::fragment::decode_scene_fragment(&payload).unwrap_err();
+    assert!(error.to_string().contains("owner-level behavior"));
+}
+
+#[test]
 fn prefab_keeps_embedded_blueprint_namespace_but_translates_host_paths() {
     let (asset, scene, entity, _) = fixture();
     let prefab = PrefabDocument {

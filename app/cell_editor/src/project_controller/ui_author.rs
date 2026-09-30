@@ -431,7 +431,8 @@ impl ProjectController {
             Err(error) => scene_controller_error(error.code, error.message),
         }
     }
-    /// GUI and Agent use the same atomic owner-document behavior command.
+    /// Existing handlers navigate without author writes; missing handlers use
+    /// the same atomic owner-document behavior command as Agent authoring.
     pub fn ui_ensure_event_handler(
         &mut self,
         intent: &ui_editor_frontend::author_view::UiEventHandlerIntent,
@@ -465,6 +466,14 @@ impl ProjectController {
                 ProjectSessionErrorCode::InvalidTarget,
                 "事件入口目标不属于当前界面",
             );
+        }
+        if ui_editor::behavior::event_handler_graph(document, &intent.host_event, intent.target)
+            .is_some()
+        {
+            return ProjectControllerOutcome {
+                status: "打开已有事件处理逻辑".into(),
+                ..Default::default()
+            };
         }
         let mut arguments = BTreeMap::from([(
             name("behavior.host_event"),
@@ -641,27 +650,7 @@ impl ProjectController {
     ) -> Option<blueprint_editor::GraphTarget> {
         let snapshot = self.current_ui_snapshot().ok()?;
         let document = snapshot.document.as_ref()?;
-        let (definition, slot) = if let Some(attachment) = document.attachment.as_ref() {
-            (attachment.inline_definition()?, &attachment.slot)
-        } else {
-            let behavior = document.behavior.as_ref()?;
-            (&behavior.definition, &behavior.slot)
-        };
-        let handler = definition.handlers.iter().find(|handler| {
-            handler.host_event == host_event
-                && match (handler.target, target) {
-                    (None, None) => true,
-                    (Some(binding), Some(node)) => slot
-                        .targets
-                        .get(&binding)
-                        .is_some_and(|target| target.node() == node),
-                    _ => false,
-                }
-        })?;
-        Some(blueprint_editor::GraphTarget::Definition {
-            definition: definition.id,
-            graph: handler.graph,
-        })
+        ui_editor::behavior::event_handler_graph(document, host_event, target)
     }
 
     pub fn ui_create_widget(

@@ -81,7 +81,12 @@
             <!-- ui-library-template -->
           </SideBarPage>
           <SideBarPage key="blueprint-hierarchy-view" title="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy">
+            <VBox class="ce-graph-directory">
+              <Label id="blueprint-graph-caption" class="ce-primary-structure-title" text="图目录"/>
+              <Select id="blueprint-graph-select" class="ce-graph-select"/>
+              <Label id="blueprint-graph-hint" class="ce-graph-hint" text=""/>
             <!-- blueprint-hierarchy-template -->
+            </VBox>
           </SideBarPage>
           <SideBarPage key="blueprint-library-view" title="节点库" icon-ref="cell/navigation/layout-grid">
             <!-- blueprint-library-template -->

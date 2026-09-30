@@ -507,12 +507,18 @@ impl EditorDocuments {
                                 {
                                     Some(current)
                                 } else {
-                                    definition_data.graphs.first().map(|entry| {
-                                        blueprint_editor::GraphTarget::Definition {
+                                    definition_data
+                                        .graphs
+                                        .iter()
+                                        .find(|entry| {
+                                            !entry.data.nodes.is_empty()
+                                                || !entry.data.connections.is_empty()
+                                        })
+                                        .or_else(|| definition_data.graphs.first())
+                                        .map(|entry| blueprint_editor::GraphTarget::Definition {
                                             definition: definition_data.id,
                                             graph: entry.id,
-                                        }
-                                    })
+                                        })
                                 }
                             });
                         if let Some(graph) = graph {

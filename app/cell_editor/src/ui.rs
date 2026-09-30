@@ -27,6 +27,11 @@ mod blueprint_tests;
 mod debugger;
 #[path = "ui/debugger_host.rs"]
 mod debugger_host;
+#[path = "ui/graph_navigation.rs"]
+mod graph_navigation;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/graph_navigation_tests.rs"]
+mod graph_navigation_tests;
 #[path = "ui/hierarchy.rs"]
 mod hierarchy;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1432,6 +1437,7 @@ impl CellEditor {
             }
         }
         self.sync_hierarchy_trees();
+        self.sync_graph_directory();
         self.sync_blueprint_palette();
         self.sync_blueprint_runtime(0.);
         self.refresh_scene_drop_target();
@@ -2350,7 +2356,15 @@ impl CellEditor {
             .groups()
             .iter()
             .flat_map(|group| group.commands.iter().copied())
-            .map(|command| (command, self.command_enabled(command, &context)))
+            .map(|command| {
+                let enabled = self.command_enabled(command, &context);
+                let extra = if command == CellEditorCommand::Duplicate && !enabled {
+                    self.basic_command_disabled_reason(command)
+                } else {
+                    command.title_shortcut().map(str::to_owned)
+                };
+                (command, enabled, extra)
+            })
             .collect::<Vec<_>>();
         self.declarative
             .runtime_mut()
@@ -2359,9 +2373,9 @@ impl CellEditor {
                 let Some(menu) = widget.as_any_mut().downcast_mut::<eui::Menu>() else {
                     return;
                 };
-                for (command, enabled) in states {
+                for (command, enabled, extra) in states {
                     menu.set_item_enabled(command.id(), enabled);
-                    menu.set_item_extra(command.id(), command.title_shortcut().map(str::to_owned));
+                    menu.set_item_extra(command.id(), extra);
                 }
             });
     }
@@ -2871,8 +2885,17 @@ impl EuiApplication for CellEditor {
                             .iter()
                             .filter(|command| **command != CellEditorCommand::ImportProject)
                             .map(|command| {
-                                let mut item = NativeMenuItem::new(command.id(), command.title())
-                                    .with_enabled(self.command_enabled(*command, &context));
+                                let enabled = self.command_enabled(*command, &context);
+                                let title = if *command == CellEditorCommand::Duplicate && !enabled
+                                {
+                                    self.basic_command_disabled_reason(*command)
+                                        .map(|reason| format!("{} · {reason}", command.title()))
+                                        .unwrap_or_else(|| command.title().into())
+                                } else {
+                                    command.title().into()
+                                };
+                                let mut item =
+                                    NativeMenuItem::new(command.id(), title).with_enabled(enabled);
                                 if let Some(accelerator) = command.accelerator() {
                                     item = item.with_accelerator(accelerator);
                                 }
@@ -3406,6 +3429,10 @@ impl EuiApplication for CellEditor {
         }
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if self.process_graph_directory_action(action) {
+                changed = true;
+                continue;
+            }
             if action.source == self.ids.panel
                 && action.kind == UiActionKind::SelectionChanged
                 && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "debugger")

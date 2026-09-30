@@ -1531,6 +1531,7 @@ impl UiScene {
             if path.first() != Some(&widget.id()) {
                 return None;
             }
+            let translation = overlay_owner_translation(widget, translation);
             if path.len() == 1 {
                 return widget
                     .ime_cursor_rect()
@@ -1727,6 +1728,10 @@ fn advance_active_widget_frames(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "scene/fixed_overlay_tests.rs"]
+mod fixed_overlay_tests;
 
 #[cfg(test)]
 mod overlay_viewport_tests {

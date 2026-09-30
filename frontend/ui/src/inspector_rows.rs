@@ -17,7 +17,15 @@ use crate::{
     inspector_schema::{UiInspectorEditorKind, UiInspectorFieldSpec},
 };
 
+#[path = "inspector_color.rs"]
+mod color;
+
 thread_local! {
+    static ATTRIBUTE_COLOR: ParsedTemplate = ParsedTemplate::parse(
+        "ui", "attribute-color", 1,
+        include_str!("../ui/inspector_color_row.eui.xml"),
+        &format!("{}\n{}", include_str!("../ui/inspector_row.eui.css"), include_str!("../ui/inspector_color.eui.css")),
+    ).expect("valid UI color Inspector template");
     static ATTRIBUTE_TEXT: ParsedTemplate = parsed("attribute-text", include_str!("../ui/inspector_attribute_text_row.eui.xml"));
     static ATTRIBUTE_CHOICE: ParsedTemplate = parsed("attribute-choice", include_str!("../ui/inspector_attribute_choice_row.eui.xml"));
     static TEXT: ParsedTemplate = parsed("text", include_str!("../ui/inspector_text_row.eui.xml"));
@@ -74,6 +82,7 @@ struct FieldSubmission {
 
 pub struct UiInspectorRows {
     container: WidgetId,
+    color_draft: Option<color::ColorDraft>,
     rows: InspectorRowGroups,
     slot_group: WidgetId,
     padding_group: WidgetId,
@@ -103,6 +112,7 @@ impl UiInspectorRows {
         let container = id("ui-inspector-rows")?;
         Ok(Self {
             container,
+            color_draft: None,
             rows: InspectorRowGroups::new(
                 container,
                 id("ui-inspector-slot-rows")?,
@@ -202,6 +212,7 @@ impl UiInspectorRows {
                 let mut factories = eui::WidgetFactoryRegistry::new();
                 eui_components::register_declarative_factories(&mut factories)?;
                 match key.variant.as_str() {
+                    "color-v1" => ATTRIBUTE_COLOR.with(|row| row.instantiate(&factories, &theme)),
                     "choice-v1" if key.field.starts_with("attribute.") => {
                         ATTRIBUTE_CHOICE.with(|row| row.instantiate(&factories, &theme))
                     }
@@ -241,6 +252,18 @@ impl UiInspectorRows {
             .map(|(_, snapshot)| snapshot.fields.as_slice())
             .unwrap_or(&[]);
         let heading = fields.iter().find(|field| field.key == "slot.section");
+        for key in self
+            .current
+            .clone()
+            .iter()
+            .filter(|key| key.variant == "color-v1")
+        {
+            if let Some((_, snapshot)) = &snapshot {
+                if let Some(spec) = snapshot.fields.iter().find(|field| field.key == key.field) {
+                    self.sync_color_row(ui, key, spec, snapshot.editable);
+                }
+            }
+        }
         for (id, visible) in [
             (self.slot_visible, heading.is_some()),
             (
@@ -313,19 +336,25 @@ impl UiInspectorRows {
                         let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
                         button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
                         button.set_label(format!(
-                            "创建{label}处理逻辑{}",
-                            if !event.runtime_supported {
+                            "{}{label}处理逻辑{}",
+                            if event.has_handler {
+                                "打开"
+                            } else {
+                                "创建"
+                            },
+                            if !event.has_handler && !event.runtime_supported {
                                 " · 安全宿主尚未接通"
-                            } else if event.needs_migration {
+                            } else if !event.has_handler && event.needs_migration {
                                 " · 需先升级格式"
                             } else {
                                 ""
                             }
                         ));
                         button.set_enabled(
-                            snapshot.editable
-                                && !event.needs_migration
-                                && event.runtime_supported
+                            (event.has_handler
+                                || (snapshot.editable
+                                    && !event.needs_migration
+                                    && event.runtime_supported))
                                 && self.author_project_revision.is_some(),
                         );
                     });
@@ -560,6 +589,7 @@ impl UiInspectorRows {
                 }
             }
         }
+        self.sync_color_draft(ui, views);
         Ok(())
     }
 
@@ -604,6 +634,21 @@ impl UiInspectorRows {
     /// Focus alone is not a Draft. A dispatched candidate remains Pending/Unknown,
     /// while additional local edits or IME composition are unconfirmed.
     pub fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
+        if self.color_draft.is_some() {
+            // Modal channel inputs have their own candidate baseline. Merely
+            // focusing "A = 1" must not compare it with the author's HEX field.
+            return self.color_has_unconfirmed_draft()
+                || scene.focused_widget().is_some_and(|id| {
+                    scene
+                        .with_widget(id, |widget| {
+                            widget
+                                .as_any()
+                                .downcast_ref::<eui::TextInput>()
+                                .is_some_and(|input| !input.preedit().is_empty())
+                        })
+                        .unwrap_or(false)
+                });
+        }
         let Some(id) = scene.focused_widget() else {
             return false;
         };
@@ -655,6 +700,9 @@ impl UiInspectorRows {
         ui: &mut DeclarativeUi,
         views: &UiAuthorViews,
     ) -> bool {
+        if self.cancel_color_draft(ui) {
+            return true;
+        }
         if ui
             .runtime()
             .scene()
@@ -671,7 +719,7 @@ impl UiInspectorRows {
         let Some(key) = self.rows.owner_for_widget(source).cloned() else {
             return false;
         };
-        if key.variant != "text-v1" || !self.current.contains(&key) {
+        if !matches!(key.variant.as_str(), "text-v1" | "color-v1") || !self.current.contains(&key) {
             return false;
         }
         let Some(snapshot) = views.inspector_snapshot() else {
@@ -730,6 +778,7 @@ impl UiInspectorRows {
     }
 
     pub fn finish_dispatch(&mut self, source: WidgetId, result: UiInspectorDispatchResult) {
+        self.finish_color_dispatch(source, &result);
         let Some(key) = self.rows.owner_for_widget(source) else {
             return;
         };
@@ -841,6 +890,15 @@ impl UiInspectorRows {
         let Some(spec) = snapshot.fields.iter().find(|field| field.key == key.field) else {
             return true;
         };
+        let forwarded;
+        let action = match self.handle_color_action(action, &key, spec, &snapshot, views, ui) {
+            color::ColorAction::Unhandled => action,
+            color::ColorAction::Handled => return true,
+            color::ColorAction::Confirm(candidate) => {
+                forwarded = candidate;
+                &forwarded
+            }
+        };
         if action.kind == UiActionKind::Activated
             && spec.attribute.is_some()
             && self.rows.row(&key).and_then(|row| row.id("ui-row-reset")) == Some(action.source)
@@ -860,10 +918,14 @@ impl UiInspectorRows {
             return true;
         }
         let value = match (&action.kind, &action.value) {
-            (UiActionKind::Submitted, UiActionValue::Text(value)) if key.variant == "text-v1" => {
+            (UiActionKind::Submitted, UiActionValue::Text(value))
+                if matches!(key.variant.as_str(), "text-v1" | "color-v1") =>
+            {
                 value.clone()
             }
-            (UiActionKind::ValueChanged, UiActionValue::Text(_)) if key.variant == "text-v1" => {
+            (UiActionKind::ValueChanged, UiActionValue::Text(_))
+                if matches!(key.variant.as_str(), "text-v1" | "color-v1") =>
+            {
                 if let Some(submission) = self.submitted.get_mut(&key) {
                     submission.rejected = None;
                 }
@@ -1040,6 +1102,9 @@ fn matches_field_value(spec: &UiInspectorFieldSpec, candidate: &str) -> bool {
     if spec.value == candidate {
         return true;
     }
+    if spec.editor == UiInspectorEditorKind::Color {
+        return color::equivalent_color_values(&spec.value, candidate);
+    }
     if let Some(key) = spec.key.strip_prefix("slot.") {
         use ui_editor::layout_document::{StoredDockRegion, StoredSlot};
         let bases = [
@@ -1103,6 +1168,7 @@ fn variant(field: &UiInspectorFieldSpec) -> &'static str {
         return "choice-v1";
     }
     match field.editor {
+        UiInspectorEditorKind::Color => "color-v1",
         UiInspectorEditorKind::Boolean => "boolean-v1",
         UiInspectorEditorKind::Alignment => "alignment-v1",
         UiInspectorEditorKind::AnchorPreset => "anchor-v1",
@@ -1148,7 +1214,7 @@ fn choices(field: &UiInspectorFieldSpec) -> Vec<eui::SelectOption> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{FontAtlas, Theme, UiValue};
+    use eui::{FontAtlas, Theme, UiValue, Widget};
     use math::Vec2;
     use std::{collections::BTreeMap, sync::Arc};
     use ui_editor::layout_document::{
@@ -2656,5 +2722,464 @@ mod tests {
         ));
         assert!(rows.cancel_focused_draft_for_transition(&mut ui, &views));
         assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
+    }
+
+    fn inspector_color_open(
+        rows: &mut UiInspectorRows,
+        views: &UiAuthorViews,
+        ui: &mut DeclarativeUi,
+    ) {
+        rows.begin_action_batch(views);
+        let swatch = control(rows, "attribute.background", "ui-row-color");
+        assert!(rows.handle_action(&UiAction::new(swatch, UiActionKind::Opened), views, ui));
+    }
+
+    fn inspector_color_change(
+        rows: &mut UiInspectorRows,
+        views: &UiAuthorViews,
+        ui: &mut DeclarativeUi,
+        rgba: [u8; 4],
+    ) {
+        let palette = control(rows, "attribute.background", "ui-color-palette");
+        rows.handle_action(
+            &UiAction::new(palette, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Color { rgba, source: None }),
+            views,
+            ui,
+        );
+        rows.handle_action(
+            &UiAction::new(palette, UiActionKind::Completed)
+                .with_value(UiActionValue::Color { rgba, source: None }),
+            views,
+            ui,
+        );
+    }
+
+    #[test]
+    fn inspector_color_palette_is_local_until_one_explicit_confirmation() {
+        let (views, mut ui, mut rows, document, node, _) = fixture("OverlayPanel");
+        inspector_color_open(&mut rows, &views, &mut ui);
+        inspector_color_change(&mut rows, &views, &mut ui, [17, 24, 39, 128]);
+        inspector_color_change(&mut rows, &views, &mut ui, [30, 40, 50, 64]);
+        inspector_color_change(&mut rows, &views, &mut ui, [17, 24, 39, 128]);
+        assert!(views.drain_actions().is_empty());
+        assert!(!document.nodes[&node].attributes.contains_key("background"));
+        assert_eq!(views.inspector_snapshot().unwrap().revision, 7);
+        assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+        let confirm = control(&mut rows, "attribute.background", "ui-color-confirm");
+        rows.handle_action(
+            &UiAction::new(confirm, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        rows.handle_action(
+            &UiAction::new(confirm, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        // The retained HEX row may emit Enter/blur in the same Host batch.
+        // Its source differs from the modal button, but the pending field/value
+        // identity must still prevent a second author command.
+        let text = control(&mut rows, "attribute.background", "ui-row-text");
+        rows.handle_action(
+            &UiAction::new(text, UiActionKind::Submitted)
+                .with_value(UiActionValue::Text("#11182780".into())),
+            &views,
+            &mut ui,
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, revision: 7 }] if edits.len() == 1 && edits[0].node == node && edits[0].property == "attribute.background" && edits[0].value == cell_semantics::SemanticValue::Text("#11182780".into()))
+        );
+        rows.finish_dispatch(confirm, UiInspectorDispatchResult::Completed);
+        rows.sync_color_draft(&mut ui, &views);
+        assert!(!rows.color_has_unconfirmed_draft());
+    }
+
+    #[test]
+    fn inspector_color_cancel_and_modal_dismiss_never_queue_author_changes() {
+        let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+        for dismissed in [false, true] {
+            inspector_color_open(&mut rows, &views, &mut ui);
+            inspector_color_change(&mut rows, &views, &mut ui, [10, 20, 30, 128]);
+            let source = control(
+                &mut rows,
+                "attribute.background",
+                if dismissed {
+                    "ui-color-modal"
+                } else {
+                    "ui-color-cancel"
+                },
+            );
+            rows.handle_action(
+                &UiAction::new(
+                    source,
+                    if dismissed {
+                        UiActionKind::Dismissed
+                    } else {
+                        UiActionKind::Activated
+                    },
+                ),
+                &views,
+                &mut ui,
+            );
+            assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
+            assert!(views.drain_actions().is_empty());
+        }
+        inspector_color_open(&mut rows, &views, &mut ui);
+        inspector_color_change(&mut rows, &views, &mut ui, [10, 20, 30, 128]);
+        assert!(rows.cancel_focused_draft_for_transition(&mut ui, &views));
+        assert!(views.drain_actions().is_empty());
+        assert!(!rows.color_has_unconfirmed_draft());
+    }
+
+    #[test]
+    fn inspector_color_invalid_hex_rejects_then_exact_alpha_can_confirm() {
+        let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+        inspector_color_open(&mut rows, &views, &mut ui);
+        let input = control(&mut rows, "attribute.background", "ui-color-hex");
+        let confirm = control(&mut rows, "attribute.background", "ui-color-confirm");
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("bad hex".into())),
+            &views,
+            &mut ui,
+        );
+        rows.handle_action(
+            &UiAction::new(confirm, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        assert!(views.drain_actions().is_empty());
+        assert!(rows.color_has_unconfirmed_draft());
+        rows.handle_action(
+            &UiAction::new(input, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("#11182780".into())),
+            &views,
+            &mut ui,
+        );
+        let alpha = control(&mut rows, "attribute.background", "ui-color-a");
+        rows.handle_action(
+            &UiAction::new(alpha, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("0.5".into())),
+            &views,
+            &mut ui,
+        );
+        rows.handle_action(
+            &UiAction::new(confirm, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("#11182780".into()))
+        );
+    }
+
+    #[test]
+    fn inspector_color_open_close_preserves_css_token_and_document_identity() {
+        let (views, mut ui, mut rows, mut document, node, owner) = fixture("OverlayPanel");
+        Arc::make_mut(&mut document).stylesheet =
+            "Button { background: token(color.accent); }".into();
+        views.set_document(Some(document.clone()), 7);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        inspector_color_open(&mut rows, &views, &mut ui);
+        let confirm = control(&mut rows, "attribute.background", "ui-color-confirm");
+        rows.handle_action(
+            &UiAction::new(confirm, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        assert!(views.drain_actions().is_empty());
+        assert_eq!(
+            document.stylesheet,
+            "Button { background: token(color.accent); }"
+        );
+        assert!(!document.nodes[&node].attributes.contains_key("background"));
+        assert_eq!(views.inspector_snapshot().unwrap().revision, 7);
+    }
+
+    #[test]
+    fn inspector_color_busy_candidate_requires_explicit_reconfirmation() {
+        let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
+        inspector_color_open(&mut rows, &views, &mut ui);
+        inspector_color_change(&mut rows, &views, &mut ui, [17, 24, 39, 128]);
+        views.set_busy(true);
+        let confirm = control(&mut rows, "attribute.background", "ui-color-confirm");
+        rows.handle_action(
+            &UiAction::new(confirm, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(views.drain_actions().is_empty());
+        assert!(rows.color_has_unconfirmed_draft());
+        views.set_busy(false);
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(views.drain_actions().is_empty());
+        rows.begin_action_batch(&views);
+        rows.handle_action(
+            &UiAction::new(confirm, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("#11182780".into()))
+        );
+    }
+
+    #[test]
+    fn inspector_color_none_is_a_literal_and_revision_change_discards_draft() {
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        inspector_color_open(&mut rows, &views, &mut ui);
+        let none = control(&mut rows, "attribute.background", "ui-color-none");
+        rows.handle_action(
+            &UiAction::new(none, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        let confirm = control(&mut rows, "attribute.background", "ui-color-confirm");
+        rows.handle_action(
+            &UiAction::new(confirm, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("none".into()))
+        );
+        rows.cancel_color_draft(&mut ui);
+        inspector_color_open(&mut rows, &views, &mut ui);
+        inspector_color_change(&mut rows, &views, &mut ui, [17, 24, 39, 128]);
+        views.set_document(Some(document), 8);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(!rows.color_has_unconfirmed_draft());
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn inspector_color_modal_uses_global_portal_and_palette_is_inline_in_light_theme() {
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        ui.set_theme_with_mounted_outputs(Theme::light(), &mut rows.outputs_mut())
+            .unwrap();
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let size = Vec2::new(700.0, 650.0);
+        let slots = ui.output().id("ui-slot-group").unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(slots, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Collapse>()
+                    .unwrap()
+                    .set_active_keys(std::iter::empty::<&str>());
+            });
+        let attributes = ui.output().id("ui-attribute-group").unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(attributes, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Collapse>()
+                    .unwrap()
+                    .set_active_keys(["attributes"]);
+            });
+        ui.runtime_mut().scene_mut().update(
+            size,
+            eui::UiInput {
+                delta_seconds: 1.0,
+                ..Default::default()
+            },
+        );
+        ui.runtime_mut().scene_mut().render(size);
+        let swatch = control(&mut rows, "attribute.background", "ui-row-color");
+        let text = control(&mut rows, "attribute.background", "ui-row-text");
+        let label = control(&mut rows, "attribute.background", "ui-row-label");
+        let swatch_bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(swatch, |widget| widget.bounds())
+            .unwrap();
+        assert_eq!(swatch_bounds.size(), Vec2::splat(24.0));
+        let text_bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(text, |widget| widget.bounds())
+            .unwrap();
+        assert!(text_bounds.width() > 24.0 && text_bounds.height() > 0.0);
+        let label_bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(label, |widget| widget.bounds())
+            .unwrap();
+        assert!(label_bounds.width() > 0.0 && label_bounds.height() > 0.0);
+
+        // Bring the real entry into the scroll viewport and assert its hit target.
+        // This must fail for the previous zero-size AnchorPanel; a fabricated
+        // Opened action must never stand in for clickable production geometry.
+        let scroll = ui.output().id("ui-inspector-scroll").unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(scroll, |widget| {
+                let scroll = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::widgets::ScrollView>()
+                    .unwrap();
+                let y = (swatch_bounds.min.y - scroll.viewport_rect().min.y - 32.0).max(0.0);
+                scroll.set_scroll_offset(Vec2::new(0.0, y));
+            });
+        ui.runtime_mut().scene_mut().render(size);
+        let offset = ui
+            .runtime()
+            .scene()
+            .with_widget(scroll, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::widgets::ScrollView>()
+                    .unwrap()
+                    .scroll_offset()
+            })
+            .unwrap();
+        let point = (swatch_bounds.min + swatch_bounds.max) * 0.5 - offset;
+        assert_eq!(ui.runtime().scene().hit_test_widget(point), Some(swatch));
+        rows.begin_action_batch(&views);
+        let frame = ui.runtime_mut().scene_mut().update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: point,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            frame
+                .actions
+                .iter()
+                .any(|action| action.source == swatch && action.kind == UiActionKind::Opened)
+        );
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        let frame = ui.runtime_mut().scene_mut().update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: point,
+                    pressed: false,
+                    released: true,
+                }),
+                ..Default::default()
+            },
+        );
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        ui.runtime_mut().scene_mut().render(size);
+        let modal = control(&mut rows, "attribute.background", "ui-color-modal");
+        let palette = control(&mut rows, "attribute.background", "ui-color-palette");
+        ui.runtime()
+            .scene()
+            .with_widget(modal, |widget| {
+                let descriptor = widget.overlay_descriptor().unwrap();
+                assert!(descriptor.portal && descriptor.focus_scope);
+                assert_eq!(descriptor.bounds.width(), 700.0);
+            })
+            .unwrap();
+        let alpha_point = ui
+            .runtime()
+            .scene()
+            .with_widget(palette, |widget| {
+                let picker = widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap();
+                assert!(picker.inline_palette());
+                assert!(picker.overlay_descriptor().is_none());
+                assert!(picker.bounds().width() >= 280.0);
+                let bounds = picker.bounds();
+                let style = picker.style();
+                Vec2::new(
+                    (bounds.min.x + bounds.max.x) * 0.5,
+                    bounds.min.y
+                        + style.popup_padding.y
+                        + style.palette_height
+                        + style.section_gap
+                        + style.bar_height
+                        + style.bar_gap
+                        + style.bar_height * 0.5,
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            ui.runtime().scene().hit_test_widget(alpha_point),
+            Some(palette)
+        );
+        let frame = ui.runtime_mut().scene_mut().update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: alpha_point,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            frame.actions.iter().any(|action| action.source == palette
+                && action.kind == UiActionKind::ValueChanged
+                && matches!(
+                    action.value,
+                    UiActionValue::Color {
+                        rgba: [_, _, _, 128],
+                        ..
+                    }
+                )),
+            "Alpha hit {alpha_point:?}, actions {:?}, picker {}",
+            frame.actions,
+            ui.runtime()
+                .scene()
+                .with_widget(palette, |widget| {
+                    format!(
+                        "{:?}",
+                        widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap()
+                    )
+                })
+                .unwrap(),
+        );
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        let frame = ui.runtime_mut().scene_mut().update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: alpha_point,
+                    pressed: false,
+                    released: true,
+                }),
+                ..Default::default()
+            },
+        );
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        assert!(rows.color_has_unconfirmed_draft());
+        assert!(views.drain_actions().is_empty());
+        assert_eq!(views.inspector_snapshot().unwrap().revision, 7);
+        assert!(!document.nodes[&node].attributes.contains_key("background"));
+        let frame = ui.runtime_mut().scene_mut().update(
+            size,
+            eui::UiInput {
+                cancel: true,
+                ..Default::default()
+            },
+        );
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        assert!(!rows.color_has_unconfirmed_draft());
+        assert!(views.drain_actions().is_empty());
     }
 }

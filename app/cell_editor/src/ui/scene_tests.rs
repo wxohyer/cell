@@ -314,6 +314,229 @@ fn undo(app: &mut CellEditor) {
     settle(app, Some(outcome));
 }
 
+fn focus_scene_duplicate_target(app: &mut CellEditor) {
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .request_focus(app.scene_ui.viewport);
+    queue_frame(app, &Default::default(), vec![]);
+    assert!(app.author_target().is_some());
+}
+
+#[test]
+fn scene_basic_duplicate_native_menu_restores_activation_and_one_history_then_reopens() {
+    let name = "SceneDuplicateMenu";
+    let mut f = Fixture::new(name);
+    focus_scene_duplicate_target(&mut f.app);
+    let before = f.app.project_controller.history_state_for_test().undo_len;
+    let original = f
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .clone();
+    let mut input = UiInputCollector::default();
+    input.focus_lost();
+    queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
+    assert!(!f.app.declarative.runtime().scene().is_window_focused());
+    assert!(f.app.basic_command_enabled(CellEditorCommand::Duplicate));
+    assert!(f.app.queue_basic_menu(CellEditorCommand::Duplicate));
+    // A redraw while the native menu still owns activation must retain the command.
+    queue_frame(&mut f.app, &Default::default(), vec![]);
+    assert_eq!(
+        f.app.project_controller.history_state_for_test().undo_len,
+        before
+    );
+    input.focus_gained();
+    queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
+    settle(&mut f.app, None);
+    let duplicate = f.app.project_controller.scene_selected_entity().unwrap();
+    assert_ne!(duplicate, f.first);
+    let copied = f
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .clone();
+    assert_eq!(copied.entities.len(), original.entities.len() + 1);
+    assert_eq!(copied.transform(duplicate), original.transform(f.first));
+    assert!(copied.entities[&duplicate].name.ends_with(" Copy"));
+    assert_eq!(
+        f.app.project_controller.history_state_for_test().undo_len,
+        before + 1
+    );
+    undo(&mut f.app);
+    assert_eq!(
+        f.app.project_controller.scene_snapshot().unwrap().scene,
+        original
+    );
+    let redo = f
+        .app
+        .project_controller
+        .handle("project", ProjectExplorerAction::Redo);
+    settle(&mut f.app, Some(redo));
+    assert_eq!(
+        f.app.project_controller.scene_snapshot().unwrap().scene,
+        copied
+    );
+    let scene = f.app.project_controller.active_scene_asset().unwrap();
+    let saved = f.app.project_controller.scene_save();
+    settle(&mut f.app, Some(saved));
+    let closed = f.app.project_controller.close_project();
+    settle(&mut f.app, Some(closed));
+    let opened = f.app.project_controller.open_project_path_with_access(
+        &f._temporary.path().join(format!("{name}.cell")),
+        "重开副本",
+        cell_project::ProjectAccessMode::Writable,
+    );
+    settle(&mut f.app, Some(opened));
+    let opened = f.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: scene.to_string(),
+        },
+    );
+    settle(&mut f.app, Some(opened));
+    assert_eq!(
+        f.app.project_controller.scene_snapshot().unwrap().scene,
+        copied
+    );
+}
+
+#[test]
+fn scene_basic_duplicate_activation_restore_rejects_changed_selection_and_focus_cycle() {
+    let mut f = Fixture::new("SceneDuplicateMenuStale");
+    focus_scene_duplicate_target(&mut f.app);
+    let before = f.app.project_controller.history_state_for_test().undo_len;
+    let mut input = UiInputCollector::default();
+    input.focus_lost();
+    queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
+    assert!(f.app.queue_basic_menu(CellEditorCommand::Duplicate));
+    let selected = f.app.project_controller.select_scene_entity(f.second);
+    f.app.apply_project_outcome(selected);
+    input.focus_gained();
+    queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
+    settle(&mut f.app, None);
+    assert_eq!(
+        f.app.project_controller.history_state_for_test().undo_len,
+        before
+    );
+    f.app
+        .with_workbench_mut(|w| assert!(w.chrome().status_left.contains("已取消编辑命令")));
+
+    focus_scene_duplicate_target(&mut f.app);
+    assert!(f.app.queue_basic_menu(CellEditorCommand::Duplicate));
+    // An ordinary same-widget focus-away-and-back is never a native activation lease.
+    input.focus_lost();
+    queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
+    input.focus_gained();
+    queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
+    settle(&mut f.app, None);
+    assert_eq!(
+        f.app.project_controller.history_state_for_test().undo_len,
+        before
+    );
+}
+
+#[test]
+fn scene_basic_duplicate_keyboard_uses_real_input_config_and_one_transaction() {
+    use winit::{event::ElementState, keyboard::KeyCode};
+    let mut f = Fixture::new("SceneDuplicateKeyboard");
+    focus_scene_duplicate_target(&mut f.app);
+    let before = f.app.project_controller.history_state_for_test().undo_len;
+    let mut input = input::InputManager::new();
+    input
+        .apply_config(CellEditorCommandRegistry::new().input_config())
+        .unwrap();
+    for key in [KeyCode::ControlLeft, KeyCode::KeyD] {
+        input.handle_input_event(input::InputEvent::keyboard(key, ElementState::Pressed));
+    }
+    let input = input.next_frame();
+    f.app.process_input(&input, SIZE);
+    queue_frame(&mut f.app, input.ui(), vec![]);
+    settle(&mut f.app, None);
+    assert_eq!(
+        f.app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities
+            .len(),
+        3
+    );
+    assert_eq!(
+        f.app.project_controller.history_state_for_test().undo_len,
+        before + 1
+    );
+}
+
+#[test]
+fn scene_basic_duplicate_bound_targets_are_disabled_with_reason_without_history() {
+    let mut f = Fixture::new("SceneDuplicateBindingGate");
+    f.app
+        .set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Logic)
+        .unwrap();
+    settle(&mut f.app, None);
+    let ready = f.app.project_controller.ensure_spatial_ready_handler();
+    settle(&mut f.app, Some(ready));
+    let context = f.app.project_controller.blueprint_edit_context().unwrap();
+    let choice = f
+        .app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .spatial_local_choices
+        .iter()
+        .find(|choice| choice.reference == scene_editor::entity_ref(context.asset, f.first))
+        .unwrap()
+        .clone();
+    let bound = f.app.project_controller.create_spatial_local_reference(
+        context,
+        choice.label,
+        choice.reference,
+    );
+    settle(&mut f.app, Some(bound));
+    f.app
+        .set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Layout)
+        .unwrap();
+    settle(&mut f.app, None);
+    let selected = f.app.project_controller.select_scene_entity(f.first);
+    settle(&mut f.app, Some(selected));
+    focus_scene_duplicate_target(&mut f.app);
+    let before = f.app.project_controller.history_state_for_test().undo_len;
+    let reason = f
+        .app
+        .basic_command_disabled_reason(CellEditorCommand::Duplicate)
+        .unwrap();
+    assert!(reason.contains("场景逻辑绑定目标"), "{reason}");
+    assert!(!f.app.basic_command_enabled(CellEditorCommand::Duplicate));
+    assert!(f.app.queue_basic_menu(CellEditorCommand::Duplicate));
+    f.app
+        .with_workbench_mut(|w| assert!(w.chrome().status_left.contains("场景逻辑绑定目标")));
+    settle(&mut f.app, None);
+    assert_eq!(
+        f.app.project_controller.history_state_for_test().undo_len,
+        before
+    );
+    assert_eq!(
+        f.app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities
+            .len(),
+        2
+    );
+    let selected = f.app.project_controller.select_scene_entity(f.second);
+    settle(&mut f.app, Some(selected));
+    focus_scene_duplicate_target(&mut f.app);
+    assert!(f.app.basic_command_enabled(CellEditorCommand::Duplicate));
+}
+
 #[test]
 fn same_frame_selection_cannot_retarget_an_older_coordinate_commit() {
     let mut fixture = Fixture::new("SceneQueuedCoordinate");

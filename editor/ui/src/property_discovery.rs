@@ -172,6 +172,61 @@ mod author_tests {
         }
     }
     #[test]
+    fn scroll_background_accepts_transparency_without_changing_content() {
+        let a = UiProjectAdapter::behavior_authoring();
+        let asset = SystemIdGenerator.generate();
+        let mut root = UiLayoutNode::new("ScrollView");
+        root.attributes.insert("padding".into(), "0".into());
+        let child = UiLayoutNode::new("Button");
+        let child_id = child.id;
+        root.children.push(crate::layout_document::ChildLink {
+            public_slot: None,
+            child: child_id,
+            slot: crate::layout_document::StoredSlot::Content {},
+        });
+        let mut doc = LayoutDocument::new_behavior_document("Transparent scroll", root);
+        doc.nodes.insert(child_id, child.clone());
+        let mut bytes = a.encode_layout(&doc).unwrap();
+        for (revision, value) in ["#11182780", "none"].into_iter().enumerate() {
+            let result = a
+                .apply_action(
+                    asset,
+                    &bytes,
+                    revision as u64,
+                    &request(
+                        asset,
+                        doc.root,
+                        revision as u64,
+                        "attribute.background",
+                        SemanticValue::Text(value.into()),
+                    ),
+                )
+                .unwrap();
+            bytes = result.bytes;
+            let saved = a.decode_layout(&bytes).unwrap();
+            assert_eq!(saved.nodes[&doc.root].attributes["background"], value);
+            assert_eq!(saved.nodes[&doc.root].attributes["padding"], "0");
+            assert_eq!(saved.nodes[&child_id], child);
+            assert_eq!(a.encode_layout(&saved).unwrap(), bytes);
+        }
+        assert!(
+            a.apply_action(
+                asset,
+                &bytes,
+                2,
+                &request(
+                    asset,
+                    doc.root,
+                    2,
+                    "attribute.background",
+                    SemanticValue::Text("invalid-color".into())
+                )
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn discovered_styles_are_real_atomic_author_edits_and_reserved_inline_style_is_unsupported() {
         let a = UiProjectAdapter::behavior_authoring();
         let asset = SystemIdGenerator.generate();

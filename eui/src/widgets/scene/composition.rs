@@ -13,6 +13,19 @@ fn overlay_uses_scene_viewport(kind: OverlayKind) -> bool {
     )
 }
 
+/// Fixed overlays begin a scene coordinate space for painting, routed input and
+/// platform caret geometry. Popups retain their owner's translated space.
+pub(super) fn overlay_owner_translation(widget: &dyn Widget, translation: Vec2) -> Vec2 {
+    if widget
+        .overlay_descriptor()
+        .is_some_and(|overlay| overlay_uses_scene_viewport(overlay.kind))
+    {
+        Vec2::ZERO
+    } else {
+        translation
+    }
+}
+
 fn translated_rect(rect: Rect, translation: Vec2) -> Rect {
     Rect::from_min_max(rect.min + translation, rect.max + translation)
 }
@@ -30,7 +43,7 @@ pub(super) fn prepare_overlays(
     ) {
         let kind = widget.overlay_descriptor().map(|overlay| overlay.kind);
         let fixed = kind.is_some_and(overlay_uses_scene_viewport);
-        let translation = if fixed { Vec2::ZERO } else { translation };
+        let translation = overlay_owner_translation(widget, translation);
         let inherited_viewport = if fixed {
             scene_viewport
         } else {
@@ -86,11 +99,8 @@ pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
             return;
         }
         let mut child_context = context.to_vec();
-        let mut translation = translation;
+        let translation = overlay_owner_translation(widget, translation);
         if let Some(mut descriptor) = widget.overlay_descriptor() {
-            if overlay_uses_scene_viewport(descriptor.kind) {
-                translation = Vec2::ZERO;
-            }
             descriptor.bounds = translated_rect(descriptor.bounds, translation);
             let path = overlays.register_descriptor(widget.id(), descriptor, context);
             if descriptor.creates_stacking_context {

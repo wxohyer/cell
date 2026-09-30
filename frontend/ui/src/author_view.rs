@@ -112,6 +112,7 @@ pub struct UiEventHandlerIntent {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiBehaviorEvent {
+    pub has_handler: bool,
     pub host_event: String,
     pub target: Option<UiNodeId>,
     pub needs_migration: bool,
@@ -330,6 +331,12 @@ fn behavior_events(document: &LayoutDocument, target: Option<UiNodeId>) -> Vec<U
                 Some(SemanticValue::Bool(true))
             );
             Some(UiBehaviorEvent {
+                has_handler: ui_editor::behavior::event_handler_graph(
+                    document,
+                    &host_event,
+                    target,
+                )
+                .is_some(),
                 host_event,
                 target,
                 needs_migration,
@@ -464,11 +471,7 @@ impl UiAuthorViews {
     pub fn request_event_handler(&self, intent: UiEventHandlerIntent) -> Result<bool, String> {
         let mut state = self.state.borrow_mut();
         let document = state.document.as_ref().ok_or("UI 作者文档未加载")?;
-        if state.surface != UiAuthorSurface::Layout
-            || state.mode != UiAuthorMode::Design
-            || state.read_only
-            || state.busy
-        {
+        if state.surface != UiAuthorSurface::Layout || state.mode != UiAuthorMode::Design {
             return Err("当前界面不可创建处理逻辑".into());
         }
         if document.root != intent.root
@@ -482,10 +485,13 @@ impl UiAuthorViews {
             .into_iter()
             .find(|event| event.host_event == intent.host_event)
             .ok_or("目标不支持该事件")?;
-        if event.needs_migration {
+        if !event.has_handler && (state.read_only || state.busy) {
+            return Err("当前界面不可创建处理逻辑".into());
+        }
+        if !event.has_handler && event.needs_migration {
             return Err("界面格式需要先显式升级".into());
         }
-        if !event.runtime_supported {
+        if !event.has_handler && !event.runtime_supported {
             return Err(event
                 .runtime_note
                 .unwrap_or_else(|| "事件安全宿主尚未接通".into()));

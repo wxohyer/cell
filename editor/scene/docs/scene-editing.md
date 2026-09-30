@@ -43,6 +43,10 @@ Undo/Redo 恢复完整父子关系、兄弟顺序和原持久身份；保存与�
 一次批量操作对应一次事务。已有 `CloneEntity` / `scene.entity_clone` 同样复制完整子树；
 保留 name、active、局部 TRS、所有组件、子层级、Prefab 来源和材质引用，不再只创建 Transform。
 副本位于各自来源的下一个兄弟位置，副本根名称追加 ` Copy`，后代名称保持。
+schema 6 `behavior` 与 schema 7 `attachment` 的 Slot 绑定目标及其祖先子树不可复制；
+Inline 与 Shared 使用相同限制。菜单提前禁用并显示原因，领域 Command 仍执行相同预检。
+原生菜单恢复窗口焦点只允许一次精确的激活代次，作品身份、修订和选择必须继续匹配；
+失效请求显示取消原因。未绑定实体的菜单与快捷键复用一次可撤销的复制事务。
 
 `PasteFragment { payload, parent }` 准备 `scene.fragment_paste`，支持同项目内同 Scene 或跨 Scene；
 来源随后更改或删除不改变片段内容。目标父级为 `None` 时追加到 Scene roots，否则追加到该实体的

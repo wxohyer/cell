@@ -739,7 +739,12 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_scroll_view,
-            &["padding", "horizontal-scroll", "vertical-scroll"],
+            &[
+                "padding",
+                "horizontal-scroll",
+                "vertical-scroll",
+                "background"
+            ],
             &[],
             Single
         );

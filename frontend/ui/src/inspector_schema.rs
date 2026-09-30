@@ -11,6 +11,7 @@ use ui_editor::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiInspectorEditorKind {
     Text,
+    Color,
     Choice,
     Boolean,
     Number,
@@ -597,7 +598,7 @@ fn attribute_definitions() -> Vec<AttributeDefinition> {
         (
             "background",
             "背景",
-            &["Label", "Button", "TextInput", "Frame"][..],
+            &["Label", "Button", "TextInput", "Frame", "ScrollView"][..],
         ),
         (
             "border-color",
@@ -761,7 +762,9 @@ fn attribute_fields(
             format!("attribute.{}", definition.key),
             definition.label,
             value,
-            if definition.choices.is_empty() {
+            if is_color_attribute(definition.key) {
+                UiInspectorEditorKind::Color
+            } else if definition.choices.is_empty() {
                 UiInspectorEditorKind::Text
             } else {
                 UiInspectorEditorKind::Choice
@@ -792,6 +795,24 @@ fn attribute_fields(
         );
     }
     rows
+}
+
+pub(super) fn is_color_attribute(key: &str) -> bool {
+    key.contains("color")
+        || matches!(
+            key,
+            "background"
+                | "hover-background"
+                | "focus-background"
+                | "pressed-background"
+                | "background-hover"
+                | "background-focus"
+                | "background-disabled"
+                | "background-read-only"
+                | "border-disabled"
+                | "text-disabled"
+                | "text-read-only"
+        )
 }
 
 pub fn attribute_is_supported(registry: &eui::WidgetFactoryRegistry, tag: &str, key: &str) -> bool {

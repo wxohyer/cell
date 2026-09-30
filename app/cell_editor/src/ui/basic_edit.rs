@@ -41,6 +41,9 @@ struct QueuedEdit {
     target: AuthorTarget,
     command: Option<CellEditorCommand>,
     delivered_text: Option<String>,
+    /// Native menus suspend window activation without changing their author target.
+    /// Only the immediately following activation generation may restore this lease.
+    restore_activation_generation: Option<u64>,
 }
 
 #[derive(Default)]
@@ -253,16 +256,30 @@ impl CellEditor {
             .collect()
     }
 
-    pub(super) fn basic_command_enabled(&self, command: CellEditorCommand) -> bool {
+    pub(super) fn basic_command_disabled_reason(
+        &self,
+        command: CellEditorCommand,
+    ) -> Option<String> {
         let Some(target) = self.current_or_offered_author_target() else {
-            return false;
+            return Some("请先聚焦画布或层级中的编辑对象".into());
         };
         if self.author_interaction_active(target.kind) {
-            return false;
+            return Some("请先结束或取消当前交互".into());
+        }
+        if !matches!(
+            command,
+            CellEditorCommand::Copy | CellEditorCommand::SelectAll
+        ) {
+            if self.project_controller.has_pending_operation() {
+                return Some("项目操作正在进行，请稍候".into());
+            }
+            if !self.project_controller.has_project_write_access() {
+                return Some("项目为只读或尚未打开".into());
+            }
         }
         let writable = self.project_controller.can_modify_project()
             && !self.project_controller.has_pending_operation();
-        match command {
+        let enabled = match command {
             CellEditorCommand::Copy => !self.editable_keys(&target).is_empty(),
             CellEditorCommand::SelectAll => true,
             CellEditorCommand::Paste => writable,
@@ -277,7 +294,30 @@ impl CellEditor {
                 writable && !self.editable_keys(&target).is_empty()
             }
             _ => false,
+        };
+        if !enabled {
+            return Some("请先选择可编辑对象".into());
         }
+        if command == CellEditorCommand::Duplicate && target.kind == HierarchyKind::Scene {
+            let entities = self
+                .editable_keys(&target)
+                .iter()
+                .map(|key| key.parse())
+                .collect::<Result<Vec<_>, _>>();
+            return match entities {
+                Ok(entities) => self
+                    .project_controller
+                    .scene_copy_fragment(&entities)
+                    .err()
+                    .map(scene_duplicate_reason),
+                Err(_) => Some("场景选择身份无效，请重新选择".into()),
+            };
+        }
+        None
+    }
+
+    pub(super) fn basic_command_enabled(&self, command: CellEditorCommand) -> bool {
+        self.basic_command_disabled_reason(command).is_none()
     }
 
     pub(super) fn queue_basic_input(&mut self, input: &InputFrame) {
@@ -288,11 +328,14 @@ impl CellEditor {
             return;
         }
         for (command, delivered_text) in crate::editor_input::editing_commands(input) {
-            if self.basic_command_enabled(command) && self.basic_edits.commands.len() < 64 {
+            if let Some(reason) = self.basic_command_disabled_reason(command) {
+                self.basic_status(format!("{}不可用：{reason}", command.title()));
+            } else if self.basic_edits.commands.len() < 64 {
                 self.basic_edits.commands.push(QueuedEdit {
                     target: target.clone(),
                     command: Some(command),
                     delivered_text,
+                    restore_activation_generation: None,
                 });
             }
         }
@@ -304,17 +347,25 @@ impl CellEditor {
                 target,
                 command: None,
                 delivered_text: None,
+                restore_activation_generation: None,
             });
         }
     }
 
     pub(super) fn queue_basic_menu(&mut self, command: CellEditorCommand) -> bool {
-        if !self.basic_command_enabled(command) {
+        if self.current_or_offered_author_target().is_none() {
             return false;
+        }
+        if let Some(reason) = self.basic_command_disabled_reason(command) {
+            self.basic_status(format!("{}不可用：{reason}", command.title()));
+            return true;
         }
         let Some(target) = self.current_or_offered_author_target() else {
             return false;
         };
+        let scene = self.declarative.runtime().scene();
+        let restore_activation_generation =
+            (!scene.is_window_focused()).then(|| scene.focus_generation().wrapping_add(1));
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -323,6 +374,7 @@ impl CellEditor {
             target,
             command: Some(command),
             delivered_text: None,
+            restore_activation_generation,
         });
         true
     }
@@ -391,6 +443,7 @@ impl CellEditor {
     }
 
     pub(super) fn sync_basic_clipboard_offer(&mut self) {
+        self.sync_scene_duplicate_menu();
         let target = self.author_target();
         if target.is_none() && !self.declarative.runtime().scene().is_window_focused() {
             // macOS temporarily deactivates the window while its global menu is open.
@@ -422,6 +475,59 @@ impl CellEditor {
                 },
             }
         });
+    }
+
+    fn sync_scene_duplicate_menu(&mut self) {
+        let context = self.hierarchy_context(HierarchyKind::Scene);
+        let mut reasons = std::collections::BTreeMap::new();
+        if let Some(snapshot) = self.project_controller.scene_snapshot()
+            && context.is_some_and(|context| {
+                context.project == snapshot.project
+                    && context.asset == snapshot.scene_asset
+                    && context.project_revision == snapshot.project_revision
+                    && context.document_revision == snapshot.author_revision
+            })
+            && let Some(slot) = snapshot
+                .scene
+                .behavior
+                .as_ref()
+                .map(|behavior| &behavior.slot)
+                .or_else(|| {
+                    snapshot
+                        .scene
+                        .attachment
+                        .as_ref()
+                        .map(|attachment| &attachment.slot)
+                })
+        {
+            // A parent selection captures its whole subtree. Project validation remains
+            // authoritative; this projection only explains the existing binding policy.
+            for target in slot.targets.values() {
+                let mut entity = Some(match target {
+                    cell_3d::document::SceneBehaviorTarget::Entity { entity }
+                    | cell_3d::document::SceneBehaviorTarget::Component { entity, .. } => *entity,
+                });
+                while let Some(id) = entity {
+                    if reasons
+                        .insert(id.to_string(), "子树含场景逻辑绑定目标".into())
+                        .is_some()
+                    {
+                        break;
+                    }
+                    entity = snapshot
+                        .scene
+                        .entities
+                        .get(&id)
+                        .and_then(|entity| entity.parent);
+                }
+            }
+        }
+        self.hierarchy_views.set_duplicate_disabled_reasons(
+            self.declarative.runtime_mut().scene_mut(),
+            HierarchyKind::Scene,
+            context,
+            reasons,
+        );
     }
 
     pub(super) fn basic_clipboard_context(
@@ -782,14 +888,44 @@ impl CellEditor {
             self.sync_basic_clipboard_offer();
         }
         for queued in std::mem::take(&mut self.basic_edits.commands) {
-            if self.author_target().as_ref() != Some(&queued.target) {
+            if let Some(generation) = queued.restore_activation_generation {
+                let scene = self.declarative.runtime().scene();
+                if !scene.is_window_focused()
+                    && scene.focus_generation().wrapping_add(1) == generation
+                {
+                    // The native menu callback can arrive before window reactivation.
+                    // Keep the exact captured author target until that one transition.
+                    self.basic_edits.commands.push(queued);
+                    continue;
+                }
+            }
+            let current = self.author_target();
+            let target_valid = current.as_ref().is_some_and(|current| {
+                if queued.restore_activation_generation == Some(current.focus_generation) {
+                    let mut restored = queued.target.clone();
+                    restored.focus_generation = current.focus_generation;
+                    *current == restored
+                } else {
+                    *current == queued.target
+                }
+            });
+            if !target_valid {
+                self.basic_status("编辑目标或焦点已变化，已取消编辑命令");
+                changed = true;
                 continue;
             }
             if let Some(command) = queued.command {
-                if !self.basic_command_enabled(command) {
+                if let Some(reason) = self.basic_command_disabled_reason(command) {
+                    self.basic_status(format!("{}不可用：{reason}", command.title()));
+                    changed = true;
                     continue;
                 }
-                self.execute_author_basic(&queued.target, command, queued.delivered_text, None);
+                self.execute_author_basic(
+                    current.as_ref().expect("validated author target"),
+                    command,
+                    queued.delivered_text,
+                    None,
+                );
             } else if !self.author_interaction_active(queued.target.kind) {
                 self.select_author_keys(queued.target.kind, Vec::new(), None);
             }
@@ -831,6 +967,17 @@ impl CellEditor {
             H::Delete => CellEditorCommand::Delete,
             H::Rename => CellEditorCommand::Rename,
         };
+        if command == CellEditorCommand::Duplicate && kind == HierarchyKind::Scene {
+            let entities = target
+                .keys
+                .iter()
+                .filter_map(|key| key.parse().ok())
+                .collect::<Vec<_>>();
+            if let Err(error) = self.project_controller.scene_copy_fragment(&entities) {
+                self.basic_status(format!("生成副本不可用：{}", scene_duplicate_reason(error)));
+                return;
+            }
+        }
         // The menu captures its source identity. Closing the menu restores the tree focus.
         if command == CellEditorCommand::Rename {
             self.hierarchy_views.begin_rename(
@@ -850,6 +997,14 @@ impl CellEditor {
                 (command == CellEditorCommand::Paste).then(|| key.to_owned()),
             );
         }
+    }
+}
+
+fn scene_duplicate_reason(error: String) -> String {
+    if error.contains("behavior-bound targets") {
+        "所选子树包含场景逻辑绑定目标；请复制整个资源，或先显式移除绑定".into()
+    } else {
+        format!("场景对象无法复制：{error}")
     }
 }
 

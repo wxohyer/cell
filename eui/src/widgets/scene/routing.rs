@@ -318,6 +318,7 @@ pub(super) fn dispatch_capture_phase(
     if widget.id() != path[depth] {
         return false;
     }
+    let translation = overlay_owner_translation(widget, translation);
 
     if !accepts_routed_event(widget, event) {
         return true;
@@ -373,6 +374,7 @@ pub(super) fn dispatch_target_phase(
     if widget.id() != path[depth] {
         return false;
     }
+    let translation = overlay_owner_translation(widget, translation);
 
     if depth + 1 < path.len() {
         let child_translation = translation + widget.children_translation();
@@ -428,6 +430,7 @@ pub(super) fn dispatch_bubble_phase(
     if widget.id() != path[depth] {
         return false;
     }
+    let translation = overlay_owner_translation(widget, translation);
 
     let mut halted = false;
     if depth + 1 < path.len() {

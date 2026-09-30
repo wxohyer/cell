@@ -128,6 +128,41 @@ impl HierarchyViews {
             .find(|(k, _, _, _)| *k == kind)
             .map(|(_, _, tree, _)| *tree)
     }
+    /// Read-only author affordances supplied by the shell for this exact document.
+    /// They affect the menu only; Project Command still validates every execution.
+    pub fn set_duplicate_disabled_reasons(
+        &self,
+        scene: &mut eui::UiScene,
+        kind: HierarchyKind,
+        context: Option<HierarchyContext>,
+        reasons: BTreeMap<String, String>,
+    ) {
+        let ids: Vec<_> = self
+            .shared
+            .borrow()
+            .views
+            .iter()
+            .filter(|(k, _, _, _)| *k == kind)
+            .map(|(_, id, _, _)| *id)
+            .collect();
+        for id in ids {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<Hierarchy>()
+                    && view.context == context
+                    && view.duplicate_disabled_reasons != reasons
+                {
+                    view.duplicate_disabled_reasons = reasons.clone();
+                    if view.context_menu.is_visible() {
+                        view.rebuild_context_menu(
+                            view.paste_targets
+                                .contains(view.context_key.as_deref().unwrap_or_default()),
+                        );
+                    }
+                    view.dirty = true;
+                }
+            });
+        }
+    }
     /// Only the author tree is a hierarchy shortcut target. Its rename input and
     /// context menu retain their own keyboard handling.
     pub fn focused_kind(&self, focused: Option<WidgetId>) -> Option<HierarchyKind> {
@@ -579,6 +614,7 @@ struct Hierarchy {
     pressed: bool,
     suppress_pointer: bool,
     paste_targets: std::collections::BTreeSet<String>,
+    duplicate_disabled_reasons: BTreeMap<String, String>,
     rename_input: TextInput,
     rename_key: Option<String>,
     rename_context: Option<HierarchyContext>,
@@ -638,6 +674,7 @@ impl Hierarchy {
             pressed: false,
             suppress_pointer: false,
             paste_targets: std::collections::BTreeSet::new(),
+            duplicate_disabled_reasons: BTreeMap::new(),
             rename_input: {
                 let mut input = TextInput::new();
                 input.set_enabled(false);
@@ -726,6 +763,9 @@ impl Hierarchy {
         if self.context != context || self.writable != writable {
             self.cancel();
         }
+        if self.context != context {
+            self.duplicate_disabled_reasons.clear();
+        }
         let changed = !same_document || !same_roots(self.tree().roots(), roots);
         if changed {
             self.cancel();
@@ -770,6 +810,15 @@ impl Hierarchy {
             item.enabled = self.context.is_some()
                 && !self.context_keys.is_empty()
                 && (command == HierarchyCommand::Copy || self.writable);
+            if command == HierarchyCommand::Duplicate
+                && let Some(reason) = self
+                    .context_keys
+                    .iter()
+                    .find_map(|key| self.duplicate_disabled_reasons.get(key))
+            {
+                item.enabled = false;
+                item.label = format!("{label}（{reason}）");
+            }
             let id = self.context_menu.add_item(item);
             self.context_menu_items.insert(id, command);
         }
@@ -1282,6 +1331,63 @@ mod tests {
                 key: Some(eui::UiSelectionKey::StableId(*id)),
             },
         )
+    }
+
+    #[test]
+    fn scene_duplicate_menu_displays_binding_reason_and_retires_old_document_affordance() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Scene);
+        views.set_duplicate_disabled_reasons(
+            &mut scene,
+            HierarchyKind::Scene,
+            Some(context),
+            BTreeMap::from([("a".into(), "子树含场景逻辑绑定目标".into())]),
+        );
+        open_menu(&views, &mut scene, "a");
+        let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        let duplicate = view
+            .context_menu
+            .items()
+            .iter()
+            .find(|item| item.label.starts_with("生成副本"))
+            .unwrap();
+        assert!(!duplicate.enabled);
+        assert!(duplicate.label.contains("场景逻辑绑定目标"));
+        views.set_duplicate_disabled_reasons(
+            &mut scene,
+            HierarchyKind::Scene,
+            Some(HierarchyContext {
+                document_revision: 99,
+                ..context
+            }),
+            BTreeMap::new(),
+        );
+        let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert!(
+            !view.duplicate_disabled_reasons.is_empty(),
+            "stale source cannot clear current reasons"
+        );
+        views.sync(
+            &mut scene,
+            HierarchyKind::Scene,
+            Some(HierarchyContext {
+                document_revision: 2,
+                ..context
+            }),
+            roots(),
+            Some("a"),
+            true,
+            Default::default(),
+        );
+        open_menu(&views, &mut scene, "a");
+        let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        let duplicate = view
+            .context_menu
+            .items()
+            .iter()
+            .find(|item| item.label.starts_with("生成副本"))
+            .unwrap();
+        assert!(duplicate.enabled);
+        assert_eq!(duplicate.label, "生成副本");
     }
 
     #[test]

@@ -2,6 +2,8 @@
 //!
 //! 控件保留 Ant Design ColorPicker 的核心闭环：触发器、二维色板、色相、透明度、
 //! HEX/RGB/HSB 展示、清除与预设色。渐变和自定义面板不进入当前最小契约。
+//! `set_inline_palette(true)` 将同一色板放入控件自身布局，不注册弹层。
+//! 两种展示模式均只报告候选颜色；Completed 只表示一次拖动结束，确认/取消由宿主拥有。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -96,6 +98,7 @@ pub struct ColorPicker {
     allow_clear: bool,
     enabled: bool,
     open: bool,
+    inline_palette: bool,
     dragging: Option<ColorPickerPart>,
     hovered: Option<ColorPickerPart>,
     pointer_down: bool,
@@ -151,6 +154,7 @@ impl ColorPicker {
             allow_clear: false,
             enabled: true,
             open: false,
+            inline_palette: false,
             dragging: None,
             hovered: None,
             pointer_down: false,
@@ -281,11 +285,34 @@ impl ColorPicker {
     }
 
     pub fn is_popup_visible(&self) -> bool {
-        self.open
+        !self.inline_palette && self.open
+    }
+
+    /// Display the palette inside this widget's layout instead of a popup.
+    /// Changed/Completed remain candidate events; the host owns confirmation.
+    pub fn set_inline_palette(&mut self, inline: bool) {
+        if self.inline_palette != inline {
+            self.inline_palette = inline;
+            self.open = false;
+            self.dragging = None;
+            self.hovered = None;
+            self.pointer_down = false;
+            self.update_popup_bounds();
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    pub fn inline_palette(&self) -> bool {
+        self.inline_palette
+    }
+
+    fn palette_visible(&self) -> bool {
+        self.inline_palette || self.open
     }
 
     pub fn set_open(&mut self, open: bool) {
-        let open = open && self.enabled;
+        let open = open && self.enabled && !self.inline_palette;
         if self.open != open {
             self.open = open;
             self.dragging = None;
@@ -296,7 +323,7 @@ impl ColorPicker {
     }
 
     pub fn popup_bounds(&self) -> Option<Rect> {
-        self.open.then_some(self.popup_bounds)
+        self.is_popup_visible().then_some(self.popup_bounds)
     }
 
     pub fn set_available_bounds(&mut self, bounds: Rect) {
@@ -339,6 +366,11 @@ impl ColorPicker {
     }
 
     fn update_popup_bounds(&mut self) {
+        if self.inline_palette {
+            self.popup_bounds = self.trigger_bounds;
+            self.update_sub_bounds();
+            return;
+        }
         if !self.open {
             self.popup_bounds =
                 Rect::from_min_max(self.trigger_bounds.max, self.trigger_bounds.max);
@@ -365,11 +397,19 @@ impl ColorPicker {
     }
 
     fn update_sub_bounds(&mut self) {
-        if !self.open {
+        if !self.palette_visible() {
             return;
         }
-        let content_min = self.popup_bounds.min + self.style.popup_padding;
-        let content_max_x = self.popup_bounds.max.x - self.style.popup_padding.x;
+        let panel_bounds = if self.inline_palette {
+            Rect::from_min_max(
+                self.popup_bounds.min,
+                self.popup_bounds.min + Vec2::new(self.style.popup_width, self.popup_height()),
+            )
+        } else {
+            self.popup_bounds
+        };
+        let content_min = panel_bounds.min + self.style.popup_padding;
+        let content_max_x = panel_bounds.max.x - self.style.popup_padding.x;
         self.palette_bounds = Rect::from_min_max(
             content_min,
             Vec2::new(content_max_x, content_min.y + self.style.palette_height),
@@ -420,10 +460,35 @@ impl ColorPicker {
                 Vec2::new(x + self.style.preset_size, top + self.style.preset_size),
             );
         }
+        if self.inline_palette {
+            // Inline parts follow the widget's allocated bounds, including when a
+            // parent constrains its size. Popup placement is unchanged.
+            let origin = panel_bounds.min;
+            let scale = Vec2::new(
+                self.popup_bounds.width() / panel_bounds.width().max(1.0),
+                (self.popup_bounds.height() / panel_bounds.height().max(1.0)).min(1.0),
+            );
+            let transform = |bounds: &mut Rect| {
+                let min = bounds.min - origin;
+                let max = bounds.max - origin;
+                bounds.min = origin + Vec2::new(min.x * scale.x, min.y * scale.y);
+                bounds.max = origin + Vec2::new(max.x * scale.x, max.y * scale.y);
+            };
+            transform(&mut self.palette_bounds);
+            transform(&mut self.hue_bounds);
+            if let Some(bounds) = &mut self.alpha_bounds {
+                transform(bounds);
+            }
+            transform(&mut self.format_bounds);
+            transform(&mut self.clear_bounds);
+            for bounds in &mut self.preset_bounds {
+                transform(bounds);
+            }
+        }
     }
 
     fn hit_part(&self, position: Vec2) -> Option<ColorPickerPart> {
-        if !self.open {
+        if !self.palette_visible() {
             return None;
         }
         if rect_contains(self.palette_bounds, position) {
@@ -492,7 +557,7 @@ impl ColorPicker {
             self.pointer_down = interaction.pointer.is_some_and(|pointer| pointer.pressed);
             return ColorPickerEvent::None;
         }
-        if interaction.activate && self.focused {
+        if interaction.activate && self.focused && !self.inline_palette {
             let open = !self.open;
             self.set_open(open);
             return if open {
@@ -512,8 +577,9 @@ impl ColorPicker {
         let just_pressed = pointer.pressed && !self.pointer_down;
         let just_released = pointer.released;
         self.pointer_down = pointer.pressed;
-        let in_trigger = rect_contains(self.trigger_bounds, pointer.position);
-        let in_popup = self.open && rect_contains(self.popup_bounds, pointer.position);
+        let in_trigger =
+            !self.inline_palette && rect_contains(self.trigger_bounds, pointer.position);
+        let in_popup = self.palette_visible() && rect_contains(self.popup_bounds, pointer.position);
         let part = self.hit_part(pointer.position);
         if self.hovered != part {
             self.hovered = part;
@@ -522,6 +588,7 @@ impl ColorPicker {
 
         if just_pressed {
             if self.allow_clear
+                && !self.inline_palette
                 && self.value.is_some()
                 && rect_contains(self.trigger_clear_bounds, pointer.position)
             {
@@ -538,7 +605,7 @@ impl ColorPicker {
                     ColorPickerEvent::Closed
                 };
             }
-            if self.open {
+            if self.palette_visible() {
                 match part {
                     Some(
                         ColorPickerPart::Palette | ColorPickerPart::Hue | ColorPickerPart::Alpha,
@@ -567,7 +634,7 @@ impl ColorPicker {
                         self.dirty = true;
                         return ColorPickerEvent::Cleared;
                     }
-                    None if !in_popup => {
+                    None if !in_popup && !self.inline_palette => {
                         self.set_open(false);
                         return ColorPickerEvent::Closed;
                     }
@@ -658,19 +725,27 @@ impl Widget for ColorPicker {
         WidgetSemantics {
             role: SemanticsRole::ComboBox,
             value: self.value.map(|color| color_to_hex(color, self.show_alpha)),
-            expanded: Some(self.open),
+            expanded: (!self.inline_palette).then_some(self.open),
             ..WidgetSemantics::default()
         }
     }
 
     fn preferred_size(&self) -> Vec2 {
-        self.style.trigger_size
+        if self.inline_palette {
+            Vec2::new(
+                self.style.popup_width.max(300.0),
+                self.popup_height().max(300.0),
+            )
+        } else {
+            self.style.trigger_size
+        }
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let preferred = self.preferred_size();
         let size = Vec2::new(
-            self.style.trigger_size.x.min(max_size.x.max(0.0)),
-            self.style.trigger_size.y.min(max_size.y.max(0.0)),
+            preferred.x.min(max_size.x.max(0.0)),
+            preferred.y.min(max_size.y.max(0.0)),
         );
         let bounds = Rect::from_min_max(origin, origin + size);
         if self.trigger_bounds != bounds {
@@ -694,6 +769,10 @@ impl Widget for ColorPicker {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        if self.inline_palette {
+            render_color_picker_popup(self, renderer);
+            return;
+        }
         let background = if self.enabled {
             self.style.trigger_background
         } else {
@@ -782,7 +861,7 @@ impl Widget for ColorPicker {
         &mut self,
         _reason: super::overlay::OverlayDismissReason,
     ) -> Option<WidgetUpdate> {
-        if !self.open {
+        if self.inline_palette || !self.open {
             return None;
         }
         self.set_open(false);
@@ -794,7 +873,9 @@ impl Widget for ColorPicker {
     }
 
     fn render_overlay(&self, renderer: &mut Renderer) {
-        render_color_picker_popup(self, renderer);
+        if !self.inline_palette {
+            render_color_picker_popup(self, renderer);
+        }
     }
 
     fn is_dirty(&self) -> bool {
@@ -846,7 +927,7 @@ fn color_action_source(part: ColorPickerPart) -> UiColorSource {
 
 /// 由 Scene 在普通内容之后绘制，避免颜色面板被父容器裁剪。
 pub(crate) fn render_color_picker_popup(picker: &ColorPicker, renderer: &mut Renderer<'_>) {
-    if !picker.open {
+    if !picker.palette_visible() {
         return;
     }
     renderer.draw_rounded_rect_with_shadow(
@@ -857,7 +938,7 @@ pub(crate) fn render_color_picker_popup(picker: &ColorPicker, renderer: &mut Ren
             picker.style.popup_border,
             picker.style.border_width,
         )),
-        Some(picker.style.popup_shadow),
+        (!picker.inline_palette).then_some(picker.style.popup_shadow),
     );
     renderer.draw_color_picker_palette(picker.palette_bounds, picker.hue, 1.0);
     let palette_position = Vec2::new(
@@ -1290,5 +1371,118 @@ mod tests {
         assert_eq!(ColorFormat::Hex.next(), ColorFormat::Rgb);
         assert_eq!(ColorFormat::Rgb.next(), ColorFormat::Hsb);
         assert_eq!(ColorFormat::Hsb.next(), ColorFormat::Hex);
+    }
+
+    fn pointer(position: Vec2, pressed: bool, released: bool) -> EventState {
+        EventState {
+            pointer: Some(super::super::widget::PointerState {
+                position,
+                pressed,
+                released,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn inline_palette_occupies_layout_and_never_registers_overlay() {
+        let mut picker = ColorPicker::new();
+        picker.set_presets(vec![Color32::from_rgb(10, 20, 30); 8]);
+        picker.set_inline_palette(true);
+        let origin = Vec2::new(40.0, 50.0);
+        picker.layout(origin, Vec2::new(240.0, 260.0));
+        assert_eq!(picker.bounds().min, origin);
+        assert_eq!(picker.bounds().size(), Vec2::new(240.0, 260.0));
+        assert!(picker.inline_palette());
+        assert!(!picker.is_popup_visible());
+        assert!(picker.popup_bounds().is_none());
+        assert!(picker.overlay_descriptor().is_none());
+        for bounds in std::iter::once(picker.palette_bounds)
+            .chain(std::iter::once(picker.hue_bounds))
+            .chain(picker.alpha_bounds)
+            .chain(std::iter::once(picker.format_bounds))
+            .chain(picker.preset_bounds.iter().copied())
+        {
+            assert!(bounds.min.x >= picker.bounds().min.x);
+            assert!(bounds.min.y >= picker.bounds().min.y);
+            assert!(bounds.max.x <= picker.bounds().max.x);
+            assert!(bounds.max.y <= picker.bounds().max.y);
+        }
+        picker.set_open(true);
+        assert!(!picker.is_popup_visible());
+        assert!(
+            picker
+                .dismiss_overlay(super::super::overlay::OverlayDismissReason::Escape)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn inline_alpha_reports_draft_changes_and_drag_completion_without_closing() {
+        let mut picker = ColorPicker::new();
+        picker.set_inline_palette(true);
+        picker.layout(Vec2::ZERO, Vec2::new(300.0, 300.0));
+        let bounds = picker.alpha_bounds.unwrap();
+        let point = (bounds.min + bounds.max) * 0.5;
+        assert!(matches!(
+            picker.update_interaction(pointer(point, true, false)),
+            ColorPickerEvent::Changed { part: ColorPickerPart::Alpha, color }
+                if color.to_rgba()[3] == 128
+        ));
+        assert!(matches!(
+            picker.update_interaction(pointer(point, false, true)),
+            ColorPickerEvent::Completed(color) if color.to_rgba()[3] == 128
+        ));
+        assert_eq!(
+            picker.update_interaction(pointer(Vec2::new(400.0, 400.0), true, false)),
+            ColorPickerEvent::None
+        );
+        assert!(picker.palette_visible());
+        assert!(picker.overlay_descriptor().is_none());
+    }
+
+    #[test]
+    fn inline_presets_use_the_same_candidate_event_and_disabled_palette_is_inert() {
+        let mut picker = ColorPicker::new();
+        let preset = Color32::from_rgba_unmultiplied(20, 100, 220, 128);
+        picker.set_presets(vec![preset]);
+        picker.set_inline_palette(true);
+        picker.layout(Vec2::ZERO, picker.preferred_size());
+        let point = (picker.preset_bounds[0].min + picker.preset_bounds[0].max) * 0.5;
+        assert_eq!(
+            picker.update_interaction(pointer(point, true, false)),
+            ColorPickerEvent::Changed {
+                color: preset,
+                part: ColorPickerPart::Preset(0)
+            }
+        );
+        picker.update_interaction(pointer(point, false, true));
+        picker.set_enabled(false);
+        let alpha = picker.alpha_bounds.unwrap().min;
+        assert_eq!(
+            picker.update_interaction(pointer(alpha, true, false)),
+            ColorPickerEvent::None
+        );
+        assert_eq!(picker.color(), preset);
+    }
+
+    #[test]
+    fn inline_theme_change_preserves_color_and_switching_back_restores_trigger() {
+        let mut picker = ColorPicker::new();
+        let value = Color32::from_rgba_unmultiplied(17, 24, 39, 128);
+        picker.set_color(value);
+        picker.set_inline_palette(true);
+        let theme = Theme::default();
+        picker.apply_theme(&theme);
+        assert_eq!(picker.style(), &ColorPickerStyle::from_theme(&theme));
+        assert_eq!(picker.color(), value);
+        assert!(picker.preferred_size().x >= 300.0);
+        picker.set_inline_palette(false);
+        assert_eq!(picker.preferred_size(), picker.style.trigger_size);
+        picker.layout(Vec2::ZERO, picker.preferred_size());
+        picker.set_open(true);
+        assert!(picker.is_popup_visible());
+        assert!(picker.overlay_descriptor().is_some());
+        assert_eq!(picker.color(), value);
     }
 }

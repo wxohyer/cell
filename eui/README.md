@@ -31,6 +31,9 @@
 - 由统一 `WidgetFactoryRegistry` 驱动内置与自定义控件的声明式 EUI XML/CSS 构建，并通过
   `WidgetDescriptor` 查询属性、样式、支持的绑定、Action 和 child policy；自定义容器通过
   `WidgetBuildContext` 构建子树，双向绑定通过随注册项保存的 `WidgetBindingAdapter` 扩展；
+- `ColorPicker::set_inline_palette(true)` 在控件自身布局内显示色板、色相、Alpha 和预设，不注册 Popup；默认触发器/弹层行为保持。两种模式的 `Completed` 仅表示一次拖动结束，宿主自行维护候选与确认/取消。
+- Modal/Drawer 等使用场景视口的固定浮层，在滚动祖先下统一绘制、命中、Capture/Target/Bubble 输入与 IME 光标坐标；Popup/Tooltip 继续保留所属容器的坐标和裁切。
+- ScrollView 的正式声明属性包含 `background`，支持 `#RRGGBB`、`#RRGGBBAA` 与 `none`；透明背景不改变子控件颜色。
 - Panel 与 ScrollView 共用滚动度量、滚动条布局和指针拖拽内核；Panel、线性/换行/网格容器
   支持运行时增删子节点，并用 `LayoutParticipation` 区分正常布局流与覆盖层；
 - `VBox::reorder_children` 可按完整 WidgetId 集合移动保留式行，保留输入框对象、

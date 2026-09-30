@@ -243,3 +243,74 @@ fn package_roundtrips_large_raw_gaussian_without_domain_adapter_and_rejects_corr
         assert_eq!(body.bytes, bytes);
     });
 }
+
+#[test]
+fn package_remaps_runtime_self_reference_without_treating_it_as_containment() {
+    pollster::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let source = create(&dir.path().join("source.cell"), 9801000).await;
+        let path = dir.path().join("target.cell");
+        let target = create(&path, 9802000).await;
+        source
+            .configure_domain_adapter(std::sync::Arc::new(support::TestAdapter {
+                self_reference: true,
+                ..Default::default()
+            }))
+            .unwrap();
+        let created = source
+            .execute_command(
+                ProjectCommand::CreateAsset {
+                    parent: root(&source),
+                    name: "self.celltest".into(),
+                    kind: AssetKind::Material,
+                },
+                "创建自引用作者资源",
+            )
+            .unwrap();
+        assert_eq!(created.status, ProjectCommandStatus::Applied);
+        let package = export_resource_package(&source, &[root(&source)], Default::default())
+            .await
+            .unwrap();
+        assert_eq!(package.asset_count, 1);
+        let before = target.history_state();
+        let result = import_resource_package(
+            &target,
+            &package.bytes,
+            root(&target),
+            target.revision(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(target.history_state().undo_len, before.undo_len + 1);
+        let asset = *target.current_catalog().assets.keys().next().unwrap();
+        let author = ProjectSessionQueryPort::read_author_document(
+            &target,
+            ProjectAuthorDocumentRequest {
+                project: target.current_catalog().project_id,
+                asset,
+                expected_project_revision: target.revision(),
+                max_bytes: 65536,
+            },
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        let document: support::TestDocument =
+            serde_json::from_slice(&author.document.bytes).unwrap();
+        assert_eq!(document.asset, Some(asset));
+        assert_eq!(document.direct_assets, vec![asset]);
+        drop(target);
+        let reopened = DesktopProjectSession::open(&path, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        reopened
+            .register_domain_adapter(support::adapter())
+            .unwrap();
+        let again = export_resource_package(&reopened, &[root(&reopened)], Default::default())
+            .await
+            .unwrap();
+        assert_eq!(again.asset_count, 1);
+    });
+}

@@ -60,6 +60,7 @@ fn invalid(message: impl ToString) -> ProjectCommandError {
 pub struct TestAdapter {
     pub validated_roles: Mutex<Vec<(AssetId, String, BlobId)>>,
     pub package_owner: bool,
+    pub self_reference: bool,
 }
 
 pub fn adapter() -> Arc<TestAdapter> {
@@ -208,6 +209,9 @@ impl ProjectDomainAdapter for TestAdapter {
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         let mut document = TestDocument::seed(AssetKind::Material);
         document.asset = Some(asset);
+        if self.self_reference {
+            document.direct_assets.push(asset);
+        }
         Ok(document.bytes())
     }
 

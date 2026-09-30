@@ -723,7 +723,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         }),
                 );
         }
-        validate_candidate_dag(&after, &identities)?;
+        // Package edges include ordinary runtime/interface references, including
+        // legitimate references to the owning asset. They are not containment.
+        // Canonical domain relation validation below owns composition recursion.
+        // Converter candidates retain their original topological constraint.
+        if graph.package_sources.is_empty() {
+            validate_candidate_dag(&after, &identities)?;
+        }
         after.validate().map_err(operation_error)?;
         // A pinned historical version may have different blocks from current.
         // Verify canonical storage now; publication records these same dependencies

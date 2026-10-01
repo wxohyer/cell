@@ -3659,7 +3659,10 @@ impl EuiApplication for CellEditor {
                             source_id: "project".into(),
                             entry_key: asset.to_string(),
                         });
-                    } else {
+                    } else if self
+                        .editor_documents
+                        .is_navigation_action(&self.declarative, action)
+                    {
                         self.show_hierarchy(kind);
                     }
                 }

@@ -600,11 +600,32 @@ impl ProjectController {
                 ..Default::default()
             };
         }
-        let mut arguments = BTreeMap::from([(
-            name("behavior.host_event"),
-            SemanticValue::Text(intent.host_event.clone()),
-        )]);
+        let mut arguments = BTreeMap::from([
+            (
+                name("behavior.host_event"),
+                SemanticValue::Text(intent.host_event.clone()),
+            ),
+            (name("behavior.event_outputs"), SemanticValue::Bool(true)),
+        ]);
         if let Some(target) = intent.target {
+            if let Some(widget) = document.nodes.get(&target) {
+                let label = match intent.host_event.as_str() {
+                    "ui.activate" => "点击 Click",
+                    "ui.value_changed" => "值变化 ValueChanged",
+                    "ui.submitted" => "提交 Submitted",
+                    _ => intent.host_event.as_str(),
+                };
+                let default_name = format!("{}-{}", widget.tag.to_ascii_lowercase(), widget.id);
+                let widget_name = if widget.name == default_name {
+                    &widget.tag
+                } else {
+                    &widget.name
+                };
+                arguments.insert(
+                    name("behavior.name"),
+                    SemanticValue::Text(format!("{label} ({widget_name})")),
+                );
+            }
             arguments.insert(
                 name("behavior.target"),
                 SemanticValue::Reference(Box::new(SemanticRef::document_path(

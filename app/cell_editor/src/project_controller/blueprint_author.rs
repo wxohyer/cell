@@ -239,7 +239,7 @@ impl ProjectController {
         target: cell_semantics::SemanticRef,
     ) -> ProjectControllerOutcome {
         if self.blueprint_edit_context() != Some(context)
-            || !matches!(self.active_document(), Some((asset, EditorKind::Scene | EditorKind::Prefab)) if asset == context.asset)
+            || !matches!(self.active_document(), Some((asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab)) if asset == context.asset)
             || !self.can_modify_project()
             || self.has_pending_operation()
             || !self.blueprint_snapshot().is_some_and(|s| {

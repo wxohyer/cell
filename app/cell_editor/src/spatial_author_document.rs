@@ -213,15 +213,16 @@ const HOST_PRESETS: [(&str, &str); 7] = [
     ("设置动画进度", "animator.seek"),
     ("设置动画速度", "animator.set_speed"),
 ];
-struct LocalReferenceForm {
+pub(crate) struct LocalReferenceForm {
+    widget_mode: bool,
     id: WidgetId,
     bounds: Rect,
-    label: eui::Label,
-    choice: eui::Select,
-    add: eui::Button,
-    operation: eui::Select,
+    pub(crate) label: eui::Label,
+    pub(crate) choice: eui::Select,
+    pub(crate) add: eui::Button,
+    pub(crate) operation: eui::Select,
     transform_component: eui::Select,
-    operation_add: eui::Button,
+    pub(crate) operation_add: eui::Button,
     canvas: WidgetRef,
 }
 impl LocalReferenceForm {
@@ -244,8 +245,19 @@ impl LocalReferenceForm {
         select.set_selected(Some(0));
         select
     }
+    pub(crate) fn new_widget(canvas: WidgetRef) -> Self {
+        let mut form = Self::new(canvas);
+        form.widget_mode = true;
+        form.label.set_text("宿主控件");
+        form.add.set_label("获取控件");
+        form.operation = eui::Select::new(vec!["获取值".into(), "获取文本".into()]);
+        form.operation.set_selected(Some(0));
+        form.operation_add.set_label("添加读取");
+        form
+    }
     fn new(canvas: WidgetRef) -> Self {
         Self {
+            widget_mode: false,
             id: WidgetId::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             label: eui::Label::new("获取实体"),
@@ -280,8 +292,13 @@ impl Widget for LocalReferenceForm {
     }
     fn arrange_in_slot(&mut self, rect: Rect) {
         self.bounds = rect;
-        let height = 36f32.min(rect.height().max(0.));
-        let width = rect.width().max(0.);
+        let rows = if self.widget_mode { 2. } else { 3. };
+        let height = 36f32.min(rect.height().max(0.) / rows);
+        let width = if self.widget_mode {
+            rect.width().max(0.).min(368.)
+        } else {
+            rect.width().max(0.)
+        };
         let label = 64f32.min(width * 0.2);
         let button = 84f32.min(width * 0.25);
         self.label.arrange_in_slot(Rect::from_min_max(
@@ -297,7 +314,7 @@ impl Widget for LocalReferenceForm {
             rect.min + Vec2::new(width, height),
         ));
         self.operation.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(0., height),
+            rect.min + Vec2::new(if self.widget_mode { label } else { 0. }, height),
             rect.min + Vec2::new(width - button, height * 2.),
         ));
         self.operation_add.arrange_in_slot(Rect::from_min_max(
@@ -305,7 +322,7 @@ impl Widget for LocalReferenceForm {
             rect.min + Vec2::new(width, height * 2.),
         ));
         self.canvas.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(0., height * 3.),
+            rect.min + Vec2::new(0., height * if self.widget_mode { 2. } else { 3. }),
             rect.max,
         ));
         self.transform_component.arrange_in_slot(Rect::from_min_max(
@@ -322,7 +339,9 @@ impl Widget for LocalReferenceForm {
         f(&self.add);
         f(&self.operation);
         f(&self.operation_add);
-        f(&self.transform_component);
+        if !self.widget_mode {
+            f(&self.transform_component);
+        }
         f(self.canvas.as_ref());
     }
     fn visit_children_mut(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
@@ -331,7 +350,9 @@ impl Widget for LocalReferenceForm {
         f(&mut self.add);
         f(&mut self.operation);
         f(&mut self.operation_add);
-        f(&mut self.transform_component);
+        if !self.widget_mode {
+            f(&mut self.transform_component);
+        }
         f(self.canvas.as_mut());
     }
     fn hit_test_behavior(&self) -> eui::HitTestBehavior {
@@ -544,5 +565,25 @@ impl SpatialAuthorView {
                 (form.choice.id(), form.add.id())
             })
             .unwrap()
+    }
+}
+
+#[cfg(test)]
+mod local_reference_form_layout_tests {
+    use super::*;
+    #[test]
+    fn tiny_host_reference_slots_keep_canvas_rect_ordered() {
+        for widget_mode in [false, true] {
+            let mut form = if widget_mode {
+                LocalReferenceForm::new_widget(Box::new(eui::Label::new("canvas")))
+            } else {
+                LocalReferenceForm::new(Box::new(eui::Label::new("canvas")))
+            };
+            for height in [0., 1., 20., 71., 107., 500.] {
+                form.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(320., height)));
+                assert!(form.canvas.bounds().min.y <= form.canvas.bounds().max.y);
+                assert!(form.canvas.bounds().min.y <= height);
+            }
+        }
     }
 }

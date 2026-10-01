@@ -242,6 +242,8 @@ mod main_event_graph_tests {
 pub(crate) struct SpatialLocalChoice {
     pub label: String,
     pub reference: cell_semantics::SemanticRef,
+    pub readable_value: bool,
+    pub readable_text: bool,
 }
 pub(super) fn spatial_local_choices(
     domain: &str,
@@ -251,6 +253,34 @@ pub(super) fn spatial_local_choices(
     let invalid = |e: cell_project::ProjectCommandError| {
         error(ProjectSessionErrorCode::InvalidRequest, e.to_string())
     };
+    if domain == "cell.ui" {
+        let layout = ui_editor::UiProjectAdapter::layout_authoring()
+            .decode_layout(bytes)
+            .map_err(invalid)?;
+        if layout.nodes.len() > 8192 {
+            return Err(error(
+                ProjectSessionErrorCode::BudgetExceeded,
+                "宿主控件选择器超出预算",
+            ));
+        }
+        return Ok(layout
+            .nodes
+            .values()
+            .filter(|node| node.resource_instance.is_none())
+            .map(|node| SpatialLocalChoice {
+                readable_value: ui_editor::behavior::widget_getter_supported(
+                    node,
+                    blueprint::HostOperation::UiGetValue,
+                ),
+                readable_text: ui_editor::behavior::widget_getter_supported(
+                    node,
+                    blueprint::HostOperation::UiGetText,
+                ),
+                label: format!("{} · {}", node.name, node.tag),
+                reference: ui_editor::widget_ref(asset, node.id),
+            })
+            .collect());
+    }
     let scene = match domain {
         "cell.scene" => scene_editor::SceneProjectAdapter::new_behavior()
             .decode(bytes)
@@ -272,6 +302,8 @@ pub(super) fn spatial_local_choices(
     let mut choices = Vec::new();
     for entity in scene.entities.values() {
         choices.push(SpatialLocalChoice {
+            readable_value: false,
+            readable_text: false,
             label: format!("实体 · {}", entity.name),
             reference: if domain == "cell.prefab" {
                 scene_editor::prefab_entity_ref(asset, entity.id)
@@ -289,6 +321,8 @@ pub(super) fn spatial_local_choices(
                 cell_3d::document::SceneComponentKind::Animator { .. }
             ) {
                 choices.push(SpatialLocalChoice {
+                    readable_value: false,
+                    readable_text: false,
                     label: format!("Animator · {}", entity.name),
                     reference: if domain == "cell.prefab" {
                         scene_editor::prefab_component_ref(asset, entity.id, component.id)

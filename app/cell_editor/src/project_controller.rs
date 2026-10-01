@@ -4235,11 +4235,11 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         Err(error) => return Err(error.to_string()),
     };
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
-        Arc::new(blueprint_editor::BlueprintProjectAdapter::main_event_authoring()),
-        Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::main_event_authoring()),
-        Arc::new(ui_editor::UiProjectAdapter::main_event_authoring()),
-        Arc::new(scene_editor::SceneProjectAdapter::main_event_authoring()),
-        Arc::new(scene_editor::PrefabProjectAdapter::main_event_authoring()),
+        Arc::new(blueprint_editor::BlueprintProjectAdapter::event_output_authoring()),
+        Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::event_output_authoring()),
+        Arc::new(ui_editor::UiProjectAdapter::event_output_authoring()),
+        Arc::new(scene_editor::SceneProjectAdapter::event_output_authoring()),
+        Arc::new(scene_editor::PrefabProjectAdapter::event_output_authoring()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),

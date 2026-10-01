@@ -233,3 +233,7 @@ cargo run -p cell_project --example create_project_fixture -- /tmp/ExplorerDemo.
 草稿引用、可恢复格式升级、完成日志归档和只读对象保留报告见
 [状态格式](../docs/architecture/project-state-format.md)。`retention_report` 示例只生成诊断，
 不会删除对象；会话方法额外包含当前内存 Undo/Redo 根。
+
+参数事件数据输出使用 Project epoch 13，显式迁移先发布 Intent schema 11 再发布
+Head 屏障。epoch 12 / Intent 10 的恢复分支保持兼容；普通打开不提高项目格式。
+相关蓝图作者事实见 [Blueprint 定义](../blueprint_definition/README.md)。

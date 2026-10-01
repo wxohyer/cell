@@ -150,14 +150,27 @@ impl BehaviorHost<cell_project::ProjectDomainAssetReference, BindingId> for Libr
 }
 pub struct BlueprintLibraryProjectAdapter {
     main_events: bool,
+    event_outputs: bool,
 }
 impl BlueprintLibraryProjectAdapter {
+    pub fn event_output_authoring() -> Self {
+        Self {
+            main_events: true,
+            event_outputs: true,
+        }
+    }
     pub fn main_event_authoring() -> Self {
-        Self { main_events: true }
+        Self {
+            main_events: true,
+            event_outputs: false,
+        }
     }
 
     pub fn new() -> Self {
-        Self { main_events: false }
+        Self {
+            main_events: false,
+            event_outputs: false,
+        }
     }
     fn view_body(
         &self,
@@ -304,7 +317,13 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
         *kind == library_document::library_asset_kind()
     }
     fn minimum_project_epoch(&self) -> u32 {
-        if self.main_events { 12 } else { 11 }
+        if self.event_outputs {
+            13
+        } else if self.main_events {
+            12
+        } else {
+            11
+        }
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         let document = library_document::decode_library(bytes)?;

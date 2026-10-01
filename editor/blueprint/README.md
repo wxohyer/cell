@@ -226,4 +226,10 @@ Delay 的回边也可与启动入口汇入同一执行输入。执行输出只�
 
 ## 主事件图与人工入口
 
-App 使用 `main_event_authoring` Adapter；新建 UI/Scene/Blueprint 行为共用稳定主事件画布，多个入口按各自执行路径和数据闭包校验参数。旧行为保留原图，显式归并才能写入主图事实（epoch12）。规范化保留原事件/端口/节点身份；共享零端口 Task 可显式保留任务图并创建调用入口，其他混合作用域拒绝。GUI 与无窗口调用共用 `behavior.main_event_graph_normalize`、`event_handler_bind`、`handler_remove`、`host_node_create`。界面普通导航不写历史。
+App 使用 `event_output_authoring` Adapter；`main_event_authoring` 保留 epoch12 兼容模式。新建 UI/Scene/Blueprint 行为共用稳定主事件画布，多个入口按各自执行路径和数据闭包校验参数。旧行为保留原图，显式归并才能写入主图事实（epoch12）。规范化保留原事件/端口/节点身份；共享零端口 Task 可显式保留任务图并创建调用入口，其他混合作用域拒绝。GUI 与无窗口调用共用 `behavior.main_event_graph_normalize`、`event_handler_bind`、`handler_remove`、`host_node_create`。界面普通导航不写历史。
+
+事件数据输出使用 epoch 13 作者模式。`behavior.event_outputs_enable` 对指定图进行
+显式追加转换，保留执行 Pin 与连线；新事件可请求 `behavior.event_outputs=true`。
+编译仍使用原 Invocation Input 运行语义，并校验所有入口的可达参数闭包。
+`behavior.host_node_create` 的 owner-local Widget target 可生成引用与值／文本查询
+连线；领域 Host 必须确认相应可读能力，整体是一条正式命令。

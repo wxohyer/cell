@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 mod project_adapter;
 
 pub use layout_delta::{LayoutProperty, LayoutPropertyDelta, LayoutPropertyValue};
-pub use project_adapter::{FontEditStats, LabelFontPatch, UiProjectAdapter};
+pub use project_adapter::{FontEditStats, LabelFontPatch, UiProjectAdapter, widget_ref};
 
 cell_id::define_id!(pub struct UiNodeId("uinode"));
 cell_id::define_id!(pub struct UiInstanceId("uiinst"));

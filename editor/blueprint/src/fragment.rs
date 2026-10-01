@@ -161,19 +161,21 @@ pub(crate) fn validate_coordinate(value: f64) -> Result<(), ProjectCommandError>
 }
 
 fn validate_node(node: &BlueprintNode) -> Result<(), ProjectCommandError> {
-    if matches!(
-        node.property,
-        NodeProperty::Variable(Some(_))
-            | NodeProperty::Event(Some(_))
-            | NodeProperty::Parameter(Some(_))
-            | NodeProperty::Binding(Some(_))
-            | NodeProperty::Export(Some(_))
-            | NodeProperty::PublicInterface(_)
-            | NodeProperty::HostCall(crate::HostCallProperty {
-                operation: Some(_),
-                ..
-            })
-    ) {
+    if (node.template == crate::NodeTemplate::BeginPlay && !node.dynamic_pins.is_empty())
+        || matches!(
+            node.property,
+            NodeProperty::Variable(Some(_))
+                | NodeProperty::Event(Some(_))
+                | NodeProperty::Parameter(Some(_))
+                | NodeProperty::Binding(Some(_))
+                | NodeProperty::Export(Some(_))
+                | NodeProperty::PublicInterface(_)
+                | NodeProperty::HostCall(crate::HostCallProperty {
+                    operation: Some(_),
+                    ..
+                })
+        )
+    {
         return Err(invalid(
             "symbol-bound fragments require definition closure copy; use whole asset duplication",
         ));

@@ -1224,3 +1224,230 @@ fn same_event_reuse_and_unbind_preserve_entry_ports_and_logic() {
     assert_eq!(def.events[0].parameters, event.parameters);
     assert_eq!(def.graphs, graphs);
 }
+
+#[test]
+fn owner_widget_getter_creates_complete_candidate_and_rejects_foreign_target() {
+    let (adapter, asset, document, widget) = fixture();
+    let behavior = document.behavior.as_ref().unwrap();
+    let graph = blueprint_editor::GraphTarget::Definition {
+        definition: behavior.definition.id,
+        graph: behavior.definition.graphs[0].id,
+    };
+    let bytes = adapter.encode_layout(&document).unwrap();
+    for operation in ["ui.get_value", "ui.get_text"] {
+        let make = |target| {
+            request(
+                blueprint_editor::graph_semantic_ref(asset.into_raw(), graph),
+                0,
+                "behavior.host_node_create",
+                BTreeMap::from([
+                    (
+                        name("behavior.operation"),
+                        SemanticValue::Text(operation.into()),
+                    ),
+                    (
+                        name("behavior.target"),
+                        SemanticValue::Reference(Box::new(target)),
+                    ),
+                ]),
+            )
+        };
+        let result = adapter
+            .apply_action(
+                asset,
+                &bytes,
+                0,
+                &make(crate::project_adapter::widget_ref(asset, widget)),
+            )
+            .unwrap();
+        let decoded = adapter.decode_layout(&result.bytes).unwrap();
+        let behavior = decoded.behavior.as_ref().unwrap();
+        let data = &behavior.definition.graphs[0].data;
+        assert_eq!(data.nodes.len(), 2);
+        assert_eq!(data.connections.len(), 1);
+        assert_eq!(data.nodes[0].template, NodeTemplate::GetBinding);
+        assert_eq!(data.nodes[1].template, NodeTemplate::HostQuery);
+        assert_eq!(behavior.slot.targets.len(), 2);
+        assert!(!result.diff.changes.is_empty());
+        assert_eq!(
+            adapter
+                .decode_layout(&adapter.encode_layout(&decoded).unwrap())
+                .unwrap(),
+            decoded
+        );
+        let foreign = SequenceIdGenerator::new(997_000).generate();
+        assert!(
+            adapter
+                .apply_action(
+                    asset,
+                    &bytes,
+                    0,
+                    &make(crate::project_adapter::widget_ref(foreign, widget))
+                )
+                .is_err()
+        );
+        assert_eq!(adapter.decode_layout(&bytes).unwrap(), document);
+    }
+}
+
+#[test]
+fn parameter_event_outputs_use_widget_types_and_legacy_ensure_stays_identical() {
+    let adapter = crate::UiProjectAdapter::event_output_authoring();
+    for (tag, ty) in [
+        ("Slider", PinType::Number),
+        ("Checkbox", PinType::Boolean),
+        ("TextInput", PinType::String),
+    ] {
+        let asset: AssetId = SequenceIdGenerator::new(999_000).generate();
+        let mut document = adapter
+            .decode_layout(&adapter.create_document(asset).unwrap())
+            .unwrap();
+        let registry = WidgetFactoryRegistry::default();
+        let root = document.root;
+        let node = document
+            .add_node(
+                root,
+                0,
+                UiLayoutNode::new(tag),
+                document.default_slot(root, &registry).unwrap(),
+                &registry,
+                LayoutBudget::default(),
+            )
+            .unwrap();
+        let bytes = adapter.encode_layout(&document).unwrap();
+        let mut args = BTreeMap::from([
+            (
+                name("behavior.host_event"),
+                SemanticValue::Text("ui.value_changed".into()),
+            ),
+            (
+                name("behavior.target"),
+                SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(asset, node))),
+            ),
+        ]);
+        let owner = blueprint_editor::behavior::behavior_owner_ref(asset.into_raw());
+        let legacy = adapter
+            .apply_action(
+                asset,
+                &bytes,
+                0,
+                &request(
+                    owner.clone(),
+                    0,
+                    "behavior.event_handler_ensure",
+                    args.clone(),
+                ),
+            )
+            .unwrap();
+        let legacy_doc = adapter.decode_layout(&legacy.bytes).unwrap();
+        args.insert(name("behavior.event_outputs"), SemanticValue::Bool(true));
+        let unchanged = adapter
+            .apply_action(
+                asset,
+                &legacy.bytes,
+                1,
+                &request(
+                    owner.clone(),
+                    1,
+                    "behavior.event_handler_ensure",
+                    args.clone(),
+                ),
+            )
+            .unwrap();
+        assert_eq!(adapter.decode_layout(&unchanged.bytes).unwrap(), legacy_doc);
+        assert!(unchanged.diff.changes.is_empty());
+        let fresh = adapter
+            .apply_action(
+                asset,
+                &bytes,
+                0,
+                &request(owner, 0, "behavior.event_handler_ensure", args),
+            )
+            .unwrap();
+        let result = adapter.decode_layout(&fresh.bytes).unwrap();
+        let definition = result
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap();
+        assert_eq!(blueprint_editor::required_behavior_epoch(definition), 13);
+        let handler = &definition.handlers[0];
+        let event = &definition.events[0];
+        let entry = definition
+            .graph(handler.graph)
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| n.id == handler.entry)
+            .unwrap();
+        assert_eq!(entry.pin_count(), 2);
+        let value = entry.pin(1).unwrap();
+        assert_eq!(value.label, "Value");
+        assert_eq!(value.data_type, ty);
+        assert_eq!(value.port, Some(event.parameters[0].id));
+        assert_eq!(
+            adapter
+                .decode_layout(&adapter.encode_layout(&result).unwrap())
+                .unwrap(),
+            result
+        );
+    }
+}
+#[test]
+fn widget_getter_rejects_container_and_protected_value_without_changing_author() {
+    let (adapter, asset, mut document, widget) = fixture();
+    for protected in [false, true] {
+        if protected {
+            document.nodes.get_mut(&widget).unwrap().tag = "TextInput".into();
+            document
+                .nodes
+                .get_mut(&widget)
+                .unwrap()
+                .attributes
+                .insert("password".into(), "true".into());
+        }
+        let target = if protected { widget } else { document.root };
+        let definition = &document.behavior.as_ref().unwrap().definition;
+        let graph = blueprint_editor::GraphTarget::Definition {
+            definition: definition.id,
+            graph: definition.graphs[0].id,
+        };
+        let bytes = adapter.encode_layout(&document).unwrap();
+        let action = request(
+            blueprint_editor::graph_semantic_ref(asset.into_raw(), graph),
+            0,
+            "behavior.host_node_create",
+            BTreeMap::from([
+                (
+                    name("behavior.operation"),
+                    SemanticValue::Text("ui.get_value".into()),
+                ),
+                (
+                    name("behavior.target"),
+                    SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(
+                        asset, target,
+                    ))),
+                ),
+            ]),
+        );
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        assert_eq!(adapter.decode_layout(&bytes).unwrap(), document);
+    }
+}
+
+#[test]
+fn protected_widget_getter_recognizes_eui_boolean_aliases() {
+    let mut node = UiLayoutNode::new("TextInput");
+    for value in ["true", "TRUE", "1", " yes "] {
+        node.attributes.insert("password".into(), value.into());
+        assert!(!widget_getter_supported(
+            &node,
+            blueprint_definition::HostOperation::UiGetValue
+        ));
+        assert!(!widget_getter_supported(
+            &node,
+            blueprint_definition::HostOperation::UiGetText
+        ));
+    }
+}

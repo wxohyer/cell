@@ -22,6 +22,7 @@ mod asset_slots;
 #[derive(Default)]
 pub struct SceneProjectAdapter {
     main_events: bool,
+    event_outputs: bool,
     runtime: bool,
     effects: bool,
     gaussian: bool,
@@ -31,6 +32,13 @@ pub struct SceneProjectAdapter {
 }
 
 impl SceneProjectAdapter {
+    /// Opt in to the event data-output writer barrier; existing documents convert only by command.
+    pub fn event_output_authoring() -> Self {
+        let mut adapter = Self::main_event_authoring();
+        adapter.event_outputs = true;
+        adapter
+    }
+
     /// Explicit epoch-12 creation and conversion support; legacy constructors remain compatible.
     pub fn main_event_authoring() -> Self {
         let mut adapter = Self::reuse_authoring();
@@ -346,6 +354,7 @@ impl SceneProjectAdapter {
             public_interfaces: false,
             reuse: false,
             main_events: false,
+            event_outputs: false,
         }
     }
 
@@ -358,6 +367,7 @@ impl SceneProjectAdapter {
             public_interfaces: false,
             reuse: false,
             main_events: false,
+            event_outputs: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -369,6 +379,7 @@ impl SceneProjectAdapter {
             public_interfaces: false,
             reuse: false,
             main_events: false,
+            event_outputs: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -380,6 +391,7 @@ impl SceneProjectAdapter {
             public_interfaces: false,
             reuse: false,
             main_events: false,
+            event_outputs: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -391,6 +403,7 @@ impl SceneProjectAdapter {
             public_interfaces: false,
             reuse: false,
             main_events: false,
+            event_outputs: false,
         }
     }
 
@@ -762,6 +775,9 @@ impl SceneProjectAdapter {
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
+        if self.event_outputs {
+            return 13;
+        }
         if self.main_events {
             return 12;
         }

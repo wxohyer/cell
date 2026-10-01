@@ -28,6 +28,16 @@ pub trait BehaviorHost<R, L> {
     fn resource_from_value(&self, value: &SemanticValue) -> Result<R, ProjectCommandError>;
     fn validate_resource(&self, resource: &R) -> Result<(), ProjectCommandError>;
     fn validate_local(&self, target: &L) -> Result<(), ProjectCommandError>;
+    fn validate_local_query(
+        &self,
+        _target: &L,
+        _operation: blueprint::HostOperation,
+    ) -> Result<(), ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "host local query capability unavailable",
+        ))
+    }
     fn local_object_kind(&self, _target: &L) -> Result<ObjectKind, ProjectCommandError> {
         Err(ProjectCommandError::new(
             ProjectErrorCode::Unsupported,
@@ -552,6 +562,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                                     "behavior.graph_rename",
                                     "behavior.local_reference_create",
                                     "behavior.host_node_create",
+                                    "behavior.event_outputs_enable",
                                 ]
                                 .contains(&op.action.operation.as_str())
                             })
@@ -933,6 +944,7 @@ pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
             ],
         ),
         ("behavior.ensure", "behavior.owner", vec![]),
+        ("behavior.event_outputs_enable", "blueprint.graph", vec![]),
         (
             "behavior.function_create",
             "blueprint.definition",
@@ -1002,6 +1014,12 @@ pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
             "behavior.owner",
             vec![
                 text_parameter("behavior.host_event", false),
+                parameter(
+                    "behavior.event_outputs",
+                    SemanticValueKind::Bool,
+                    false,
+                    "New event entries expose typed invocation payload outputs; requires epoch 13. Existing entries are unchanged; use event_outputs_enable explicitly.",
+                ),
                 reference_parameter("behavior.target"),
                 reference_parameter("behavior.event"),
                 text_parameter("behavior.name", false),
@@ -1978,8 +1996,56 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         target: binding,
         host_event,
     });
+    if matches!(
+        request.arguments.get(&name("behavior.event_outputs")),
+        Some(SemanticValue::Bool(true))
+    ) {
+        if behavior
+            .definition
+            .events
+            .iter()
+            .any(|event| event.id == event_id && !event.parameters.is_empty())
+        {
+            crate::author_signature::configure_node(
+                &mut behavior.definition,
+                graph,
+                entry,
+                NodeProperty::None,
+                &host.host_operation_specs(),
+            )?;
+        }
+    }
     Ok(())
 }
+/// Explicit additive conversion; old execution pins and edges retain their identity.
+pub fn enable_event_outputs(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<(), ProjectCommandError> {
+    let data = definition
+        .graph(graph)
+        .ok_or_else(|| failure("graph missing"))?;
+    let nodes: Vec<_> = data
+        .nodes
+        .iter()
+        .filter(|node| node.template == NodeTemplate::BeginPlay && node.dynamic_pins.is_empty())
+        .filter(|node| {
+            definition.events.iter().any(|event| {
+                !event.parameters.is_empty()
+                    && (event.entry == Some(node.id)
+                        || definition.handlers.iter().any(|handler| {
+                            handler.graph == graph
+                                && handler.entry == node.id
+                                && handler.event == event.id
+                        }))
+            })
+        })
+        .map(|node| (graph, node.id, NodeProperty::None))
+        .collect();
+    crate::author_signature::configure_nodes(definition, &nodes, specs)
+}
+
 /// Build ordinary author nodes. The two preserved values are read from the runtime
 /// Entity immediately before Set, rather than copied from the saved author transform.
 fn add_partial_transform<R, L>(
@@ -2111,6 +2177,87 @@ fn add_partial_transform<R, L>(
     Ok(())
 }
 
+/// One formal candidate creates the reference, runtime query and connecting edge.
+fn add_widget_getter<R, L>(
+    behavior: &mut EmbeddedBehavior<R, L>,
+    graph: GraphId,
+    local: L,
+    spec: &blueprint::HostOperationSpec,
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<(), ProjectCommandError> {
+    let data = &mut behavior
+        .definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
+        .ok_or_else(|| failure("graph missing"))?
+        .data;
+    let y = data
+        .nodes
+        .iter()
+        .map(|n| n.position[1] + n.size[1] + 60.)
+        .fold(0_f32, f32::max);
+    let binding = SystemIdGenerator.generate();
+    let target = SystemIdGenerator.generate();
+    let query = SystemIdGenerator.generate();
+    let mut reference = NodeData::new(target, NodeTemplate::GetBinding, [0., y]);
+    reference.title = "获取控件".into();
+    let mut getter = NodeData::new(query, NodeTemplate::HostQuery, [280., y]);
+    getter.title = if spec.operation == blueprint::HostOperation::UiGetText {
+        "获取文本"
+    } else {
+        "获取值"
+    }
+    .into();
+    data.nodes.extend([reference, getter]);
+    behavior.definition.bindings.push(BindingDeclaration {
+        id: binding,
+        name: "宿主控件".into(),
+        kind: BindingKind::LocalTarget,
+    });
+    behavior.slot.targets.insert(binding, local);
+    for (id, property) in [
+        (target, NodeProperty::Binding(Some(binding))),
+        (
+            query,
+            NodeProperty::HostCall(HostCallProperty {
+                operation: Some(spec.operation),
+                version: spec.version,
+            }),
+        ),
+    ] {
+        crate::author_signature::configure_node(
+            &mut behavior.definition,
+            graph,
+            id,
+            property,
+            specs,
+        )?;
+    }
+    let data = &mut behavior
+        .definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
+        .unwrap()
+        .data;
+    let pin = |id, name: &str| -> Result<BlueprintPinId, ProjectCommandError> {
+        let node = data.nodes.iter().find(|n| n.id == id).unwrap();
+        (0..node.pin_count())
+            .find(|&i| node.pin(i).is_some_and(|p| p.id == name))
+            .map(|i| node.pins[i])
+            .ok_or_else(|| failure("widget getter signature missing"))
+    };
+    let connection = ConnectionData {
+        from_node: target,
+        from_pin: pin(target, "out")?,
+        to_node: query,
+        to_pin: pin(query, "target")?,
+    };
+    data.connections.push(connection);
+    Ok(())
+}
+
 fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
     document: CellId,
     behavior: &mut EmbeddedBehavior<R, L>,
@@ -2119,6 +2266,21 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
 ) -> Result<(), ProjectCommandError> {
     let definition_id = behavior.definition.id;
     match request.operation.as_str() {
+        "behavior.event_outputs_enable" => {
+            let Some((owner, GraphTarget::Definition { definition, graph })) =
+                parse_graph_target(&request.target)
+            else {
+                return Err(failure("complete graph reference required"));
+            };
+            if owner != document || definition != definition_id {
+                return Err(failure("foreign event graph"));
+            }
+            enable_event_outputs(
+                &mut behavior.definition,
+                graph,
+                &host.host_operation_specs(),
+            )?;
+        }
         "behavior.host_node_create" => {
             let Some((owner, GraphTarget::Definition { definition, graph })) =
                 parse_graph_target(&request.target)
@@ -2159,10 +2321,23 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 add_partial_transform(behavior, graph, local, component, &specs)?;
                 return Ok(());
             }
-            if request.arguments.contains_key(&name("behavior.target")) {
-                return Err(failure(
-                    "target is only accepted with an explicit transform component",
-                ));
+            if let Some(target) = reference_argument(request, "behavior.target")? {
+                if !matches!(
+                    spec.operation,
+                    blueprint::HostOperation::UiGetValue | blueprint::HostOperation::UiGetText
+                ) {
+                    return Err(failure(
+                        "target requires a widget getter or an explicit transform component",
+                    ));
+                }
+                let local = host.local_from_reference(target)?;
+                host.validate_local(&local)?;
+                if host.local_object_kind(&local)? != ObjectKind::UiWidget {
+                    return Err(failure("widget getter requires an owner-local Widget"));
+                }
+                host.validate_local_query(&local, spec.operation)?;
+                add_widget_getter(behavior, graph, local, spec, &specs)?;
+                return Ok(());
             }
             let template = match spec.kind {
                 blueprint::HostOperationKind::Query => NodeTemplate::HostQuery,

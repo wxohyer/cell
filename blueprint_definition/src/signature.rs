@@ -71,6 +71,30 @@ pub fn node_signature(
     node: &NodeData,
     host: &[HostSignature],
 ) -> Result<Vec<PinDefinition>, DefinitionError> {
+    if node.template == NodeTemplate::BeginPlay {
+        let mut events = definition.events.iter().filter(|event| {
+            event.entry == Some(node.id)
+                || definition.handlers.iter().any(|handler| {
+                    handler.graph == graph && handler.entry == node.id && handler.event == event.id
+                })
+        });
+        let first = events.next();
+        if events.any(|event| Some(&event.parameters) != first.map(|e| &e.parameters)) {
+            return Err(DefinitionError::InvalidDeclaration(
+                "event entry has incompatible parameter contracts".into(),
+            ));
+        }
+        let mut pins = vec![then("then")];
+        if let Some(event) = first {
+            pins.extend(ports(&event.parameters, PinDirection::Output));
+            for pin in &mut pins {
+                if pin.port.is_some() && pin.label == "value" {
+                    pin.label = Cow::Borrowed("Value");
+                }
+            }
+        }
+        return Ok(pins);
+    }
     let mut result = Vec::new();
     match &node.property {
         NodeProperty::Collection(p) => {
@@ -502,6 +526,15 @@ pub fn uses_program_features(definition: &BlueprintDefinition) -> bool {
             .any(|i| matches!(i.kind, InterfaceKind::Function | InterfaceKind::Task))
 }
 pub fn required_behavior_epoch(definition: &BlueprintDefinition) -> u32 {
+    if definition.graphs.iter().any(|graph| {
+        graph
+            .data
+            .nodes
+            .iter()
+            .any(|node| node.template == NodeTemplate::BeginPlay && !node.dynamic_pins.is_empty())
+    }) {
+        return 13;
+    }
     if definition.main_event_graph.is_some()
         || definition
             .events
@@ -524,6 +557,15 @@ pub fn required_behavior_epoch(definition: &BlueprintDefinition) -> u32 {
 /// Existing local Function/Task declarations and their old many-port signatures
 /// remain M3; only cross-owner imports/new nominal facts raise this floor.
 pub fn uses_reuse_features(definition: &BlueprintDefinition) -> bool {
+    if definition.graphs.iter().any(|graph| {
+        graph
+            .data
+            .nodes
+            .iter()
+            .any(|node| node.template == NodeTemplate::BeginPlay && !node.dynamic_pins.is_empty())
+    }) {
+        return true;
+    }
     if definition.main_event_graph.is_some()
         || definition
             .events

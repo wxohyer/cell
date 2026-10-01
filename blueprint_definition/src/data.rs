@@ -396,6 +396,7 @@ impl BlueprintDefinition {
         for graph in &self.graphs {
             for node in &graph.data.nodes {
                 if node.template.has_dynamic_signature()
+                    && (node.template != NodeTemplate::BeginPlay || !node.dynamic_pins.is_empty())
                     && !matches!(node.property, NodeProperty::HostCall(_))
                 {
                     if node.dynamic_pins != node_signature(self, graph.id, node, &[])? {

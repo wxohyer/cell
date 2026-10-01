@@ -307,7 +307,8 @@ impl NodeTemplate {
     pub fn has_dynamic_signature(self) -> bool {
         matches!(
             self,
-            Self::GetVariable
+            Self::BeginPlay
+                | Self::GetVariable
                 | Self::ArrayMake
                 | Self::ArrayGet
                 | Self::ArraySet

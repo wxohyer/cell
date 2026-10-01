@@ -87,3 +87,6 @@ API。
 [文档与资源管理系统](../docs/architecture/document-resource-system.md)，工程文件组织见
 [工程容器格式](../docs/architecture/project-container-format.md)。其中每项能力以本文和源码
 标明的落地状态为准。
+
+Managed Project Head reader 支持 epoch 13 的参数事件输出工程；作者事实和迁移
+仍由领域 Adapter 与 ProjectSession 校验，资源仓库不解释蓝图节点。

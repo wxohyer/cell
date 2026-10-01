@@ -872,7 +872,9 @@ fn compile_program_checked(
             {
                 return Err(error("node binding is unresolved"));
             }
-            if node.template.has_dynamic_signature() {
+            if node.template.has_dynamic_signature()
+                && (node.template != NodeTemplate::BeginPlay || !node.dynamic_pins.is_empty())
+            {
                 let expected = node_signature(definition, graph.id, node, &signatures)
                     .map_err(|e| error(e.to_string()))?;
                 if node.dynamic_pins != expected {
@@ -897,6 +899,12 @@ fn compile_program_checked(
                 location(owner, graph.id, node, None),
             );
             for i in 0..node.pin_count() {
+                // Event data ports belong to the synthesized invocation Input below.
+                if node.template == NodeTemplate::BeginPlay
+                    && node.pin(i).is_some_and(|pin| pin.port.is_some())
+                {
+                    continue;
+                }
                 program.sources.pins.insert(
                     (graph.id, id.clone(), runtime_port(node, i)),
                     location(owner, graph.id, node, Some(i)),
@@ -917,6 +925,35 @@ fn compile_program_checked(
                             .public_ports
                             .insert((graph.id, id.clone(), runtime_port(node, i)), (q, port));
                     }
+                }
+            }
+            if node.template == NodeTemplate::BeginPlay {
+                for index in 0..node.pin_count() {
+                    let pin = node.pin(index).unwrap();
+                    let Some(port) = pin.port else {
+                        continue;
+                    };
+                    let input_id = format!("{id}_event_{port}");
+                    runtime.add_node(Node::new(
+                        &input_id,
+                        NodeKind::Input {
+                            name: port.to_string(),
+                            ty: resolver(pin.data_type)?,
+                        },
+                    ));
+                    let source = location(owner, graph.id, node, Some(index));
+                    program.sources.debug_sources.insert(
+                        (graph.id, input_id.clone()),
+                        blueprint::DebugSourceKind::Authored,
+                    );
+                    program
+                        .sources
+                        .nodes
+                        .insert((graph.id, input_id.clone()), source.clone());
+                    program
+                        .sources
+                        .pins
+                        .insert((graph.id, input_id, "out".into()), source);
                 }
             }
             if let NodeProperty::HostCall(call) = &node.property {
@@ -1021,10 +1058,22 @@ fn compile_program_checked(
                     )
                     .map_err(error)?;
             } else {
+                let (from_id, from_port) = if from.template == NodeTemplate::BeginPlay {
+                    let port = from
+                        .pin(fi)
+                        .and_then(|pin| pin.port)
+                        .ok_or_else(|| error("event output lacks a declared port"))?;
+                    (
+                        format!("{}_event_{port}", runtime_id(from.id)),
+                        "out".into(),
+                    )
+                } else {
+                    (runtime_id(from.id), runtime_port(from, fi))
+                };
                 runtime
                     .connect(
-                        &runtime_id(from.id),
-                        &runtime_port(from, fi),
+                        &from_id,
+                        &from_port,
                         &runtime_id(to.id),
                         &runtime_port(to, ti),
                     )
@@ -1260,24 +1309,25 @@ fn compile_program_checked(
     }
     validate_sync_entries(definition)?;
     for entry in program.entries.values() {
-        let data = definition.graph(entry.graph).unwrap();
-        let reachable = entry_data_closure(&program.graphs[&entry.graph], &entry.node)?;
-        for node in data
-            .nodes
-            .iter()
-            .filter(|n| n.enabled && reachable.contains(&runtime_id(n.id)))
-        {
-            if let NodeProperty::Parameter(Some(port)) = node.property {
-                if !entry.inputs.iter().any(|p| p.id == port) {
+        let graph = &program.graphs[&entry.graph];
+        let reachable = entry_data_closure(graph, &entry.node)?;
+        for node in graph.nodes.values().filter(|n| reachable.contains(&n.id)) {
+            if let NodeKind::Input { name, .. } = &node.kind {
+                if !entry.inputs.iter().any(|p| p.id.to_string() == *name) {
                     return Err(ProgramCompileError {
                         graph: Some(entry.graph),
-                        node: Some(node.id),
+                        node: program
+                            .sources
+                            .nodes
+                            .get(&(entry.graph, node.id.clone()))
+                            .and_then(|source| source.node),
                         message: "parameter is not declared by this execution entry".into(),
                     });
                 }
             }
         }
     }
+
     validate_entry_returns(&program, definition)?;
     program.validate().map_err(error)?;
     for graph in program.graphs.values() {

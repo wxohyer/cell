@@ -32,6 +32,7 @@ const UI_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 #[derive(Default)]
 pub struct UiProjectAdapter {
     main_events: bool,
+    event_outputs: bool,
     create_layout: bool,
     create_behavior: bool,
     public_interfaces: bool,
@@ -40,6 +41,13 @@ pub struct UiProjectAdapter {
 }
 
 impl UiProjectAdapter {
+    /// Opt in to the event data-output writer barrier; existing documents convert only by command.
+    pub fn event_output_authoring() -> Self {
+        let mut adapter = Self::main_event_authoring();
+        adapter.event_outputs = true;
+        adapter
+    }
+
     /// Explicit epoch-12 creation and conversion support; legacy constructors remain compatible.
     pub fn main_event_authoring() -> Self {
         let mut adapter = Self::composition_authoring();
@@ -517,6 +525,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
+        if self.event_outputs {
+            return 13;
+        }
         if self.main_events {
             return 12;
         }
@@ -1254,7 +1265,8 @@ pub(crate) fn reference_widget(reference: &SemanticRef) -> Result<NodeId, Projec
         .map_err(|_| invalid("invalid UI widget ID"))
 }
 
-pub(crate) fn widget_ref(asset: AssetId, id: NodeId) -> SemanticRef {
+/// Complete canonical reference to an author Widget in its owning resource.
+pub fn widget_ref(asset: AssetId, id: NodeId) -> SemanticRef {
     SemanticRef::document_path(
         name("ui.widget"),
         asset.into_raw(),

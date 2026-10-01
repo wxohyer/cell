@@ -100,3 +100,10 @@ UI5、Scene7、Prefab7、BP4 和 Library4 已经通过正式 Adapter、Project C
 `BlueprintDefinition.main_event_graph` 保存稳定主图身份。所有宿主 Handler 属于该画布；Function/Task/Command 图保留独立作用域。`EventDeclaration.host_event/entry` 保留宿主合同与入口，解除绑定保留正文及 PortId，重新绑定不能按名称猜测身份。这三项为空时省略旧 wire；存在时要求 epoch12。Entry 随复制映射重写，当前格式打开和保存不自动归并旧图。
 
 新行为创建同一主画布，已有行为通过显式 `behavior.main_event_graph_normalize` 一次作者命令转换。一般转换保留节点、Pin、声明和连线身份；可显式保留共享零端口 Task 图，仅把原事件入口搬到主图并增加 CallTask，任务图分配新入口。图级映射与该特殊节点映射分别报告，其他混合作用域拒绝。见[本版计划](../docs/development/blueprint-correction-implementation-plan-2026-09-30.md)。
+
+## 事件数据输出（epoch 13）
+
+带参数的 BeginPlay 入口可使用动态签名：原 `then` 执行输出加上所属事件的参数
+输出。参数的稳定身份是 PortId，`value` 的显示名为 `Value`。空动态签名继续采用
+旧静态节点编码；旧事件不会因打开或保存自动转换。显式转换必须保留原执行 PinId。
+这种真实数据输出要求 epoch 13，并属于新格式事实；旧 codec 拒绝降级编码。

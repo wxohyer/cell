@@ -19,12 +19,20 @@ const BLUEPRINT_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 #[derive(Default)]
 pub struct BlueprintProjectAdapter {
     main_events: bool,
+    event_outputs: bool,
     definition_authoring: bool,
     public_interfaces: bool,
     reuse: bool,
 }
 
 impl BlueprintProjectAdapter {
+    /// Opt in to the event data-output writer barrier; existing documents convert only by command.
+    pub fn event_output_authoring() -> Self {
+        let mut adapter = Self::main_event_authoring();
+        adapter.event_outputs = true;
+        adapter
+    }
+
     /// Explicit epoch-12 creation and conversion support; legacy constructors remain compatible.
     pub fn main_event_authoring() -> Self {
         let mut adapter = Self::reuse_authoring();
@@ -41,6 +49,7 @@ impl BlueprintProjectAdapter {
             public_interfaces: false,
             reuse: false,
             main_events: false,
+            event_outputs: false,
         }
     }
     pub fn public_interface_authoring() -> Self {
@@ -49,6 +58,7 @@ impl BlueprintProjectAdapter {
             public_interfaces: true,
             reuse: false,
             main_events: false,
+            event_outputs: false,
         }
     }
     pub fn reuse_authoring() -> Self {
@@ -57,6 +67,7 @@ impl BlueprintProjectAdapter {
             public_interfaces: true,
             reuse: true,
             main_events: false,
+            event_outputs: false,
         }
     }
     pub fn decode_program(
@@ -739,6 +750,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     }
 
     fn minimum_project_epoch(&self) -> u32 {
+        if self.event_outputs {
+            return 13;
+        }
         if self.main_events {
             return 12;
         }

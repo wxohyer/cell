@@ -2021,3 +2021,172 @@ fn branch_fan_in_and_delay_back_edge_compile_and_suspend_each_cycle() {
         );
     }
 }
+
+fn direct_event_output_fixture() -> (
+    SequenceIdGenerator,
+    BlueprintDefinition,
+    SourceOwner,
+    GraphId,
+    PortId,
+    VariableId,
+) {
+    let (ids, mut def, owner, graph, port, variable) = shared_event_parameter_fixture();
+    let entry = def.handlers[1].entry;
+    let then_pin = pin(&def, graph, entry, "then");
+    let edges = def.graph(graph).unwrap().connections.clone();
+    blueprint_editor::behavior::enable_event_outputs(&mut def, graph, &[]).unwrap();
+    assert_eq!(pin(&def, graph, entry, "then"), then_pin);
+    assert_eq!(def.graph(graph).unwrap().connections, edges);
+    let parameter = def
+        .graph(graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|node| node.template == T::EventParameter)
+        .unwrap()
+        .id;
+    let output = pin(&def, graph, entry, &port.to_string());
+    let data = &mut def.graphs[0].data;
+    for edge in &mut data.connections {
+        if edge.from_node == parameter {
+            edge.from_node = entry;
+            edge.from_pin = output;
+        }
+    }
+    data.nodes.retain(|node| node.id != parameter);
+    assert_eq!(required_behavior_epoch(&def), 13);
+    def.validate(Default::default()).unwrap();
+    (ids, def, owner, graph, port, variable)
+}
+#[test]
+fn direct_event_output_preserves_identity_executes_payload_and_maps_source() {
+    let (mut ids, def, owner, graph, port, variable) = direct_event_output_fixture();
+    let entry = def.handlers[1].entry;
+    let compiled = compile(&def, owner, CompileModuleKind::Ui).unwrap();
+    let source = compiled
+        .sources
+        .nodes
+        .iter()
+        .find(|((_, runtime), _)| runtime.ends_with(&format!("_event_{port}")))
+        .unwrap()
+        .1;
+    assert_eq!(source.node, Some(entry));
+    assert_eq!(source.pin, Some(pin(&def, graph, entry, &port.to_string())));
+    assert_eq!(source.port, Some(port));
+    let program = Arc::new(compiled);
+    let mut host = FakeHost::default();
+    host.variables.insert(variable, Value::Float(0.));
+    for (handler, args, expected) in [
+        (
+            def.handlers[1].id,
+            BTreeMap::from([(port, Value::Float(12.5))]),
+            13.5,
+        ),
+        (def.handlers[0].id, BTreeMap::new(), 1.),
+    ] {
+        let mut invocation = ProgramInvocation::new(
+            program.clone(),
+            EntryKey::Handler(handler),
+            scope(&mut ids),
+            args,
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            invocation.step(&mut host, 1024).state,
+            InvocationState::Completed(_)
+        ));
+        assert_eq!(host.variables[&variable], Value::Float(expected));
+    }
+    let behavior = EmbeddedBehavior::<(), ()> {
+        definition: def.clone(),
+        slot: BehaviorSlot::default(),
+    };
+    let remapped = BehaviorIdentityMap::for_namespace(ids.next_raw(), &def)
+        .unwrap()
+        .apply(&behavior)
+        .unwrap();
+    remapped.definition.validate(Default::default()).unwrap();
+    let roundtrip: BlueprintDefinition =
+        serde_json::from_slice(&serde_json::to_vec(&def).unwrap()).unwrap();
+    assert_eq!(roundtrip, def);
+}
+#[test]
+fn direct_event_output_rejects_other_entry_and_keeps_payload_through_delay() {
+    let (mut ids, mut def, owner, graph, port, variable) = direct_event_output_fixture();
+    let sum = def
+        .graph(graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|node| node.template == T::Add)
+        .unwrap()
+        .id;
+    let sets: Vec<_> = def
+        .graph(graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .filter(|node| node.template == T::SetVariable)
+        .map(|node| node.id)
+        .collect();
+    let mut invalid = def.clone();
+    let input = pin(&invalid, graph, sets[0], "value");
+    invalid.graphs[0]
+        .data
+        .connections
+        .retain(|edge| edge.to_pin != input);
+    wire(&mut invalid, graph, sum, "result", sets[0], "value");
+    assert!(
+        compile(&invalid, owner, CompileModuleKind::Ui)
+            .unwrap_err()
+            .message
+            .contains("this execution entry")
+    );
+    let entry = def.handlers[1].entry;
+    let output = pin(&def, graph, entry, "then");
+    def.graphs[0]
+        .data
+        .connections
+        .retain(|edge| edge.from_pin != output);
+    let delay = add(&mut ids, &mut def, graph, T::Delay);
+    wire(&mut def, graph, entry, "then", delay, "exec");
+    wire(&mut def, graph, delay, "completed", sets[1], "exec");
+    let mut host = FakeHost::default();
+    host.variables.insert(variable, Value::Float(0.));
+    let mut invocation = ProgramInvocation::new(
+        Arc::new(compile(&def, owner, CompileModuleKind::Ui).unwrap()),
+        EntryKey::Handler(def.handlers[1].id),
+        scope(&mut ids),
+        BTreeMap::from([(port, Value::Float(5.))]),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        invocation.step(&mut host, 1024).state,
+        InvocationState::Suspended(Suspension::Delay(_))
+    ));
+    invocation.resume(ResumePayload::DelayElapsed).unwrap();
+    assert!(matches!(
+        invocation.step(&mut host, 1024).state,
+        InvocationState::Completed(_)
+    ));
+    assert_eq!(host.variables[&variable], Value::Float(6.));
+}
+
+#[test]
+fn generic_signature_refresh_keeps_legacy_parameterless_start_encoding() {
+    let (mut ids, mut def, _) = fixture();
+    let graph = ids.generate();
+    def.graphs.push(GraphDefinition {
+        id: graph,
+        name: "legacy".into(),
+        locals: vec![],
+        data: GraphData::default(),
+    });
+    let entry = add(&mut ids, &mut def, graph, T::BeginPlay);
+    let before = def.clone();
+    author_signature::configure_node(&mut def, graph, entry, NodeProperty::None, &[]).unwrap();
+    assert_eq!(def, before);
+    assert_eq!(required_behavior_epoch(&def), 8);
+}

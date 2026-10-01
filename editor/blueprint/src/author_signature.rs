@@ -23,9 +23,18 @@ fn configure_node_in_candidate(
     next.property = property;
     let expected = blueprint_definition::node_signature(definition, graph, &next, &signatures)
         .map_err(|e| failure(e.to_string()))?;
+    // A generic signature refresh must preserve legacy parameterless starts.
+    if original.template == NodeTemplate::BeginPlay
+        && original.dynamic_pins.is_empty()
+        && next.property == NodeProperty::None
+        && !expected.iter().any(|pin| pin.port.is_some())
+    {
+        return Ok(());
+    }
     let mut ids = Vec::new();
     let mut old_indices = std::collections::BTreeMap::new();
-    for (index, pin) in original.dynamic_pins.iter().enumerate() {
+    for index in 0..original.pin_count() {
+        let pin = original.pin(index).unwrap();
         old_indices.insert(
             (pin.direction, pin.id.clone(), pin.port),
             original.pins[index],

@@ -196,6 +196,39 @@ impl UiBehaviorTarget {
     }
 }
 
+/// Capabilities of builtin values captured by the runtime UI driver.
+pub fn widget_getter_supported(
+    node: &crate::layout_document::UiLayoutNode,
+    operation: blueprint_definition::HostOperation,
+) -> bool {
+    if node.resource_instance.is_some()
+        || (node.tag == "TextInput"
+            && node.attributes.get("password").is_some_and(|v| {
+                matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes")
+            }))
+    {
+        return false;
+    }
+    match operation {
+        blueprint_definition::HostOperation::UiGetText => matches!(
+            node.tag.as_str(),
+            "Label" | "Button" | "TextInput" | "Checkbox"
+        ),
+        blueprint_definition::HostOperation::UiGetValue => matches!(
+            node.tag.as_str(),
+            "Label"
+                | "Button"
+                | "TextInput"
+                | "Checkbox"
+                | "Switch"
+                | "Slider"
+                | "InputNumber"
+                | "ProgressBar"
+        ),
+        _ => false,
+    }
+}
+
 pub(crate) struct UiBehaviorHost<'a> {
     pub asset: Option<AssetId>,
     pub document: &'a LayoutDocument,
@@ -204,6 +237,19 @@ fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
 impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
+    fn validate_local_query(
+        &self,
+        target: &UiBehaviorTarget,
+        operation: blueprint_definition::HostOperation,
+    ) -> Result<(), ProjectCommandError> {
+        self.validate_local(target)?;
+        if !widget_getter_supported(&self.document.nodes[&target.node()], operation) {
+            return Err(invalid(
+                "selected widget does not expose this readable value",
+            ));
+        }
+        Ok(())
+    }
     fn local_object_kind(
         &self,
         target: &UiBehaviorTarget,

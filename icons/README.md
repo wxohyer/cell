@@ -9,7 +9,7 @@
 EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调提供。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 112 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 114 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -139,3 +139,9 @@ NoVectorRepresentation，不自动转换。包替换后旧文档/几何引用仍
 
 程序窗口、macOS 应用包与 Web favicon 使用独立的[应用图标资源](assets/app/README.md)，
 包含用户提供的六份 SVG 原稿、平台派生图和可重复生成命令。
+
+## UI 事件绑定状态
+
+`cell/editor/event-bound` 使用定位框四角与指针，`cell/editor/event-unbound` 使用加号，
+参照本轮用户提供的UMG事件面板截图绘制。两者是纯图标操作状态，附带16px描边变体，
+由Inspector统一着色；事件本身仍使用已有 `cell/editor/event` 身份。

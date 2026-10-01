@@ -36,6 +36,8 @@ pub mod editor {
     pub const DESKTOP: IconRef = IconRef::from_static("cell/editor/desktop");
     pub const DETAILS: IconRef = IconRef::from_static("cell/editor/details");
     pub const EVENT: IconRef = IconRef::from_static("cell/editor/event");
+    pub const EVENT_BOUND: IconRef = IconRef::from_static("cell/editor/event-bound");
+    pub const EVENT_UNBOUND: IconRef = IconRef::from_static("cell/editor/event-unbound");
     pub const FUNCTION: IconRef = IconRef::from_static("cell/editor/function");
     pub const HIERARCHY: IconRef = IconRef::from_static("cell/editor/hierarchy");
     pub const MOVE: IconRef = IconRef::from_static("cell/editor/move");
@@ -244,6 +246,14 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/details.svg" => {
                 include_bytes!("../packs/cell/assets/editor/details.svg")
             }
+            // sha256: a428dc669c35152e46b900e25fd7befd8afd37bf64c998481a772be69b109a0d
+            "assets/editor/event-bound.svg" => {
+                include_bytes!("../packs/cell/assets/editor/event-bound.svg")
+            }
+            // sha256: 966d650ee2a1f11298bccd357f56e6a686b4af421d89a2033a5e9e5e3ff4a090
+            "assets/editor/event-unbound.svg" => {
+                include_bytes!("../packs/cell/assets/editor/event-unbound.svg")
+            }
             // sha256: 16138775a01490c80b46fa26f66db058b8179eac9798b2ada01c3b687d464c86
             "assets/editor/event.svg" => include_bytes!("../packs/cell/assets/editor/event.svg"),
             // sha256: 2a5237709f41ed647b94a5753c87c524ace873d20b6158f0b9dbebee1a98b1a8
@@ -335,6 +345,14 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 1b4a9f658f03c47beb0308b7b7bab26ddc75dce101f3b84447c98d6544bd65f1
             "assets/editor/variants/16/desktop.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/desktop.svg")
+            }
+            // sha256: 95581ccdad6b58aca8288e28ead6fc0d4d83f869a9818926502816db48aa558a
+            "assets/editor/variants/16/event-bound.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/event-bound.svg")
+            }
+            // sha256: eeb072f2e28ae64c6870a02a8bb8bf5f2a8c845fa3d1923db3f299466a2c2082
+            "assets/editor/variants/16/event-unbound.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/event-unbound.svg")
             }
             // sha256: 1488b85348af8e1f9a0dcd34dcdede59be18bc366fdc33c6cab5c2b1545ba713
             "assets/editor/variants/16/event.svg" => {

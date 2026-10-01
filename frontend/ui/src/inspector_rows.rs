@@ -415,9 +415,9 @@ impl UiInspectorRows {
                             }
                         )));
                         button.set_icon_ref(Some(if event.has_handler || event.shared_source {
-                            cell_icons::builtin::navigation::FORWARD
+                            cell_icons::builtin::editor::EVENT_BOUND
                         } else {
-                            cell_icons::builtin::actions::ADD
+                            cell_icons::builtin::editor::EVENT_UNBOUND
                         }));
                         button.set_enabled(
                             (event.shared_source
@@ -937,13 +937,14 @@ impl UiInspectorRows {
             };
             let menu_selection = if self.rows.row(&key).and_then(|row| row.id("ui-row-more"))
                 == Some(action.source)
-                && action.kind == UiActionKind::SelectionChanged
+                && action.kind == UiActionKind::Activated
             {
                 match &action.value {
                     UiActionValue::Selection {
                         key: Some(UiSelectionKey::Text(key)),
                         ..
                     } => Some(key.as_str()),
+                    UiActionValue::Text(key) => Some(key.as_str()),
                     _ => None,
                 }
             } else {
@@ -1028,7 +1029,7 @@ impl UiInspectorRows {
                 }
                 intent
             });
-            if action.kind == UiActionKind::SelectionChanged {
+            if action.kind == UiActionKind::SelectionChanged || menu_selection.is_some() {
                 if let Some(intent) = captured.clone().filter(|i| {
                     matches!(
                         i.action,
@@ -2678,7 +2679,7 @@ mod tests {
             }),
             Some((
                 String::new(),
-                Some(cell_icons::builtin::actions::ADD),
+                Some(cell_icons::builtin::editor::EVENT_UNBOUND),
                 Some("添加事件：点击 Click".into())
             ))
         );
@@ -2760,21 +2761,59 @@ mod tests {
                 .unwrap()
                 .icon_ref()
                 .cloned()),
-            Some(Some(cell_icons::builtin::navigation::FORWARD))
+            Some(Some(cell_icons::builtin::editor::EVENT_BOUND))
         );
         let menu = control(&mut rows, "behavior.event:ui.activate", "ui-row-more");
         rows.begin_action_batch(&views);
         rows.set_author_project_context(Some(cell_project::ProjectRevision::new(13)));
-        rows.handle_action(
-            &UiAction::new(menu, UiActionKind::SelectionChanged).with_value(
-                UiActionValue::Selection {
-                    key: Some(UiSelectionKey::Text("unbind".into())),
-                    index: 1,
-                },
-            ),
-            &views,
-            &mut ui,
+        // Exercise the actual non-selectable Dropdown. It emits Activated(Text),
+        // rather than the SelectionChanged action used by a Select control.
+        let actions = ui
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(menu, |widget| {
+                let dropdown = widget.as_any_mut().downcast_mut::<eui::Dropdown>().unwrap();
+                dropdown.layout(Vec2::new(40., 40.), Vec2::new(360., 600.));
+                dropdown.set_open(true);
+                let popup = dropdown.popup_bounds().unwrap();
+                let position = popup.min
+                    + Vec2::new(
+                        20.,
+                        dropdown.menu().style().padding.y
+                            + dropdown.menu().style().item_height * 1.5,
+                    );
+                let mut actions = Vec::new();
+                for pressed in [true, false] {
+                    actions.extend(
+                        dropdown
+                            .apply_event_state(
+                                eui::EventState {
+                                    pointer: Some(eui::PointerState {
+                                        position,
+                                        pressed,
+                                        released: !pressed,
+                                    }),
+                                    focus: true,
+                                    ..Default::default()
+                                },
+                                0.,
+                                eui::MotionTheme::default(),
+                            )
+                            .actions,
+                    );
+                }
+                actions
+            })
+            .unwrap();
+        assert!(
+            actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::Activated
+                    && action.value == UiActionValue::Text("unbind".into()))
         );
+        for action in &actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
         assert!(
             matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::EnsureEventHandler(intent)] if intent.project_revision.value() == 12 && intent.revision == 8 && intent.action == crate::author_view::UiEventHandlerAction::Unbind)
         );

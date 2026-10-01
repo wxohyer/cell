@@ -3564,6 +3564,70 @@
         }
       ],
       "license": "Cell-owned"
+    },
+    {
+      "name": "editor/event-bound",
+      "category": "editor",
+      "tags": [
+        "event",
+        "binding",
+        "umg-reference"
+      ],
+      "description": "Bound event: frame corners and pointer",
+      "license": "Cell-owned",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/event-bound.svg"
+      },
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/event-bound.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "editor/event-unbound",
+      "category": "editor",
+      "tags": [
+        "event",
+        "binding",
+        "umg-reference"
+      ],
+      "description": "Unbound event: add handler",
+      "license": "Cell-owned",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/event-unbound.svg"
+      },
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/event-unbound.svg"
+          }
+        }
+      ]
     }
   ]
 }

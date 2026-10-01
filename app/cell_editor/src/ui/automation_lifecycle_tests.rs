@@ -203,6 +203,212 @@ fn lifecycle_draft_and_pending_run_guards_do_not_even_dispatch() {
 }
 
 #[test]
+fn lifecycle_accepted_declaration_does_not_keep_background_open_draft_guard() {
+    use super::super::blueprint_tests::{fixture, settle};
+    use eui::{
+        SemanticsAction, SemanticsActionRequest, UiAction, UiActionKind, UiActionValue,
+        UiSelectionKey,
+    };
+    const SIZE: Vec2 = Vec2::new(1440., 1000.);
+    let (temp, mut app, asset) = fixture();
+    let bounds = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.activity_bar, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui_components::ActivityBar>()
+                .unwrap()
+                .item_bounds_for_key("behavior-reuse")
+                .unwrap()
+        })
+        .unwrap();
+    let mut input = input::UiInputCollector::default();
+    input.pointer_moved((bounds.min + bounds.max) * 0.5);
+    input.primary_pressed();
+    let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(frame, SIZE);
+    input.primary_released();
+    let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(frame, SIZE);
+    assert!(!app.behavior_reuse.outputs_mut().is_empty());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.behavior_reuse.needs_frame() || app.project_controller.has_pending_operation() {
+        settle(&mut app, None);
+        assert!(Instant::now() < deadline, "declaration form did not settle");
+    }
+    let field =
+        |app: &mut CellEditor, name: &str| app.behavior_reuse.outputs_mut()[0].id(name).unwrap();
+    let category = field(&mut app, "member-category");
+    // Use the normal typed Select action to choose a variable declaration.
+    assert!(app.handle_behavior_reuse_action(
+        &UiAction::new(category, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text("6".into())),
+                index: 6,
+            },
+        ),
+    ));
+    let session = app.project_controller.automation_session().unwrap();
+    let project = session.manifest().project_id;
+    let before_history = session.history_state().unwrap();
+    let before_revision = app
+        .project_controller
+        .blueprint_edit_context()
+        .unwrap()
+        .document_revision;
+    let name = field(&mut app, "member-name");
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(SemanticsActionRequest {
+            target: name,
+            action: SemanticsAction::SetValue("qa_saved_variable".into()),
+        });
+    let frame = app.update(&Default::default(), SIZE);
+    app.process_frame(frame, SIZE);
+    assert_eq!(
+        app.current_live_gate(),
+        crate::application_run_control::AuthorStartGate::DraftActive
+    );
+    let confirm = field(&mut app, "member-apply");
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(SemanticsActionRequest {
+            target: confirm,
+            action: SemanticsAction::Activate,
+        });
+    let frame = app.update(&Default::default(), SIZE);
+    app.process_frame(frame, SIZE);
+    assert_eq!(
+        app.application_run_ui.gate,
+        crate::application_run_control::AuthorStartGate::DraftActive
+    );
+    assert!(
+        app.project_controller.has_pending_operation(),
+        "declaration must use the real Project Command"
+    );
+    // Consume the accepted declaration and save through the normal controller,
+    // without injecting another user input or overwriting the cached gate.
+    while app.project_controller.has_pending_operation() {
+        let outcome = app
+            .project_controller
+            .complete_pending_for_test(Default::default());
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        app.apply_project_outcome(outcome);
+    }
+    assert_eq!(
+        session.history_state().unwrap().undo_len,
+        before_history.undo_len + 1
+    );
+    let outcome = app.project_controller.save_project();
+    assert!(outcome.error_code.is_none(), "{outcome:?}");
+    app.apply_project_outcome(outcome);
+    while app.project_controller.has_pending_operation() {
+        let outcome = app
+            .project_controller
+            .complete_pending_for_test(Default::default());
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        app.apply_project_outcome(outcome);
+    }
+    let revision = app.project_controller.application_run_source().unwrap().1;
+    let saved = pollster::block_on(session.read_author_document(
+        cell_project::ProjectAuthorDocumentRequest {
+            project,
+            asset,
+            expected_project_revision: revision,
+            max_bytes: 32 * 1024 * 1024,
+        },
+        Default::default(),
+    ))
+    .unwrap();
+    assert!(!saved.document.dirty);
+    assert!(saved.document.revision > before_revision);
+    let document = blueprint_editor::decode_program(&saved.document.bytes).unwrap();
+    assert!(
+        document
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .variables
+            .iter()
+            .any(|variable| variable.name == "qa_saved_variable")
+    );
+    // A normal frame refreshes the exact author projection and rebuilds the
+    // accepted form. Its old start-of-frame gate must not poison background Open.
+    let frame = app.update(&Default::default(), SIZE);
+    app.process_frame(frame, SIZE);
+    assert_eq!(
+        app.project_controller
+            .blueprint_edit_context()
+            .unwrap()
+            .document_revision,
+        saved.document.revision
+    );
+    assert_ne!(
+        field(&mut app, "member-name"),
+        name,
+        "accepted revision must rebuild and retire the old form"
+    );
+    assert!(
+        !app.behavior_reuse
+            .has_unconfirmed_draft(app.declarative.runtime().scene())
+    );
+    assert_eq!(
+        app.current_live_gate(),
+        crate::application_run_control::AuthorStartGate::Ready
+    );
+    eprintln!(
+        "accepted declaration revision={}, cached gate={:?}, live gate={:?}",
+        saved.document.revision,
+        app.application_run_ui.gate,
+        app.current_live_gate()
+    );
+    let request = ProjectIntent::Open {
+        locator: ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
+        access: ProjectAccessMode::ReadOnly,
+        expected_session_generation: app.project_controller.application_session_generation(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let opened = loop {
+        let result = app
+            .automation_project_intent("open-after-accepted-declaration".into(), request.clone());
+        if matches!(&result, Err(error) if error.code == "busy")
+            && !app.project_controller.local_pending_operation()
+        {
+            assert!(
+                Instant::now() < deadline,
+                "view preference writer did not drain"
+            );
+            app.service_host_work();
+            std::thread::yield_now();
+        } else {
+            break result;
+        }
+    };
+    assert!(
+        opened.is_ok(),
+        "accepted and saved declaration cannot remain a Draft: {opened:?}"
+    );
+    let receipt = finish(&mut app, opened.unwrap()["sequence"].as_u64().unwrap()).unwrap();
+    assert_eq!(receipt["status"], "opened");
+    assert_eq!(app.project_controller.current_project_id(), Some(project));
+    let (reopened, revision, _) = app.project_controller.application_run_source().unwrap();
+    let retained = pollster::block_on(reopened.read_author_document(
+        cell_project::ProjectAuthorDocumentRequest {
+            project,
+            asset,
+            expected_project_revision: revision,
+            max_bytes: 32 * 1024 * 1024,
+        },
+        Default::default(),
+    ))
+    .unwrap();
+    assert_eq!(retained.document.bytes, saved.document.bytes);
+    assert!(!retained.document.dirty);
+}
+
+#[test]
 fn lifecycle_terminal_host_ring_retires_old_receipts_but_more_than_64_real_opens_continue() {
     let temp = tempfile::tempdir().unwrap();
     let mut app = app(&temp);

@@ -3017,13 +3017,14 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
-        self.application_run_ui.gate = self.current_live_gate();
         self.poll_project_settings();
         self.poll_runtime_debugger();
         self.poll_shared_event_navigation();
         self.poll_display_panel_preferences();
         self.poll_behavior_reuse();
         self.poll_ui_resource_author();
+        // Retire completed author forms before freezing the gate for this input frame.
+        self.application_run_ui.gate = self.current_live_gate();
         let focused = input
             .window_focused()
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());

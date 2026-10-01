@@ -41,14 +41,58 @@ fn canonical_v1_fixtures_roundtrip_and_validate_real_blocks() {
     ] {
         let doc = AssetDocument::decode(fixture).unwrap();
         assert_eq!(doc.kind(), expected);
-        assert_eq!(doc.encode().unwrap(), fixture[..fixture.len() - 1]);
-        assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+        // Keep the historical compact fixture readable without changing its schema or identities.
+        assert_eq!(
+            serde_json::to_vec(&doc).unwrap(),
+            fixture[..fixture.len() - 1]
+        );
+        let bytes = doc.encode().unwrap();
+        assert!(bytes.starts_with(b"{\n  \"schema_id\": "));
+        assert_eq!(bytes.last(), Some(&b'}'));
+        assert_eq!(bytes, serde_json::to_vec_pretty(&doc).unwrap());
+        let reopened = AssetDocument::decode(&bytes).unwrap();
+        assert_eq!(reopened, doc);
+        assert_eq!(reopened.encode().unwrap(), bytes);
     }
     model().validate_blob("geometry", GEOMETRY).unwrap();
     AssetDocument::decode(TEXTURE)
         .unwrap()
         .validate_blob("pixels", PIXELS)
         .unwrap();
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn resource_import_drafts_read_compact_and_emit_stable_pretty_json() {
+    let AssetData::Model(model) = model().data else {
+        unreachable!()
+    };
+    let AssetData::Texture(texture) = AssetDocument::decode(TEXTURE).unwrap().data else {
+        unreachable!()
+    };
+    let drafts = [
+        ResourceDraftData::Model(model),
+        ResourceDraftData::Texture(texture),
+        ResourceDraftData::Material(MaterialDraft {
+            model: MaterialModel::Unlit { color: [1.; 4] },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: Vec::new(),
+        }),
+    ];
+    for data in drafts {
+        let draft = ResourceImportDraft::new(data);
+        let compact = serde_json::to_vec(&draft).unwrap();
+        let decoded = ResourceImportDraft::decode(&compact).unwrap();
+        assert_eq!(decoded, draft);
+        let bytes = decoded.encode().unwrap();
+        assert!(bytes.starts_with(b"{\n  \"schema_id\": "));
+        assert_eq!(bytes.last(), Some(&b'}'));
+        assert_eq!(bytes, serde_json::to_vec_pretty(&draft).unwrap());
+        let reopened = ResourceImportDraft::decode(&bytes).unwrap();
+        assert_eq!(reopened, draft);
+        assert_eq!(reopened.encode().unwrap(), bytes);
+    }
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -129,14 +173,14 @@ fn animation_descriptors_can_exceed_one_mib_but_other_assets_keep_their_limit() 
     let document = AssetDocument::new(AssetData::Animation(AnimationAsset {
         clip: AnimationClip {
             name: "Long TRS clip".into(),
-            duration: 59_999.,
+            duration: 19_999.,
             tracks: vec![NodeAnimationTrack {
                 node: LocalId::new("node/0").unwrap(),
                 translation: Some(AnimationChannel {
                     interpolation: Interpolation::Linear,
                     components: 3,
-                    times: (0..60_000).map(f64::from).collect(),
-                    values: vec![0.; 180_000],
+                    times: (0..20_000).map(f64::from).collect(),
+                    values: vec![0.; 60_000],
                     in_tangents: None,
                     out_tangents: None,
                 }),
@@ -149,6 +193,36 @@ fn animation_descriptors_can_exceed_one_mib_but_other_assets_keep_their_limit() 
     assert!(bytes.len() > MAX_DESCRIPTOR_BYTES);
     assert!(bytes.len() <= MAX_ANIMATION_DESCRIPTOR_BYTES);
     assert_eq!(AssetDocument::decode(&bytes).unwrap(), document);
+    let AssetData::Animation(animation) = &document.data else {
+        unreachable!()
+    };
+    let draft = ResourceImportDraft::new(ResourceDraftData::Animation(animation.clone()));
+    let compact_draft = serde_json::to_vec(&draft).unwrap();
+    let reopened_draft = ResourceImportDraft::decode(&compact_draft).unwrap();
+    let draft_bytes = reopened_draft.encode().unwrap();
+    assert_eq!(draft_bytes, serde_json::to_vec_pretty(&draft).unwrap());
+    assert_eq!(ResourceImportDraft::decode(&draft_bytes).unwrap(), draft);
+    assert_eq!(draft.encode().unwrap(), draft_bytes);
+
+    // The encoded-byte ceiling also counts indentation. Legacy compact inputs remain readable,
+    // while a larger pretty document must fail before publication rather than exceed its budget.
+    let mut larger = document.clone();
+    let AssetData::Animation(animation) = &mut larger.data else {
+        unreachable!()
+    };
+    animation.clip.duration = 59_999.;
+    let translation = animation.clip.tracks[0].translation.as_mut().unwrap();
+    translation.times = (0..60_000).map(f64::from).collect();
+    translation.values = vec![0.; 180_000];
+    let larger_draft = ResourceImportDraft::new(ResourceDraftData::Animation(animation.clone()));
+    let compact = serde_json::to_vec(&larger).unwrap();
+    assert!(compact.len() <= MAX_ANIMATION_DESCRIPTOR_BYTES);
+    assert!(serde_json::to_vec_pretty(&larger).unwrap().len() > MAX_ANIMATION_DESCRIPTOR_BYTES);
+    assert_eq!(AssetDocument::decode(&compact).unwrap(), larger);
+    assert!(matches!(larger.encode(), Err(AssetError::Budget)));
+    let compact = serde_json::to_vec(&larger_draft).unwrap();
+    assert_eq!(ResourceImportDraft::decode(&compact).unwrap(), larger_draft);
+    assert!(matches!(larger_draft.encode(), Err(AssetError::Budget)));
     let mut oversized_model = MODEL.to_vec();
     oversized_model.extend(vec![b' '; MAX_DESCRIPTOR_BYTES]);
     assert!(matches!(

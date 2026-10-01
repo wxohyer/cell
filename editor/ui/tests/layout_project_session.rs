@@ -150,6 +150,69 @@ fn name(value: &str) -> SemanticName {
 }
 
 #[test]
+fn formal_layout_codecs_format_compact_documents_and_keep_embedded_identities() {
+    use cell_project::ProjectDomainAdapter;
+    let mut ids = SequenceIdGenerator::new(92_000_000);
+    for (schema, adapter) in [
+        (3, UiProjectAdapter::layout_authoring()),
+        (4, UiProjectAdapter::behavior_authoring()),
+        (5, UiProjectAdapter::composition_authoring()),
+    ] {
+        let asset = ids.generate();
+        let mut source = adapter.create_document(asset).unwrap();
+        if schema >= 4 {
+            source = adapter
+                .apply_action(
+                    asset,
+                    &source,
+                    0,
+                    &SemanticActionRequest {
+                        request_id: ids.generate(),
+                        target: blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+                        operation: name("behavior.ensure"),
+                        arguments: BTreeMap::new(),
+                        expected_revision: Some(0),
+                        dry_run: false,
+                    },
+                )
+                .unwrap()
+                .bytes;
+        }
+        let source_value: serde_json::Value = serde_json::from_slice(&source).unwrap();
+        let compact = serde_json::to_vec(&source_value).unwrap();
+        let document = adapter.decode_layout(&compact).unwrap();
+        assert_eq!(document.schema_version, schema);
+        let formatted = adapter.encode_layout(&document).unwrap();
+        assert!(
+            std::str::from_utf8(&formatted)
+                .unwrap()
+                .starts_with(&format!("{{\n  \"schema_version\": {schema},"))
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&formatted).unwrap(),
+            source_value
+        );
+        let reopened = adapter.decode_layout(&formatted).unwrap();
+        assert_eq!(reopened, document);
+        assert_eq!(adapter.encode_layout(&reopened).unwrap(), formatted);
+        assert_eq!(reopened.root, UiProjectAdapter::initial_root(asset));
+        match schema {
+            4 => assert!(reopened.behavior.is_some()),
+            5 => assert!(
+                reopened
+                    .attachment
+                    .as_ref()
+                    .unwrap()
+                    .source
+                    .inline_definition()
+                    .is_some()
+            ),
+            _ => {}
+        }
+    }
+}
+
+#[test]
 fn schema_five_resource_slots_use_formal_commands_undo_conflict_and_save_reopen() {
     pollster::block_on(async {
         let adapter = UiProjectAdapter::composition_authoring();

@@ -290,14 +290,21 @@ impl BlueprintProjectAdapter {
                 connection.to_pin,
             )
         });
-        serde_json::to_vec(&BlueprintDocument {
+        let bytes = serde_json::to_vec_pretty(&BlueprintDocument {
             schema_version: BLUEPRINT_DOCUMENT_SCHEMA_VERSION,
             view_origin: [editor.view.origin.x, editor.view.origin.y],
             view_zoom: editor.view.zoom,
             nodes,
             connections,
         })
-        .map_err(adapter_error)
+        .map_err(adapter_error)?;
+        if bytes.len() > 32 * 1024 * 1024 {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "Blueprint document exceeds 32 MiB",
+            ));
+        }
+        Ok(bytes)
     }
 
     /// Build a display projection from an already Applied property command. The

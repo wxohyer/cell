@@ -382,7 +382,11 @@ fn insert<G: IdGenerator>(
         created.push(new);
     }
     candidate.validate().map_err(invalid)?;
-    if serde_json::to_vec(&candidate).map_err(invalid)?.len() > MAX_SCENE_AUTHOR_BYTES {
+    if serde_json::to_vec_pretty(&candidate)
+        .map_err(invalid)?
+        .len()
+        > MAX_SCENE_AUTHOR_BYTES
+    {
         return Err(invalid(
             "Scene paste exceeds the author document byte budget",
         ));

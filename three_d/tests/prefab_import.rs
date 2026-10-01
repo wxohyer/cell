@@ -47,12 +47,17 @@ fn components(prefab: &PrefabDocument) -> BTreeSet<SceneComponentId> {
 fn draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes() {
     assert_eq!(PREFAB_MODEL_BINDING, "model");
     let draft = PrefabImportDraft::new("Prefab");
-    let bytes = draft.encode().unwrap();
+    let compact = br#"{"schema_id":"cell.prefab_import","schema_version":1,"name":"Prefab"}"#;
+    let decoded = PrefabImportDraft::decode(compact).unwrap();
+    assert_eq!(decoded, draft);
+    let bytes = decoded.encode().unwrap();
     assert_eq!(
         bytes,
-        br#"{"schema_id":"cell.prefab_import","schema_version":1,"name":"Prefab"}"#
+        b"{\n  \"schema_id\": \"cell.prefab_import\",\n  \"schema_version\": 1,\n  \"name\": \"Prefab\"\n}"
     );
-    assert_eq!(PrefabImportDraft::decode(&bytes).unwrap(), draft);
+    let reopened = PrefabImportDraft::decode(&bytes).unwrap();
+    assert_eq!(reopened, draft);
+    assert_eq!(reopened.encode().unwrap(), bytes);
     let prefab = draft
         .resolve(asset(PREFAB_ASSET), &bindings(asset(MODEL_ASSET)))
         .unwrap();
@@ -103,12 +108,17 @@ fn animated_v2_resolves_ordered_clip_bindings_to_root_animator() {
     let draft = PrefabImportDraft::new_animated("Animated Prefab", 2).unwrap();
     assert_eq!(draft.schema_version, 2);
     assert_eq!(draft.animation_count, 2);
-    let bytes = draft.encode().unwrap();
-    assert_eq!(PrefabImportDraft::decode(&bytes).unwrap(), draft);
+    let compact = serde_json::to_vec(&draft).unwrap();
+    let decoded = PrefabImportDraft::decode(&compact).unwrap();
+    assert_eq!(decoded, draft);
+    let bytes = decoded.encode().unwrap();
+    let reopened = PrefabImportDraft::decode(&bytes).unwrap();
+    assert_eq!(reopened, draft);
+    assert_eq!(reopened.encode().unwrap(), bytes);
     assert!(
         String::from_utf8(bytes)
             .unwrap()
-            .contains("\"animation_count\":2")
+            .contains("\"animation_count\": 2")
     );
 
     let mut bound = bindings(asset(MODEL_ASSET));
@@ -332,7 +342,9 @@ fn names_are_bounded_by_utf8_bytes_and_reject_blank_or_control_characters() {
     }
     for name in ["x".repeat(256), "é".repeat(128), "  预制体  ".into()] {
         let draft = PrefabImportDraft::new(&name);
-        let reopened = PrefabImportDraft::decode(&draft.encode().unwrap()).unwrap();
+        let bytes = draft.encode().unwrap();
+        assert!(std::str::from_utf8(&bytes).unwrap().contains(&name));
+        let reopened = PrefabImportDraft::decode(&bytes).unwrap();
         assert_eq!(reopened.name, name);
         let prefab = reopened
             .resolve(asset(PREFAB_ASSET), &bindings(asset(MODEL_ASSET)))

@@ -191,6 +191,11 @@ fn desktop_scene_and_prefab_use_opaque_migration_commands_and_reopen_embedded_be
             )
             .await
             .unwrap();
+            assert!(
+                std::str::from_utf8(&document.document.bytes)
+                    .unwrap()
+                    .starts_with("{\n  ")
+            );
             let scene = if prefab {
                 PrefabProjectAdapter::new_behavior()
                     .decode(&document.document.bytes)

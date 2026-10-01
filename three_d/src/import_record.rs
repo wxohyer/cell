@@ -144,7 +144,7 @@ impl ImportRecord {
     }
     pub fn encode(&self) -> AssetResult<Vec<u8>> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self)?;
+        let bytes = serde_json::to_vec_pretty(self)?;
         if bytes.len() > MAX_DESCRIPTOR_BYTES {
             return Err(AssetError::Budget);
         }
@@ -462,7 +462,7 @@ impl ImportRecordDraft {
         if self.schema_id != "cell.import_record_draft" || self.schema_version != 1 {
             return Err(AssetError::Unsupported);
         }
-        let bytes = serde_json::to_vec(self)?;
+        let bytes = serde_json::to_vec_pretty(self)?;
         if bytes.len() > MAX_DESCRIPTOR_BYTES {
             return Err(AssetError::Budget);
         }

@@ -94,7 +94,8 @@ impl SourceMap {
 
     pub fn encode(&self) -> Result<Vec<u8>, ProvenanceError> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self).map_err(|e| ProvenanceError::Json(e.to_string()))?;
+        let bytes =
+            serde_json::to_vec_pretty(self).map_err(|e| ProvenanceError::Json(e.to_string()))?;
         bounded(
             "descriptor_bytes",
             bytes.len() as u64,
@@ -262,7 +263,8 @@ impl ImportReport {
 
     pub fn encode(&self) -> Result<Vec<u8>, ProvenanceError> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self).map_err(|e| ProvenanceError::Json(e.to_string()))?;
+        let bytes =
+            serde_json::to_vec_pretty(self).map_err(|e| ProvenanceError::Json(e.to_string()))?;
         bounded(
             "descriptor_bytes",
             bytes.len() as u64,

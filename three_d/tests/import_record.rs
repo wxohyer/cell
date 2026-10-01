@@ -452,13 +452,30 @@ fn v2_generated_prefab_outcome_cannot_claim_lossy_fidelity() {
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn draft_and_record_round_trip_preserve_the_non_default_scene_and_pinned_baseline() {
     let fixture = Fixture::new();
-    let encoded_draft = fixture.draft.encode().unwrap();
+    let compact_draft = serde_json::to_vec(&fixture.draft).unwrap();
+    let from_compact = ImportRecordDraft::decode(&compact_draft).unwrap();
+    assert_eq!(from_compact, fixture.draft);
+    let encoded_draft = from_compact.encode().unwrap();
+    assert!(encoded_draft.starts_with(b"{\n  \"schema_id\": "));
+    assert_eq!(encoded_draft.last(), Some(&b'}'));
+    assert_eq!(
+        encoded_draft,
+        serde_json::to_vec_pretty(&fixture.draft).unwrap()
+    );
     let decoded_draft = ImportRecordDraft::decode(&encoded_draft).unwrap();
     assert_eq!(decoded_draft, fixture.draft);
+    assert_eq!(decoded_draft.encode().unwrap(), encoded_draft);
     let record = decoded_draft.resolve(&fixture.bindings).unwrap();
-    let encoded = record.encode().unwrap();
+    let compact = serde_json::to_vec(&record).unwrap();
+    let from_compact = ImportRecord::decode(&compact).unwrap();
+    assert_eq!(from_compact, record);
+    let encoded = from_compact.encode().unwrap();
+    assert!(encoded.starts_with(b"{\n  \"schema_id\": "));
+    assert_eq!(encoded.last(), Some(&b'}'));
+    assert_eq!(encoded, serde_json::to_vec_pretty(&record).unwrap());
     let reopened = ImportRecord::decode(&encoded).unwrap();
     assert_eq!(reopened, record);
+    assert_eq!(reopened.encode().unwrap(), encoded);
     assert_eq!(reopened.recipe.selected_scene, 1);
     assert_eq!(reopened.recipe.root_name, ROOT_NAME);
     assert_eq!(reopened.source_map.mappings.len(), 3);
@@ -685,6 +702,16 @@ fn one_asset_cannot_mix_baseline_revisions_across_local_mappings() {
 fn snapshot_fingerprint_is_order_independent_and_rejects_duplicate_paths() {
     let first = ("models/a.gltf", BlobId::for_bytes(b"a"), 1);
     let second = ("models/b.bin", BlobId::for_bytes(b"b"), 1);
+    // Document indentation must not change the v1 compact source fingerprint contract.
+    let compact = serde_json::to_vec(&[first, second]).unwrap();
+    assert_eq!(
+        source_snapshot_digest([second, first]).unwrap(),
+        BlobId::for_bytes(&compact)
+    );
+    assert_ne!(
+        source_snapshot_digest([first, second]).unwrap(),
+        BlobId::for_bytes(&serde_json::to_vec_pretty(&[first, second]).unwrap())
+    );
     assert_eq!(
         source_snapshot_digest([first, second]).unwrap(),
         source_snapshot_digest([second, first]).unwrap()

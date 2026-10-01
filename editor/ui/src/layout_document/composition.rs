@@ -213,7 +213,8 @@ impl LayoutDocument {
                 })
                 .collect(),
         };
-        let bytes = serde_json::to_vec(&stored).map_err(|e| error("codec", e.to_string()))?;
+        let bytes =
+            serde_json::to_vec_pretty(&stored).map_err(|e| error("codec", e.to_string()))?;
         if bytes.len() > budget.max_bytes {
             return Err(error("codec", "encoded byte budget exceeded"));
         }
@@ -587,6 +588,25 @@ mod tests {
         assert_eq!(
             LayoutDocument::decode(&bytes, &registry, budget).unwrap(),
             doc
+        );
+        let compact = serde_json::to_vec(&json).unwrap();
+        let reopened_compact = LayoutDocument::decode(&compact, &registry, budget).unwrap();
+        assert_eq!(reopened_compact, doc);
+        assert_eq!(reopened_compact.encode(&registry, budget).unwrap(), bytes);
+        assert!(
+            std::str::from_utf8(&bytes)
+                .unwrap()
+                .starts_with("{\n  \"schema_version\": 5,")
+        );
+        assert!(
+            doc.encode(
+                &registry,
+                LayoutBudget {
+                    max_bytes: compact.len(),
+                    ..budget
+                }
+            )
+            .is_err()
         );
         let ir = doc.to_ir(&registry, budget).unwrap();
         assert_eq!(ir.resource_mounts.len(), 1);

@@ -98,9 +98,15 @@ fn source_map_v1_bytes_and_persistent_identities_round_trip() {
     map.validate().unwrap();
     let expected = r#"{"schema_id":"cell.source_map","schema_version":1,"mappings":[{"source":{"project_namespace":"project-a","object":{"kind":"persistent","id":"mesh-guid"}},"target":{"asset":"asset:00000000-0000-0000-0000-000000000001","local_id":"mesh-main","baseline_revision":"revision:00000000-0000-0000-0000-000000000011"}}]}"#;
     assert_eq!(serde_json::to_string(&map).unwrap(), expected);
-    let reopened: SourceMap = serde_json::from_str(expected).unwrap();
-    reopened.validate().unwrap();
+    let reopened = SourceMap::decode(expected.as_bytes()).unwrap();
     assert_eq!(reopened, map);
+    let bytes = reopened.encode().unwrap();
+    assert!(bytes.starts_with(b"{\n  \"schema_id\": "));
+    assert_eq!(bytes.last(), Some(&b'}'));
+    assert_eq!(bytes, serde_json::to_vec_pretty(&map).unwrap());
+    let reopened = SourceMap::decode(&bytes).unwrap();
+    assert_eq!(reopened, map);
+    assert_eq!(reopened.encode().unwrap(), bytes);
 
     let mut reordered = map.clone();
     reordered.mappings.push(SourceMapping {
@@ -118,6 +124,40 @@ fn source_map_v1_bytes_and_persistent_identities_round_trip() {
         reordered.mappings[1], map.mappings[0],
         "position changes must not create another identity"
     );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn import_report_reads_compact_and_emits_stable_pretty_json() {
+    let mut value = report();
+    value.warnings.push(warning());
+    let compact = serde_json::to_vec(&value).unwrap();
+    let decoded = ImportReport::decode(&compact).unwrap();
+    assert_eq!(decoded, value);
+    let bytes = decoded.encode().unwrap();
+    assert!(bytes.starts_with(b"{\n  \"schema_id\": "));
+    assert_eq!(bytes.last(), Some(&b'}'));
+    assert_eq!(bytes, serde_json::to_vec_pretty(&value).unwrap());
+    let reopened = ImportReport::decode(&bytes).unwrap();
+    assert_eq!(reopened, value);
+    assert_eq!(reopened.encode().unwrap(), bytes);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn pretty_source_map_bytes_keep_the_original_descriptor_budget() {
+    let mut map = SourceMap::new();
+    map.mappings = (1..=3_000)
+        .map(|index| SourceMapping {
+            source: source("project-a", &format!("mesh-guid-{index}")),
+            target: target(index),
+        })
+        .collect();
+    let compact = serde_json::to_vec(&map).unwrap();
+    assert!(compact.len() <= MAX_PROVENANCE_BYTES);
+    assert!(serde_json::to_vec_pretty(&map).unwrap().len() > MAX_PROVENANCE_BYTES);
+    assert_eq!(SourceMap::decode(&compact).unwrap(), map);
+    assert_budget(map.encode().unwrap_err(), "descriptor_bytes");
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]

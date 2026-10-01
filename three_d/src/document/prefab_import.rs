@@ -74,7 +74,7 @@ impl PrefabImportDraft {
     }
     pub fn encode(&self) -> AssetResult<Vec<u8>> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self)?;
+        let bytes = serde_json::to_vec_pretty(self)?;
         if bytes.len() > MAX_DRAFT_BYTES {
             return Err(AssetError::Budget);
         }

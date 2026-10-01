@@ -128,7 +128,7 @@ impl PrefabProjectAdapter {
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
         prefab.validate().map_err(prefab_error)?;
-        serde_json::to_vec(prefab).map_err(invalid)
+        serde_json::to_vec_pretty(prefab).map_err(invalid)
     }
     pub fn decode(&self, bytes: &[u8]) -> Result<PrefabDocument, ProjectCommandError> {
         let prefab: PrefabDocument = serde_json::from_slice(bytes).map_err(invalid)?;
@@ -869,7 +869,78 @@ fn prefab_error(error_value: PrefabDocumentError) -> ProjectCommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cell_3d::document::SceneDocumentError;
+    use cell_3d::document::{SceneComponentKind, SceneDocumentError, SceneValue};
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn author_json_reencodes_compact_prefab_without_semantic_or_identity_changes() {
+        let mut ids = SequenceIdGenerator::new(95);
+        let asset = ids.generate();
+        let adapter = PrefabProjectAdapter::new();
+        let mut prefab = PrefabDocument::new(asset, "可读预制体");
+        let child = prefab
+            .scene
+            .create_entity(&mut ids, Some(prefab.root), "按钮")
+            .unwrap();
+        prefab
+            .scene
+            .add_component(
+                &mut ids,
+                child,
+                SceneComponentKind::Custom {
+                    type_name: "Example".into(),
+                    properties: BTreeMap::from([("owner".into(), SceneValue::Entity(prefab.root))]),
+                },
+            )
+            .unwrap();
+        let compact = serde_json::to_vec(&prefab).unwrap();
+        let decoded = adapter.decode(&compact).unwrap();
+        let pretty = adapter.encode(&decoded).unwrap();
+        let reopened = adapter.decode(&pretty).unwrap();
+        assert_eq!(decoded, prefab);
+        assert_eq!(reopened, prefab);
+        assert_eq!(adapter.encode(&reopened).unwrap(), pretty);
+        assert!(
+            std::str::from_utf8(&pretty)
+                .unwrap()
+                .starts_with("{\n  \"format\": \"cell.prefab\",")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&compact).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&pretty).unwrap(),
+        );
+        let before = adapter.snapshot(asset, &decoded, 0).unwrap();
+        let after = adapter.snapshot(asset, &reopened, 0).unwrap();
+        assert!(
+            diff_complete_snapshots(&before, &after)
+                .unwrap()
+                .changes
+                .is_empty()
+        );
+
+        let action = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: prefab_entity_ref(asset, child),
+            operation: "prefab.entity_rename".parse().unwrap(),
+            arguments: BTreeMap::from([(
+                "prefab.name".parse().unwrap(),
+                SemanticValue::Text("重命名按钮".into()),
+            )]),
+            expected_revision: Some(0),
+            dry_run: false,
+        };
+        let applied = adapter.apply_action(asset, &compact, 0, &action).unwrap();
+        let mut expected = prefab;
+        expected.scene.entities.get_mut(&child).unwrap().name = "重命名按钮".into();
+        assert_eq!(adapter.decode(&applied.bytes).unwrap(), expected);
+        assert!(
+            std::str::from_utf8(&applied.bytes)
+                .unwrap()
+                .starts_with("{\n  ")
+        );
+        assert!(!applied.diff.changes.is_empty());
+        assert!(!applied.reverse_diff.changes.is_empty());
+    }
 
     #[test]
     fn document_error_mapping_preserves_project_error_codes() {

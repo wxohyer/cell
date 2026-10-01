@@ -110,7 +110,7 @@ pub fn encode_definition(
     document: &StandaloneBlueprintDocument,
 ) -> Result<Vec<u8>, ProjectCommandError> {
     document.validate()?;
-    let bytes = serde_json::to_vec(document).map_err(|error| {
+    let bytes = serde_json::to_vec_pretty(document).map_err(|error| {
         ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
     })?;
     if bytes.len() > 32 * 1024 * 1024 {

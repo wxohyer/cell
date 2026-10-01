@@ -114,7 +114,7 @@ impl AssetDocument {
     }
     pub fn encode(&self) -> AssetResult<Vec<u8>> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self)?;
+        let bytes = serde_json::to_vec_pretty(self)?;
         if bytes.len() > self.descriptor_budget() {
             return Err(AssetError::Budget);
         }

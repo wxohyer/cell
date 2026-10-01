@@ -3,6 +3,49 @@ use cell_project::ProjectDomainAdapter;
 use ui_editor::{EditorDocument, UiProjectAdapter, WidgetKind};
 
 #[test]
+fn compact_schema_two_reopens_and_saves_readable_json_without_changing_identity() {
+    let adapter = UiProjectAdapter::new();
+    let mut document = EditorDocument::empty("中文界面");
+    let child = document
+        .add_node(document.root, WidgetKind::Button)
+        .unwrap();
+    document.node_mut(child).unwrap().text = "保存".into();
+    let original: serde_json::Value =
+        serde_json::from_slice(&adapter.encode(&document).unwrap()).unwrap();
+    let compact = serde_json::to_vec(&original).unwrap();
+
+    let decoded = adapter.decode(&compact).unwrap();
+    assert_eq!(decoded, document);
+    let readable = adapter.encode(&decoded).unwrap();
+    let text = std::str::from_utf8(&readable).unwrap();
+    assert!(text.starts_with("{\n  \"schema_version\": 2,"));
+    assert!(!text.ends_with('\n'));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&readable).unwrap(),
+        original
+    );
+    let reopened = adapter.decode(&readable).unwrap();
+    assert_eq!(reopened, document);
+    assert_eq!(reopened.root, document.root);
+    assert!(reopened.nodes.contains_key(&child));
+    assert_eq!(adapter.encode(&reopened).unwrap(), readable);
+}
+
+#[test]
+fn schema_two_pretty_output_cannot_exceed_the_reopen_byte_budget() {
+    let adapter = UiProjectAdapter::new();
+    let mut document = EditorDocument::empty("budget");
+    document.title = "x".repeat(ui_editor::layout_document::LayoutBudget::default().max_bytes);
+    let error = adapter.encode(&document).unwrap_err();
+    assert_eq!(error.code, cell_project::ProjectErrorCode::AdapterFailure);
+    assert!(
+        error
+            .message
+            .contains("encoded legacy UI byte budget exceeded")
+    );
+}
+
+#[test]
 fn deletion_branch_reopen_and_copy_do_not_reuse_widget_identity() {
     let adapter = UiProjectAdapter::new();
     let mut document = EditorDocument::empty("identity");

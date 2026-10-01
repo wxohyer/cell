@@ -140,7 +140,7 @@ impl Root {
         }
         let mut nodes = Vec::with_capacity(self.page.len());
         self.page.visit(&mut nodes);
-        let bytes = serde_json::to_vec(&Image {
+        let bytes = serde_json::to_vec_pretty(&Image {
             schema_version: self.schema_version,
             behavior: self.behavior.as_deref(),
             title: &self.title,
@@ -414,6 +414,38 @@ mod tests {
             dry_run: false,
         }
     }
+    #[test]
+    fn sparse_font_edit_formats_compact_input_and_preserves_document_identity() {
+        for schema_version in [3, 4] {
+            let (adapter, asset, mut doc, ids) = fixture(2);
+            doc.schema_version = schema_version;
+            let encoded = adapter.encode_layout(&doc).unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+            let compact = serde_json::to_vec(&value).unwrap();
+            let request = action(asset, ids[0], 0, SemanticValue::Text("28.5".into()));
+            let expected =
+                super::super::layout_adapter::apply(&adapter, asset, &compact, 0, &request)
+                    .unwrap();
+            let actual = adapter.apply_action(asset, &compact, 0, &request).unwrap();
+            assert_eq!(actual, expected);
+            let text = std::str::from_utf8(&actual.bytes).unwrap();
+            assert!(text.starts_with(&format!("{{\n  \"schema_version\": {schema_version},")));
+            assert!(!text.ends_with('\n'));
+            let reopened = adapter.decode_layout(&actual.bytes).unwrap();
+            assert_eq!(reopened.root, doc.root);
+            assert_eq!(reopened.schema_version, schema_version);
+            assert_eq!(
+                reopened.nodes.keys().collect::<Vec<_>>(),
+                doc.nodes.keys().collect::<Vec<_>>()
+            );
+            assert_eq!(reopened.nodes[&ids[0]].attributes["font-size"], "28.5");
+            assert_eq!(reopened.nodes[&ids[1]], doc.nodes[&ids[1]]);
+            assert_eq!(adapter.encode_layout(&reopened).unwrap(), actual.bytes);
+            let stats = adapter.font_edit_stats();
+            assert_eq!(stats.sparse_edits, 1);
+        }
+    }
+
     #[test]
     fn sparse_font_edit_matches_full_adapter_and_rejects_bad_inputs() {
         let (adapter, asset, doc, ids) = fixture(12);

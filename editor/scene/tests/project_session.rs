@@ -306,6 +306,11 @@ fn scene_prefab_components_transform_and_explorer_share_history() {
             .await;
         let saved = &fixture.session.state().working_copies[&fixture.scene];
         assert!(!saved.dirty);
+        assert!(
+            std::str::from_utf8(&saved.bytes)
+                .unwrap()
+                .starts_with("{\n  \"schema_version\":")
+        );
         let source: VirtualPath = "project://Content/Scenes/Gameplay.scene".parse().unwrap();
         assert_eq!(
             fixture

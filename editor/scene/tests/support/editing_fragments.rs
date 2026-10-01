@@ -167,6 +167,7 @@ fn fragment_cross_scene_copy_and_raw_semantic_command_preserve_the_same_author_c
         let (root, child, _) = populated(&mut f).await;
         let source_scene = f.scene;
         let source = f.document().await;
+        let source_bytes = author(&f.session, source_scene).await.document.bytes;
         let payload =
             copy_scene_fragment(f.target().project, source_scene, &source, &[root, child]).unwrap();
         let project = f.target().project;
@@ -202,7 +203,7 @@ fn fragment_cross_scene_copy_and_raw_semantic_command_preserve_the_same_author_c
                 .document
                 .bytes
                 .as_slice(),
-            serde_json::to_vec(&source).unwrap()
+            source_bytes.as_slice(),
         );
         let revision = author(&f.session, f.scene).await.document.revision;
         let history = f.session.history_state();

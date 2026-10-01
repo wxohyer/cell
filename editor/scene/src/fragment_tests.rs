@@ -7,6 +7,51 @@ use cell_id::SequenceIdGenerator;
 use cell_project::ProjectDomainAdapter;
 use cell_semantics::{SemanticActionRequest, SemanticValue};
 
+#[test]
+fn paste_author_budget_counts_formatted_output_before_mutating_the_document() {
+    let mut source_ids = SequenceIdGenerator::new(4_900_000);
+    let project = source_ids.generate();
+    let source_asset = source_ids.generate();
+    let destination_asset = source_ids.generate();
+    let mut source = SceneDocument::new("Source");
+    let root = source.create_entity(&mut source_ids, None, "Root").unwrap();
+    let payload = copy_scene_fragment(project, source_asset, &source, &[root]).unwrap();
+    assert!(
+        !payload.contains('\n'),
+        "the transport fragment remains compact"
+    );
+
+    let mut destination = SceneDocument::new("");
+    let mut candidate = destination.clone();
+    paste_scene_fragment(
+        &mut candidate,
+        destination_asset,
+        &payload,
+        None,
+        &mut SequenceIdGenerator::new(4_950_000),
+    )
+    .unwrap();
+    let overhead = serde_json::to_vec(&candidate).unwrap().len();
+    destination.name = "x".repeat(MAX_SCENE_AUTHOR_BYTES - overhead);
+    candidate.name = destination.name.clone();
+    assert_eq!(
+        serde_json::to_vec(&candidate).unwrap().len(),
+        MAX_SCENE_AUTHOR_BYTES
+    );
+    assert!(serde_json::to_vec_pretty(&candidate).unwrap().len() > MAX_SCENE_AUTHOR_BYTES);
+    let before = destination.clone();
+    let error = paste_scene_fragment(
+        &mut destination,
+        destination_asset,
+        &payload,
+        None,
+        &mut SequenceIdGenerator::new(4_950_000),
+    )
+    .unwrap_err();
+    assert!(error.message.contains("author document byte budget"));
+    assert_eq!(destination, before);
+}
+
 struct Fixture {
     ids: SequenceIdGenerator,
     project: ProjectId,

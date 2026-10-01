@@ -1223,7 +1223,8 @@ impl LayoutDocument {
             nodes: self.nodes.values().cloned().collect(),
             stylesheet: self.stylesheet.clone(),
         };
-        let bytes = serde_json::to_vec(&stored).map_err(|e| error("codec", e.to_string()))?;
+        let bytes =
+            serde_json::to_vec_pretty(&stored).map_err(|e| error("codec", e.to_string()))?;
         if bytes.len() > budget.max_bytes {
             return Err(error("codec", "encoded byte budget exceeded"));
         }
@@ -1601,6 +1602,45 @@ mod tests {
     }
 
     #[test]
+    fn pretty_codec_keeps_compact_input_semantics_and_checks_formatted_output_budget() {
+        let (mut document, registry, group, leaf) = fixture();
+        for schema_version in [3, 4, 5] {
+            document.schema_version = schema_version;
+            let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let compact = serde_json::to_vec(&value).unwrap();
+            assert!(compact.len() < bytes.len());
+            let decoded =
+                LayoutDocument::decode(&compact, &registry, LayoutBudget::default()).unwrap();
+            assert_eq!(decoded, document);
+            assert_eq!(decoded.nodes[&group].children[0].child, leaf);
+            assert_eq!(
+                decoded.encode(&registry, LayoutBudget::default()).unwrap(),
+                bytes
+            );
+            let text = std::str::from_utf8(&bytes).unwrap();
+            assert!(text.starts_with(&format!("{{\n  \"schema_version\": {schema_version},")));
+            assert!(!text.ends_with('\n'));
+            let reopened =
+                LayoutDocument::decode(&bytes, &registry, LayoutBudget::default()).unwrap();
+            assert_eq!(reopened, document);
+
+            let exact_budget = LayoutBudget {
+                max_bytes: bytes.len(),
+                ..LayoutBudget::default()
+            };
+            assert_eq!(document.encode(&registry, exact_budget).unwrap(), bytes);
+            let compact_only_budget = LayoutBudget {
+                max_bytes: compact.len(),
+                ..LayoutBudget::default()
+            };
+            assert!(LayoutDocument::decode(&compact, &registry, compact_only_budget).is_ok());
+            let error = document.encode(&registry, compact_only_budget).unwrap_err();
+            assert_eq!(error.reason, "encoded byte budget exceeded");
+        }
+    }
+
+    #[test]
     fn transient_layout_index_resolves_parent_slot_and_order_once() {
         let (document, _, group, leaf) = fixture();
         let index = document.build_index().unwrap();
@@ -1648,6 +1688,7 @@ mod tests {
         let (document, registry, _, _) = fixture();
         let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
         let base: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let compact = serde_json::to_vec(&base).unwrap();
         let mut duplicate = base.clone();
         let nodes = duplicate["nodes"].as_array_mut().unwrap();
         nodes.push(nodes[0].clone());
@@ -1669,14 +1710,22 @@ mod tests {
             )
             .is_err()
         );
-        let text = String::from_utf8(bytes).unwrap().replacen(
-            "\"attributes\":{}",
-            "\"attributes\":{\"class\":\"a\",\"class\":\"b\"}",
-            1,
-        );
-        assert!(
-            LayoutDocument::decode(text.as_bytes(), &registry, LayoutBudget::default()).is_err()
-        );
+        for (bytes, marker) in [
+            (bytes, "\"attributes\": {}"),
+            (compact, "\"attributes\":{}"),
+        ] {
+            let source = String::from_utf8(bytes).unwrap();
+            let text = source.replacen(
+                marker,
+                "\"attributes\":{\"class\":\"a\",\"class\":\"b\"}",
+                1,
+            );
+            assert_ne!(text, source, "duplicate-attribute fixture was not inserted");
+            assert!(
+                LayoutDocument::decode(text.as_bytes(), &registry, LayoutBudget::default())
+                    .is_err()
+            );
+        }
     }
     #[test]
     fn rejected_layout_reparent_and_delete_leave_previous_document_intact() {

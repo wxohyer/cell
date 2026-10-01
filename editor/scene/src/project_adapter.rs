@@ -409,7 +409,7 @@ impl SceneProjectAdapter {
 
     pub fn encode(&self, scene: &SceneDocument) -> Result<Vec<u8>, ProjectCommandError> {
         scene.validate().map_err(adapter_error)?;
-        serde_json::to_vec(scene).map_err(adapter_error)
+        serde_json::to_vec_pretty(scene).map_err(adapter_error)
     }
 
     pub fn decode(&self, bytes: &[u8]) -> Result<SceneDocument, ProjectCommandError> {
@@ -2302,6 +2302,72 @@ fn adapter_error(error: impl std::fmt::Display) -> ProjectCommandError {
 mod contract_tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn author_json_reencodes_compact_without_semantic_or_identity_changes() {
+        let mut ids = SequenceIdGenerator::new(90);
+        let asset = ids.generate();
+        let adapter = SceneProjectAdapter::new();
+        let mut scene = SceneDocument::new("人类可读场景");
+        let root = scene.create_entity(&mut ids, None, "根对象").unwrap();
+        let child = scene.create_entity(&mut ids, Some(root), "子对象").unwrap();
+        scene
+            .add_component(
+                &mut ids,
+                child,
+                SceneComponentKind::Custom {
+                    type_name: "Example".into(),
+                    properties: BTreeMap::from([
+                        ("owner".into(), SceneValue::Entity(root)),
+                        ("label".into(), SceneValue::Text("你好，世界".into())),
+                    ]),
+                },
+            )
+            .unwrap();
+        let compact = serde_json::to_vec(&scene).unwrap();
+        let decoded = adapter.decode(&compact).unwrap();
+        let pretty = adapter.encode(&decoded).unwrap();
+        let reopened = adapter.decode(&pretty).unwrap();
+        assert_eq!(decoded, scene);
+        assert_eq!(reopened, scene);
+        assert_eq!(adapter.encode(&reopened).unwrap(), pretty);
+        assert!(
+            std::str::from_utf8(&pretty)
+                .unwrap()
+                .starts_with("{\n  \"schema_version\": 1,")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&compact).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&pretty).unwrap(),
+        );
+        let before = adapter.snapshot(asset, 0, &decoded).unwrap();
+        let after = adapter.snapshot(asset, 0, &reopened).unwrap();
+        assert!(
+            cell_semantics::diff_complete_snapshots(&before, &after)
+                .unwrap()
+                .changes
+                .is_empty()
+        );
+
+        let action = request(
+            &mut ids,
+            entity_ref(asset, child),
+            "scene.entity_rename",
+            vec![("scene.name", SemanticValue::Text("重命名子对象".into()))],
+        );
+        let applied = adapter.apply_action(asset, &compact, 0, &action).unwrap();
+        let mut expected = scene;
+        expected.entities.get_mut(&child).unwrap().name = "重命名子对象".into();
+        assert_eq!(adapter.decode(&applied.bytes).unwrap(), expected);
+        assert!(
+            std::str::from_utf8(&applied.bytes)
+                .unwrap()
+                .starts_with("{\n  ")
+        );
+        assert!(!applied.diff.changes.is_empty());
+        assert!(!applied.reverse_diff.changes.is_empty());
+    }
+
     fn request(
         ids: &mut SequenceIdGenerator,
         target: SemanticRef,

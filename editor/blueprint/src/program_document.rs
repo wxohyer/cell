@@ -74,7 +74,7 @@ pub fn decode_program(bytes: &[u8]) -> Result<BlueprintProgramDocument, ProjectC
 }
 pub fn encode_program(document: &BlueprintProgramDocument) -> Result<Vec<u8>, ProjectCommandError> {
     document.validate()?;
-    let bytes = serde_json::to_vec(document).map_err(|e| invalid(e.to_string()))?;
+    let bytes = serde_json::to_vec_pretty(document).map_err(|e| invalid(e.to_string()))?;
     if bytes.len() > 32 * 1024 * 1024 {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::BudgetExceeded,

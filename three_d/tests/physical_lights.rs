@@ -80,10 +80,18 @@ fn model_with_lights() -> ModelAsset {
 }
 
 #[test]
-fn fixed_v1_model_and_legacy_light_bytes_keep_their_old_contract() {
+fn fixed_v1_model_and_legacy_light_keep_their_schema_and_identities() {
     let document = AssetDocument::decode(MODEL_V1.as_bytes()).unwrap();
     assert_eq!(document.schema_version, 1);
-    assert_eq!(document.encode().unwrap(), MODEL_V1.trim().as_bytes());
+    assert_eq!(
+        serde_json::to_vec(&document).unwrap(),
+        MODEL_V1.trim().as_bytes()
+    );
+    let bytes = document.encode().unwrap();
+    assert_eq!(bytes, serde_json::to_vec_pretty(&document).unwrap());
+    let reopened = AssetDocument::decode(&bytes).unwrap();
+    assert_eq!(reopened, document);
+    assert_eq!(reopened.encode().unwrap(), bytes);
     let model = old_model();
     assert!(model.lighting.is_none());
     let rebuilt = AssetDocument::new(AssetData::Model(model));

@@ -13,7 +13,8 @@
 | Texture | `cell.texture` | `.celltexture` | RGBA8 原始像素、连续 mip、分块描述 |
 
 外层固定 `schema_id`、`schema_version: 1`、`data: { kind, value }`。
-UTF-8 JSON 用声明字段顺序、紧凑分隔符、不加末尾换行编码；数组顺序保留。
+UTF-8 JSON 用声明字段顺序、两空格缩进、不加末尾换行编码；数组顺序保留。
+旧紧凑 JSON 仍可读取；实际格式化输出继续遵守原编码字节预算。
 这保证同一作者值编码确定，不宣称所有等价 JSON 文本具有相同摘要。
 所有结构严格拒绝未知字段/枚举/版本；v1 无隐式可执行扩展袋。
 未来必需语义通过新 schema 与明确迁移发布，旧成功 Revision 留存。

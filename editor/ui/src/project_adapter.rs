@@ -165,14 +165,18 @@ impl UiProjectAdapter {
                 attributes: node.attributes.clone(),
             })
             .collect();
-        serde_json::to_vec(&StoredUiDocument {
+        let bytes = serde_json::to_vec_pretty(&StoredUiDocument {
             schema_version: UI_DOCUMENT_SCHEMA_VERSION,
             title: document.title.clone(),
             root: document.root,
             stylesheet: document.stylesheet.clone(),
             nodes,
         })
-        .map_err(adapter_error)
+        .map_err(adapter_error)?;
+        if bytes.len() > crate::layout_document::LayoutBudget::default().max_bytes {
+            return Err(adapter_failure("encoded legacy UI byte budget exceeded"));
+        }
+        Ok(bytes)
     }
 
     pub fn decode(&self, bytes: &[u8]) -> Result<EditorDocument, ProjectCommandError> {

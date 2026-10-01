@@ -45,6 +45,8 @@ pub struct SceneCanvasIds {
     pub tools: WidgetId,
     pub display_panel: WidgetId,
     pub display_collapse: WidgetId,
+    pub display_toggle: WidgetId,
+    pub display_reset: WidgetId,
     pub import_button: WidgetId,
     pub write_buttons: [WidgetId; 4],
     pub transform_tools: WidgetId,
@@ -263,6 +265,8 @@ impl SceneViewParts {
             "effect-import",
             "effect-enable",
             "effect-bindings",
+            "scene-display-toggle",
+            "scene-display-reset",
             "scene-tools-reset",
         ] {
             let id = toolbar_template
@@ -381,6 +385,8 @@ impl SceneViewParts {
             tools: document_template.id("scene-tools").unwrap(),
             display_panel: document_template.id("scene-display-floating").unwrap(),
             display_collapse: display_controls.panel_id(),
+            display_toggle: toolbar_template.id("scene-display-toggle").unwrap(),
+            display_reset: toolbar_template.id("scene-display-reset").unwrap(),
             import_button: toolbar_template.id("scene-import").unwrap(),
             write_buttons: ["scene-create", "scene-place", "scene-delete", "scene-save"].map(
                 |name| {
@@ -428,7 +434,14 @@ mod tests {
         assert_ne!(first.root.id(), second.root.id());
         assert_ne!(first.ids.viewport, second.ids.viewport);
         assert_ne!(first.toolbar, second.toolbar);
-        assert_eq!(first.commands.len(), 28);
+        assert_eq!(first.commands.len(), 30);
+        for (id, command) in [
+            (first.ids.display_toggle, "scene-display-toggle"),
+            (first.ids.display_reset, "scene-display-reset"),
+        ] {
+            assert!(first.commands.contains(&(id, command)));
+            assert!(!second.commands.iter().any(|(button, _)| *button == id));
+        }
         for command in [
             "scene-tool-move",
             "scene-tool-rotate",
@@ -449,9 +462,15 @@ mod tests {
     fn mounted_scene_documents_route_only_their_own_commands() {
         let (_, first) = SceneDocumentView::new_with_theme(&Theme::dark());
         let (_, second) = SceneDocumentView::new_with_theme(&Theme::dark());
-        let action = eui::UiAction::new(first.ids.import_button, eui::UiActionKind::Activated);
-        assert_eq!(first.command_for(&action), Some("scene-import"));
-        assert_eq!(second.command_for(&action), None);
+        for (id, command) in [
+            (first.ids.import_button, "scene-import"),
+            (first.ids.display_toggle, "scene-display-toggle"),
+            (first.ids.display_reset, "scene-display-reset"),
+        ] {
+            let action = eui::UiAction::new(id, eui::UiActionKind::Activated);
+            assert_eq!(first.command_for(&action), Some(command));
+            assert_eq!(second.command_for(&action), None);
+        }
         assert_ne!(first.ids.viewport, second.ids.viewport);
         assert_ne!(first.toolbar, second.toolbar);
     }

@@ -83,6 +83,8 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                         tools: id,
                         display_panel: id,
                         display_collapse: id,
+                        display_toggle: id,
+                        display_reset: id,
                         import_button: id,
                         write_buttons: [id; 4],
                         transform_tools: id,

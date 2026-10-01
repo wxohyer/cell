@@ -583,6 +583,58 @@ fn same_frame_axes_commit_together_and_undo_as_one_edit() {
 }
 
 #[test]
+fn display_panel_hide_repaints_cached_mesh_and_recover_preserves_author_revision() {
+    let mut fixture = Fixture::new("DisplayHidePaint");
+    let app = &mut fixture.app;
+    let ids = app.editor_documents.active_scene_ids().unwrap();
+    let before_revision = revision(app);
+    let before = app.declarative.runtime_mut().render(SIZE);
+    let toggle = UiAction::new(ids.display_toggle, UiActionKind::Activated);
+    assert_eq!(
+        app.editor_documents
+            .command_for(&toggle)
+            .map(|(_, command)| command),
+        Some("scene-display-toggle")
+    );
+    let mut frame = app.update(&eui::UiInputFrame::default(), SIZE);
+    frame.actions = vec![toggle];
+    let hidden = app.process_frame(frame, SIZE).mesh;
+    let snapshot = app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .mesh_snapshot(SIZE);
+    assert!(
+        snapshot
+            .nodes
+            .iter()
+            .all(|node| node.id != ids.display_panel),
+        "hidden panel must not be painted"
+    );
+    assert!(
+        hidden.indices.len() < before.indices.len(),
+        "cached paint must remove panel geometry"
+    );
+    assert_eq!(
+        hidden.indices.len(),
+        snapshot.combined_mesh.indices.len(),
+        "cached and fresh paint must agree"
+    );
+    let reset = UiAction::new(ids.display_reset, UiActionKind::Activated);
+    assert_eq!(
+        app.editor_documents
+            .command_for(&reset)
+            .map(|(_, command)| command),
+        Some("scene-display-reset")
+    );
+    let mut frame = app.update(&eui::UiInputFrame::default(), SIZE);
+    frame.actions = vec![reset];
+    let restored = app.process_frame(frame, SIZE).mesh;
+    assert!(restored.indices.len() > hidden.indices.len());
+    assert_eq!(revision(app), before_revision);
+}
+
+#[test]
 fn display_secondary_panel_drag_commits_once_across_ordered_and_split_input_frames() {
     use eui_components::{FloatingToolPanel, FloatingToolPanelAction, FloatingToolPanelState};
     for batched in [true, false] {

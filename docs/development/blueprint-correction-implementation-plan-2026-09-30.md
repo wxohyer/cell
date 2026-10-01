@@ -245,3 +245,24 @@ AI/Agent 可以通过正式 Command 创建复杂课程与内部逻辑，人首�
 2026-10-01 主画布采用 epoch12 / Intent10，增加稳定主图以及事件 host_event/entry 保留合同，空字段省略旧 wire。共享零端口 Task 与事件共图的旧用例使用显式包装：保留任务主体/GraphId，原事件入口移入主图，新建任务入口与 CallTask，地址映射分开报告。该操作新增一个真实异步调用边界，调试栈如实显示，非零端口、函数混用和局部作用域变换继续拒绝。正文转换作为一次可撤销事务；格式迁移仍使用原屏障及备份。
 
 首帧修正复用现有 Animator 时钟绑定，不添加通用资源DAG或新作者依赖字段。仅相关动画等待实际 GPU 呈现回执；失败、等待和停止保持可见，不以全场景冻结替代实例依赖。实际实现及验证见[实施记录](blueprint-correction-implementation-progress-2026-09-30.md)。
+
+## 2026-10-01 追加：UI 事件与宿主读取
+
+用户明确要求三项均实现，并同意先在隔离验收工程升级 epoch 13。
+
+1. Inspector 属性后提供默认展开的“事件 Events”。每行显示事件图标、名称和一个添加／跳转按钮；绑定已有事件和解除绑定收进“⋯”菜单。分组折叠只是视图变化，保留行身份和冻结的命令上下文。
+2. 内嵌 UI 逻辑页默认发现当前宿主的自有控件。选控件后可获取控件，或一次正式 `behavior.host_node_create` 创建 GetBinding → UiGetValue/UiGetText。读取来自当前运行实例；不读取作者 Widget。资源实例内部控件、外部 Owner 和受保护值保留原权限边界。无对应值的控件禁用读取。
+3. 新建带参数事件通过 `behavior.event_outputs=true` 生成正式输出 Pin；Slider 为 Number，Checkbox/Switch 为 Boolean，TextInput 为 String。默认显示 `Value`。兼容旧 EventParameter；Getter 读取执行时的当前态，事件输出读取此次触发时的载荷，Delay 不改变载荷。
+
+### 格式转换与边界
+
+- Project Head 增至 epoch 13，迁移 Intent 使用 schema 11。保留 epoch 12 / Intent 10 的旧恢复分支；旧 writer 不能写新事实。
+- 旧构造器 `main_event_authoring()` 仍保留 epoch 12；新 `event_output_authoring()` 的作者屏障为 13。按实际正文判定最低 epoch；普通打开、保存和已存在 Handler 的 ensure 不补输出。
+- 先通过正式迁移端口提升隔离工程屏障，再用 `behavior.event_outputs_enable` 明确转换指定图。Node/Event/Handler/PortId、原 then PinId 和执行连线保持；仅新增数据 Pin。
+- 编译把每个事件数据输出降为读取当前 Invocation 参数的 Input；SourceMap 回指事件节点、Pin 和 Port。所有可达 Input 必须属于当前入口，跨事件接错值在编译时拒绝。
+- 普通片段不能携带脱离事件声明的输出 Pin；全定义／资产复制走已有闭包映射。
+- 原验收工程不自动升级。未知写结果必须消费原操作回执，不重放转换。
+
+### 顺序与验收
+
+事件面板 → 宿主 Getter → 事件输出与 epoch 13 → 保存重开和原生运行。各项需独立回归：GUI 与无窗口命令等价、一次事务／Undo、候选切换和旧引用拒绝、保存重开、类型与实例隔离、Delay 载荷、迁移各故障边界。原生检查使用隔离工程，保留已确认的用户修改；编译和自动测试不替代运行／视觉验收。

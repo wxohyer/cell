@@ -8,6 +8,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const PROJECT_HEAD_PATH: &str = ".cell/HEAD.json";
+
+/// Human-readable storage bytes, separate from canonical encodings used by identity checks.
+pub(crate) fn readable_json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, ProjectCommitError> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+pub(crate) fn head_storage_bytes(head: &ProjectHead) -> Result<Vec<u8>, ProjectCommitError> {
+    readable_json_bytes(head)
+}
 const JOURNAL: &str = ".cell/publication/journal";
 const ARCHIVE: &str = ".cell/publication/archive";
 const OBJECTS: &str = ".cell/publication/objects";
@@ -639,7 +650,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             .await?;
         let head_write = StorageMutation::Write {
             path: path(PROJECT_HEAD_PATH)?,
-            bytes: serde_json::to_vec(&journal.after)?,
+            bytes: head_storage_bytes(&journal.after)?,
         };
         self.verify_installed_objects(&journal).await?;
         self.verify_targets(&journal).await?;

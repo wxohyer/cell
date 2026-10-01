@@ -71,6 +71,14 @@ impl DesktopProjectWatcher {
                 }
             }
         }
+        if let Some(hash) = receipt.head_storage_image {
+            self.baseline.insert(
+                crate::publication::PROJECT_HEAD_PATH.into(),
+                FileStamp {
+                    hash: *hash.as_bytes(),
+                },
+            );
+        }
     }
 
     pub(crate) fn initialize_from_publication(
@@ -85,14 +93,6 @@ impl DesktopProjectWatcher {
         // baseline.  A listed path that changed after publication remains detectable
         // because acknowledge replaces its baseline with the published image.
         self.acknowledge(receipt);
-        if let Some(hash) = receipt.head_storage_image {
-            self.baseline.insert(
-                crate::publication::PROJECT_HEAD_PATH.into(),
-                FileStamp {
-                    hash: *hash.as_bytes(),
-                },
-            );
-        }
     }
 
     #[cfg(test)]

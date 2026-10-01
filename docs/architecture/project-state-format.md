@@ -10,6 +10,12 @@
 Catalog 与 Session 分别存于 `.cell/publication/objects/<sha256>`，Session 不再内嵌 Catalog。
 读取验证对象摘要、Session generation 与 Catalog/项目不变量；只读读取不执行恢复写入。
 
+新的普通 Catalog/Session 对象与人可见 JSON 元数据采用两空格缩进。磁盘 HEAD 使用可读
+存储像；父链和授权校验的 canonical Head 编码/摘要继续沿原合同。提交回执携带实际
+HEAD 存储像摘要，外改观察器用它建立文件基线，不能以 canonical 摘要误报本次自身写入。
+旧紧凑对象仍按原字节与摘要读取，历史对象不重编码；中断格式屏障仍按其冻结字节计划恢复。
+本排版调整不增加 epoch，领域文档写入规则见[JSON 格式化实施](../development/project-json-formatting-2026-10-02.md)。
+
 每个提交在 `.cell/publication/journal/<commit-id>.json` 记录 before/after Head、阶段及目标的
 前后摘要。正文前后像也是内容寻址对象。领域提交目标仅允许 `Content/` 和 `.cell/objects/`
 下的文件，不允许修改 Head、发布日志、元数据祖先或其它虚拟挂载。

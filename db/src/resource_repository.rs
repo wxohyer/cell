@@ -496,7 +496,8 @@ where
         context: &OperationContext,
     ) -> Result<(), ResourceError> {
         ensure_unmanaged(&self.storage).await?;
-        let bytes = serde_json::to_vec(catalog)?;
+        let mut bytes = serde_json::to_vec_pretty(catalog)?;
+        bytes.push(b'\n');
         self.storage
             .write_atomic_async(&catalog_path()?, &bytes, context)
             .await?;

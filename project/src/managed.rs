@@ -32,14 +32,23 @@ pub(crate) fn session_bytes(
     state: &ProjectResourceState,
     revision: ProjectRevision,
 ) -> Result<Vec<u8>, ProjectCommitError> {
-    Ok(serde_json::to_vec(&SessionRecord {
+    Ok(serde_json::to_vec(&session_record(state, revision))?)
+}
+pub(crate) fn session_bytes_readable(
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+) -> Result<Vec<u8>, ProjectCommitError> {
+    crate::publication::readable_json_bytes(&session_record(state, revision))
+}
+fn session_record(state: &ProjectResourceState, revision: ProjectRevision) -> SessionRecord {
+    SessionRecord {
         schema_version: 2,
         revision,
         folders: state.folders.clone(),
         tombstones: state.tombstones.clone(),
         entrypoints: state.entrypoints.clone(),
         working_copies: state.working_copies.clone(),
-    })?)
+    }
 }
 pub(crate) fn session_matches(
     bytes: &[u8],
@@ -253,7 +262,11 @@ async fn install<S: AsyncStorage>(
     state
         .validate()
         .map_err(|error| conflict(&error.to_string()))?;
-    let barrier = br#"{"schema_version":0,"managed_format":2,"authority":"HEAD.json"}"#.to_vec();
+    let barrier = crate::publication::readable_json_bytes(&serde_json::json!({
+        "schema_version": 0,
+        "managed_format": 2,
+        "authority": "HEAD.json",
+    }))?;
     mutations.push((CATALOG.into(), Some(barrier.clone())));
     mutations.push((RESOURCE_STATE_PATH.into(), Some(barrier)));
     if let Some(bytes) = original.get("project.json") {
@@ -265,7 +278,10 @@ async fn install<S: AsyncStorage>(
         manifest
             .validate()
             .map_err(|error| conflict(&error.to_string()))?;
-        mutations.push(("project.json".into(), Some(serde_json::to_vec(&manifest)?)));
+        mutations.push((
+            "project.json".into(),
+            Some(crate::publication::readable_json_bytes(&manifest)?),
+        ));
     }
     let mut files = Vec::new();
     for (path, after) in mutations {
@@ -282,10 +298,14 @@ async fn install<S: AsyncStorage>(
         schema_version: 2,
         commit_id: SystemIdGenerator.generate(),
         generation: revision.value(),
-        catalog: save_object(storage, &serde_json::to_vec(&state.catalog)?).await?,
+        catalog: save_object(
+            storage,
+            &crate::publication::readable_json_bytes(&state.catalog)?,
+        )
+        .await?,
         session: save_object(
             storage,
-            &crate::session_refs::persist(storage, state, revision).await?,
+            &crate::session_refs::persist_readable(storage, state, revision).await?,
         )
         .await?,
         backup,

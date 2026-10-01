@@ -90,6 +90,23 @@ pub(crate) async fn persist<S: AsyncStorage>(
     state: &ProjectResourceState,
     revision: ProjectRevision,
 ) -> Result<Vec<u8>, ProjectCommitError> {
+    persist_with_encoding(storage, state, revision, false).await
+}
+
+pub(crate) async fn persist_readable<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+) -> Result<Vec<u8>, ProjectCommitError> {
+    persist_with_encoding(storage, state, revision, true).await
+}
+
+async fn persist_with_encoding<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+    readable: bool,
+) -> Result<Vec<u8>, ProjectCommitError> {
     let publisher = ProjectPublisher::new(BorrowedStorage(storage));
     for copy in state.working_copies.values().chain(
         state
@@ -99,7 +116,26 @@ pub(crate) async fn persist<S: AsyncStorage>(
     ) {
         publisher.store_object(&copy.bytes).await?;
     }
-    Ok(serde_json::to_vec(&record(state, revision))?)
+    let record = record(state, revision);
+    if readable {
+        crate::publication::readable_json_bytes(&record)
+    } else {
+        Ok(serde_json::to_vec(&record)?)
+    }
+}
+
+/// Ordinary publications may use readable JSON; migration barriers retain their recorded encoding.
+pub(crate) async fn persist_readable_for_epoch<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+    epoch: u32,
+) -> Result<Vec<u8>, ProjectCommitError> {
+    if epoch < 4 {
+        crate::managed::session_bytes_readable(state, revision)
+    } else {
+        persist_readable(storage, state, revision).await
+    }
 }
 pub(crate) async fn persist_for_epoch<S: AsyncStorage>(
     storage: &S,
@@ -413,6 +449,126 @@ mod tests {
             .unwrap();
         (state, head)
     }
+    #[test]
+    fn compact_pending_draft_barrier_recovers_without_reencoding_its_recorded_objects() {
+        pollster::block_on(async {
+            for applying in [false, true] {
+                let storage = CrashStorage::default();
+                let (state, before) = legacy(&storage).await;
+                let publisher = ProjectPublisher::new(BorrowedStorage(&storage));
+                let mut ids = SequenceIdGenerator::new(7_700_000);
+                let next = persist(&storage, &state, ProjectRevision::new(2))
+                    .await
+                    .unwrap();
+                assert!(!next.contains(&b'\n'));
+                let intent = Upgrade {
+                    schema_version: 1,
+                    before: before.clone(),
+                    barrier: ids.generate(),
+                    final_id: ids.generate(),
+                    session: publisher.store_object(&next).await.unwrap(),
+                    complete: false,
+                };
+                write(&storage, &intent).await.unwrap();
+                let catalog = publisher.object(before.catalog_hash).await.unwrap();
+                let barrier =
+                    crate::managed::session_bytes(&state, ProjectRevision::new(1)).unwrap();
+                let ready = publisher
+                    .prepare_format_barrier(intent.barrier, &before, 1, &catalog, &barrier, 4)
+                    .await
+                    .unwrap();
+                if applying {
+                    let target = path(&format!(
+                        ".cell/publication/journal/{}.json",
+                        ready.0.as_raw()
+                    ))
+                    .unwrap();
+                    let mut journal: serde_json::Value = serde_json::from_slice(
+                        &storage.read(&target, &OperationContext::default()).unwrap(),
+                    )
+                    .unwrap();
+                    journal["phase"] = "applying".into();
+                    storage
+                        .write_atomic(
+                            &target,
+                            &serde_json::to_vec(&journal).unwrap(),
+                            &OperationContext::default(),
+                        )
+                        .unwrap();
+                }
+                upgrade(&storage).await.unwrap();
+                let head = publisher.head().await.unwrap().unwrap();
+                assert_eq!(head.generation, 2);
+                assert_eq!(head.catalog_hash, before.catalog_hash);
+                assert_eq!(head.session_hash, intent.session);
+                assert_eq!(publisher.object(intent.session).await.unwrap(), next);
+                assert_eq!(
+                    publisher.object(before.catalog_hash).await.unwrap(),
+                    catalog
+                );
+                assert_eq!(crate::managed::load(&storage).await.unwrap().state, state);
+            }
+        });
+    }
+
+    #[test]
+    fn readable_session_keeps_author_bytes_in_exact_objects_and_compact_barriers_stable() {
+        pollster::block_on(async {
+            let storage = CrashStorage::default();
+            let (state, _) = legacy(&storage).await;
+            let revision = ProjectRevision::new(11);
+            let compact = persist_for_epoch(&storage, &state, revision, 4)
+                .await
+                .unwrap();
+            let readable = persist_readable_for_epoch(&storage, &state, revision, 4)
+                .await
+                .unwrap();
+            assert!(readable.contains(&b'\n'));
+            assert!(matches(&readable, &state, revision).unwrap());
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&compact).unwrap(),
+                serde_json::from_slice::<serde_json::Value>(&readable).unwrap()
+            );
+            assert!(readable.len() < state.working_copies.values().map(|c| c.bytes.len()).sum());
+            for copy in state.working_copies.values() {
+                let publisher = ProjectPublisher::new(BorrowedStorage(&storage));
+                assert_eq!(
+                    publisher
+                        .object(BlobId::for_bytes(&copy.bytes))
+                        .await
+                        .unwrap()
+                        .as_slice(),
+                    copy.bytes.as_ref()
+                );
+            }
+            let compact_v2 = persist_for_epoch(&storage, &state, revision, 3)
+                .await
+                .unwrap();
+            assert_eq!(
+                compact_v2,
+                crate::managed::session_bytes(&state, revision).unwrap()
+            );
+            let readable_v2 = persist_readable_for_epoch(&storage, &state, revision, 3)
+                .await
+                .unwrap();
+            assert!(crate::managed::session_matches(&readable_v2, &state, revision).unwrap());
+            let publisher = ProjectPublisher::new(BorrowedStorage(&storage));
+            assert_eq!(
+                decode(
+                    &storage,
+                    revision.value(),
+                    &serde_json::to_vec(&state.catalog).unwrap(),
+                    &readable
+                )
+                .await
+                .unwrap()
+                .state,
+                state
+            );
+            assert_eq!(publisher.head().await.unwrap().unwrap().schema_version, 3);
+        });
+    }
+
     #[test]
     fn every_draft_upgrade_boundary_recovers_and_preserves_exact_before_image() {
         pollster::block_on(async {

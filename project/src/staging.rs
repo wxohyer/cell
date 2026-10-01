@@ -61,11 +61,11 @@ impl ProjectCommitPlan {
         Ok(Self::new(before_revision.value(), after_revision.value())
             .write(
                 VirtualPath::new(StorageScheme::Project, RESOURCE_STATE_PATH)?,
-                serde_json::to_vec(&stored)?,
+                crate::publication::readable_json_bytes(&stored)?,
             )
             .write(
                 VirtualPath::new(StorageScheme::Project, ".cell/catalog.json")?,
-                serde_json::to_vec(&state.catalog)?,
+                crate::publication::readable_json_bytes(&state.catalog)?,
             ))
     }
 
@@ -139,7 +139,7 @@ pub struct ProjectStaging<S, G = SystemIdGenerator> {
 #[derive(Clone, Debug, Default)]
 pub struct ProjectPublicationReceipt {
     pub paths: std::collections::BTreeMap<String, Option<BlobId>>,
-    /// Exact on-disk Head bytes observed while opening an existing project.
+    /// Exact Head storage image written by publication or observed while opening.
     /// `paths[HEAD]` remains the canonical semantic Head digest used by reads.
     pub head_storage_image: Option<BlobId>,
 }
@@ -427,8 +427,8 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             id,
             Some(&head),
             after_revision.value(),
-            &serde_json::to_vec(&after_state.catalog)?,
-            &crate::session_refs::persist_for_epoch(
+            &crate::publication::readable_json_bytes(&after_state.catalog)?,
+            &crate::session_refs::persist_readable_for_epoch(
                 storage,
                 after_state,
                 after_revision,
@@ -462,7 +462,9 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     );
     Ok(ProjectPublicationReceipt {
         paths,
-        head_storage_image: None,
+        head_storage_image: Some(BlobId::for_bytes(&crate::publication::head_storage_bytes(
+            &head,
+        )?)),
     })
 }
 

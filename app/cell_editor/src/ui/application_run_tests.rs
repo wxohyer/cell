@@ -90,6 +90,200 @@ fn run_id(app: &CellEditor) -> ::blueprint::RunId {
         .observe()
         .run
 }
+
+#[test]
+fn application_control_ui_value_print_reaches_alert_without_another_user_input() {
+    use crate::automation::{RuntimeIntent, RuntimeUiAction, RuntimeUiScalar};
+    use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+    use blueprint_editor::NodeTemplate;
+    let (_temp, mut app, ui, _) = ui_main();
+    let outcome = app.project_controller.ui_create_widget("Slider", None);
+    settle(&mut app, Some(outcome));
+    let snapshot = app.project_controller.ui_snapshot().unwrap();
+    let document = snapshot.document.as_ref().unwrap();
+    let slider = document
+        .nodes
+        .values()
+        .find(|n| n.tag == "Slider")
+        .unwrap()
+        .id;
+    let intent = ui_editor_frontend::author_view::UiEventHandlerIntent {
+        project: snapshot.project,
+        asset: ui,
+        project_revision: snapshot.project_revision,
+        root: document.root,
+        revision: snapshot.document_revision,
+        target: Some(slider),
+        host_event: "ui.value_changed".into(),
+        action: ui_editor_frontend::author_view::UiEventHandlerAction::Ensure,
+    };
+    let outcome = app.project_controller.ui_ensure_event_handler(&intent);
+    settle(&mut app, Some(outcome));
+    app.set_ui_author_surface(ui_editor_frontend::author_view::UiAuthorSurface::Logic)
+        .unwrap();
+    settle(&mut app, None);
+    let edit = |app: &mut CellEditor, kind| {
+        let context = app.project_controller.blueprint_edit_context().unwrap();
+        app.apply_blueprint_action(BlueprintEditAction { context, kind });
+        settle(app, None);
+    };
+    edit(
+        &mut app,
+        BlueprintEditKind::Create {
+            template: NodeTemplate::PrintString,
+            position: Vec2::new(400., 80.),
+        },
+    );
+    // A real Delay makes completion occur in the elapsed-time tick, after the
+    // initial zero-delta installation tick. This exposes the final-message
+    // scheduling edge without injecting a callback into the production loop.
+    edit(
+        &mut app,
+        BlueprintEditKind::Create {
+            template: NodeTemplate::Delay,
+            position: Vec2::new(200., 80.),
+        },
+    );
+    let graph = &app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document;
+    let entry = graph
+        .nodes
+        .iter()
+        .find(|n| n.template == NodeTemplate::BeginPlay)
+        .unwrap();
+    let print = graph
+        .nodes
+        .iter()
+        .find(|n| n.template == NodeTemplate::PrintString)
+        .unwrap();
+    let delay = graph
+        .nodes
+        .iter()
+        .find(|n| n.template == NodeTemplate::Delay)
+        .unwrap();
+    let connections = [
+        (
+            entry.id,
+            entry.pin_id(0).unwrap(),
+            delay.id,
+            delay.pin_id(0).unwrap(),
+        ),
+        (
+            delay.id,
+            delay.pin_id(2).unwrap(),
+            print.id,
+            print.pin_id(0).unwrap(),
+        ),
+        (
+            entry.id,
+            entry
+                .pin_id(1)
+                .expect("ValueChanged has a direct numeric output"),
+            print.id,
+            print.pin_id(1).unwrap(),
+        ),
+    ];
+    for (from_node, from_pin, to_node, to_pin) in connections {
+        edit(
+            &mut app,
+            BlueprintEditKind::Connect {
+                from_node,
+                from_pin,
+                to_node,
+                to_pin,
+            },
+        );
+    }
+    let session = port(&app);
+    let before = author(&session, ui);
+    let history = session.history_state().unwrap();
+    let cursor = session.author_cursor().unwrap();
+    start(&mut app);
+    // Establish the real surface layout and input focus before the one user action.
+    frame(&mut app);
+    let owner = app
+        .application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .run
+        .root_owner()
+        .into();
+    let observed = app
+        .automation_runtime_intent("observe slider".into(), RuntimeIntent::UiObserve { owner })
+        .unwrap();
+    let target = observed["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["tag"] == "Slider")
+        .unwrap();
+    app.automation_runtime_intent(
+        "focus slider".into(),
+        RuntimeIntent::UiPerform {
+            owner,
+            expected_generation: observed["generation"].as_str().unwrap().into(),
+            target: serde_json::from_value(target["target"].clone()).unwrap(),
+            action: RuntimeUiAction::Focus,
+        },
+    )
+    .unwrap();
+    let observed = app
+        .automation_runtime_intent(
+            "reobserve focused slider".into(),
+            RuntimeIntent::UiObserve { owner },
+        )
+        .unwrap();
+    let target = observed["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["tag"] == "Slider")
+        .unwrap();
+    let result = app
+        .automation_runtime_intent(
+            "change slider once".into(),
+            RuntimeIntent::UiPerform {
+                owner,
+                expected_generation: observed["generation"].as_str().unwrap().into(),
+                target: serde_json::from_value(target["target"].clone()).unwrap(),
+                action: RuntimeUiAction::SetValue {
+                    value: RuntimeUiScalar::Number(0.375),
+                },
+            },
+        )
+        .unwrap();
+    assert_eq!(result["accepted"], true);
+    // No unconditional extra frame: mirror the application's requested runtime work.
+    for _ in 0..8 {
+        if !app.application_run_ui.needs_frame() {
+            break;
+        }
+        let input = input::UiInputCollector::default().next_frame_with_delta(None, 0.25);
+        let output = app.update(&input, SIZE);
+        app.process_frame(output, SIZE);
+    }
+    let message_id = app.declarative.output().id("blueprint-messages").unwrap();
+    let label = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(message_id, |w| w.semantics().label)
+        .flatten();
+    assert_eq!(
+        label.as_deref(),
+        Some("0.375"),
+        "completed UI event must publish its Alert before runtime scheduling becomes idle"
+    );
+    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(session.author_cursor().unwrap(), cursor);
+    assert_eq!(author(&session, ui), before);
+    app.stop_application_run();
+}
 fn state(app: &CellEditor) -> RunState {
     app.application_run_ui
         .shared

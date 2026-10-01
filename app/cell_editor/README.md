@@ -676,3 +676,6 @@ Scene 的“预览资源”冻结当前 Scene 及依赖，沿用 ApplicationRun 
 或通过一次命令添加当前值／文本读取。读取能力按实际控件和敏感值限制投影。
 Inspector 事件以添加／跳转按钮呈现；新参数事件直接输出 Value。旧事件通过明确的
 `behavior.event_outputs_enable` 图命令追加输出，兼容已有 EventParameter 节点。
+
+UI即时事件的消息在当前ApplicationRun tick之后分发，事件完成进入闲置时不会等待
+下一次用户输入才显示。定向回归按实际needs_frame推进，校验数值Alert和作者不变。

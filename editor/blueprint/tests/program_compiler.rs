@@ -2190,3 +2190,70 @@ fn generic_signature_refresh_keeps_legacy_parameterless_start_encoding() {
     assert_eq!(def, before);
     assert_eq!(required_behavior_epoch(&def), 8);
 }
+
+#[test]
+fn direct_event_value_prints_numeric_payload_through_host_message_channel() {
+    let (mut ids, mut definition, owner) = fixture();
+    let graph = ids.generate();
+    definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: "Value event".into(),
+        locals: vec![],
+        data: GraphData::default(),
+    });
+    let port = ids.generate();
+    let event = ids.generate();
+    let begin = add(&mut ids, &mut definition, graph, T::BeginPlay);
+    let print = add(&mut ids, &mut definition, graph, T::PrintString);
+    let handler = ids.generate();
+    definition.events.push(EventDeclaration {
+        id: event,
+        name: "ValueChanged".into(),
+        host_event: None,
+        entry: None,
+        parameters: vec![PortDeclaration {
+            id: port,
+            name: "value".into(),
+            data_type: PinType::Number,
+        }],
+    });
+    definition.handlers.push(EventHandlerDeclaration {
+        id: handler,
+        event,
+        graph,
+        entry: begin,
+        target: None,
+        host_event: "behavior.custom".into(),
+    });
+    blueprint_editor::behavior::enable_event_outputs(&mut definition, graph, &[]).unwrap();
+    wire(&mut definition, graph, begin, "then", print, "exec");
+    wire(
+        &mut definition,
+        graph,
+        begin,
+        &port.to_string(),
+        print,
+        "value",
+    );
+    let program = Arc::new(compile(&definition, owner, CompileModuleKind::Ui).unwrap());
+    let mut invocation = ProgramInvocation::new(
+        program,
+        EntryKey::Handler(handler),
+        scope(&mut ids),
+        BTreeMap::from([(port, Value::Float(0.375))]),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = FakeHost::default();
+    assert!(matches!(
+        invocation.step(&mut host, 1024).state,
+        InvocationState::Completed(_)
+    ));
+    assert!(
+        host.messages
+            .iter()
+            .any(|message| message.channel == RuntimeMessageChannel::Screen
+                && message.text == "0.375"
+                && message.source.node == Some(print))
+    );
+}

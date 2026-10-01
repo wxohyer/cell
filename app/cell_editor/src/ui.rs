@@ -3168,8 +3168,9 @@ impl EuiApplication for CellEditor {
             self.hierarchy_views
                 .cancel(self.declarative.runtime_mut().scene_mut());
         }
-        self.sync_blueprint_runtime(f64::from(input.delta_seconds()));
+        // Publish messages produced by this tick before an instantaneous UI event goes idle.
         self.update_application_run(input.delta_seconds());
+        self.sync_blueprint_runtime(f64::from(input.delta_seconds()));
         self.scene_ui.begin_input(scene_input);
         if let Some(status) = self.pending_preview_status.take() {
             self.apply_project_outcome(crate::scene_ui::status(status));

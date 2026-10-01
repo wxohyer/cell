@@ -24,6 +24,7 @@
   倍率准备光栅图集，Icon、Tree 和 Tab 复用相同来源与缓存；
 - Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、AutoComplete、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Drawer、Tree 等控件；水平 Menu 的 SubMenu 使用独立 Popup Overlay，支持命令激活、外部点击与 Escape 关闭；
 - `Breadcrumb` 提供通用路径导航，按稳定 key 报告激活，支持静态声明式条目、禁用状态和键盘导航；
+- Button 可通过 `set_semantics_label` 给纯图标操作设置独立辅助功能名称，不添加可见文字。
 - Menu 支持按稳定 key 动态更新叶子项的 enabled/extra，供菜单灰态和快捷键提示与应用命令状态同步；
 - `TabView` 支持应用稳定 key、`selected-key` 与隐藏页签栏，可作为外部导航控件驱动的保状态页面宿主；
 - `Collapse` 支持精确 Slot 拉伸排列；折叠保留内容身份。自定义锚定弹窗可通过

@@ -1,4 +1,14 @@
-<VBox spacing="4" padding="4">
-  <Button id="ui-row-toggle" class="ui-inspector-toggle"/>
-  <HBox spacing="4"><Select id="ui-row-bind"/><Button id="ui-row-unbind" text="解除绑定"/></HBox>
+<VBox spacing="0" padding="0">
+  <HBox class="ui-inspector-event-row" spacing="6" padding="4 8" slot-cross-align="stretch">
+    <Icon icon-ref="cell/editor/event" size="16"/>
+    <Label id="ui-row-event-label" class="ui-inspector-label" slot-grow="1"/>
+    <Button id="ui-row-toggle" class="ui-inspector-event-action"/>
+    <Dropdown id="ui-row-more" class="ui-inspector-event-more" label="⋯" placement="bottom-right">
+      <MenuItem key="bind-options" label="绑定已有事件…"/>
+      <MenuItem key="unbind" label="解除绑定"/>
+    </Dropdown>
+  </HBox>
+  <Visibility id="ui-row-bind-options" state="collapsed" slot-cross-align="stretch">
+    <HBox spacing="4" padding="4 8"><Select id="ui-row-bind"/><Button id="ui-row-unbind" text="解除绑定"/></HBox>
+  </Visibility>
 </VBox>

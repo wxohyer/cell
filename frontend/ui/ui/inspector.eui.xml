@@ -29,6 +29,13 @@
           </CollapseItem>
         </Collapse>
       </Visibility>
+      <Visibility id="ui-event-visible" state="collapsed" slot-cross-align="stretch">
+        <Collapse id="ui-event-group" class="ui-inspector-group" bordered="false">
+          <CollapseItem key="events" label="事件 Events" expanded="true">
+            <VBox id="ui-inspector-event-rows" padding="0" spacing="1" slot-cross-align="stretch"/>
+          </CollapseItem>
+        </Collapse>
+      </Visibility>
     </VBox>
   </ScrollView>
 </AnchorPanel></Tab>

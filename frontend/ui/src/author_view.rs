@@ -347,7 +347,7 @@ fn behavior_events(document: &LayoutDocument, target: Option<UiNodeId>) -> Vec<U
             let needs_migration = matches!(
                 values.get(&key("behavior.needs_migration")),
                 Some(SemanticValue::Bool(true))
-            );
+            ) || (document.schema_version < 5 && matches!(values.get(&key("behavior.inputs")), Some(SemanticValue::List(inputs)) if !inputs.is_empty()));
             Some(UiBehaviorEvent {
                 shared_source: document
                     .attachment
@@ -5702,7 +5702,18 @@ mod tests {
                     .collect::<Vec<_>>(),
                 expected
             );
-            assert!(events.iter().all(|event| !event.needs_migration));
+            assert!(
+                events
+                    .iter()
+                    .all(|event| event.needs_migration == (tag == "TextInput"))
+            );
+            let mut upgraded = document.clone();
+            upgraded.schema_version = 5;
+            assert!(
+                behavior_events(&upgraded, Some(id))
+                    .iter()
+                    .all(|event| !event.needs_migration)
+            );
             let owner_events = behavior_events(&document, None);
             assert_eq!(
                 owner_events

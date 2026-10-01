@@ -10,3 +10,7 @@
 
 .ui-inspector-source { font-size: 10; color: token(color.muted); padding: 0; }
 .ui-inspector-reset { font-size: 10; padding: 0; background: token(color.field); color: token(color.muted); border-color: token(color.border); corner-radius: 2; }
+
+.ui-inspector-event-row { background: #232933; min-height: 32; }
+.ui-inspector-event-action { width: 40; min-height: 24; padding: 2 8; background: #303844; border-color: #181e27; border-width: 1; corner-radius: 3; color: #e0e5ed; }
+.ui-inspector-event-more { width: 24; min-height: 24; padding: 0; chevron-size: 0; background: #00000000; border-width: 0; color: #bbc2ce; }

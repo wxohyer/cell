@@ -90,6 +90,7 @@ pub struct UiInspectorRows {
     slot_visible: WidgetId,
     padding_visible: WidgetId,
     attribute_visible: WidgetId,
+    event_visible: WidgetId,
     current: Vec<FieldRowKey<Target>>,
     draft_leases: BTreeMap<FieldRowKey<Target>, UiInspectorLease>,
     projected_values: BTreeMap<FieldRowKey<Target>, String>,
@@ -120,12 +121,14 @@ impl UiInspectorRows {
                 id("ui-inspector-padding-rows")?,
                 id("ui-inspector-margin-summary")?,
                 id("ui-inspector-attribute-rows")?,
+                id("ui-inspector-event-rows")?,
             ),
             slot_group: id("ui-slot-group")?,
             padding_group: id("ui-padding-group")?,
             slot_visible: id("ui-slot-visible")?,
             padding_visible: id("ui-padding-visible")?,
             attribute_visible: id("ui-attribute-visible")?,
+            event_visible: id("ui-event-visible")?,
             current: Vec::new(),
             draft_leases: BTreeMap::new(),
             projected_values: BTreeMap::new(),
@@ -267,6 +270,10 @@ impl UiInspectorRows {
         for (id, visible) in [
             (self.slot_visible, heading.is_some()),
             (
+                self.event_visible,
+                snapshot.as_ref().is_some_and(|(_, s)| !s.events.is_empty()),
+            ),
+            (
                 self.attribute_visible,
                 fields.iter().any(|field| field.attribute.is_some()),
             ),
@@ -359,28 +366,59 @@ impl UiInspectorRows {
                     "ui.unmount" => "界面移除",
                     event => event,
                 };
+                let row = self.rows.row(key).unwrap();
+                let label_id = row.id("ui-row-event-label").unwrap();
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(label_id, |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<eui::Label>()
+                            .unwrap()
+                            .set_text(label);
+                    });
+                let menu_id = row.id("ui-row-more").unwrap();
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(menu_id, |widget| {
+                        let menu = widget.as_any_mut().downcast_mut::<eui::Dropdown>().unwrap();
+                        menu.menu_mut().set_item_enabled(
+                            "unbind",
+                            event.has_handler && snapshot.editable && !event.shared_source,
+                        );
+                        menu.menu_mut().set_item_enabled(
+                            "bind-options",
+                            !event.has_handler && snapshot.editable && !event.candidates.is_empty(),
+                        );
+                    });
                 ui.runtime_mut()
                     .scene_mut()
                     .with_widget_mut_preserving_structure(id, |widget| {
                         let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
                         button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-                        button.set_label(format!(
-                            "{}{label}处理逻辑{}",
+                        button.set_label("");
+                        button.set_semantics_label(Some(format!(
+                            "{}{label}{}",
                             if event.shared_source {
-                                "查看来源 · "
+                                "查看来源："
                             } else if event.has_handler {
-                                "打开"
+                                "打开事件："
                             } else {
-                                "创建"
+                                "添加事件："
                             },
                             if !event.has_handler && !event.runtime_supported {
-                                " · 安全宿主尚未接通"
+                                "（安全宿主尚未支持）"
                             } else if !event.has_handler && event.needs_migration {
-                                " · 需先升级格式"
+                                "（需升级格式）"
                             } else {
                                 ""
                             }
-                        ));
+                        )));
+                        button.set_icon_ref(Some(if event.has_handler || event.shared_source {
+                            cell_icons::builtin::navigation::FORWARD
+                        } else {
+                            cell_icons::builtin::actions::ADD
+                        }));
                         button.set_enabled(
                             (event.shared_source
                                 || event.has_handler
@@ -644,22 +682,31 @@ impl UiInspectorRows {
                 else {
                     continue;
                 };
-                let Some(id) = self.rows.row(key).and_then(|row| row.id("ui-row-toggle")) else {
+                let Some(row) = self.rows.row(key) else {
                     continue;
                 };
-                self.batch_event_leases.insert(
-                    id,
-                    UiEventHandlerIntent {
-                        project,
-                        asset,
-                        project_revision,
-                        root: snapshot.root,
-                        revision: snapshot.revision,
-                        target: event.target,
-                        host_event: event.host_event.clone(),
-                        action: crate::author_view::UiEventHandlerAction::Ensure,
-                    },
-                );
+                for control in [
+                    "ui-row-toggle",
+                    "ui-row-bind",
+                    "ui-row-unbind",
+                    "ui-row-more",
+                ] {
+                    if let Some(id) = row.id(control) {
+                        self.batch_event_leases.insert(
+                            id,
+                            UiEventHandlerIntent {
+                                project,
+                                asset,
+                                project_revision,
+                                root: snapshot.root,
+                                revision: snapshot.revision,
+                                target: event.target,
+                                host_event: event.host_event.clone(),
+                                action: crate::author_view::UiEventHandlerAction::Ensure,
+                            },
+                        );
+                    }
+                }
             }
         }
     }
@@ -888,6 +935,36 @@ impl UiInspectorRows {
             let Some((project, asset, _)) = key.targets.first().copied() else {
                 return true;
             };
+            let menu_selection = if self.rows.row(&key).and_then(|row| row.id("ui-row-more"))
+                == Some(action.source)
+                && action.kind == UiActionKind::SelectionChanged
+            {
+                match &action.value {
+                    UiActionValue::Selection {
+                        key: Some(UiSelectionKey::Text(key)),
+                        ..
+                    } => Some(key.as_str()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if menu_selection == Some("bind-options") {
+                if let Some(id) = self
+                    .rows
+                    .row(&key)
+                    .and_then(|row| row.id("ui-row-bind-options"))
+                {
+                    ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<eui::Visibility>()
+                            .unwrap()
+                            .set_visibility(eui::WidgetVisibility::Visible);
+                    });
+                }
+                return true;
+            }
             let captured = self
                 .batch_event_leases
                 .get(&action.source)
@@ -908,6 +985,7 @@ impl UiInspectorRows {
             let captured = captured.map(|mut intent| {
                 if self.rows.row(&key).and_then(|row| row.id("ui-row-unbind"))
                     == Some(action.source)
+                    || menu_selection == Some("unbind")
                 {
                     intent.action = crate::author_view::UiEventHandlerAction::Unbind;
                 } else if self.rows.row(&key).and_then(|row| row.id("ui-row-bind"))
@@ -956,12 +1034,19 @@ impl UiInspectorRows {
                         i.action,
                         crate::author_view::UiEventHandlerAction::Bind(_)
                             | crate::author_view::UiEventHandlerAction::BindEntry { .. }
+                            | crate::author_view::UiEventHandlerAction::Unbind
                     )
                 }) {
                     if let Err(error) = views.request_event_handler(intent) {
                         views.set_error(Some(error));
                     }
                 }
+                return true;
+            }
+            if !["ui-row-toggle", "ui-row-unbind"]
+                .iter()
+                .any(|name| self.rows.row(&key).and_then(|row| row.id(name)) == Some(action.source))
+            {
                 return true;
             }
             if action.kind == UiActionKind::Pressed {
@@ -2566,6 +2651,142 @@ mod tests {
             })
             .unwrap();
     }
+    #[test]
+    fn event_group_is_compact_and_secondary_menu_never_creates_a_handler() {
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        let mut document = (*document).clone();
+        document.schema_version = 5;
+        views.set_document(Some(Arc::new(document)), 7);
+        views.set_selection(Some(node));
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(12)));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let button = control(&mut rows, "behavior.event:ui.activate", "ui-row-toggle");
+        let menu = control(&mut rows, "behavior.event:ui.activate", "ui-row-more");
+        let options = control(
+            &mut rows,
+            "behavior.event:ui.activate",
+            "ui-row-bind-options",
+        );
+        assert_eq!(
+            ui.runtime().scene().with_widget(button, |w| {
+                let button = w.as_any().downcast_ref::<eui::Button>().unwrap();
+                (
+                    button.label().to_owned(),
+                    button.icon_ref().cloned(),
+                    button.semantics().label,
+                )
+            }),
+            Some((
+                String::new(),
+                Some(cell_icons::builtin::actions::ADD),
+                Some("添加事件：点击 Click".into())
+            ))
+        );
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(options, |w| w.visibility()),
+            Some(eui::WidgetVisibility::Collapsed)
+        );
+        rows.begin_action_batch(&views);
+        assert!(rows.handle_action(
+            &UiAction::new(menu, UiActionKind::Activated),
+            &views,
+            &mut ui
+        ));
+        assert!(views.drain_actions().is_empty());
+        let group = ui.output().id("ui-event-group").unwrap();
+        ui.runtime_mut().scene_mut().with_widget_mut(group, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Collapse>()
+                .unwrap()
+                .set_expanded("events", false)
+        });
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(
+            control(&mut rows, "behavior.event:ui.activate", "ui-row-toggle"),
+            button
+        );
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn bound_event_navigates_and_menu_unbind_uses_frozen_command_context() {
+        use cell_id::IdGeneratorExt;
+        use cell_project::ProjectDomainAdapter;
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        let mut document = (*document).clone();
+        document.schema_version = 5;
+        let adapter = ui_editor::UiProjectAdapter::event_output_authoring();
+        let request = cell_semantics::SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            target: blueprint_editor_owner_ref(owner.1),
+            operation: "behavior.event_handler_ensure".parse().unwrap(),
+            arguments: BTreeMap::from([
+                (
+                    "behavior.host_event".parse().unwrap(),
+                    cell_semantics::SemanticValue::Text("ui.activate".into()),
+                ),
+                (
+                    "behavior.target".parse().unwrap(),
+                    cell_semantics::SemanticValue::Reference(Box::new(ui_editor::widget_ref(
+                        owner.1, node,
+                    ))),
+                ),
+            ]),
+            expected_revision: Some(7),
+            dry_run: false,
+        };
+        let result = adapter
+            .apply_action(
+                owner.1,
+                &adapter.encode_layout(&document).unwrap(),
+                7,
+                &request,
+            )
+            .unwrap();
+        views.set_document(
+            Some(Arc::new(adapter.decode_layout(&result.bytes).unwrap())),
+            8,
+        );
+        views.set_selection(Some(node));
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(12)));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let button = control(&mut rows, "behavior.event:ui.activate", "ui-row-toggle");
+        assert_eq!(
+            ui.runtime().scene().with_widget(button, |w| w
+                .as_any()
+                .downcast_ref::<eui::Button>()
+                .unwrap()
+                .icon_ref()
+                .cloned()),
+            Some(Some(cell_icons::builtin::navigation::FORWARD))
+        );
+        let menu = control(&mut rows, "behavior.event:ui.activate", "ui-row-more");
+        rows.begin_action_batch(&views);
+        rows.set_author_project_context(Some(cell_project::ProjectRevision::new(13)));
+        rows.handle_action(
+            &UiAction::new(menu, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text("unbind".into())),
+                    index: 1,
+                },
+            ),
+            &views,
+            &mut ui,
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::EnsureEventHandler(intent)] if intent.project_revision.value() == 12 && intent.revision == 8 && intent.action == crate::author_view::UiEventHandlerAction::Unbind)
+        );
+    }
+    fn blueprint_editor_owner_ref(asset: AssetId) -> cell_semantics::SemanticRef {
+        cell_semantics::SemanticRef::document_path(
+            "behavior.owner".parse().unwrap(),
+            asset.into_raw(),
+            cell_semantics::SemanticPath::new("behavior").unwrap(),
+        )
+    }
+
     #[test]
     fn behavior_event_row_freezes_full_project_context_for_keyboard_batch() {
         let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");

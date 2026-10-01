@@ -37,6 +37,7 @@ pub enum ButtonEvent {
 pub struct Button {
     id: WidgetId,
     label: String,
+    semantics_label: Option<String>,
     icon: Option<IconRef>,
     icon_bounds: Rect,
     style: ButtonStyle,
@@ -57,6 +58,7 @@ impl Button {
         Self {
             id: Uuid::new_v4(),
             label: label.into(),
+            semantics_label: None,
             icon: None,
             icon_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             style: ButtonStyle::from_theme(&Theme::default()),
@@ -108,6 +110,14 @@ impl Button {
 
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    /// Describes an icon-only action without adding visible text.
+    pub fn set_semantics_label(&mut self, label: Option<String>) {
+        if self.semantics_label != label {
+            self.semantics_label = label;
+            self.dirty = true;
+        }
     }
 
     pub fn set_label(&mut self, label: impl Into<String>) {
@@ -279,7 +289,11 @@ impl Widget for Button {
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::Button,
-            label: Some(self.label.clone()),
+            label: Some(
+                self.semantics_label
+                    .clone()
+                    .unwrap_or_else(|| self.label.clone()),
+            ),
             actions: vec![crate::SemanticsActionKind::Activate],
             ..Default::default()
         }
@@ -712,5 +726,20 @@ mod tests {
             text_edit: None,
         };
         assert_eq!(btn.update_interaction(interact), ButtonEvent::None);
+    }
+}
+
+#[cfg(test)]
+mod icon_action_semantics_tests {
+    use super::*;
+    #[test]
+    fn icon_action_has_an_independent_accessible_label() {
+        let mut button = Button::new("");
+        button.set_semantics_label(Some("添加点击事件".into()));
+        assert_eq!(button.label(), "");
+        assert_eq!(button.semantics().label.as_deref(), Some("添加点击事件"));
+        button.set_semantics_label(None);
+        button.set_label("保存");
+        assert_eq!(button.semantics().label.as_deref(), Some("保存"));
     }
 }

@@ -166,3 +166,30 @@ Events行真实显示并可直接跳转同一主图，事件节点有绿色Value
 用户随后共同编辑了New UI的连线、位置和Getter节点，所有新修改保留。当前已保存的UI为doc67（项目rev90）；短暂验证提示时长10秒已恢复2秒。验证直接Value数值时，后台窗口被真实焦点门控拒绝；通过系统应用切换可恢复焦点，同值输入不会新增事件。最后不同值／数值显示、菜单实际解绑重绑及Scene隐藏找回复核继续完成。最近窗口工具再次报告Mac锁屏，已请求解锁；不将当前记录当作这些剩余原生检查已通过。
 
 锁屏收尾保护：通过正式端口停止最后一次UI运行，确认New UI doc67为已保存，恢复EngineTeaching.scene主入口；隔离工程当前ProjectRevision93。没有回滚用户的新连线、位置或Getter节点。
+
+### 2026-10-01 绑定图标与原生收尾补充
+
+- `a7f0143c`：按用户截图绘制两种状态图标，未绑定为白色加号，已绑定为定位框四角与指针；正式图标包含独立16px源。原生点选发现Dropdown的菜单动作实际为Activated(Text)，修正原SelectionChanged接入；回归直接点击真实Dropdown并要求只派发一次冻结上下文的解绑意图。
+- `d0f06833`：ApplicationRun先推进本帧，再同步消息。即时UI事件结束后，屏幕消息不再滞留到下一次输入；按真实needs_frame推进的Slider→Delay→Print回归在旧顺序下失败、新顺序下通过，作者正文、历史和入口均不变。
+
+本轮完整App回归616通过、0失败、22既有忽略；最新UI Frontend全包157通过、0失败、1既有忽略；图标包40通过、0失败。编译器直接事件Value→Print执行专项1通过。最新Desktop release和完整App wasm检查通过，未运行真实浏览器验收。日志已复制至隔离验收备份的validation-logs目录；早期失败与后续通过分别保留，不重复累计定向回归。
+
+原生实际点选Events菜单：ProjectRevision123→124解除绑定，主按钮变为白色加号；124→125选择兼容的保留入口重新绑定并进入同一主画布，随后保存至126。四个原节点、全部原Pin、Event及连线保持身份和正文；只改变Handler挂接。查询比较排除clean/dirty投影状态，完整保留证明见native-evidence/final-icons-and-value中的icons-final-preservation-proof.json。
+
+ValueChanged实际运行显示数值0.375（原生辅助功能出现同文案Alert，截图可见），fault0、diagnostics为空、author_history_changed=false、source_stale=false。为跨工具截图只在隔离工程临时把该Print时长2秒改为30秒；停止后已正式恢复2秒并保存，项目main恢复EngineTeaching.scene。UI运行默认值仍为0，模拟变化不写作者设置。
+
+Scene原生“显示/隐藏设置”使浮动面板消失，“找回显示设置”恢复到可访问位置；操作前后完整Scene查询、ProjectRevision131和作者doc2均相同。此前已完成的真实拖动结果仍单列，不用本次隐藏/找回替代拖动证据。
+
+人工变量入口已创建中文QA变量、整数默认值7：表单编辑前后ProjectRevision131/doc95/dirty=false不变，点击确认一次变为132/doc96，正式保存至133。用户随后继续编辑UI和Scene；清理只针对本次生成的变量身份，未撤销用户节点、连线与位置。清理前后最新图节点/Pin/Event逐项一致，UI保存至142，Scene新修改经正式SaveAll保存至144/doc3。原验收工程没有自动迁移或覆盖。
+
+本轮程序运行代码放在内置卷缓存路径 `/Users/wcr/Library/Caches/Cell/blueprint-correction-v2-qa/Cell Editor.app`，启动仍指向外置卷的隔离工程。外置卷旧实例曾出现映射代码读取卡顿；保留采样/系统错误，未据此猜改业务代码。只清理已确认死亡的旧PID孤儿租约并归档原字节；新的作者数据未被磁盘旁路修改。
+
+最终重开接口返回draft_active。独立回归随后自然复现旧门禁缓存：声明已接受并保存、表单已重建、实时gate=Ready，上一帧缓存仍为DraftActive。中文提交`15627ebc`把门禁快照放到作者回执/表单刷新之后、真实输入之前；修复前失败、修复后1通过，生命周期保护组5通过。完整App617通过、0失败、22既有忽略；Desktop release与完整App wasm通过。同路径ProjectOpen可能复用旧Arc，字节一致仅证明切换保留内容，未冒充进程退出后的磁盘重开。
+
+随后正式SaveAll返回faulted_session：租约后台心跳曾出现一次ENOENT，首个健康错误按现有契约保留。当前锁/PID存活、心跳继续，不据此清空错误或删除活锁。独立只读核对HEAD144及Catalog/Session摘要一致，82个WorkingCopy全部dirty=false，UI doc102、Scene doc3、main仍为EngineTeaching.scene。已保存状态的只读归档为备份目录中的saved-project-revision-144.zip，附有HEAD/ZIP摘要清单；归档不代表包含窗口未确认输入。
+
+正常退出重启才能退休旧故障Session，原窗口中的临时输入仍保留，已请求说明其处理方式。未强制退出、取消未知草稿或覆盖作者文件；最新原生进程重开检查尚未记为通过。
+
+## 2026-10-02 项目 JSON 保存格式化
+
+按用户新增要求，将UI、蓝图、Scene/Prefab与三维资源的正式作者编码统一为两空格JSON；项目元数据同时区分可读HEAD存储像和canonical校验摘要，保持旧compact、中断恢复及外改检测合同。范围、编码策略与本次验证状态见[JSON格式化实施](project-json-formatting-2026-10-02.md)。

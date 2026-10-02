@@ -611,7 +611,14 @@ pub(super) fn compile_attachment<R, L>(
                 }
             }
         } else {
-            match bindings.get(&declaration.id).ok_or("运行绑定未完成")? {
+            match bindings.get(&declaration.id).ok_or_else(|| {
+                format!(
+                    "资源 {} 的运行绑定“{}”未完成（{}）；请撤销控件删除或重新绑定后再测试",
+                    asset.path.as_str(),
+                    declaration.name,
+                    declaration.id
+                )
+            })? {
                 ResolvedBinding::Local(l) => CompiledBindingRequirement::Local {
                     object_kind: l.kind,
                 },

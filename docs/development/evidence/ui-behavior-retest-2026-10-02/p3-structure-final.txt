@@ -1,0 +1,26 @@
+
+running 21 tests
+test ui::tests::browser_maximize_preserves_identity_and_inspector_owner ... ok
+test ui::tests::any_retained_text_input_blocks_project_edit_shortcuts ... ok
+test ui::tests::browser_write_shortcuts_require_project_owner_and_visible_panel ... ok
+test ui::tests::editor_area_focus_blocks_resource_rename_duplicate_and_delete_shortcuts ... ok
+test ui::tests::editor_switches_use_one_registry_without_rebuilding_browser ... ok
+test ui::tests::editor_title_bar_uses_compact_workbench_height ... ok
+test ui::tests::first_project_activity_click_from_editor_focuses_instead_of_collapsing ... ok
+test ui::tests::inspector_pages_fill_secondary_sidebar_without_outer_gutter ... ok
+test ui::tests::mac_title_bar_layout_controls_are_interactive_not_window_drag_hits ... ok
+test ui::tests::completed_rename_updates_inspector_without_another_input_action ... ok
+test ui::tests::macos_uses_native_file_edit_and_help_menus ... ok
+test ui::tests::menu_commands_share_one_dispatch_path ... ok
+test ui::tests::model_import_completion_keeps_an_accessible_message_after_bindings ... ok
+test ui::tests::moved_tool_views_keep_browser_shortcuts_and_menu_activation ... ok
+test ui::tests::title_bar_and_native_menus_use_the_same_command_ids ... ok
+test ui::tests::unified_layout_owns_one_browser_in_the_bottom_panel ... ok
+test ui::tests::unified_layout_renders_a_visible_first_frame ... ok
+test ui::tests::web_entry_keeps_the_verified_splash_asset_and_stage_contract ... ok
+test ui::tests::web_project_dialog_is_a_global_eui_overlay_with_name_and_project_list ... ok
+test ui::tests::windows_and_web_use_left_aligned_title_bar_menu_widget ... ok
+test ui::tests::menu_create_picker_command_session_explorer_and_save_form_one_flow ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 668 filtered out; finished in 8.36s
+

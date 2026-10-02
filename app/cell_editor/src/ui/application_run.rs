@@ -177,7 +177,7 @@ impl CellEditor {
             return Err("图试跑来源已过期".into());
         }
         self.start_application_target(
-            super::ui_behavior_test::RunPurpose::EventOnce(graph),
+            super::ui_behavior_test::RunPurpose::GraphTrial(graph),
             None,
             debug,
         )
@@ -228,7 +228,7 @@ impl CellEditor {
     ) -> Result<(), String> {
         use crate::application_run_control::RunPurpose;
         let graph = match purpose {
-            RunPurpose::EventOnce(graph) => Some(graph),
+            RunPurpose::EventOnce(graph) | RunPurpose::GraphTrial(graph) => Some(graph),
             _ => None,
         };
         let scene_preview = match purpose {
@@ -308,7 +308,7 @@ impl CellEditor {
         self.application_run_ui.next_sequence = sequence;
         let asset = match purpose {
             RunPurpose::UiTest(asset) | RunPurpose::ScenePreview(asset) => Some(asset),
-            RunPurpose::EventOnce(context) => Some(context.asset),
+            RunPurpose::EventOnce(context) | RunPurpose::GraphTrial(context) => Some(context.asset),
             RunPurpose::Project => None,
         };
         // This metadata is already authorized and cached by the controller. A graph
@@ -330,7 +330,7 @@ impl CellEditor {
         let origin = match purpose {
             RunPurpose::UiTest(_) => crate::output_service::OutputOrigin::Ui,
             RunPurpose::ScenePreview(_) => crate::output_service::OutputOrigin::Scene,
-            RunPurpose::EventOnce(_) => match source_kind {
+            RunPurpose::EventOnce(_) | RunPurpose::GraphTrial(_) => match source_kind {
                 Some(EditorKind::Ui) => crate::output_service::OutputOrigin::Ui,
                 Some(EditorKind::Scene | EditorKind::Prefab) => {
                     crate::output_service::OutputOrigin::Scene
@@ -520,6 +520,11 @@ impl CellEditor {
     }
     pub(super) fn stop_application_run(&mut self) {
         let ui_test = self.ui_behavior_test_asset().is_some();
+        let quiet_once = matches!(
+            self.application_run_ui.purpose,
+            crate::application_run_control::RunPurpose::EventOnce(_)
+        );
+        self.application_run_ui.event_once_started = None;
         let restore_test_focus = self
             .application_run_ui
             .view
@@ -533,10 +538,15 @@ impl CellEditor {
             self.application_run_ui.automation_start_outcome =
                 Some((preparing.sequence, Err("运行准备已取消".into())));
         }
-        if let Some(mut live) = self.application_run_ui.shared.borrow_mut().take() {
+        let stopped = self.application_run_ui.shared.borrow_mut().take();
+        if let Some(mut live) = stopped {
             live.run.stop(&mut live.host);
-            self.run_output
-                .push_legacy_messages(&live.host.take_outputs());
+            if live.authorized {
+                self.dispatch_application_messages(
+                    live.run.observe().run,
+                    live.host.take_outputs(),
+                );
+            }
             append_run_diagnostics(
                 &mut self.run_output,
                 &live.run.observe(),
@@ -575,7 +585,7 @@ impl CellEditor {
             }
         }
         self.sync_editor_titlebar();
-        if ui_test {
+        if ui_test || quiet_once {
             self.application_run_ui.previous_focus_action = None;
             self.application_run_ui.previous_focus = None;
             return;
@@ -873,7 +883,16 @@ impl CellEditor {
                 }
                 let dt = Duration::try_from_secs_f32(delta.max(0.)).unwrap_or(Duration::ZERO);
                 if live.run.observe().state == RunState::Running {
-                    if let Err(error) = live.run.tick(dt, &mut live.host) {
+                    let tick = live.run.tick(dt, &mut live.host);
+                    if let Ok(report) = &tick {
+                        if self.application_run_ui.event_once_started.is_some() {
+                            self.application_run_ui.event_once_steps = self
+                                .application_run_ui
+                                .event_once_steps
+                                .saturating_add(report.steps);
+                        }
+                    }
+                    if let Err(error) = tick {
                         retain_application_failure(
                             &mut self.run_output,
                             &mut visible_diagnostic,
@@ -1027,6 +1046,7 @@ impl CellEditor {
             self.application_run_ui.status = error;
         }
         self.publish_application_run_diagnostic(visible_diagnostic);
+        self.finish_event_once_if_ready();
         if let Some(view) = self.application_run_ui.view {
             crate::application_run_surface::ApplicationRunSurface::invalidate_changed_view(
                 self.declarative.runtime_mut().scene_mut(),
@@ -1065,7 +1085,10 @@ impl CellEditor {
                 .map_err(|error| error.to_string())?;
         }
         host.scene_preview = self.application_run_ui.scene_preview.is_some();
-        host.scene_host.gate_effect_presentation = true;
+        host.scene_host.gate_effect_presentation = !matches!(
+            self.application_run_ui.purpose,
+            crate::application_run_control::RunPurpose::EventOnce(_)
+        );
         let mut run = crate::application_run::ApplicationRun::start(input.clone(), &mut host)?;
         let debug_lease = if debug_on_start {
             match run.debug_on_start(self.application_run_ui.next_sequence, &mut host) {
@@ -1097,10 +1120,6 @@ impl CellEditor {
                     }
                 });
         }
-        let surface = crate::application_run_surface::ApplicationRunSurface::new(
-            self.application_run_ui.shared.clone(),
-        );
-        let id = surface.id();
         let run_id = run.observe().run;
         let source_name = input
             .frozen
@@ -1116,24 +1135,32 @@ impl CellEditor {
             })
             .unwrap_or("当前资源")
             .to_owned();
-        let label = if let Some(asset) = self.ui_behavior_test_asset() {
-            if let Err(error) = self.install_ui_behavior_test_view(surface, asset, run_id) {
-                run.stop(&mut host);
-                return Err(error);
-            }
-            format!("界面 · {source_name}")
+        let quiet_once = matches!(
+            self.application_run_ui.purpose,
+            crate::application_run_control::RunPurpose::EventOnce(_)
+        );
+        let mut surface_id = None;
+        let label = if quiet_once {
+            self.application_run_ui.event_once_started = Some(web_time::Instant::now());
+            self.application_run_ui.event_once_steps = 0;
+            format!("触发事件一次 · {source_name}")
         } else {
-            self.with_workbench_mut(|workbench| {
-                workbench.set_exclusive_body(Some(surface));
-            });
-            format!(
-                "{} · {source_name}",
-                if input.trial_graph.is_some() {
-                    "触发事件一次"
-                } else {
-                    "运行"
+            let surface = crate::application_run_surface::ApplicationRunSurface::new(
+                self.application_run_ui.shared.clone(),
+            );
+            surface_id = Some(surface.id());
+            if let Some(asset) = self.ui_behavior_test_asset() {
+                if let Err(error) = self.install_ui_behavior_test_view(surface, asset, run_id) {
+                    run.stop(&mut host);
+                    return Err(error);
                 }
-            )
+                format!("界面 · {source_name}")
+            } else {
+                self.with_workbench_mut(|workbench| {
+                    workbench.set_exclusive_body(Some(surface));
+                });
+                format!("运行 · {source_name}")
+            }
         };
         self.run_output
             .register_runtime_sources(run_id, &input.frozen);
@@ -1153,14 +1180,16 @@ impl CellEditor {
             authorized: true,
         });
         self.application_run_ui.bound_session_generation = Some(generation);
-        self.application_run_ui.view = Some(id);
+        self.application_run_ui.view = surface_id;
         self.application_run_ui.status = if self.ui_behavior_test_asset().is_some() {
             "界面测试中"
         } else {
             "项目运行中"
         }
         .into();
-        self.declarative.runtime_mut().focus_widget(id);
+        if let Some(id) = surface_id {
+            self.declarative.runtime_mut().focus_widget(id);
+        }
         self.refresh_ui_test_layer_context();
         if debug_on_start {
             if let Err(error) = self.adopt_debug_start(debug_lease) {

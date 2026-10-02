@@ -155,48 +155,11 @@ impl CellEditor {
             .borrow_mut()
             .as_mut()
             .filter(|live| live.authorized)
-            .map(|live| live.host.take_outputs())
-            .unwrap_or_default();
-        if !runtime_messages.is_empty() {
-            self.run_output.push_legacy_messages(&runtime_messages);
-            // The compact test pane must remain interactive. Its Screen output is
-            // retained in the visible Output panel instead of covering controls.
-            let show_screen_overlay = self.ui_behavior_test_asset().is_none();
-            if let Some(id) = self.declarative.output().id("blueprint-messages") {
-                self.declarative
-                    .runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut(id, |widget| {
-                        let host = &mut widget
-                            .as_any_mut()
-                            .downcast_mut::<crate::blueprint_messages::BlueprintMessages>()
-                            .unwrap()
-                            .message;
-                        for output in runtime_messages {
-                            let message = output.message;
-                            if message.channel == ::blueprint::RuntimeMessageChannel::Console {
-                                continue;
-                            }
-                            if runtime_bounds.is_none() || !show_screen_overlay {
-                                continue;
-                            }
-                            let c = message
-                                .color
-                                .map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
-                            let mut config =
-                                eui::MessageConfig::new(message.text, eui::MessageKind::Info)
-                                    .with_duration(message.duration.as_secs_f32().min(86_400.))
-                                    .with_text_color(math::Color32::from_rgba_unmultiplied(
-                                        c[0], c[1], c[2], c[3],
-                                    ));
-                            config.key = message.key;
-                            host.open(config);
-                        }
-                    });
-            }
+            .map(|live| (live.run.observe().run, live.host.take_outputs()));
+        if let Some((run, messages)) = runtime_messages {
+            self.dispatch_application_messages(run, messages);
         }
-        // The legacy executor already evaluated the Log switch. Publish that
-        // result without reinterpreting its Screen decision.
+        // The legacy executor already evaluated the Log switch; do not rebuild its decision.
         let console = self.blueprint_run.take_console_messages();
         if !console.is_empty() {
             let asset = self.blueprint_target().map(|target| target.asset);

@@ -158,6 +158,7 @@
     <Modal id="effect-binding-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true"><Label text="特效绑定"/></Modal>
     <UiTestLayer id="ui-test-layer"/>
     <BlueprintMessages id="blueprint-messages"/>
+    <SingleEventMessages id="single-event-messages"/>
     <ProjectImportMessages id="project-import-messages"/>
   </GlobalOverlays>
 </ApplicationLayerHost>

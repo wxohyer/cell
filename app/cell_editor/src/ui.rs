@@ -41,6 +41,8 @@ mod hierarchy;
 mod hierarchy_tests;
 #[path = "ui/project_settings.rs"]
 mod project_settings;
+#[path = "ui/run_messages.rs"]
+mod run_messages;
 #[path = "ui/run_targets.rs"]
 mod run_targets;
 #[path = "ui/scene_display_panel.rs"]

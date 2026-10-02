@@ -31,7 +31,7 @@
 | P0 当前事实、资料、隔离与决策 | 已完成源码核对；真实新基线复现待记录 | 缺口索引 |
 | P1 结构化输出与 LogView | 阶段编译与回归通过；GUI/协议在 P7 汇总 | T09–T13 |
 | P2 浮窗、遮罩、输入与清理 | 实现与阶段回归通过；原生观察见 P7 | T01–T05 |
-| P3 单次上下文与打印路由 | 实施中 | T06–T08、T20–T21 |
+| P3 单次上下文与打印路由 | 实现与行为回归通过；平台验收见 P7 | T06–T08、T20–T21 |
 | P4 当前变量面板 | 实现与阶段回归通过；原生操作见 P7 | T14–T15 |
 | P5 控件引用与迁移 | 实现与阶段回归通过；联合运行与 GUI 见 P7 | T16–T19 |
 | P6 Color 编辑与运行 | 实现与阶段回归通过；最终像素验收见 P7 | T22–T23 |
@@ -105,3 +105,16 @@ Color 沿用已有 float4 与稳定 Pin，Inspector 共享颜色草稿，确认�
 [构建](evidence/ui-behavior-retest-2026-10-02/p2-build.txt)、[App 浮窗](evidence/ui-behavior-retest-2026-10-02/p2-window.txt)、[焦点与键盘](evidence/ui-behavior-retest-2026-10-02/p2-focus.txt)、[EUI Window](evidence/ui-behavior-retest-2026-10-02/p2-eui-window.txt)、[源码与二进制哈希](evidence/ui-behavior-retest-2026-10-02/p2-sources.json)。
 
 P2 保留原单次事件展示，P3 再接入无运行视图的单次上下文及独立 Screen 路由；本阶段不将这部分过渡状态计作最终行为。
+
+
+### P3 单次上下文与 Screen/Console 分流
+
+EventOnce 继续真实 ApplicationRun/Host，无运行窗口或独占正文；全任务、队列、服务与资源等待结束才回收，10 秒墙钟/100 万总步骤限制并统一停止。临时实例释放后，非聚焦编辑器消息仍按颜色、alpha、时长展示；零时长保留现有常驻且最多 8 条语义。Console 只收 Log，Screen 走对应 Run/Owner 展示，移除 P1 过渡 wrapper；错误诊断独立于两个业务开关。
+
+行为测试组 22 项通过、1 项隔离工程导出测试默认忽略；涵盖持续/单次各四种打印组合、真实临时控件 setter→getter→Print、异步/预算/实际故障清理、两 UI 同名控件隔离、改名改父级后的稳定引用与旧身份拒绝。首次新增 T07 夹具以短 Delay 等待观察活动实例，实例提前正常结束导致断言失败；已改从真实输出冻结的 Run/Owner 验证退休身份，全部原业务断言保留并通过。
+
+最终 App 全量运行 689 项：663 通过、2 个旧界面结构断言失败、24 忽略。失败仅因未计入新增覆盖层、变量侧栏和 View 菜单；更新完整预期后，结构测试组 21 项全部通过。此后没有生产代码变更；未把定向复测写成再次完整运行。EUI 完整回归与 Native/Web 结果在 P7 记录。
+
+[最终编译](evidence/ui-behavior-retest-2026-10-02/p3-build.txt)、[行为组最终结果](evidence/ui-behavior-retest-2026-10-02/p3-contract-final.txt)、[完整 App 原始结果](evidence/ui-behavior-retest-2026-10-02/p3-app-all.txt)、[结构断言复测](evidence/ui-behavior-retest-2026-10-02/p3-structure-final.txt)、[源码与二进制对应](evidence/ui-behavior-retest-2026-10-02/p3-sources.json)。
+
+构建首次错误来自阶段快照共用 Cargo target 后旧原始源码 mtime 导致旧领域库复用；核对实际 Color 枚举存在并刷新本轮源文件时间戳后重建通过，未更改依赖。保留[首次构建](evidence/ui-behavior-retest-2026-10-02/p3-build-cache-failure.txt)与[夹具初验](evidence/ui-behavior-retest-2026-10-02/p3-contract-initial.txt)，不隐藏失败记录。

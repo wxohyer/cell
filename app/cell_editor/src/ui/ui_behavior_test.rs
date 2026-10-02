@@ -199,6 +199,18 @@ impl CellEditor {
                     .set_context(body, console, roots);
             },
         );
+        if let Some(id) = self.declarative.output().id("single-event-messages") {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::blueprint_messages::BlueprintMessages>()
+                        .unwrap()
+                        .viewport = Some(body);
+                });
+        }
     }
     pub(super) fn install_ui_behavior_test_view(
         &mut self,

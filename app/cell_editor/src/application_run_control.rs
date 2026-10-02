@@ -44,6 +44,7 @@ pub(crate) enum RunPurpose {
     Project,
     ScenePreview(db::AssetId),
     EventOnce(crate::blueprint_actions::BlueprintEditContext),
+    GraphTrial(crate::blueprint_actions::BlueprintEditContext),
     UiTest(db::AssetId),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +84,8 @@ pub(crate) struct ApplicationRunUi {
     pub scene_preview: Option<db::AssetId>,
     pub purpose: RunPurpose,
     pub ui_test_window: Option<eui::WidgetId>,
+    pub event_once_started: Option<web_time::Instant>,
+    pub event_once_steps: u64,
     pub diagnostic_cursor: u64,
     pub waiting_scene_presentation: bool,
     pub previous_focus: Option<eui::WidgetId>,
@@ -118,6 +121,8 @@ impl Default for ApplicationRunUi {
             scene_preview: None,
             purpose: RunPurpose::Project,
             ui_test_window: None,
+            event_once_started: None,
+            event_once_steps: 0,
             diagnostic_cursor: 0,
             waiting_scene_presentation: false,
             previous_focus: None,
@@ -149,6 +154,7 @@ impl Drop for ApplicationRunUi {
 impl ApplicationRunUi {
     pub fn needs_frame(&self) -> bool {
         self.tasks.is_pending()
+            || self.event_once_started.is_some()
             || self.deferred_start_input.is_some()
             || self.scene_tasks.is_pending()
             || !self.scene_read_queue.is_empty()

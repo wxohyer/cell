@@ -261,7 +261,12 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                     app.ids.project_modal,
                     app.ids.project_settings_modal,
                     app.ids.effect_binding_modal,
+                    app.ids.ui_test_layer,
                     app.declarative.output().id("blueprint-messages").unwrap(),
+                    app.declarative
+                        .output()
+                        .id("single-event-messages")
+                        .unwrap(),
                     app.declarative
                         .output()
                         .id("project-import-messages")
@@ -309,6 +314,11 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
             ),
             (
                 "ui-resource-author".into(),
+                ActivityGroup::Primary,
+                ActivityTarget::PrimarySideBar,
+            ),
+            (
+                "blueprint-variables".into(),
                 ActivityGroup::Primary,
                 ActivityTarget::PrimarySideBar,
             ),
@@ -365,6 +375,7 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
             "ui-hierarchy-view",
             "blueprint-hierarchy-view",
             "ui-resource-author",
+            "blueprint-variables",
             "behavior-reuse",
         ]
     );
@@ -790,7 +801,20 @@ fn macos_uses_native_file_edit_and_help_menus() {
     );
     assert_eq!(groups[1].items.len(), 9);
     assert_eq!(groups[2].items.len(), 6);
-    assert_eq!(groups[3].items.len(), 3);
+    assert_eq!(
+        groups[3]
+            .items
+            .iter()
+            .map(|item| item.command.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "view.scene-hierarchy",
+            "view.ui-hierarchy",
+            "view.blueprint-hierarchy",
+            "view.blueprint-variables",
+            "view.output-console",
+        ]
+    );
     assert_eq!(groups[4].items.len(), 2);
     assert!(
         groups[0]

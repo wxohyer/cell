@@ -533,6 +533,86 @@ fn empty_ui_without_behavior_or_main_tests_from_both_author_pages_without_author
 }
 
 #[test]
+fn explicit_event_once_executes_without_a_window_and_retires_the_real_temporary_owner() {
+    let (_temporary, mut app, ui) = empty_ui();
+    let controls = controls(&mut app, ui);
+    let print = click_print(&app);
+    let delay = create_node(&mut app, NodeTemplate::Delay);
+    edit(
+        &mut app,
+        BlueprintEditKind::SetProperty {
+            node: delay,
+            name: "blueprint.value".into(),
+            value: SemanticValue::Number(0.5),
+        },
+    );
+    connect(&mut app, controls.click, 0, delay, 0);
+    connect(&mut app, delay, 2, print, 0);
+    let before = author(&app, ui);
+    let dock = dock_snapshot(&app);
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    let ready = completion(&mut app);
+    app.trigger_event_once(crate::blueprint_surface::EventOnceRequest {
+        context,
+        node: controls.click,
+    })
+    .unwrap();
+    await_prepared(&mut app, ready);
+    let owner = identity(&app).1.into();
+    assert!(app.application_run_ui.view.is_none());
+    assert!(app.application_run_ui.ui_test_window.is_none());
+    assert!(!has_exclusive_body(&app));
+    assert_eq!(dock_snapshot(&app), dock);
+    for _ in 0..10 {
+        if app.application_run_ui.shared.borrow().is_none() {
+            break;
+        }
+        frame(&mut app);
+    }
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(app.application_run_ui.event_once_started.is_none());
+    assert_eq!(print_texts(&app), ["按钮验证通过"]);
+    let stale = app
+        .automation_runtime_intent(
+            "observe retired once owner".into(),
+            RuntimeIntent::UiObserve { owner },
+        )
+        .unwrap_err();
+    assert!(
+        !stale.code.is_empty(),
+        "a retired owner request must be rejected"
+    );
+    assert_eq!(dock_snapshot(&app), dock);
+    assert_eq!(author(&app, ui), before);
+    assert_main_is_unset(&app);
+}
+
+#[test]
+fn parameterized_event_once_reports_error_without_creating_a_runtime_or_author_edits() {
+    let (_temporary, mut app, ui) = empty_ui();
+    let controls = controls(&mut app, ui);
+    let before = author(&app, ui);
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    let ready = completion(&mut app);
+    app.trigger_event_once(crate::blueprint_surface::EventOnceRequest {
+        context,
+        node: controls.value_changed,
+    })
+    .unwrap();
+    await_prepared(&mut app, ready);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(!app.ui_behavior_test_running());
+    assert!(
+        app.run_output
+            .entries()
+            .iter()
+            .any(|entry| entry.kind == RunOutputKind::Error && entry.text.contains("参数"))
+    );
+    assert_eq!(author(&app, ui), before);
+    assert_main_is_unset(&app);
+}
+
+#[test]
 fn current_ui_compile_failure_is_retained_and_never_installs_partial_runtime() {
     let (_temporary, mut app, ui) = empty_ui();
     let controls = controls(&mut app, ui);
@@ -822,6 +902,11 @@ fn floating_window_move_resize_close_preserve_dock_and_stale_close_cannot_stop_n
     assert_eq!(author(&app, ui), before);
 }
 
+fn click_print(app: &CellEditor) -> NodeId {
+    app.project_controller.blueprint_snapshot().unwrap().document.nodes.iter().find(|node| {
+        matches!(&node.property, blueprint_editor::NodeProperty::PrintString(settings) if settings.text == "按钮验证通过")
+    }).unwrap().id
+}
 fn dock_snapshot(app: &CellEditor) -> eui_components::WorkbenchViewGridState {
     app.declarative
         .runtime()
@@ -940,4 +1025,103 @@ fn pointer_click(app: &mut CellEditor, point: Vec2) {
     dispatch_input(app, &mut collector);
     collector.primary_released();
     dispatch_input(app, &mut collector);
+}
+
+#[path = "ui_behavior_contract_tests.rs"]
+mod contract_tests;
+
+/// Export only a newly created, formally saved project for native GUI acceptance.
+#[test]
+#[ignore = "requires CELL_RETEST_FIXTURE_PATH pointing to a fresh isolated .cell directory"]
+fn export_retest_native_fixture() {
+    let destination = std::path::PathBuf::from(
+        std::env::var_os("CELL_RETEST_FIXTURE_PATH").expect("explicit fresh fixture destination"),
+    );
+    assert!(destination.is_absolute());
+    assert_eq!(
+        destination.extension().and_then(|v| v.to_str()),
+        Some("cell")
+    );
+    assert!(!destination.exists(), "never overwrite a project");
+    let (temporary, mut app, first) = empty_ui();
+    let events = controls(&mut app, first);
+    let print = click_print(&app);
+    let color = create_node(&mut app, NodeTemplate::Color);
+    edit(
+        &mut app,
+        BlueprintEditKind::SetProperty {
+            node: color,
+            name: "blueprint.value".into(),
+            value: SemanticValue::List(
+                [0.25, 0.5, 0.75, 0.5]
+                    .into_iter()
+                    .map(SemanticValue::Number)
+                    .collect(),
+            ),
+        },
+    );
+    connect(&mut app, color, 0, print, 4);
+    let second_print = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|node| {
+            node.id != print
+                && matches!(
+                    &node.property,
+                    blueprint_editor::NodeProperty::PrintString(_)
+                )
+        })
+        .unwrap()
+        .id;
+    edit(
+        &mut app,
+        BlueprintEditKind::MoveMany {
+            positions: vec![
+                (events.click, Vec2::new(0., 0.)),
+                (events.value_changed, Vec2::new(0., 360.)),
+                (print, Vec2::new(480., 0.)),
+                (second_print, Vec2::new(480., 360.)),
+                (color, Vec2::new(160., -230.)),
+            ],
+        },
+    );
+    for (name, value) in [
+        (
+            "blueprint.value",
+            SemanticValue::Text("Native Screen RGBA 0.25 0.5 0.75 0.5".into()),
+        ),
+        ("blueprint.print_to_log", SemanticValue::Bool(false)),
+        ("blueprint.duration", SemanticValue::Number(0.)),
+    ] {
+        edit(
+            &mut app,
+            BlueprintEditKind::SetProperty {
+                node: print,
+                name: name.into(),
+                value,
+            },
+        );
+    }
+    let second = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, second);
+    controls(&mut app, second);
+    open(&mut app, first);
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
+    assert!(!author(&app, first).document.dirty);
+    assert!(!author(&app, second).document.dirty);
+    let manifest = serde_json::json!({ "first_ui": first, "second_ui": second, "color_node": color, "print_node": print });
+    drop(app);
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::rename(temporary.path().join("behavior-test.cell"), &destination).unwrap();
+    std::fs::write(
+        destination.with_extension("fixture.json"),
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    eprintln!("native fixture: {}", destination.display());
 }

@@ -1,0 +1,40 @@
+
+running 23 tests
+test ui::ui_behavior_tests::contract_tests::asynchronous_once_is_retained_until_real_completion_then_fully_cleaned ... ok
+test ui::ui_behavior_tests::contract_tests::disabling_both_print_targets_keeps_actual_vm_fault_diagnostics_in_both_modes ... ok
+test ui::ui_behavior_tests::contract_tests::host_resize_updates_mask_and_window_before_the_same_input_batch ... ok
+test ui::ui_behavior_tests::contract_tests::shared_console_remains_interactive_during_exclusive_graph_trial_without_author_writes ... ok
+test ui::ui_behavior_tests::contract_tests::t07_event_once_get_text_and_get_value_read_real_temporary_model_then_release_owner ... FAILED
+test ui::ui_behavior_tests::contract_tests::t07_getter_then_actual_vm_fault_keeps_output_and_cleans_temporary_host ... ok
+test ui::ui_behavior_tests::contract_tests::t16_control_rename_and_reparent_keep_binding_identity_and_getter_execution ... ok
+test ui::ui_behavior_tests::contract_tests::t17_same_named_controls_in_two_ui_resources_keep_private_binding_and_runtime_values_separate ... ok
+test ui::ui_behavior_tests::contract_tests::t20_continuous_print_four_flag_combinations_route_to_independent_targets ... ok
+test ui::ui_behavior_tests::contract_tests::t20_continuous_screen_preserves_rgba_and_zero_or_positive_duration_without_log ... ok
+test ui::ui_behavior_tests::contract_tests::t20_one_shot_print_four_flag_combinations_route_without_fullscreen_or_a_test_window ... ok
+test ui::ui_behavior_tests::contract_tests::t21_once_screen_lifetime_is_independent_of_the_destroyed_temporary_vm ... ok
+test ui::ui_behavior_tests::contract_tests::waiting_once_time_and_step_budget_boundaries_destroy_real_instances_and_keep_diagnostics ... ok
+test ui::ui_behavior_tests::current_ui_compile_failure_is_retained_and_never_installs_partial_runtime ... ok
+test ui::ui_behavior_tests::current_ui_test_continues_dispatching_text_input_events_without_changing_author_text ... ok
+test ui::ui_behavior_tests::current_ui_test_without_main_or_event_selection_keeps_events_alive_across_author_pages ... ok
+test ui::ui_behavior_tests::empty_ui_without_behavior_or_main_tests_from_both_author_pages_without_author_edits ... ok
+test ui::ui_behavior_tests::explicit_event_once_executes_without_a_window_and_retires_the_real_temporary_owner ... ok
+test ui::ui_behavior_tests::export_retest_native_fixture ... ignored, requires CELL_RETEST_FIXTURE_PATH pointing to a fresh isolated .cell directory
+test ui::ui_behavior_tests::floating_window_move_resize_close_preserve_dock_and_stale_close_cannot_stop_new_run ... ok
+test ui::ui_behavior_tests::foreign_modal_still_blocks_runtime_ui_input_without_changing_author_or_restarting_run ... ok
+test ui::ui_behavior_tests::parameterized_event_once_reports_error_without_creating_a_runtime_or_author_edits ... ok
+test ui::ui_behavior_tests::test_window_mask_blocks_author_pointer_and_accessibility_edits_until_stop ... ok
+
+failures:
+
+---- ui::ui_behavior_tests::contract_tests::t07_event_once_get_text_and_get_value_read_real_temporary_model_then_release_owner stdout ----
+
+thread 'ui::ui_behavior_tests::contract_tests::t07_event_once_get_text_and_get_value_read_real_temporary_model_then_release_owner' panicked at app/cell_editor/src/ui/ui_behavior_tests.rs:152:32:
+called `Option::unwrap()` on a `None` value
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui::ui_behavior_tests::contract_tests::t07_event_once_get_text_and_get_value_read_real_temporary_model_then_release_owner
+
+test result: FAILED. 21 passed; 1 failed; 1 ignored; 0 measured; 666 filtered out; finished in 183.87s
+

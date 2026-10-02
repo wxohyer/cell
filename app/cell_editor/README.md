@@ -712,10 +712,20 @@ UI即时事件的消息在当前ApplicationRun tick之后分发，事件完成�
 可观察计数。业务采集不读取 stdout，也不写入 Bridge 协议流。独占运行可显示所选控制台
 辅助区域，其余作者树保持不可交互。阶段与实测数据见[复测记录](../../docs/development/ui-behavior-retest-implementation-2026-10-02.md)。
 
-## UI 测试浮窗（P2）
 
-当前 UI 的“测试界面”复用 EUI Window，挂在标题栏以下的有限遮罩上；不插入 Dock。
+## UI 复测浮窗、单次事件与输出
+
+当前 UI 的“测试界面”复用 EUI Window，挂在标题栏以下的有限遮罩上；不插入 Dock，
 顶部停止、Layout/Logic 导航及可见控制台的只读交互仍可达。窗口关闭与停止回收同一
-ApplicationRun，运行中的输入不改作者默认值或项目历史。窗口位置与尺寸只属于展示状态。
-此阶段保留原有 EventOnce 和图试跑的全视图运行路径；自动清理预算及独立 Screen 消息层
-由后续 P3 接入。
+ApplicationRun，运行模型不写回作者默认值。右键“触发此事件一次”使用真实临时 Host，
+完成或达到 10 秒 / 100 万总步骤预算后清理，不打开测试窗口。Screen 消息由不抢焦点
+的编辑器层保留至到期，零时长沿用常驻语义并限制最多 8 条。Esc 不停止会话。
+
+“视图 → 输出控制台”切换共享结构化 LogView，隐藏时继续采集，停止后保留历史。
+项目／场景独占运行视图允许指定的控制台辅助区域；其余作者子树仍不参与运行输入。
+Screen 和 Log 分别按 PrintString 开关路由；来源使用冻结资源名与完整 Run/Owner 身份。
+队列、记录和单条消息均有上界，业务采集不读取 stdout，也不写入 Bridge 协议流。
+
+“视图 → 当前蓝图变量”或侧栏“当前变量”编辑实际资源的实例变量、图局部变量和函数参数。
+草稿与确认、兼容类型变更和引用保护见[变量作者契约](../../docs/architecture/blueprint-variable-authoring.md)。
+本轮 A–G 修改、实际验证和限制见[复测实施记录](../../docs/development/ui-behavior-retest-implementation-2026-10-02.md)。

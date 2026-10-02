@@ -257,27 +257,6 @@ impl RunOutputPanel {
             });
         }
     }
-    /// P1/P4 compatibility adapter. The old UI test dock displayed Screen in
-    /// Output. P3 replaces this with a separate Screen presenter and removes
-    /// this method. Deduplication is confined to one drained runtime batch.
-    pub(crate) fn push_legacy_messages(&mut self, outputs: &[RuntimeOutput]) {
-        let mut seen = std::collections::HashSet::new();
-        for output in outputs {
-            let message = &output.message;
-            let key = (
-                message.scope,
-                &message.call,
-                &message.source,
-                message.text.as_str(),
-            );
-            if !seen.insert(key) {
-                continue;
-            }
-            let mut copy = output.clone();
-            copy.message.channel = RuntimeMessageChannel::Console;
-            self.push_messages(std::slice::from_ref(&copy));
-        }
-    }
     fn publish(
         &mut self,
         kind: RunOutputKind,
@@ -775,40 +754,5 @@ mod tests {
         let copied = panel.take_clipboard_text().unwrap();
         assert!(copied.contains("line one\n  line two🙂"));
         assert!(panel.take_clipboard_text().is_none());
-    }
-    #[test]
-    fn legacy_screen_only_remains_visible_and_cross_channel_twins_deduplicate() {
-        let (_, mut panel) = RunOutputPanel::new(&Theme::default());
-        let console = message("legacy UI Screen");
-        let mut screen = console.clone();
-        screen.channel = RuntimeMessageChannel::Screen;
-        let source = OutputSource {
-            origin: OutputOrigin::Ui,
-            asset: Some(cell_id::SystemIdGenerator.generate()),
-            display_name: "Original UI.eui".into(),
-        };
-        panel.push_legacy_messages(&[RuntimeOutput {
-            message: screen.clone(),
-            origin: source.clone(),
-        }]);
-        panel.collect();
-        assert_eq!(panel.entries().len(), 1);
-        assert_eq!(panel.entries()[0].text, "legacy UI Screen");
-        assert_eq!(panel.entries()[0].origin, source);
-
-        let (_, mut another) = RunOutputPanel::new(&Theme::default());
-        another.push_legacy_messages(&[
-            RuntimeOutput {
-                message: screen,
-                origin: source.clone(),
-            },
-            RuntimeOutput {
-                message: console,
-                origin: source.clone(),
-            },
-        ]);
-        another.collect();
-        assert_eq!(another.entries().len(), 1);
-        assert_eq!(another.entries()[0].origin, source);
     }
 }

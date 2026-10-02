@@ -167,6 +167,8 @@ RunLimits 完整声明 Owner、Instance、Object、Binding、Task、Waiter、Que
 其他实例继续；`observe.faulted_instances` 明示该状态。
 
 `observe` 返回运行状态、计数、活动时钟、来源过期标记与定位诊断；`take_completed` 取完成结果。
+诊断窗口附带累计 `diagnostics_total`，消费者按总数读取增量，环形窗口满后重复的同文诊断仍有独立位置。
+`report_host_failure` 校验确切活跃 Instance 后将 Adapter 错误送入同一有界诊断窗口，不调度程序或修改作者状态。
 观察不读作者正文、不产生项目历史。公开 API 错误保留 RuntimeErrorKind；时钟、预算和无效句柄
 不会被静默当作成功。
 

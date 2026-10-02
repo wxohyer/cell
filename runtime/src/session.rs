@@ -36,6 +36,8 @@ pub struct RunObservation {
     pub queued_events: usize,
     pub ready_items: usize,
     pub source_stale: bool,
+    /// Number of diagnostics emitted by this run, including entries evicted from the window.
+    pub diagnostics_total: u64,
     pub diagnostics: Vec<RuntimeError>,
 }
 #[derive(Clone, Debug, Default)]
@@ -69,6 +71,7 @@ pub struct RunSession {
     pub(crate) source_stale: bool,
     pub(crate) sources_sealed: bool,
     pub(crate) diagnostics: VecDeque<RuntimeError>,
+    pub(crate) diagnostics_total: u64,
     pub(crate) scheduler: crate::scheduler::Scheduler,
     pub(crate) resources: std::collections::BTreeSet<FrozenResourceRef>,
     pub(crate) resources_frozen: bool,
@@ -115,6 +118,7 @@ impl RunSession {
             source_stale: false,
             sources_sealed: false,
             diagnostics: Default::default(),
+            diagnostics_total: 0,
             scheduler: Default::default(),
             resources: Default::default(),
             resources_frozen: false,
@@ -697,6 +701,18 @@ impl RunSession {
             Ok(())
         }
     }
+    /// Record an adapter error for an exact live behavior instance without scheduling work.
+    /// The bounded observation is runtime data; this grants no author or execution capability.
+    pub fn report_host_failure(
+        &mut self,
+        instance: InstanceHandle,
+        message: impl Into<String>,
+    ) -> RuntimeResult<()> {
+        self.validate_handle(RuntimeHandle::Instance(instance))?;
+        self.diagnose(RuntimeError::host_failure(message));
+        Ok(())
+    }
+
     pub(crate) fn diagnose(&mut self, mut error: RuntimeError) {
         if error.message.len() > self.limits.diagnostic_message_bytes {
             let mut end = self.limits.diagnostic_message_bytes;
@@ -709,6 +725,7 @@ impl RunSession {
             self.diagnostics.pop_front();
         }
         self.diagnostics.push_back(error);
+        self.diagnostics_total = self.diagnostics_total.saturating_add(1);
     }
 }
 pub(crate) fn validate_arguments(schema: &[EntryPort], values: &NamedValues) -> RuntimeResult<()> {
@@ -742,4 +759,52 @@ pub(crate) fn validate_program_arguments(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn identical_diagnostics_have_distinct_total_positions_after_eviction() {
+        let mut session = RunSession::new(
+            RunLimits {
+                diagnostics: 2,
+                ..Default::default()
+            },
+            Default::default(),
+        )
+        .unwrap();
+        for total in 1..=7 {
+            session.diagnose(RuntimeError::host_failure("same error"));
+            let observation = session.observe();
+            assert_eq!(observation.diagnostics_total, total);
+            assert_eq!(observation.diagnostics.len(), (total as usize).min(2));
+            assert!(
+                observation
+                    .diagnostics
+                    .iter()
+                    .all(|error| error.message == "same error")
+            );
+        }
+    }
+
+    #[test]
+    fn foreign_host_failure_is_rejected_without_creating_diagnostic_data() {
+        let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+        let mut other = RunSession::new(Default::default(), Default::default()).unwrap();
+        let owner = other.create_owner(OwnerKind::Application, None).unwrap();
+        let instance = InstanceHandle {
+            owner,
+            instance: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        assert!(
+            session
+                .report_host_failure(instance, "not this run")
+                .is_err()
+        );
+        assert_eq!(session.observe().diagnostics_total, 0);
+        assert!(session.observe().diagnostics.is_empty());
+    }
 }

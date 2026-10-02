@@ -692,6 +692,8 @@ impl RuntimeUiHost {
                     return Err(RuntimeUiHostError::InvalidHandle);
                 }
                 if let Err(error) = self.route_event(session, instance, source, event) {
+                    let _ =
+                        session.report_host_failure(instance, format!("UI事件分发失败：{error}"));
                     self.diagnose(error);
                 }
             }

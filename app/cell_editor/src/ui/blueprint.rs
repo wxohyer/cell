@@ -158,6 +158,10 @@ impl CellEditor {
             .map(|live| live.host.take_messages())
             .unwrap_or_default();
         if !runtime_messages.is_empty() {
+            self.run_output.push_messages(&runtime_messages);
+            // The compact test pane must remain interactive. Its Screen output is
+            // retained in the visible Output panel instead of covering controls.
+            let show_screen_overlay = self.ui_behavior_test_asset().is_none();
             if let Some(id) = self.declarative.output().id("blueprint-messages") {
                 self.declarative
                     .runtime_mut()
@@ -173,7 +177,7 @@ impl CellEditor {
                                 log::info!("[{}] {}", message.scope.owner.owner, message.text);
                                 continue;
                             }
-                            if runtime_bounds.is_none() {
+                            if runtime_bounds.is_none() || !show_screen_overlay {
                                 continue;
                             }
                             let c = message
@@ -193,6 +197,8 @@ impl CellEditor {
         }
         // print_to_log is already respected by the runtime's normal console output.
         let _ = self.blueprint_run.take_console_messages();
+        self.run_output.set_status(&self.application_run_ui.status);
+        self.run_output.sync(&mut self.declarative);
         if !messages.is_empty() {
             if let Some(id) = self.declarative.output().id("blueprint-messages") {
                 self.declarative

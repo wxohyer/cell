@@ -29,6 +29,23 @@ pub(crate) struct LiveApplicationUi {
     pub authorized: bool,
 }
 pub(crate) type SharedApplicationRun = Rc<RefCell<Option<LiveApplicationUi>>>;
+
+/// Return the unseen suffix of a bounded runtime diagnostic window and any evicted count.
+/// Runtime's cumulative total distinguishes repeated identical failures after the ring is full.
+pub(crate) fn consume_diagnostic_window(total: u64, len: usize, cursor: &mut u64) -> (u64, usize) {
+    let first = total.saturating_sub(len as u64);
+    let missed = first.saturating_sub(*cursor);
+    let start = (*cursor).max(first).min(total).saturating_sub(first) as usize;
+    *cursor = total;
+    (missed, start)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RunPurpose {
+    Project,
+    ScenePreview(db::AssetId),
+    EventOnce(crate::blueprint_actions::BlueprintEditContext),
+    UiTest(db::AssetId),
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AuthorStartGate {
     Ready,
@@ -64,6 +81,9 @@ pub(crate) struct ApplicationRunUi {
     pub next_sequence: u64,
     pub view: Option<eui::WidgetId>,
     pub scene_preview: Option<db::AssetId>,
+    pub purpose: RunPurpose,
+    pub ui_test_view_key: Option<String>,
+    pub diagnostic_cursor: u64,
     pub waiting_scene_presentation: bool,
     pub previous_focus: Option<eui::WidgetId>,
     pub previous_focus_action: Option<(db::AssetId, crate::titlebar_toolbar::PrimaryAction)>,
@@ -96,6 +116,9 @@ impl Default for ApplicationRunUi {
             next_sequence: 0,
             view: None,
             scene_preview: None,
+            purpose: RunPurpose::Project,
+            ui_test_view_key: None,
+            diagnostic_cursor: 0,
             waiting_scene_presentation: false,
             previous_focus: None,
             previous_focus_action: None,
@@ -150,5 +173,28 @@ impl ApplicationRunUi {
                     cell_runtime::RunState::Running | cell_runtime::RunState::Paused
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_cursor_tests {
+    use super::consume_diagnostic_window;
+
+    #[test]
+    fn new_identical_errors_remain_consumable_when_window_stays_full() {
+        let mut cursor = 0;
+        assert_eq!(consume_diagnostic_window(2, 2, &mut cursor), (0, 0));
+        assert_eq!(consume_diagnostic_window(3, 2, &mut cursor), (0, 1));
+        assert_eq!(consume_diagnostic_window(4, 2, &mut cursor), (0, 1));
+        assert_eq!(consume_diagnostic_window(4, 2, &mut cursor), (0, 2));
+    }
+
+    #[test]
+    fn delayed_reader_reports_the_actual_evicted_gap_once() {
+        let mut cursor = 2;
+        assert_eq!(consume_diagnostic_window(9, 2, &mut cursor), (5, 0));
+        assert_eq!(cursor, 9);
+        assert_eq!(consume_diagnostic_window(9, 2, &mut cursor), (0, 2));
+        assert_eq!(consume_diagnostic_window(10, 2, &mut cursor), (0, 1));
     }
 }

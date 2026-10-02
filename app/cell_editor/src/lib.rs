@@ -24,6 +24,7 @@ pub mod effect_acceptance;
 pub mod frozen_scene_input;
 pub mod run_compile;
 pub mod run_input;
+mod run_output;
 mod runtime_scene_host;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;

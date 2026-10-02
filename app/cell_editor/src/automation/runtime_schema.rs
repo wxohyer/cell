@@ -67,6 +67,15 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
             false,
         ),
         (
+            "run.test_ui",
+            "Freeze the exact current UI asset and its complete behavior without selecting an event or reading/writing main. The UI Owner remains live for repeated input. Uses the same GUI test session; layout/logic navigation does not restart it. Exact author baseline and write grant required. Pending until installed; no author save or history change.",
+            object(
+                json!({"asset":typed_id::<db::AssetId>(),"expected_revision":{"type":"integer","minimum":0}}),
+                &["asset", "expected_revision"],
+            ),
+            false,
+        ),
+        (
             "run.pause",
             "Pause the exact observed run, including UI input and Scene clocks. Runtime only; write grant required.",
             object(json!({"run":run}), &["run"]),
@@ -144,6 +153,10 @@ mod tests {
         let examples = [
             ("run.cancel_start", json!({"sequence":1})),
             ("run.start", json!({"expected_revision":5})),
+            (
+                "run.test_ui",
+                json!({"asset":SystemIdGenerator.generate::<db::AssetId>(),"expected_revision":5}),
+            ),
             ("run.pause", json!({"run":owner.run})),
             ("run.resume", json!({"run":owner.run})),
             ("run.stop", json!({"run":owner.run})),
@@ -168,6 +181,7 @@ mod tests {
         }
         for name in [
             "run.start",
+            "run.test_ui",
             "run.pause",
             "run.observe",
             "run.ui.observe",

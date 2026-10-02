@@ -164,6 +164,10 @@ pub enum RuntimeIntent {
         #[serde(default)]
         debug: bool,
     },
+    TestUi {
+        asset: db::AssetId,
+        expected_revision: cell_project::ProjectRevision,
+    },
     Pause {
         run: blueprint::RunId,
     },
@@ -201,6 +205,7 @@ impl RuntimeIntent {
             Self::Debug { control } => control.operation(),
             Self::CancelStart { .. } => "run.cancel_start",
             Self::Start { .. } => "run.start",
+            Self::TestUi { .. } => "run.test_ui",
             Self::Pause { .. } => "run.pause",
             Self::Resume { .. } => "run.resume",
             Self::Stop { .. } => "run.stop",
@@ -219,7 +224,7 @@ impl RuntimeIntent {
     pub fn run(&self) -> Option<blueprint::RunId> {
         match self {
             Self::Debug { control } => Some(control.run()),
-            Self::CancelStart { .. } | Self::Start { .. } => None,
+            Self::CancelStart { .. } | Self::Start { .. } | Self::TestUi { .. } => None,
             Self::Pause { run } | Self::Resume { run } | Self::Stop { run } => Some(*run),
             Self::Observe { run } => *run,
             Self::UiObserve { owner } | Self::UiPerform { owner, .. } => Some(owner.run),

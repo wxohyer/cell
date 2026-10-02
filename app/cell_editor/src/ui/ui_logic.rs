@@ -26,7 +26,10 @@ impl CellEditor {
     pub(super) fn set_ui_author_surface(&mut self, surface: UiAuthorSurface) -> Result<(), String> {
         let (project, asset, kind, ..) = self
             .editor_documents
-            .active_titlebar_document(&self.declarative)
+            .titlebar_document_with_auxiliary(
+                &self.declarative,
+                self.application_run_ui.ui_test_view_key.as_deref(),
+            )
             .ok_or("当前活动文档组已改变")?;
         if kind != EditorKind::Ui
             || self.project_controller.current_project_id() != Some(project)

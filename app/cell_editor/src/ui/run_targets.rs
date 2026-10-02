@@ -11,7 +11,7 @@ impl CellEditor {
                 && current.graph == frozen.graph
         })
     }
-    fn explicit_run_start_guard(&self) -> Result<(), String> {
+    pub(super) fn explicit_run_start_guard(&self) -> Result<(), String> {
         if !self.editor_area_visible() {
             return Err("请先显示当前资源的编辑区".into());
         }
@@ -46,6 +46,22 @@ impl CellEditor {
             .blueprint_edit_context()
             .ok_or("当前逻辑图尚未就绪")?;
         self.start_application_graph(context)
+    }
+    pub(super) fn test_current_ui(&mut self) -> Result<(), String> {
+        self.explicit_run_start_guard()?;
+        let (_, asset, kind, ..) = self
+            .editor_documents
+            .titlebar_document_with_auxiliary(
+                &self.declarative,
+                self.application_run_ui.ui_test_view_key.as_deref(),
+            )
+            .ok_or("请先打开要测试的界面")?;
+        if kind != EditorKind::Ui
+            || self.project_controller.active_document() != Some((asset, kind))
+        {
+            return Err("测试当前界面只适用于当前UI资源".into());
+        }
+        self.start_application_ui_test(asset)
     }
     pub(super) fn stop_current_graph_trial(&mut self) -> Result<(), String> {
         self.current_graph_trial()
@@ -90,6 +106,7 @@ impl CellEditor {
         command: CellEditorCommand,
     ) -> Option<Result<(), String>> {
         match command {
+            CellEditorCommand::TestCurrentUi => Some(self.test_current_ui()),
             CellEditorCommand::PreviewCurrentResource => Some(self.preview_current_resource()),
             CellEditorCommand::TryCurrentGraph => Some(self.try_current_graph()),
             _ => None,
@@ -98,6 +115,13 @@ impl CellEditor {
     pub(super) fn explicit_run_command_enabled(&self, command: CellEditorCommand) -> Option<bool> {
         let ready = self.explicit_run_start_guard().is_ok();
         match command {
+            CellEditorCommand::TestCurrentUi => Some(
+                ready
+                    && self
+                        .project_controller
+                        .active_document()
+                        .is_some_and(|(_, kind)| kind == EditorKind::Ui),
+            ),
             CellEditorCommand::PreviewCurrentResource => Some(
                 ready
                     && matches!(

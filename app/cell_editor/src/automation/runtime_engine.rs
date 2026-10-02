@@ -55,7 +55,7 @@ impl Automation {
                 .map_err(BridgeError::from)?
                 .generation,
         );
-        if matches!(intent,RuntimeIntent::Start{expected_revision,..} if expected_revision!=revision)
+        if matches!(intent,RuntimeIntent::Start{expected_revision,..} | RuntimeIntent::TestUi{expected_revision,..} if expected_revision!=revision)
         {
             return Err(BridgeError::new(
                 "revision_conflict",
@@ -134,6 +134,12 @@ impl Automation {
                                 BridgeError::new("cancelled", error.to_string())
                             })?;
                         }
+                    } else if let RuntimeIntent::TestUi { asset, .. } = &intent {
+                        crate::run_input::read_with_backoff(&operation_context, || {
+                            session.read_asset_metadata(project, *asset, revision)
+                        })
+                        .await
+                        .map_err(BridgeError::from)?;
                     } else {
                         // No live run. Query main policy and assignment via the formal authorized port.
                         let query = cell_project::ProjectEntrypointQuery {

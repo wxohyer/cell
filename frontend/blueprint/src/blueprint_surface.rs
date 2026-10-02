@@ -84,6 +84,35 @@ struct State {
     field_select: Option<(WidgetId, FieldLease)>,
     field_checkbox: Option<(WidgetId, FieldLease)>,
     inspector_title_widget: Option<WidgetId>,
+    event_once_menu: Option<EventOnceMenuLease>,
+    event_once_requests: Vec<EventOnceRequest>,
+}
+
+/// Read-only execution intent; it never enters the author edit queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventOnceRequest {
+    pub context: BlueprintEditContext,
+    pub node: NodeId,
+}
+
+#[derive(Clone, Copy)]
+struct EventOnceMenuLease {
+    request: EventOnceRequest,
+    geometry: CanvasGeometry,
+    menu: WidgetId,
+    item: eui::MenuItemId,
+}
+impl EventOnceMenuLease {
+    fn valid(self, state: &State) -> bool {
+        state.context == Some(self.request.context)
+            && !state.busy
+            && state.geometry == Some(self.geometry)
+            && state.document.as_ref().is_some_and(|document| {
+                document
+                    .node(self.request.node)
+                    .is_some_and(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
+            })
+    }
 }
 
 #[derive(Clone)]
@@ -458,7 +487,9 @@ impl BlueprintViews {
                     let changed = view.gesture.is_some()
                         || view.drag.is_some()
                         || view.marquee.is_some()
+                        || view.event_once_menu.is_visible()
                         || (view.field.is_some() && !view.field_submitted);
+                    view.close_event_once_menu();
                     view.cancel_pointer_intents(false);
                     view.gesture = None;
                     view.drag = None;
@@ -1517,10 +1548,41 @@ impl BlueprintViews {
     pub fn take_edit_actions(&self) -> Vec<BlueprintEditAction> {
         std::mem::take(&mut self.state.borrow_mut().edits)
     }
+    pub fn take_event_once_requests(&self) -> Vec<EventOnceRequest> {
+        std::mem::take(&mut self.state.borrow_mut().event_once_requests)
+    }
+    /// The Host calls this when hiding the logic surface, without altering author state.
+    pub fn retire_event_once_menu(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.event_once_menu.take().is_some() {
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
     /// Selection widgets express a device-independent choice; translate it through
     /// the same revision-bound edit intent used by text fields.
     pub fn handle_action(&self, action: &UiAction) -> bool {
         let mut s = self.state.borrow_mut();
+        if let Some(lease) = s
+            .event_once_menu
+            .filter(|lease| lease.menu == action.source)
+        {
+            if action.kind == UiActionKind::Dismissed {
+                s.event_once_menu = None;
+                s.epoch = s.epoch.wrapping_add(1);
+                return true;
+            }
+            if action.kind == UiActionKind::SelectionChanged {
+                let selected = matches!(&action.value,
+                    UiActionValue::Selection { key: Some(UiSelectionKey::StableId(id)), .. }
+                        if *id == lease.item);
+                if selected && lease.valid(&s) {
+                    s.event_once_requests.push(lease.request);
+                }
+                s.event_once_menu = None;
+                s.epoch = s.epoch.wrapping_add(1);
+                return true;
+            }
+        }
         let (source, lease, value) = match (&action.kind, &action.value) {
             (
                 UiActionKind::SelectionChanged,
@@ -1832,6 +1894,8 @@ struct View {
     field_input: eui::TextInput,
     field_select: eui::Select,
     field_checkbox: eui::Checkbox,
+    event_once_menu: eui::ContextMenu,
+    event_once_theme: eui::Theme,
     field: Option<FieldLease>,
     field_submitted: bool,
     field_inline: Option<Rect>,
@@ -1860,6 +1924,8 @@ impl View {
         field_select.set_enabled(false);
         let mut field_checkbox = eui::Checkbox::new("");
         field_checkbox.set_enabled(false);
+        let mut event_once_menu = eui::ContextMenu::themed();
+        event_once_menu.add_item(eui::MenuItem::new("触发此事件一次"));
         let id = WidgetId::new_v4();
         state.borrow_mut().view_ids.push(id);
         let graph_view_key = state.borrow().context.map(BlueprintEditContext::view_key);
@@ -1889,6 +1955,8 @@ impl View {
             field_input,
             field_select,
             field_checkbox,
+            event_once_menu,
+            event_once_theme: eui::Theme::default(),
             field: None,
             field_submitted: false,
             field_inline: None,
@@ -1911,6 +1979,7 @@ impl View {
         if Rc::ptr_eq(&self.state, &state) {
             return;
         }
+        self.close_event_once_menu();
         {
             let mut old = self.state.borrow_mut();
             old.actions.clear();
@@ -2126,6 +2195,9 @@ impl View {
                 .is_some_and(|geometry| geometry.bounds == self.bounds)
     }
     fn cancel_stale(&mut self) {
+        if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
+            self.close_event_once_menu();
+        }
         self.reconcile_pointer_intents();
         let keep_submitted_field = self.reconcile_submitted_field();
         if self.gesture.is_some() && !self.gesture_valid() {
@@ -2159,6 +2231,85 @@ impl View {
         {
             self.cancel_field();
         }
+    }
+    fn event_once_menu_valid(&self) -> bool {
+        let state = self.state.borrow();
+        state.event_once_menu.is_some_and(|lease| {
+            lease.menu == self.event_once_menu.id()
+                && lease.geometry.bounds == self.bounds
+                && lease.valid(&state)
+                && state.document.as_ref().is_some_and(|document| {
+                    self.transform(document) == (lease.geometry.origin, lease.geometry.scale)
+                })
+        })
+    }
+    fn close_event_once_menu(&mut self) {
+        self.event_once_menu.set_visible(false);
+        let mut state = self.state.borrow_mut();
+        if state
+            .event_once_menu
+            .is_some_and(|lease| lease.menu == self.event_once_menu.id())
+        {
+            state.event_once_menu = None;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+        self.dirty = true;
+    }
+    fn open_event_once_menu(&mut self, node: NodeId, position: Vec2) -> bool {
+        let Some(geometry) = self.state.borrow().geometry else {
+            return false;
+        };
+        let current = {
+            let state = self.state.borrow();
+            !state.busy
+                && state.context == Some(geometry.context)
+                && geometry.widget == self.id
+                && geometry.bounds == self.bounds
+                && state.document.as_ref().is_some_and(|document| {
+                    self.transform(document) == (geometry.origin, geometry.scale)
+                })
+        };
+        if !current
+            || self.field.is_some()
+            || self.gesture.is_some()
+            || self.drag.is_some()
+            || self.marquee.is_some()
+        {
+            return false;
+        }
+        self.pan_inertia.cancel();
+        // Fresh IDs retire delayed actions from a previous opening, even on the same node.
+        self.event_once_menu = eui::ContextMenu::themed();
+        self.event_once_menu.apply_theme(&self.event_once_theme);
+        let item = self
+            .event_once_menu
+            .add_item(eui::MenuItem::new("触发此事件一次"));
+        let size = self.event_once_menu.preferred_size();
+        let origin = Vec2::new(
+            position
+                .x
+                .min(self.bounds.max.x - size.x)
+                .max(self.bounds.min.x),
+            position
+                .y
+                .min(self.bounds.max.y - size.y)
+                .max(self.bounds.min.y),
+        );
+        self.event_once_menu.layout(origin, size);
+        self.event_once_menu.set_visible(true);
+        let mut state = self.state.borrow_mut();
+        state.event_once_menu = Some(EventOnceMenuLease {
+            request: EventOnceRequest {
+                context: geometry.context,
+                node,
+            },
+            geometry,
+            menu: self.event_once_menu.id(),
+            item,
+        });
+        state.epoch = state.epoch.wrapping_add(1);
+        self.dirty = true;
+        true
     }
     fn arrange_field(&mut self) {
         if let (Some(anchor), Some(field)) = (self.field_inline, self.field) {
@@ -3343,6 +3494,10 @@ fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
     r.draw_text(p, s, color(), size, None);
 }
 impl Widget for View {
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.event_once_theme = theme.clone();
+        self.event_once_menu.apply_theme(theme);
+    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -3365,9 +3520,14 @@ impl Widget for View {
             self.dirty = true;
         }
         self.arrange_field();
+        if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
+            self.close_event_once_menu();
+        }
     }
     fn is_dirty(&self) -> bool {
-        self.dirty || self.painted != self.state.borrow().epoch
+        self.dirty
+            || self.painted != self.state.borrow().epoch
+            || (self.event_once_menu.is_visible() && !self.event_once_menu_valid())
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         if !self.is_dirty() {
@@ -3393,6 +3553,9 @@ impl Widget for View {
                     .is_some_and(|request| request.geometry.widget == self.id))
     }
     fn update_frame(&mut self, delta: f32, theme: eui::MotionTheme) -> eui::WidgetUpdate {
+        if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
+            self.close_event_once_menu();
+        }
         self.apply_requested_zoom();
         if let Some(mut effect) = self.released_fusion {
             if !self.released_fusion_valid(effect) || !theme.enabled || theme.reduced_motion {
@@ -3675,6 +3838,9 @@ impl Widget for View {
         true
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.event_once_menu.is_visible() && self.event_once_menu_valid() {
+            visitor(&self.event_once_menu);
+        }
         if self.field.is_some() {
             if self
                 .field
@@ -3692,6 +3858,9 @@ impl Widget for View {
         }
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.event_once_menu.is_visible() && self.event_once_menu_valid() {
+            visitor(&mut self.event_once_menu);
+        }
         if self.field.is_some() {
             if self
                 .field
@@ -3713,6 +3882,7 @@ impl Widget for View {
             visitor(&self.field_input);
             visitor(&self.field_select);
             visitor(&self.field_checkbox);
+            visitor(&self.event_once_menu);
         }
     }
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
@@ -3720,6 +3890,7 @@ impl Widget for View {
             visitor(&mut self.field_input);
             visitor(&mut self.field_select);
             visitor(&mut self.field_checkbox);
+            visitor(&mut self.event_once_menu);
         }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -3733,6 +3904,9 @@ impl Widget for View {
         }
         let was_gesture = self.gesture.is_some();
         self.cancel_stale();
+        if ctx.target() == self.event_once_menu.id() {
+            return;
+        }
         if self.gesture.is_some() && !self.gesture_at_presented_bounds() {
             self.gesture = None;
             self.dirty = true;
@@ -3810,7 +3984,7 @@ impl Widget for View {
             // A field is an active child. Moving focus from the canvas to that
             // child also sends an Out event to this composite; the child's own
             // handler owns cancellation when focus later leaves the field.
-            if self.field.is_some() {
+            if self.field.is_some() || self.event_once_menu.is_visible() {
                 return;
             }
             ctx.set_cursor_icon(eui::CursorIcon::Default);
@@ -3913,6 +4087,7 @@ impl Widget for View {
             }
         }
         if let Some(wheel) = editor_input::wheel(event) {
+            self.close_event_once_menu();
             if matches!(self.kind, Kind::Canvas) && self.state.borrow().suppress_wheel {
                 ctx.stop_propagation();
                 return;
@@ -3951,6 +4126,26 @@ impl Widget for View {
         let Some(pointer) = editor_input::pointer(event) else {
             return;
         };
+        if matches!(self.kind, Kind::Canvas) {
+            if let Some(position) = editor_input::context_request_position(&pointer) {
+                let (origin, scale) = self.transform(&document);
+                let node = document
+                    .nodes
+                    .iter()
+                    .rev()
+                    .find(|node| contains(self.node_rect(node, origin, scale), position))
+                    .filter(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
+                    .map(|node| node.id);
+                if let Some(node) = node {
+                    if self.open_event_once_menu(node, position) {
+                        ctx.request_layout();
+                        ctx.request_focus_for(self.event_once_menu.id());
+                        ctx.stop_propagation();
+                        return;
+                    }
+                }
+            }
+        }
         if matches!(self.kind, Kind::Inspector) {
             return;
         }
@@ -6911,3 +7106,7 @@ mod pointer_intent_tests;
 #[cfg(test)]
 #[path = "blueprint_group_edit_tests.rs"]
 mod group_edit_tests;
+
+#[cfg(test)]
+#[path = "blueprint_event_once_tests.rs"]
+mod event_once_tests;

@@ -27,6 +27,7 @@ pub enum CellEditorCommand {
     SaveProject,
     ProjectSettings,
     PreviewCurrentResource,
+    TestCurrentUi,
     TryCurrentGraph,
     RunProject,
     PauseProject,
@@ -67,6 +68,7 @@ impl CellEditorCommand {
             Self::SaveProject => "file.save-project",
             Self::ProjectSettings => "file.project-settings",
             Self::PreviewCurrentResource => "run.preview-resource",
+            Self::TestCurrentUi => "run.test-ui",
             Self::TryCurrentGraph => "run.try-graph",
             Self::RunProject => "run.project",
             Self::PauseProject => "run.pause",
@@ -107,6 +109,7 @@ impl CellEditorCommand {
             Self::SaveProject => "保存项目",
             Self::ProjectSettings => "项目设置…",
             Self::PreviewCurrentResource => "预览当前资源",
+            Self::TestCurrentUi => "测试当前界面",
             Self::TryCurrentGraph => "试跑当前图",
             Self::RunProject => "运行项目",
             Self::PauseProject => "暂停运行",
@@ -155,6 +158,7 @@ impl CellEditorCommand {
             Self::SelectAll => Some("CmdOrCtrl+A"),
             Self::ProjectSettings
             | Self::PreviewCurrentResource
+            | Self::TestCurrentUi
             | Self::TryCurrentGraph
             | Self::RunProject
             | Self::PauseProject
@@ -197,6 +201,7 @@ impl CellEditorCommand {
             Self::SelectAll => Some("Ctrl+A"),
             Self::ProjectSettings
             | Self::PreviewCurrentResource
+            | Self::TestCurrentUi
             | Self::TryCurrentGraph
             | Self::RunProject
             | Self::PauseProject
@@ -252,7 +257,7 @@ pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
 pub const RUN_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::RunProject,
     CellEditorCommand::PreviewCurrentResource,
-    CellEditorCommand::TryCurrentGraph,
+    CellEditorCommand::TestCurrentUi,
     CellEditorCommand::PauseProject,
     CellEditorCommand::ResumeProject,
     CellEditorCommand::StopProject,
@@ -338,6 +343,12 @@ impl CellEditorCommandRegistry {
                 );
             }
         }
+        // Legacy command callers retain their explicit single-graph capability;
+        // the human entry is now the event-node menu, not the main Run menu.
+        commands.insert(
+            CellEditorCommand::TryCurrentGraph.id(),
+            CellEditorCommand::TryCurrentGraph,
+        );
         Self { commands }
     }
 
@@ -391,9 +402,9 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::ProjectSettings => {
                 project.has_open_project() && !project.has_pending_operation()
             }
-            CellEditorCommand::PreviewCurrentResource | CellEditorCommand::TryCurrentGraph => {
-                project.active_document().is_some()
-            }
+            CellEditorCommand::PreviewCurrentResource
+            | CellEditorCommand::TryCurrentGraph
+            | CellEditorCommand::TestCurrentUi => project.active_document().is_some(),
             CellEditorCommand::RunProject
             | CellEditorCommand::PauseProject
             | CellEditorCommand::ResumeProject
@@ -449,7 +460,9 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::ProjectSettings => {
                 return CellEditorCommandExecution::NeedsProjectSettings;
             }
-            CellEditorCommand::PreviewCurrentResource | CellEditorCommand::TryCurrentGraph => {
+            CellEditorCommand::PreviewCurrentResource
+            | CellEditorCommand::TryCurrentGraph
+            | CellEditorCommand::TestCurrentUi => {
                 return CellEditorCommandExecution::ApplicationRuntime(command);
             }
             CellEditorCommand::RunProject
@@ -575,7 +588,14 @@ mod tests {
             .map(|group| group.commands.len())
             .sum::<usize>();
 
-        assert_eq!(registry.commands.len(), count);
+        // Legacy graph trial remains callable but is no longer a primary run-menu item.
+        assert_eq!(registry.commands.len(), count + 1);
+        assert_eq!(
+            registry.resolve("run.try-graph"),
+            Some(CellEditorCommand::TryCurrentGraph)
+        );
+        assert!(!RUN_COMMANDS.contains(&CellEditorCommand::TryCurrentGraph));
+        assert!(RUN_COMMANDS.contains(&CellEditorCommand::TestCurrentUi));
         for group in registry.groups() {
             for command in group.commands {
                 assert_eq!(registry.resolve(command.id()), Some(*command));

@@ -1,0 +1,8 @@
+.color-editor-frame { background: token(color.elevated); border-color: token(color.border); border-width: 1; corner-radius: 6; }
+.color-editor-title { font-size: 16; color: token(color.text); padding: 0; }
+.color-editor-label { font-size: 12; color: token(color.text); padding: 0; }
+.color-editor-input { min-height: 24; padding: 3 5; font-size: 12; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 2; color: token(color.text); }
+.color-editor-channel { width: 70; height: 24; padding: 3 5; font-size: 12; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 2; color: token(color.text); }
+.color-editor-button { min-height: 26; padding: 3 10; font-size: 12; }
+.color-editor-note { font-size: 11; color: token(color.muted); padding: 0; }
+.color-editor-error { font-size: 11; color: token(color.danger); padding: 0; }

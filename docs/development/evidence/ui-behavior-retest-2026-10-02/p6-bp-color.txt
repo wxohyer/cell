@@ -1,0 +1,18 @@
+
+running 5 tests
+test inspector_rows::color_tests::color_cancel_invalid_value_and_revision_change_never_change_author_data ... ok
+test inspector_rows::color_tests::color_modal_channels_have_visible_bounds_and_accept_routed_pointer_focus ... color channel id=6cf13214-5b85-48ce-9298-bb7400c81caf preferred=Vec2 { x: 70.0, y: 24.0 } bounds=Rect { min: Vec2 { x: 476.0, y: 591.9286 }, max: Vec2 { x: 546.0, y: 615.9286 } } modal=Rect { min: Vec2 { x: 447.0, y: 195.78572 }, max: Vec2 { x: 833.0, y: 704.2143 } }
+color channel id=71113c28-6e87-4ffa-abcf-ec4d384f4403 preferred=Vec2 { x: 70.0, y: 24.0 } bounds=Rect { min: Vec2 { x: 567.0, y: 591.9286 }, max: Vec2 { x: 637.0, y: 615.9286 } } modal=Rect { min: Vec2 { x: 447.0, y: 195.78572 }, max: Vec2 { x: 833.0, y: 704.2143 } }
+color channel id=d6f8da0c-1953-4762-84d2-aec5aaa63005 preferred=Vec2 { x: 70.0, y: 24.0 } bounds=Rect { min: Vec2 { x: 657.0, y: 591.9286 }, max: Vec2 { x: 727.0, y: 615.9286 } } modal=Rect { min: Vec2 { x: 447.0, y: 195.78572 }, max: Vec2 { x: 833.0, y: 704.2143 } }
+color channel id=c1936c6d-0709-46e8-a726-c0e3dbdedbbf preferred=Vec2 { x: 70.0, y: 24.0 } bounds=Rect { min: Vec2 { x: 748.0, y: 591.9286 }, max: Vec2 { x: 818.0, y: 615.9286 } } modal=Rect { min: Vec2 { x: 447.0, y: 195.78572 }, max: Vec2 { x: 833.0, y: 704.2143 } }
+ok
+test inspector_rows::color_tests::color_picker_drag_and_release_are_only_drafts_confirm_is_one_original_command ... ok
+test inspector_rows::color_tests::ui_color_modal_channels_have_visible_bounds_and_accept_routed_pointer_focus ... color channel id=994cab66-adab-4206-86ec-193ad99805d6 preferred=Vec2 { x: 48.0, y: 24.0 } bounds=Rect { min: Vec2 { x: 503.5, y: 591.9286 }, max: Vec2 { x: 551.5, y: 615.9286 } } modal=Rect { min: Vec2 { x: 474.5, y: 195.78572 }, max: Vec2 { x: 805.5, y: 704.2143 } }
+color channel id=7b64dede-a460-46d6-a389-33fee87166a5 preferred=Vec2 { x: 48.0, y: 24.0 } bounds=Rect { min: Vec2 { x: 572.5, y: 591.9286 }, max: Vec2 { x: 620.5, y: 615.9286 } } modal=Rect { min: Vec2 { x: 474.5, y: 195.78572 }, max: Vec2 { x: 805.5, y: 704.2143 } }
+color channel id=723dcdd5-4955-44bf-8e88-3dff7748451a preferred=Vec2 { x: 48.0, y: 24.0 } bounds=Rect { min: Vec2 { x: 640.5, y: 591.9286 }, max: Vec2 { x: 688.5, y: 615.9286 } } modal=Rect { min: Vec2 { x: 474.5, y: 195.78572 }, max: Vec2 { x: 805.5, y: 704.2143 } }
+color channel id=654da681-5a2e-4ae4-955a-95a8498ef075 preferred=Vec2 { x: 48.0, y: 24.0 } bounds=Rect { min: Vec2 { x: 709.5, y: 591.9286 }, max: Vec2 { x: 757.5, y: 615.9286 } } modal=Rect { min: Vec2 { x: 474.5, y: 195.78572 }, max: Vec2 { x: 805.5, y: 704.2143 } }
+ok
+test inspector_rows::color_tests::unchanged_float_color_source_closes_without_formatting_author_values ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 192 filtered out; finished in 7.18s
+

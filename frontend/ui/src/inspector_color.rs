@@ -1,19 +1,26 @@
 //! Presentation-only color candidates. Author acceptance stays in Inspector's
 //! existing revision-bound submission path; picker drag completion is never commit.
 use super::*;
+use editor_ui_shared::color_editor::{ColorEditController, ColorEditorControls, ColorSourceFormat};
 use math::{Color32, Vec2};
 
 pub(super) struct ColorDraft {
     key: FieldRowKey<Target>,
-    baseline: String,
     lease: UiInspectorLease,
-    valid: bool,
-    candidate: String,
-    rgba: [u8; 4],
-    modified: bool,
-    error: Option<String>,
+    editor: ColorEditController,
     dispatching: bool,
     close_requested: bool,
+}
+impl std::ops::Deref for ColorDraft {
+    type Target = ColorEditController;
+    fn deref(&self) -> &Self::Target {
+        &self.editor
+    }
+}
+impl std::ops::DerefMut for ColorDraft {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.editor
+    }
 }
 
 pub(super) enum ColorAction {
@@ -23,18 +30,7 @@ pub(super) enum ColorAction {
 }
 
 fn literal_color(value: &str, theme: &eui::Theme) -> Option<Color32> {
-    let resolved = eui::declarative::StyleSource::parse(value)
-        .resolve(theme)
-        .ok()??;
-    let value = resolved.trim();
-    if value.eq_ignore_ascii_case("none") || value.eq_ignore_ascii_case("transparent") {
-        return Some(Color32::transparent());
-    }
-    // Keep the author grammar: #RRGGBB or #RRGGBBAA, not math's shorthand HEX.
-    if !value.starts_with('#') || !matches!(value.len(), 7 | 9) {
-        return None;
-    }
-    Color32::from_hex_str(value).ok()
+    editor_ui_shared::color_editor::css_color(value, theme)
 }
 
 pub(super) fn equivalent_color_values(a: &str, b: &str) -> bool {
@@ -50,32 +46,10 @@ pub(super) fn equivalent_color_values(a: &str, b: &str) -> bool {
         .is_some_and(|(a, b)| a == b)
 }
 
-fn hex(rgba: [u8; 4]) -> String {
-    let [r, g, b, a] = rgba;
-    if a == 255 {
-        format!("#{r:02X}{g:02X}{b:02X}")
-    } else {
-        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
-    }
-}
-
+#[cfg(test)]
 fn numeric_rgba(values: [&str; 4]) -> Result<[u8; 4], String> {
-    let mut rgba = [0; 4];
-    for (index, raw) in values.into_iter().enumerate() {
-        let value = raw
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| "请输入有效 RGBA 数值")?;
-        let max = if index == 3 { 1.0 } else { 255.0 };
-        if !value.is_finite() || !(0.0..=max).contains(&value) {
-            return Err("RGB 必须在 0–255 内；Alpha 必须在 0–1 内".into());
-        }
-        if index != 3 && value.fract() != 0.0 {
-            return Err("RGB 请输入 0–255 的整数".into());
-        }
-        rgba[index] = (value * if index == 3 { 255.0 } else { 1.0 }).round() as u8;
-    }
-    Ok(rgba)
+    editor_ui_shared::color_editor::parse_channels(values, ColorSourceFormat::Css)
+        .map(|rgba| editor_ui_shared::color_editor::normalized_to_color32(rgba).to_rgba())
 }
 
 impl UiInspectorRows {
@@ -110,48 +84,14 @@ impl UiInspectorRows {
         draft: &ColorDraft,
         except: Option<WidgetId>,
     ) {
-        for (name, value) in [
-            ("ui-color-hex", draft.candidate.clone()),
-            ("ui-color-r", draft.rgba[0].to_string()),
-            ("ui-color-g", draft.rgba[1].to_string()),
-            ("ui-color-b", draft.rgba[2].to_string()),
-            (
-                "ui-color-a",
-                format!("{:.3}", f64::from(draft.rgba[3]) / 255.0),
-            ),
-        ] {
-            if self.color_id(&draft.key, name) != except {
-                self.color_set_text(ui, &draft.key, name, &value);
-            }
-        }
-        self.color_set_text(
-            ui,
-            &draft.key,
-            "ui-color-error",
-            draft.error.as_deref().unwrap_or(""),
-        );
-        if let Some(id) = self.color_id(&draft.key, "ui-color-palette") {
-            if Some(id) == except {
-                // The picker already owns this HSV candidate. Reconstructing it
-                // from quantized RGB here would erase hue for gray/white colors.
-                return;
-            }
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    let picker = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::ColorPicker>()
-                        .unwrap();
-                    picker.set_inline_palette(true);
-                    picker.set_color(Color32::from_rgba_unmultiplied(
-                        draft.rgba[0],
-                        draft.rgba[1],
-                        draft.rgba[2],
-                        draft.rgba[3],
-                    ));
-                });
-        }
+        let controls = ColorEditorControls {
+            palette: self.color_id(&draft.key, "ui-color-palette"),
+            source: self.color_id(&draft.key, "ui-color-hex"),
+            channels: ["ui-color-r", "ui-color-g", "ui-color-b", "ui-color-a"]
+                .map(|name| self.color_id(&draft.key, name)),
+            error: self.color_id(&draft.key, "ui-color-error"),
+        };
+        controls.sync(ui, &draft.editor, except);
     }
 
     pub(super) fn sync_color_row(
@@ -321,15 +261,12 @@ impl UiInspectorRows {
                 self.cancel_color_draft(ui);
                 let draft = ColorDraft {
                     key: key.clone(),
-                    baseline: spec.value.clone(),
                     lease: self.batch_lease.clone().unwrap_or_else(|| lease(snapshot)),
-                    valid: true,
-                    candidate: spec.value.clone(),
-                    rgba: literal_color(&spec.value, &ui.theme())
-                        .unwrap_or(ui.theme().palette.accent)
-                        .to_rgba(),
-                    modified: false,
-                    error: None,
+                    editor: ColorEditController::new(
+                        &spec.value,
+                        ColorSourceFormat::Css,
+                        &ui.theme(),
+                    ),
                     dispatching: false,
                     close_requested: false,
                 };
@@ -416,10 +353,7 @@ impl UiInspectorRows {
             if let (UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) =
                 (&action.kind, &action.value)
             {
-                draft.rgba = *rgba;
-                draft.candidate = hex(*rgba);
-                draft.error = None;
-                draft.valid = true;
+                draft.editor.set_palette(*rgba);
                 changed = true;
             }
             // Completed marks the release of one slider drag, never author commit.
@@ -431,14 +365,7 @@ impl UiInspectorRows {
             )
         {
             if let UiActionValue::Text(value) = &action.value {
-                draft.candidate = value.clone();
-                draft.error = if let Some(color) = literal_color(value, &ui.theme()) {
-                    draft.rgba = color.to_rgba();
-                    None
-                } else {
-                    Some("请输入 #RRGGBB、#RRGGBBAA、none 或有效主题 token".into())
-                };
-                draft.valid = draft.error.is_none();
+                draft.editor.set_source(value, &ui.theme());
                 changed = true;
             }
         } else if !draft.dispatching
@@ -468,24 +395,15 @@ impl UiInspectorRows {
                     values[index] = value.clone();
                 }
             }
-            match numeric_rgba(values.each_ref().map(String::as_str)) {
-                Ok(rgba) => {
-                    draft.rgba = rgba;
-                    draft.candidate = hex(rgba);
-                    draft.error = None;
-                }
-                Err(error) => draft.error = Some(error),
-            }
-            draft.valid = draft.error.is_none();
+            draft
+                .editor
+                .set_numeric(values.each_ref().map(String::as_str));
             changed = true;
         } else if !draft.dispatching
             && none == Some(action.source)
             && action.kind == UiActionKind::Activated
         {
-            draft.candidate = "none".into();
-            draft.rgba = [0; 4];
-            draft.error = None;
-            draft.valid = true;
+            draft.editor.set_none();
             changed = true;
         } else if Some(action.source) != palette
             && Some(action.source) != input

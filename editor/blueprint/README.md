@@ -67,7 +67,8 @@ cargo test -p blueprint_editor
 
 | property_name | value |
 | --- | --- |
-| `blueprint.text` 或 `blueprint.value` | Text，正文；保留其它设置 |
+| `blueprint.text` 或 `blueprint.value` | PrintString 接收 Text，正文；保留其它设置 |
+| `blueprint.value` | Color 接收四个 0–1 有限 Number 的 List；Vector 接收三个有限 Number 的 List。保持原 float4 / float3 正文和 Pin 身份 |
 | `blueprint.print_to_screen` / `blueprint.print_to_log` | Bool |
 | `blueprint.duration` | Number，使用运行时相同的时长校验 |
 | `blueprint.text_color` | Text：`cyan`、`yellow`、`red`、`white` |

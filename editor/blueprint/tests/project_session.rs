@@ -2748,3 +2748,6 @@ fn execution_fan_in_prepare_preserves_previous_flow_and_save_reopen() {
         );
     });
 }
+
+#[path = "support/color_command_tests.rs"]
+mod color_command_tests;

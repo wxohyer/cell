@@ -76,14 +76,18 @@ impl BlueprintPaint {
                 Some(Color32::from_rgb(17, 19, 24)),
                 Some(StrokeStyle::new(Color32::from_rgb(53, 58, 67), scale)),
             );
+            let color_inset = crate::node_color_preview::paint(renderer, node, pill, scale);
             draw_zoomed_text(
                 renderer,
-                Vec2::new(pill.min.x + 8.0 * scale, pill.min.y + 4.0 * scale),
+                Vec2::new(
+                    pill.min.x + 8.0 * scale + color_inset,
+                    pill.min.y + 4.0 * scale,
+                ),
                 label,
                 Color32::from_rgb(190, 198, 210),
                 12.0,
                 scale,
-                Some(pill.width() - 16.0 * scale),
+                Some(pill.width() - 16.0 * scale - color_inset),
             );
         }
     }

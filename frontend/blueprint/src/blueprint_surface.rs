@@ -1907,6 +1907,7 @@ fn field_editor_label(kind: FieldEditorKind) -> &'static str {
         FieldEditorKind::Integer => "整数",
         FieldEditorKind::Decimal => "浮点数",
         FieldEditorKind::NumericList => "数值列表",
+        FieldEditorKind::Color => "颜色 RGBA",
         FieldEditorKind::Choice => "选择",
         FieldEditorKind::Boolean => "布尔值",
         FieldEditorKind::Reference => "声明引用",
@@ -1944,7 +1945,7 @@ fn sanitize_field_text(kind: FieldEditorKind, source: &str) -> String {
                 .map(|(_, character)| character)
                 .collect()
         }
-        FieldEditorKind::NumericList => source
+        FieldEditorKind::NumericList | FieldEditorKind::Color => source
             .chars()
             .filter(|character| {
                 character.is_ascii_digit()
@@ -2451,7 +2452,7 @@ impl View {
             let kind = self.field_kind(field).unwrap_or(FieldEditorKind::Text);
             let width = match kind {
                 FieldEditorKind::Text => 260_f32,
-                FieldEditorKind::NumericList => 240_f32,
+                FieldEditorKind::NumericList | FieldEditorKind::Color => 240_f32,
                 FieldEditorKind::Integer
                 | FieldEditorKind::Decimal
                 | FieldEditorKind::Choice
@@ -2641,6 +2642,7 @@ impl View {
                 FieldEditorKind::Integer => "数字及开头负号".into(),
                 FieldEditorKind::Decimal => "数字、负号及一个小数点".into(),
                 FieldEditorKind::NumericList => "用逗号分隔数值".into(),
+                FieldEditorKind::Color => "RGBA 0–1".into(),
                 _ => String::new(),
             });
             self.field_input
@@ -2660,6 +2662,7 @@ impl View {
             FieldEditorKind::Integer => "请输入有效整数".into(),
             FieldEditorKind::Decimal => "请输入有效浮点数".into(),
             FieldEditorKind::NumericList => "数值数量或范围无效".into(),
+            FieldEditorKind::Color => "请输入 RGBA 0–1 的有限颜色值".into(),
             _ => "输入无效".into(),
         });
         if let Some(error) = &self.field_error {

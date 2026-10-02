@@ -1,0 +1,14 @@
+
+running 9 tests
+test inspector_rows::color::tests::inspector_color_literal_matching_keeps_token_sources ... ok
+test inspector_rows::color::tests::inspector_color_numeric_alpha_and_invalid_values ... ok
+test inspector_rows::tests::inspector_color_busy_candidate_requires_explicit_reconfirmation ... ok
+test inspector_rows::tests::inspector_color_cancel_and_modal_dismiss_never_queue_author_changes ... ok
+test inspector_rows::tests::inspector_color_invalid_hex_rejects_then_exact_alpha_can_confirm ... ok
+test inspector_rows::tests::inspector_color_modal_uses_global_portal_and_palette_is_inline_in_light_theme ... ok
+test inspector_rows::tests::inspector_color_none_is_a_literal_and_revision_change_discards_draft ... ok
+test inspector_rows::tests::inspector_color_open_close_preserves_css_token_and_document_identity ... ok
+test inspector_rows::tests::inspector_color_palette_is_local_until_one_explicit_confirmation ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 149 filtered out; finished in 7.91s
+

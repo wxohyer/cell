@@ -34,7 +34,7 @@
 | P3 单次上下文与打印路由 | 实施中 | T06–T08、T20–T21 |
 | P4 当前变量面板 | 实现与阶段回归通过；原生操作见 P7 | T14–T15 |
 | P5 控件引用与迁移 | 实现与阶段回归通过；联合运行与 GUI 见 P7 | T16–T19 |
-| P6 Color 编辑与运行 | 实施中 | T22–T23 |
+| P6 Color 编辑与运行 | 实现与阶段回归通过；最终像素验收见 P7 | T22–T23 |
 | P7 Native/Web、性能与完整回归 | 待执行；编译不替代 GUI | T01–T23 |
 
 ## 验证记录
@@ -87,3 +87,11 @@ Hierarchy 拖放/菜单与引用节点右键共用正式 local_reference_create 
 [构建](evidence/ui-behavior-retest-2026-10-02/p5-build.txt)、[引用/重开](evidence/ui-behavior-retest-2026-10-02/p5-controls.txt)、[UI 行为](evidence/ui-behavior-retest-2026-10-02/p5-ui-behavior.txt)、[节点菜单](evidence/ui-behavior-retest-2026-10-02/p5-frontend-menu.txt)、[Hierarchy](evidence/ui-behavior-retest-2026-10-02/p5-hierarchy.txt)、[源码与二进制哈希](evidence/ui-behavior-retest-2026-10-02/p5-sources.json)。
 
 本阶段保留此前说明的旧读者兼容限制；不新增持久字段。单次运行读取控件的联合证据及原生拖放另在 P7 记录。
+
+
+### P6 Color 编辑
+
+Color 沿用已有 float4 与稳定 Pin，Inspector 共享颜色草稿，确认才发一次原正式 Command。修复 Color/Vector 数值 List 接受路径；UI CSS 继续原 token/HEX/8 位颜色约定，Blueprint 数值输入保留归一化 float 精度。节点以棋盘格预览 alpha。原生初验发现通道输入零高；将两套通道 CSS 明确设为 70×24 与 48×24，补入实际弹窗布局、命中和指针聚焦回归。
+
+独立阶段构建通过；共享颜色 4 项、UI Color 9 项、Blueprint Color 5 项、正式 Command/保存重开/运行颜色 2 项通过，共 20 项。5 项 Blueprint 回归包含两套真实 Modal 的四通道 bounds、内容范围、命中与点击聚焦；此处是 UiScene 输入回归，原生修复后像素检查另记。
+[前端构建](evidence/ui-behavior-retest-2026-10-02/p6-build.txt)、[领域构建](evidence/ui-behavior-retest-2026-10-02/p6-domain-build.txt)、[共享草稿](evidence/ui-behavior-retest-2026-10-02/p6-shared-color.txt)、[UI Color](evidence/ui-behavior-retest-2026-10-02/p6-ui-color.txt)、[Blueprint Color](evidence/ui-behavior-retest-2026-10-02/p6-bp-color.txt)、[正式 Command](evidence/ui-behavior-retest-2026-10-02/p6-domain.txt)、[源码与二进制哈希](evidence/ui-behavior-retest-2026-10-02/p6-sources.json)。

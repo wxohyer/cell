@@ -1,0 +1,9 @@
+
+running 4 tests
+test color_editor::tests::css_keeps_tokens_until_edit_and_uses_existing_byte_alpha_encoding ... ok
+test color_editor::tests::float4_open_and_numeric_edit_preserve_precision_and_alpha ... ok
+test color_editor::tests::invalid_channels_keep_previous_preview_and_do_not_become_valid_candidates ... ok
+test color_editor::tests::opaque_and_transparent_boundaries_use_the_same_normalized_contract ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+

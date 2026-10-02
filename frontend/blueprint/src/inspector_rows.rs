@@ -15,7 +15,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::blueprint_actions::BlueprintEditContext;
 use crate::blueprint_surface::BlueprintViews;
 
+#[path = "inspector_color.rs"]
+mod color;
+
 thread_local! {
+    static COLOR_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-color", 1,
+        include_str!("../ui/inspector_color_row.eui.xml"),
+        &format!("{}\n{}", include_str!("../ui/inspector_row.eui.css"), editor_ui_shared::color_editor::STYLES),
+    ).expect("valid Blueprint color field");
     static TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-text", 1,
         include_str!("../ui/inspector_text_row.eui.xml"),
@@ -42,6 +50,7 @@ type Target = (
 
 pub struct BlueprintInspectorRows {
     container: WidgetId,
+    color_draft: Option<color::ColorDraft>,
     advanced_toggle: WidgetId,
     advanced_target: Option<Target>,
     show_advanced: bool,
@@ -64,6 +73,7 @@ impl BlueprintInspectorRows {
                 })?;
         Ok(Self {
             container,
+            color_draft: None,
             advanced_toggle: output.id("blueprint-inspector-advanced").ok_or_else(|| {
                 DeclarativeError::Build {
                     tag: "BlueprintInspectorRows".into(),
@@ -141,6 +151,7 @@ impl BlueprintInspectorRows {
             .reconcile(ui.runtime_mut().scene_mut(), &desired, |key| {
                 let factories = eui::WidgetFactoryRegistry::new();
                 match key.variant.as_str() {
+                    "color-v1" => COLOR_ROW.with(|row| row.instantiate(&factories, &theme)),
                     "boolean-v1" => BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme)),
                     "choice-v1" | "reference-v1" => {
                         CHOICE_ROW.with(|row| row.instantiate(&factories, &theme))
@@ -162,7 +173,7 @@ impl BlueprintInspectorRows {
         }
         views.set_inspector_title_widget(None);
         if let Some(snapshot) = snapshot {
-            for (key, spec) in self.current.iter().zip(&snapshot.fields) {
+            for (key, spec) in self.current.clone().iter().zip(&snapshot.fields) {
                 let row = self.rows.row(key).expect("reconciled Blueprint field");
                 let label = row.id("blueprint-row-label").expect("field label");
                 ui.runtime_mut()
@@ -256,6 +267,9 @@ impl BlueprintInspectorRows {
                         if spec.field == Field::Title {
                             views.set_inspector_title_widget(Some(id));
                         }
+                        if spec.editor == FieldEditorKind::Color {
+                            self.sync_color_row(ui, key, value, snapshot.editable);
+                        }
                         if submitted && pending.is_none() {
                             self.submitted = None;
                         }
@@ -263,12 +277,16 @@ impl BlueprintInspectorRows {
                 }
             }
         }
+        self.sync_color_draft(ui, views);
         Ok(())
     }
 
     /// Cancel only the focused text buffer. A dispatched author command keeps its
     /// pending presentation and receipt ownership in BlueprintViews / ProjectSession.
     pub fn cancel_focused_draft(&mut self, ui: &mut DeclarativeUi, views: &BlueprintViews) -> bool {
+        if self.cancel_color_draft(ui) {
+            return true;
+        }
         if ui
             .runtime()
             .scene()
@@ -285,7 +303,7 @@ impl BlueprintInspectorRows {
         let Some(key) = self.rows.owner_for_widget(source).cloned() else {
             return false;
         };
-        if key.variant != "text-v1" || !self.current.contains(&key) {
+        if !matches!(key.variant.as_str(), "text-v1" | "color-v1") || !self.current.contains(&key) {
             return false;
         }
         let Some(snapshot) = views.inspector_snapshot() else {
@@ -354,13 +372,16 @@ impl BlueprintInspectorRows {
 
     /// Focus alone is not an author Draft. Submitted/unknown commands retain their receipt.
     pub fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
+        if self.color_has_unconfirmed_draft() {
+            return true;
+        }
         let Some(source) = scene.focused_widget() else {
             return false;
         };
         let Some(key) = self.rows.owner_for_widget(source) else {
             return false;
         };
-        if key.variant != "text-v1"
+        if !matches!(key.variant.as_str(), "text-v1" | "color-v1")
             || !self.current.contains(key)
             || self.submitted.as_ref() == Some(key)
         {
@@ -417,6 +438,9 @@ impl BlueprintInspectorRows {
         let Some(spec) = snapshot.fields.iter().find(|spec| spec.key == key.field) else {
             return true;
         };
+        if let Some(handled) = self.handle_color_action(action, &key, spec, &snapshot, views, ui) {
+            return handled;
+        }
         if matches!(
             spec.editor,
             FieldEditorKind::Choice | FieldEditorKind::Reference
@@ -547,6 +571,7 @@ impl BlueprintInspectorRows {
 
 fn variant(kind: FieldEditorKind) -> &'static str {
     match kind {
+        FieldEditorKind::Color => "color-v1",
         FieldEditorKind::Boolean => "boolean-v1",
         FieldEditorKind::Choice => "choice-v1",
         FieldEditorKind::Reference => "reference-v1",
@@ -576,7 +601,7 @@ mod tests {
         fixture_for(NodeTemplate::Boolean)
     }
 
-    fn fixture_for(
+    pub(super) fn fixture_for(
         template: NodeTemplate,
     ) -> (
         BlueprintViews,
@@ -623,7 +648,7 @@ mod tests {
         (views, ui, rows, graph, node, context)
     }
 
-    fn control(rows: &mut BlueprintInspectorRows, field: &str, name: &str) -> WidgetId {
+    pub(super) fn control(rows: &mut BlueprintInspectorRows, field: &str, name: &str) -> WidgetId {
         let key = rows
             .current
             .iter()
@@ -1415,3 +1440,7 @@ mod tests {
         assert!(views.take_edit_actions().is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "inspector_color_tests.rs"]
+mod color_tests;

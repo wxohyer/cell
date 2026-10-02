@@ -1,0 +1,47 @@
+{
+  "source_files": {
+    "editor/blueprint/README.md": "9ab78d46c564efa7bb67cca6f486a0c99110f253c8309cc37a65a85872a2c1b1",
+    "editor/blueprint/src/inspector_schema.rs": "1b3188602d72afb0031cd659646b8e0903003c8fa19deb948d56f1eb7b7b8bca",
+    "editor/blueprint/src/project_adapter.rs": "906ca6e0d408b1606eaa0df6b7d1329157956756548ac2805879ad163dbb7832",
+    "editor/blueprint/tests/project_session.rs": "bb78cc7446f893e39ae9cc7f24ea75ac0ca52003dbaa3eaab0923f191aef6238",
+    "editor/blueprint/tests/support/color_command_tests.rs": "923a0c54f482cf451598d98ae02f205193e5864fc951704ce978d39e0d84b5ec",
+    "frontend/blueprint/README.md": "51a629841f41ee53cf6419d5be96925d3e87270f3ed54b01c1fbff2dfab0f10f",
+    "frontend/blueprint/src/blueprint_paint.rs": "a217aa738d010eae7a312d40a603ff3711b67fcbc3718bce74f9b7108996b98c",
+    "frontend/blueprint/src/blueprint_surface.rs": "e30edb61046fbe9d541ade64155f01f757bcae3ed8451e88286f845b8a114170",
+    "frontend/blueprint/src/inspector_color.rs": "b5b6cebb567a2d14f31c3a6fb25613b6124571a3c1a6a8288052f3f893a3b5e1",
+    "frontend/blueprint/src/inspector_color_tests.rs": "9155549dbe369adb67501fc0d8ae49fe67bdc4131be17e2e478d59019b39fc37",
+    "frontend/blueprint/src/inspector_rows.rs": "e6d60a22db68083b0dd9c5e0bdf626807a871910fc0209906d137e44a68d716b",
+    "frontend/blueprint/src/lib.rs": "423c52cbf0a37aede71650d465709b58ac32b03f3572a1ce2e8cd57d2046f0db",
+    "frontend/blueprint/src/node_color_preview.rs": "6c6e706e821a5d46b2deecd4a1ffd837912f51995cee8b552756c59e7cfa2b2c",
+    "frontend/blueprint/ui/inspector_color_row.eui.xml": "cf90f7afd59f31b885f096000f4d9bbfb8db990633a9fe9eba3d99e0b08ac669",
+    "frontend/shared/README.md": "b917da6b657c583aace0441ad6dff9cabaaa54d55d8f939bcdc9cc2f42b9b156",
+    "frontend/shared/src/color_editor.rs": "846f84fa975a835b6b113240d26a70fcd22203043064762b0da4ccb40c8468f8",
+    "frontend/shared/src/lib.rs": "a29a631fce8ad55e431bfcdfb3aacecd6397537807e6db3faecae20410eab14b",
+    "frontend/shared/ui/color_editor.eui.css": "64c05ccef6dadad4346ca8f4e5675ce91a534226245e9175c61e1501ce96400c",
+    "frontend/ui/README.md": "43445fb679c051491a9a5dbb20c26a74ae6fbb7dac0e1d4c8797f61c64003c78",
+    "frontend/ui/src/inspector_color.rs": "d54b67e82fae33b21fb138bf392303c375a665e6273e1bb525820cdbd2092319",
+    "frontend/ui/ui/inspector_color.eui.css": "7a0cb18167d5cdbc593ac242e56f48ca0f4ec380ee5b7992003e10dd9d69e9ab"
+  },
+  "binaries": [
+    {
+      "source": "/Volumes/App/worktrees/2030/Cell/target/debug/deps/blueprint_editor_frontend-6eb608536f9862f9",
+      "test": "/tmp/cell-retest-tests/blueprint_editor_frontend-p6",
+      "sha256": "658ee36cc8a16f031247a8f9b94af0b62ca60e28edbbd127b7c326c4c95d506d"
+    },
+    {
+      "source": "/Volumes/App/worktrees/2030/Cell/target/debug/deps/editor_ui_shared-7a5193aa9bb8e3f7",
+      "test": "/tmp/cell-retest-tests/editor_ui_shared-p6",
+      "sha256": "8908b396684170e2b40e8d76dc8ae5268879ba3765932718c767eb35b60bcd15"
+    },
+    {
+      "source": "/Volumes/App/worktrees/2030/Cell/target/debug/deps/ui_editor_frontend-a2932b3b9c74ae3a",
+      "test": "/tmp/cell-retest-tests/ui_editor_frontend-p6",
+      "sha256": "bb0e00648d5ccdf93c31bb9574d7f8918b20e62e00ab1561b496f9d8ffdcf646"
+    },
+    {
+      "source": "/Volumes/App/worktrees/2030/Cell/target/debug/deps/project_session-5aed57a1cf516a1d",
+      "test": "/tmp/cell-retest-tests/project_session-p6",
+      "sha256": "aae5786c86b8429de1d3c1ca2bc14fa774539e44656ba175210577fedc48dc0c"
+    }
+  ]
+}

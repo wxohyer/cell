@@ -1823,6 +1823,40 @@ fn set_node_value(
             NodeProperty::Object(value.clone())
         }
         (NodeProperty::Boolean(_), SemanticValue::Bool(value)) => NodeProperty::Boolean(*value),
+        (NodeProperty::Color(_), SemanticValue::List(values)) => {
+            if values.len() != 4 {
+                return Err(invalid_request("color requires four RGBA components"));
+            }
+            let mut rgba = [0.; 4];
+            for (index, value) in values.iter().enumerate() {
+                let SemanticValue::Number(value) = value else {
+                    return Err(invalid_request("color components must be numbers"));
+                };
+                if !value.is_finite() || !(0. ..=1.).contains(value) {
+                    return Err(invalid_request(
+                        "RGBA components must be finite numbers from 0 to 1",
+                    ));
+                }
+                rgba[index] = *value as f32;
+            }
+            NodeProperty::Color(rgba)
+        }
+        (NodeProperty::Vector(_), SemanticValue::List(values)) => {
+            if values.len() != 3 {
+                return Err(invalid_request("vector requires three components"));
+            }
+            let mut vector = [0.; 3];
+            for (index, value) in values.iter().enumerate() {
+                let SemanticValue::Number(value) = value else {
+                    return Err(invalid_request("vector components must be numbers"));
+                };
+                if !value.is_finite() {
+                    return Err(invalid_request("vector components must be finite"));
+                }
+                vector[index] = *value;
+            }
+            NodeProperty::Vector(vector)
+        }
         _ => {
             return Err(invalid_request(
                 "value does not match the node property type",

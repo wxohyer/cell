@@ -214,7 +214,7 @@ active focus order，按已挂载资源与调用方内容代理展开，不依�
 
 文字、背景、边框及其状态颜色提供 16 px 色块入口和原精确 HEX/token 字段。
 色块打开全场景 Modal，在紧凑 Inspector/滚动容器外显示主题色板、色相、Alpha、
-HEX/token 与 RGBA 数值。色板复用 EUI ColorPicker 的 inline palette；其拖动结束
+HEX/token 与 RGBA 数值。候选控制器与颜色同步复用 `editor_ui_shared::color_editor`，色板使用 EUI ColorPicker 的 inline palette；其拖动结束
 只是候选更新，不是作者确认。深浅主题使用原语义 theme token。
 
 Modal 在打开时冻结原字段的目标身份和作者 revision；所有拖动、HEX 和数值更新仅保留

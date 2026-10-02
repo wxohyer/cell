@@ -136,6 +136,19 @@ Library 声明使用真实 Definition 上下文，图为可选；零图资源仍
 `behavior.rebind`，重新建立槽身份。参数缺失或非法时整条命令拒绝，不保存空的失效实例。
 “打开共享库当前版本”经授权 metadata 读取后走正常资源导航；它不把历史 pin 冒充当前作者图。
 
+## Color 常量
+
+复用现有“数据 → 颜色常量”模板及 Color 输出，Inspector 色块打开与 UI 共享的
+`editor_ui_shared::color_editor` 候选控制器和 EUI ColorPicker。RGBA 使用 0–1 有限数值，
+文本四分量入口保持兼容；色板、RGBA 和 Alpha 修改仅更新本地 Draft，点击确认才经
+原 `blueprint.value` 提交一次 Command。取消、选择或作者版本变化丢弃候选，已提交请求
+仍由原 BlueprintViews/ProjectSession 消费回执。节点色块以棋盘显示全透明状态。
+
+作者颜色保持 `NodeProperty::Color([f32; 4])` 的原 JSON 表示，数值编辑不先量化为 HEX；
+8 位色板操作按所选颜色转换为归一化值。连接 Color 输出到 PrintString 的颜色输入使用
+原 Color 类型及 Pin 身份，不升级 schema/epoch。UI CSS 色编辑继续保留 HEX/token/none
+和原 8 位保存规则。
+
 ## 当前变量面板
 
 `author_members::BlueprintAuthorForm::new_variables` 按完整资源/图上下文投影现有声明，

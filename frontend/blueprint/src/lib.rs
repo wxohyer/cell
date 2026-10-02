@@ -20,6 +20,7 @@ pub mod hierarchy;
 pub mod input_intent;
 pub mod inspector_metadata;
 pub mod inspector_rows;
+mod node_color_preview;
 pub mod slot_inspector;
 
 /// Declarative Blueprint Inspector slot; node-family fields stay domain owned.

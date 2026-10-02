@@ -3,6 +3,7 @@
 //! This crate does not own author state, ProjectSession, rendering devices, or
 //! a universal domain controller. Domain frontends contribute their own views.
 
+pub mod color_editor;
 pub mod field_rows;
 pub mod hierarchy_intent;
 pub mod hierarchy_tree;

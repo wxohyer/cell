@@ -273,6 +273,20 @@ pub trait ProjectSessionQueryPort {
 
     fn manifest(&self) -> &ProjectManifest;
 
+    /// Current, authorized project settings and any external project.json candidate.
+    fn query_project_settings(
+        &self,
+        _query: crate::ProjectSettingsQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSettingsView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query project settings",
+                "provider does not support project settings",
+            ))
+        })
+    }
+
     fn access_mode(&self) -> Result<crate::ProjectAccessMode, ProjectSessionPortError> {
         let snapshot = self.current_explorer_snapshot()?;
         Ok(

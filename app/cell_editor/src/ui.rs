@@ -236,9 +236,7 @@ impl CellEditor {
         let mut mounted_rows = self.scene_ui.inspector_outputs_mut();
         mounted_rows.extend(self.blueprint_inspector_rows.outputs_mut());
         mounted_rows.extend(self.ui_inspector_rows.outputs_mut());
-        if let Some(output) = self.project_settings.template_output_mut() {
-            mounted_rows.push(output);
-        }
+        mounted_rows.extend(self.project_settings.template_outputs_mut());
         if let Some(output) = self.debugger_ui.template_output_mut() {
             mounted_rows.push(output);
         }
@@ -2171,6 +2169,9 @@ impl CellEditor {
         let Some(command) = self.commands.resolve(id) else {
             return false;
         };
+        if self.handle_settings_command(command) {
+            return true;
+        }
         if let Some(result) = self.handle_explicit_run_command(command) {
             let status = result
                 .err()
@@ -2325,6 +2326,10 @@ impl CellEditor {
         command: CellEditorCommand,
         context: &CellEditorCommandContext,
     ) -> bool {
+        if command == CellEditorCommand::SaveProject && self.settings_tab_active() {
+            return self.project_settings.save_available()
+                && self.project_controller.can_modify_project();
+        }
         if let Some(enabled) = self.explicit_run_command_enabled(command) {
             return enabled;
         }
@@ -2785,6 +2790,10 @@ impl EuiApplication for CellEditor {
             self.apply_project_outcome(crate::scene_ui::status("项目操作仍在进行，请完成后再退出"));
             return false;
         }
+        if self.project_settings.dirty() {
+            self.protect_settings_exit();
+            return false;
+        }
         true
     }
 
@@ -2990,6 +2999,12 @@ impl EuiApplication for CellEditor {
         eui::ClipboardTarget,
         eui::ClipboardSnapshot,
     )> {
+        if self.settings_tab_active() {
+            let scene = self.declarative.runtime().scene();
+            return scene
+                .clipboard_offer()
+                .map(|(target, snapshot)| (scene.clipboard_session(), target, snapshot));
+        }
         self.application_clipboard_context()
             .or_else(|| self.author_views.clipboard_context())
             .or_else(|| {
@@ -3962,6 +3977,7 @@ impl EuiApplication for CellEditor {
             self.refresh_scene_ui();
             changed = true;
         }
+        changed |= self.reconcile_project_settings_tab();
         self.refresh_scene_drop_target();
         changed |= self.sync_scene_run_toolbar();
         let mesh_changed = changed || frame.mesh_changed;

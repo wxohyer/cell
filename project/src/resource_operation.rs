@@ -243,6 +243,12 @@ impl ProjectResourceState {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ProjectResourceOperation {
+    SetProjectMetadata {
+        before_name: String,
+        after_name: String,
+        before: Option<db::ProjectSettingsMetadata>,
+        after: Option<db::ProjectSettingsMetadata>,
+    },
     SetFolder {
         path: AssetPath,
         before: bool,
@@ -305,6 +311,25 @@ impl ReversibleOperation<ProjectResourceState> for ProjectResourceOperation {
     fn estimated_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + match self {
+                Self::SetProjectMetadata {
+                    before_name,
+                    after_name,
+                    before,
+                    after,
+                } => {
+                    before_name.len()
+                        + after_name.len()
+                        + before
+                            .iter()
+                            .chain(after)
+                            .map(|m| {
+                                m.author.len()
+                                    + m.description.len()
+                                    + m.version.len()
+                                    + m.icon.len()
+                            })
+                            .sum::<usize>()
+                }
                 Self::SetFolder { path, .. } => path.as_str().len(),
                 Self::SetAsset { before, after, .. }
                 | Self::SetRetiredAsset { before, after, .. } => {
@@ -366,6 +391,28 @@ impl ProjectResourceOperation {
         reverse: bool,
     ) -> Result<(), ProjectResourceOperationError> {
         match self {
+            Self::SetProjectMetadata {
+                before_name,
+                after_name,
+                before,
+                after,
+            } => {
+                let (expected_name, replacement_name, expected, replacement) = if reverse {
+                    (after_name, before_name, after, before)
+                } else {
+                    (before_name, after_name, before, after)
+                };
+                if &target.catalog.project_name != expected_name
+                    || &target.catalog.project_metadata != expected
+                {
+                    return Err(ProjectResourceOperationError::StateMismatch(
+                        "project settings changed".into(),
+                    ));
+                }
+                target.catalog.project_name.clone_from(replacement_name);
+                target.catalog.project_metadata.clone_from(replacement);
+                Ok(())
+            }
             Self::SetFolder {
                 path,
                 before,

@@ -4,6 +4,7 @@ pub mod legacy_import;
 pub mod model;
 pub mod operation_history;
 pub mod project_layout;
+pub mod project_settings;
 pub mod resource;
 pub mod resource_access;
 pub mod resource_error;
@@ -31,6 +32,7 @@ pub use project_layout::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use project_layout::{ProjectWorkspace, StagedProjectWorkspace};
+pub use project_settings::{ProjectSettings, ProjectSettingsMetadata};
 pub use resource::{
     AssetImport, AssetKind, AssetPath, AssetRecord, AssetRevision, BlobReference,
     CATALOG_SCHEMA_VERSION, DependencyEdge, ProjectCheckpoint, ResourceCatalog,

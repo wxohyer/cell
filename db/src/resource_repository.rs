@@ -77,7 +77,7 @@ where
                     catalog_hash: BlobId,
                 }
                 let head: Head = serde_json::from_slice(&head_bytes)?;
-                if !(2..=13).contains(&head.schema_version) {
+                if !(2..=14).contains(&head.schema_version) {
                     return Err(ResourceError::InconsistentCatalog(
                         "unsupported managed project Head".into(),
                     ));
@@ -554,6 +554,21 @@ fn blob_path(blob: BlobId) -> Result<VirtualPath, StorageError> {
 /// Checks the same catalog invariants used when reopening a repository.
 /// Callers preparing a transaction must validate its candidate before publishing.
 pub fn validate_catalog(catalog: &ResourceCatalog) -> Result<(), ResourceError> {
+    if let Some(metadata) = &catalog.project_metadata {
+        metadata
+            .validate()
+            .map_err(ResourceError::InconsistentCatalog)?;
+        crate::ProjectSettings {
+            name: catalog.project_name.clone(),
+            author: metadata.author.clone(),
+            description: metadata.description.clone(),
+            version: metadata.version.clone(),
+            icon: metadata.icon.clone(),
+            main: None,
+        }
+        .validate()
+        .map_err(ResourceError::InconsistentCatalog)?;
+    }
     if catalog.schema_version != CATALOG_SCHEMA_VERSION {
         return Err(ResourceError::UnsupportedSchema {
             expected: CATALOG_SCHEMA_VERSION,

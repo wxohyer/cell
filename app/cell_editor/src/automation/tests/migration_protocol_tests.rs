@@ -1,7 +1,5 @@
 use super::*;
-use cell_project::{
-    ProjectCommandError, ProjectDomainAdapter, ProjectDomainMigration, ProjectStoreProvider,
-};
+use cell_project::{ProjectCommandError, ProjectDomainAdapter, ProjectDomainMigration};
 struct MigratingAdapter;
 impl ProjectDomainAdapter for MigratingAdapter {
     fn domain(&self) -> cell_semantics::SemanticName {
@@ -97,16 +95,43 @@ fn finish(app: &mut Automation, session: &ProjectSessionHandle, start: Value) ->
 #[test]
 fn opaque_migration_review_apply_backup_barrier_and_single_use_share_real_session() {
     let temp = tempfile::tempdir().unwrap();
-    let session = pollster::block_on(
-        cell_project::DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"))
-            .create_project(cell_project::ProjectCreateRequest {
-                name: "MigrationBridge".into(),
-                locator: Some(cell_project::ProjectLocator::DesktopPath(
-                    temp.path().join("MigrationBridge.cell"),
-                )),
-            }),
-    )
-    .unwrap();
+    let root = temp.path().join("MigrationBridge.cell");
+    // This test exercises the old-format -> epoch 8 barrier. Product creation now starts
+    // at the current epoch, so assemble a legacy Workspace/Catalog and let the normal
+    // legacy opener establish its epoch 4 authority instead of downgrading a live Head.
+    let mut ids = cell_id::SequenceIdGenerator::new(92_700_000);
+    let project = cell_id::IdGeneratorExt::generate::<db::ProjectId>(&mut ids);
+    let workspace =
+        db::ProjectWorkspace::create(&root, db::ProjectManifest::new(project, "MigrationBridge"))
+            .unwrap();
+    let storage = cell_storage::DesktopFsStorage::builder()
+        .mount(
+            cell_storage::StorageScheme::Project,
+            workspace.layout().resource_storage_root(),
+        )
+        .build()
+        .unwrap();
+    drop(
+        pollster::block_on(db::ResourceRepository::create(
+            storage,
+            cell_id::SequenceIdGenerator::new(92_700_000),
+            "MigrationBridge",
+        ))
+        .unwrap(),
+    );
+    let session: ProjectSessionHandle = Arc::new(
+        pollster::block_on(cell_project::DesktopProjectSession::open(
+            &root,
+            cell_project::ProjectAccessMode::Writable,
+        ))
+        .unwrap(),
+    );
+    let legacy_head: Value =
+        serde_json::from_slice(&std::fs::read(root.join(".cell/HEAD.json")).unwrap()).unwrap();
+    assert_eq!(
+        legacy_head["schema_version"], 4,
+        "fixture must exercise the explicit old-format migration barrier"
+    );
     session
         .register_domain_adapter(Arc::new(MigratingAdapter))
         .unwrap();

@@ -1543,6 +1543,7 @@ impl Builder<'_> {
             input.set_read_only(true);
         }
         input.set_password(bool_attribute(element, "password")?.unwrap_or(false));
+        input.set_multiline(bool_attribute(element, "multiline")?.unwrap_or(false));
         input.set_submit_on_blur(bool_attribute(element, "submit-on-blur")?.unwrap_or(false));
         if let Some(error) = element.attribute("error") {
             input.set_error(error);

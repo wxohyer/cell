@@ -41,6 +41,7 @@ pub struct ProjectDomainMigrationPlan {
     checkpoint: db::ProjectCheckpointId,
     relation_objects: BTreeMap<BlobId, u64>,
     target_epoch: u32,
+    manifest_before: Option<BlobId>,
 }
 impl ProjectDomainMigrationPlan {
     pub fn entries(&self) -> &[DomainMigrationEntry] {
@@ -66,6 +67,43 @@ impl ProjectDomainMigrationPlan {
     }
 }
 
+/// Extend the existing explicit migration plan; no alternate migration writer is introduced.
+pub(crate) fn upgrade_settings_plan(
+    plan: &mut ProjectDomainMigrationPlan,
+    manifest: &db::ProjectManifest,
+    hash: BlobId,
+    bytes: Vec<u8>,
+) -> Result<(), ProjectCommandError> {
+    if manifest.project_id != plan.before.catalog.project_id {
+        return Err(invalid("settings migration identity mismatch"));
+    }
+    if BlobId::for_bytes(&bytes) != hash {
+        return Err(invalid("project.json changed during migration preparation"));
+    }
+    if plan.after.catalog.project_metadata.is_none() {
+        plan.after.catalog.project_metadata = Some(manifest.settings().metadata());
+        let mut mirror = manifest.clone();
+        mirror.apply_settings(&crate::history::settings::current_settings(&plan.after));
+        mirror.entrypoints.clone_from(&plan.after.entrypoints);
+        mirror.updated_at = plan.after.catalog.updated_at;
+        plan.after.catalog.project_manifest_hash = Some(BlobId::for_bytes(
+            &crate::publication::readable_json_bytes(&mirror).map_err(command)?,
+        ));
+    }
+    plan.manifest_before = Some(hash);
+    plan.backups.insert(hash, bytes);
+    plan.target_epoch = plan.target_epoch.max(crate::PROJECT_SETTINGS_EPOCH);
+    plan.label = "升级项目设置格式".into();
+    plan.estimated_size = plan
+        .estimated_size
+        .saturating_add(serde_json::to_vec(manifest).map_err(command)?.len());
+    if plan.estimated_size > LIMIT {
+        return Err(invalid("settings migration exceeds backup budget"));
+    }
+    plan.after.validate().map_err(command)?;
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize)]
 struct Intent {
     schema: u32,
@@ -83,10 +121,13 @@ struct Intent {
     relation_objects: BTreeMap<BlobId, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     target_epoch: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest_before: Option<BlobId>,
 }
 impl Intent {
     fn validate_schema(&self) -> Result<(), ProjectCommitError> {
-        if !matches!(self.schema, 1..=11)
+        if !matches!(self.schema, 1..=12)
+            || (self.schema < 12 && self.manifest_before.is_some())
             || (self.schema == 1 && !self.relation_objects.is_empty())
             || (self.schema < 3 && (self.target_epoch.is_some() || self.head.schema_version > 4))
             || (self.schema == 3 && (self.target_epoch != Some(5) || self.head.schema_version > 5))
@@ -102,6 +143,8 @@ impl Intent {
                 && (self.target_epoch != Some(12) || self.head.schema_version > 12))
             || (self.schema == 11
                 && (self.target_epoch != Some(13) || self.head.schema_version > 13))
+            || (self.schema == 12
+                && (self.target_epoch != Some(14) || self.head.schema_version > 14))
         {
             return Err(conflict("unsupported domain migration intent"));
         }
@@ -496,7 +539,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     )
     .await?;
     target_epoch = target_epoch.max(relations.minimum_epoch);
-    if !(3..=13).contains(&target_epoch) {
+    if !(3..=14).contains(&target_epoch) {
         return Err(invalid("unsupported migration target epoch"));
     }
     verify_existing_relations(storage, state, &relations.objects).await?;
@@ -527,6 +570,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
         checkpoint,
         relation_objects: relations.objects,
         target_epoch,
+        manifest_before: None,
     })
 }
 
@@ -603,6 +647,15 @@ pub(crate) async fn install<S: AsyncStorage>(
     if publisher.head().await? != Some(plan.head.clone()) {
         return Err(conflict("migration Head changed before backup"));
     }
+    if let Some(expected) = plan.manifest_before {
+        if optional(storage, "project.json")
+            .await?
+            .map(|bytes| BlobId::for_bytes(&bytes))
+            != Some(expected)
+        {
+            return Err(conflict("project.json changed before settings migration"));
+        }
+    }
     let before = save(storage, &serde_json::to_vec(&plan.before)?).await?;
     let after = save(storage, &serde_json::to_vec(&plan.after)?).await?;
     let history = save(storage, &plan.history).await?;
@@ -613,7 +666,9 @@ pub(crate) async fn install<S: AsyncStorage>(
     let intent = Intent {
         // Older recovery code ignores unknown fields. A distinct intent schema is
         // necessary before publishing a barrier, not only in the final Head format.
-        schema: if plan.target_epoch >= 13 {
+        schema: if plan.target_epoch >= 14 {
+            12
+        } else if plan.target_epoch >= 13 {
             11
         } else if plan.target_epoch >= 12 {
             10
@@ -648,6 +703,7 @@ pub(crate) async fn install<S: AsyncStorage>(
         complete: false,
         relation_objects: plan.relation_objects,
         target_epoch: (plan.target_epoch >= 5).then_some(plan.target_epoch),
+        manifest_before: plan.manifest_before,
     };
     storage
         .write_atomic_async(
@@ -778,6 +834,13 @@ pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectC
         {
             return Err(conflict("barrier state changed"));
         }
+        let settings_external =
+            intent
+                .manifest_before
+                .map(|hash| crate::staging::ExternalPublicationInputs {
+                    expected: BTreeMap::from([("project.json".into(), Some(hash))]),
+                    content: BTreeMap::new(),
+                });
         crate::commit_resource_state(
             storage,
             ProjectRevision::new(barrier_generation),
@@ -786,7 +849,7 @@ pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectC
             &after,
             &objects,
             &Default::default(),
-            None,
+            settings_external.as_ref(),
             &intent.relation_objects,
         )
         .await?;

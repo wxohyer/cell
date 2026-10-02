@@ -16,6 +16,14 @@ const SIZE: Vec2 = Vec2::new(WIDTH as f32, HEIGHT as f32);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 pub(super) fn capture_effect_dialog_gpu(app: &mut CellEditor, prefix: &str) {
+    capture_workbench_page_gpu(
+        app,
+        prefix,
+        "Real Cell Editor Scene Effect binding dialog with authorized Effect draft.",
+    );
+}
+
+pub(super) fn capture_workbench_page_gpu(app: &mut CellEditor, prefix: &str, description: &str) {
     pollster::block_on(async {
         let instance = Arc::new(wgpu::Instance::new(
             wgpu::InstanceDescriptor::new_without_display_handle(),
@@ -49,15 +57,7 @@ pub(super) fn capture_effect_dialog_gpu(app: &mut CellEditor, prefix: &str) {
                 view_formats: vec![],
             }),
         );
-        capture(
-            app,
-            &ctx,
-            &info,
-            prefix,
-            "Real Cell Editor Scene Effect binding dialog with authorized Effect draft.",
-            false,
-        )
-        .await;
+        capture(app, &ctx, &info, prefix, description, false).await;
     });
 }
 

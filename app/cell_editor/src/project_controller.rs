@@ -3,6 +3,7 @@ mod browser_port;
 mod entrypoints;
 mod lifecycle;
 mod project_save;
+pub(crate) mod project_settings;
 mod read_tasks;
 mod resource_packages;
 mod scene_edit_queue;
@@ -118,6 +119,8 @@ pub struct ProjectController {
     editor_registry: EditorRegistry,
     active_editor: EditorKind,
     active_document: Option<(AssetId, EditorKind)>,
+    /// A Workbench utility owns focus without closing any retained author document.
+    author_surface_suspended: bool,
     document_metadata: Vec<(AssetId, String, EditorKind)>,
     document_revision: Option<cell_project::ProjectRevision>,
     clipboard: Option<ProjectClipboard>,
@@ -402,6 +405,7 @@ impl ProjectController {
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
                 active_document: None,
+                author_surface_suspended: false,
                 document_metadata: Vec::new(),
                 document_revision: None,
                 clipboard: None,
@@ -448,6 +452,7 @@ impl ProjectController {
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
                 active_document: None,
+                author_surface_suspended: false,
                 document_metadata: Vec::new(),
                 document_revision: None,
                 clipboard: None,
@@ -652,7 +657,8 @@ impl ProjectController {
             "editor-prefab" => EditorKind::Prefab,
             _ => return outcome(format!("未知编辑器命令 {command}")),
         };
-        if self.active_editor != editor {
+        if self.active_editor != editor || self.author_surface_suspended {
+            self.author_surface_suspended = false;
             self.invalidate_blueprint_work();
             self.active_editor = editor;
             self.active_document = match editor {
@@ -688,7 +694,7 @@ impl ProjectController {
     }
 
     pub fn scene_editor_active(&self) -> bool {
-        self.active_editor == EditorKind::Scene
+        !self.author_surface_suspended && self.active_editor == EditorKind::Scene
     }
 
     pub fn active_scene_asset(&self) -> Option<AssetId> {
@@ -733,6 +739,18 @@ impl ProjectController {
 
     pub fn active_document(&self) -> Option<(AssetId, EditorKind)> {
         self.active_document
+    }
+
+    /// Retire author input ownership while a non-asset Workbench page is active.
+    /// Retain document snapshots, resource residency and dispatch guards: a confirmed
+    /// write already preparing on a worker must still complete and deliver its receipt.
+    pub(crate) fn suspend_author_surface(&mut self) {
+        self.author_surface_suspended = true;
+        self.active_document = None;
+    }
+
+    pub(crate) fn author_surface_suspended(&self) -> bool {
+        self.author_surface_suspended
     }
 
     pub fn document_for_entry(&self, source: &str, key: &str) -> Option<(AssetId, EditorKind)> {
@@ -1608,6 +1626,7 @@ impl ProjectController {
         self.verified_author_revisions.clear();
         self.invalidate_blueprint_work();
         self.active_document = None;
+        self.author_surface_suspended = false;
         self.document_metadata.clear();
         self.document_revision = None;
         self.images.reset();
@@ -2650,6 +2669,7 @@ impl ProjectController {
             self.pin_image_document(id);
         }
         let name = asset.display_name.clone();
+        self.author_surface_suspended = false;
         self.scene.browser_selection = Some(id);
         self.scene.selected_prefab = (asset.kind == AssetKind::Prefab).then_some(id);
         if self.active_document == Some((id, descriptor.kind))
@@ -4408,3 +4428,7 @@ fn scene_tool_write_warning(error: ProjectStoreError) -> ProjectControllerOutcom
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/tests/mod.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "project_controller/author_surface_tests.rs"]
+mod author_surface_tests;

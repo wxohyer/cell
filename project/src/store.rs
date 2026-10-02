@@ -401,7 +401,45 @@ mod desktop {
                         error,
                     )
                 })?;
+            let initial_state = crate::ProjectResourceState::new(
+                reopened.catalog().clone(),
+                staging.manifest().entrypoints.clone(),
+            )
+            .map_err(|error| {
+                ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::InvalidRequest,
+                    "validate initial project settings",
+                    error,
+                )
+            })?;
             drop(reopened);
+            // Only the new, unpublished workspace opts into the current settings format.
+            // Existing workspaces still require an explicit UpgradeProjectSettings command.
+            let root_storage = DesktopFsStorage::builder()
+                .mount(StorageScheme::Project, staging.layout().root())
+                .build()
+                .map_err(|error| {
+                    ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::StorageUnavailable,
+                        "mount new project authority",
+                        error,
+                    )
+                })?;
+            drop(
+                crate::ProjectResourceSession::create_with_system_ids(
+                    root_storage,
+                    initial_state,
+                    ProjectAccessMode::Writable,
+                )
+                .await
+                .map_err(|error| {
+                    ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::StorageUnavailable,
+                        "initialize new project authority",
+                        error,
+                    )
+                })?,
+            );
             inject_create_failure(fail_at, DesktopProjectCreatePhase::BeforePublish)?;
 
             let workspace = staging

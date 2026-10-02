@@ -426,6 +426,18 @@ impl ProjectSessionCommandPort for HttpRemoteProjectSession {
         expected_revision: crate::ProjectRevision,
     ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
         Box::pin(async move {
+            if matches!(
+                command,
+                ProjectCommand::UpdateProjectSettings { .. }
+                    | ProjectCommand::RefreshProjectSettings { .. }
+                    | ProjectCommand::UpgradeProjectSettings
+            ) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "prepare project settings",
+                    "remote provider has not declared the project settings publication protocol",
+                ));
+            }
             let request = RemotePrepareCommandRequest {
                 schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
                 command_id: SystemIdGenerator.generate(),
@@ -530,6 +542,18 @@ impl ProjectSessionCommandPort for HttpRemoteProjectSession {
         label: String,
     ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
         Box::pin(async move {
+            if matches!(
+                command,
+                ProjectCommand::UpdateProjectSettings { .. }
+                    | ProjectCommand::RefreshProjectSettings { .. }
+                    | ProjectCommand::UpgradeProjectSettings
+            ) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "execute project settings",
+                    "remote provider has not declared the project settings publication protocol",
+                ));
+            }
             let domains = self
                 .adapter_domains
                 .lock()

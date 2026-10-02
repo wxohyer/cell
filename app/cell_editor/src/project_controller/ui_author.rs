@@ -188,7 +188,7 @@ impl ProjectController {
         self.invalidate_ui_snapshot();
     }
     pub fn ui_editor_active(&self) -> bool {
-        self.active_editor == EditorKind::Ui
+        !self.author_surface_suspended && self.active_editor == EditorKind::Ui
     }
     pub fn active_ui_asset(&self) -> Option<AssetId> {
         self.ui_editor_active()
@@ -334,6 +334,12 @@ impl ProjectController {
         Ok(s)
     }
     pub fn ui_clear_selection(&mut self) -> ProjectControllerOutcome {
+        if self.author_surface_suspended() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "UI 作者表面当前未激活",
+            );
+        }
         self.ui_author.selected = None;
         self.ui_author.selected_nodes.clear();
         outcome("已清除 UI 选择")

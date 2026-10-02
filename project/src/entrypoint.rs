@@ -153,7 +153,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         Ok(view)
     }
 
-    fn validate_entrypoint_target(
+    pub(super) fn validate_entrypoint_target(
         &self,
         role: &str,
         asset: AssetId,

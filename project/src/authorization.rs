@@ -107,8 +107,21 @@ pub(crate) fn requirements(
                 }
             }
             ProjectResourceOperation::SetEntrypoint { before, after, .. } => {
+                required.insert(AuthorizationRequirement::project(
+                    catalog,
+                    "project.resource.set_entrypoint",
+                ));
                 for asset in before.iter().chain(after) {
-                    required.insert(AuthorizationRequirement::asset(catalog, effect, *asset));
+                    required.insert(AuthorizationRequirement::asset(
+                        catalog,
+                        "project.resource.set_entrypoint",
+                        *asset,
+                    ));
+                    required.insert(AuthorizationRequirement::asset(
+                        catalog,
+                        "asset.view",
+                        *asset,
+                    ));
                 }
             }
             _ => {}

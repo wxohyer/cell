@@ -289,7 +289,7 @@ fn build_project_explorer_snapshot(
     entries.push(ProjectEntrySnapshot {
         key: root.clone(),
         parent: None,
-        display_name: manifest.name.clone(),
+        display_name: catalog.project_name.clone(),
         relative_path: None,
         kind: ProjectEntryKind::ProjectRoot,
         state,
@@ -338,7 +338,7 @@ fn build_project_explorer_snapshot(
 
     let sorted = crate::ProjectSnapshot::new(
         manifest.project_id,
-        manifest.name.clone(),
+        catalog.project_name.clone(),
         revision,
         if read_only {
             crate::ProjectSessionState::ReadOnly

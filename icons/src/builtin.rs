@@ -47,6 +47,8 @@ pub mod editor {
     pub const PIN_CONNECT: IconRef = IconRef::from_static("cell/editor/pin-connect");
     pub const PIN_DISCONNECT: IconRef = IconRef::from_static("cell/editor/pin-disconnect");
     pub const PREVIEW: IconRef = IconRef::from_static("cell/editor/preview");
+    pub const PROJECT_ENTRY: IconRef = IconRef::from_static("cell/editor/project-entry");
+    pub const PROJECT_INFO: IconRef = IconRef::from_static("cell/editor/project-info");
     pub const PROPERTIES: IconRef = IconRef::from_static("cell/editor/properties");
     pub const ROTATE: IconRef = IconRef::from_static("cell/editor/rotate");
     pub const SCALE: IconRef = IconRef::from_static("cell/editor/scale");
@@ -97,8 +99,11 @@ pub mod resources {
     pub const MATERIAL: IconRef = IconRef::from_static("cell/resources/material");
     pub const MODEL: IconRef = IconRef::from_static("cell/resources/model");
     pub const PREFAB: IconRef = IconRef::from_static("cell/resources/prefab");
+    pub const PROJECT_BOOK: IconRef = IconRef::from_static("cell/resources/project-book");
     pub const PROJECT_IDENTITY_THUMBNAIL: IconRef =
         IconRef::from_static("cell/resources/project-identity-thumbnail");
+    pub const PROJECT_SIMULATION: IconRef =
+        IconRef::from_static("cell/resources/project-simulation");
     pub const SCENE_3D: IconRef = IconRef::from_static("cell/resources/scene-3d");
     pub const TEXTURE: IconRef = IconRef::from_static("cell/resources/texture");
     pub const UI_SCENE: IconRef = IconRef::from_static("cell/resources/ui-scene");
@@ -286,6 +291,14 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/preview.svg" => {
                 include_bytes!("../packs/cell/assets/editor/preview.svg")
             }
+            // sha256: 5327268e798021b7974c53a7341f63b1c4b2c764e7e087a2d85d657bf7c120cc
+            "assets/editor/project-entry.svg" => {
+                include_bytes!("../packs/cell/assets/editor/project-entry.svg")
+            }
+            // sha256: eac78216a378d6e348770e8a5ff8acc458123be1a848ee373d1dcff98037d0f0
+            "assets/editor/project-info.svg" => {
+                include_bytes!("../packs/cell/assets/editor/project-info.svg")
+            }
             // sha256: ed4a57829a88757a001654fe235d27c5d45c2a32b6239b2b81e481b78eededc8
             "assets/editor/properties.svg" => {
                 include_bytes!("../packs/cell/assets/editor/properties.svg")
@@ -373,6 +386,14 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 09882f45e6cca8ced7ad5bb08ed30e60fc716b47c664b00d9dcd630c828487fe
             "assets/editor/variants/16/preview.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/preview.svg")
+            }
+            // sha256: f4fd6bdc8dfe58b3307eac44bfe31c583422b3550094a326d339bc16c3fb2d7a
+            "assets/editor/variants/16/project-entry.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/project-entry.svg")
+            }
+            // sha256: ae0e97ef2a50b3c38735acacca9d1682dab5bb82c63522d27a5be67db8813b5b
+            "assets/editor/variants/16/project-info.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/project-info.svg")
             }
             // sha256: 9b55086c225a1554116ca726f2d15668944c37f085e7c5cef463b1fcf8af941b
             "assets/editor/variants/16/rotate.svg" => {
@@ -716,9 +737,17 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/prefab.svg" => {
                 include_bytes!("../packs/cell/assets/resources/prefab.svg")
             }
+            // sha256: 545729a0ec8e6efe42d670b7b1cb7b4b5017d4eeacee9c3ea9d70560a2566893
+            "assets/resources/project-book.svg" => {
+                include_bytes!("../packs/cell/assets/resources/project-book.svg")
+            }
             // sha256: 7406d83771db9ac22eec7693966ddec04435f76e55a455a511b2793e722857d7
             "assets/resources/project-identity-thumbnail.svg" => {
                 include_bytes!("../packs/cell/assets/resources/project-identity-thumbnail.svg")
+            }
+            // sha256: 3880b6b7f72fd0de484cff5d1cec4bfa4b9cf561727fc5bf54292ba9fc85ec41
+            "assets/resources/project-simulation.svg" => {
+                include_bytes!("../packs/cell/assets/resources/project-simulation.svg")
             }
             // sha256: 0777536e38b395aea4bb179423a314e1a1fdb49f879bdfa50f08518fe91b0070
             "assets/resources/scene-3d-16.svg" => {
@@ -791,6 +820,14 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: a32c4b48a35268beefcef513837f7f75908a5b56e32591da048f629b7be79841
             "assets/resources/variants/16/prefab.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/prefab.svg")
+            }
+            // sha256: 7f2b789808ed91c4b8ea02422049284e838de31cfde875d9a7ddf1ab57a305bb
+            "assets/resources/variants/16/project-book.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/project-book.svg")
+            }
+            // sha256: 7688398fb37aaa875f95669b5bce77e983ddc46721ad7e695b97ae65ad38f5e6
+            "assets/resources/variants/16/project-simulation.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/project-simulation.svg")
             }
             // sha256: 96b6644524e6dcfce1e23c83aad5c0609b6a84378ab1a98b531efe178bb8bade
             "assets/resources/variants/16/texture.svg" => {

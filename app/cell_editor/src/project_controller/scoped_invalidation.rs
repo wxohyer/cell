@@ -19,7 +19,11 @@ impl ProjectController {
         &mut self,
         result: &cell_project::ProjectCommandResult,
     ) {
-        let Some(edits) = result.diff.author_edits_without_catalog_changes() else {
+        let changed_assets = if super::project_settings::settings_only_diff(&result.diff) {
+            BTreeSet::new()
+        } else if let Some(edits) = result.diff.author_edits_without_catalog_changes() {
+            edits.keys().copied().collect()
+        } else {
             return;
         };
         if result.status != ProjectCommandStatus::Applied
@@ -33,7 +37,7 @@ impl ProjectController {
         self.verified_author_revisions
             .push_back(VerifiedAuthorRevision {
                 project,
-                changed_assets: edits.keys().copied().collect(),
+                changed_assets,
                 from: result.diff.from_revision,
                 to: result.revision,
             });
@@ -64,7 +68,7 @@ impl ProjectController {
             changed_assets.extend(ticket.changed_assets.iter().copied());
             revision = ticket.to;
         }
-        (revision == to && !changed_assets.is_empty()).then_some(changed_assets)
+        (revision == to).then_some(changed_assets)
     }
 
     /// Reuse only a fully resident view whose author/resource closure is proven

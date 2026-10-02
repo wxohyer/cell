@@ -39,6 +39,35 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn query_project_settings(
+        &self,
+        query: crate::ProjectSettingsQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSettingsView> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("query project settings", e))?;
+            let view = resource
+                .query_project_settings(&self.principal, &query)
+                .await
+                .map_err(|e| {
+                    ProjectSessionPortError::from_command(
+                        "query project settings",
+                        e.code,
+                        e.message,
+                    )
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "query project settings",
+                    "external project generation changed",
+                ));
+            }
+            Ok(view)
+        })
+    }
     fn authorize_asset_views(
         &self,
         project: db::ProjectId,
@@ -783,6 +812,8 @@ impl ProjectSessionCommandPort for WebProjectSession {
             resource.begin_write();
             let mut result = resource.apply_prepared(plan).await;
             resource.finish();
+            self.update_settings_index(&mut result, resource.state())
+                .await;
             if result.status == ProjectCommandStatus::Applied {
                 if let Err(error) = self.generation.publish(result.revision) {
                     // The durable project write has already completed. A failed
@@ -1016,6 +1047,30 @@ pub struct WebProjectSession {
 }
 
 impl WebProjectSession {
+    async fn update_settings_index(
+        &self,
+        result: &mut ProjectCommandResult,
+        state: &ProjectResourceState,
+    ) {
+        if result.status != ProjectCommandStatus::Applied
+            || !result
+                .diff
+                .changes
+                .iter()
+                .any(|change| matches!(change, crate::ProjectChange::ProjectSettingsChanged { .. }))
+        {
+            return;
+        }
+        let mut manifest = self.manifest.clone();
+        manifest.apply_settings(&crate::history::settings::current_settings(state));
+        let refreshed = async { WebProjectIndex::open().await?.upsert(&manifest).await }.await;
+        if let Err(error) = refreshed {
+            result.diagnostics.push(crate::ProjectDiagnostic::new(
+                crate::ProjectErrorCode::OperationFailed,
+                format!("settings were saved; recent-project index refresh failed: {error}"),
+            ));
+        }
+    }
     // Reject session access mode before command preparation or publication, as Desktop does.
     // Resource-level authorization still returns its original PermissionDenied diagnostics.
     fn writable_resource(
@@ -1308,12 +1363,20 @@ impl WebProjectSession {
             command,
         };
         resource.begin_write();
-        let result = resource.execute(&request).await;
+        let mut result = resource.execute(&request).await;
         resource.finish();
+        self.update_settings_index(&mut result, resource.state())
+            .await;
         if result.status == ProjectCommandStatus::Applied {
-            self.generation
-                .publish(result.revision)
-                .map_err(|error| WebProjectError::Browser(js_message(error)))?;
+            if let Err(error) = self.generation.publish(result.revision) {
+                result.diagnostics.push(crate::ProjectDiagnostic::new(
+                    crate::ProjectErrorCode::OperationFailed,
+                    format!(
+                        "project was saved; generation notification failed: {}",
+                        js_message(error)
+                    ),
+                ));
+            }
         }
         Ok(result)
     }

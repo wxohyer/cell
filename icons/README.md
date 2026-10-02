@@ -9,7 +9,7 @@
 EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调提供。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 114 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 118 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -145,3 +145,24 @@ NoVectorRepresentation，不自动转换。包替换后旧文档/几何引用仍
 `cell/editor/event-bound` 使用定位框四角与指针，`cell/editor/event-unbound` 使用加号，
 参照本轮用户提供的UMG事件面板截图绘制。两者是纯图标操作状态，附带16px描边变体，
 由Inspector统一着色；事件本身仍使用已有 `cell/editor/event` 身份。
+
+## 项目设置图标
+
+项目设置导航使用 `cell/editor/project-info`（折角资料页）和
+`cell/editor/project-entry`（进入目标的箭头），分别对应基本信息和项目入口。
+默认 24px 源采用 1.75px 圆角描边，16px 变体采用等效 1.5px 描边；
+均为本项目原创、Cell-owned、Symbolic 图标，颜色由控件主题提供。
+16px 变体只调整描边，不宣称完成逐图光学校正。
+
+项目标记可复用以下四个来源，不覆盖模型、预览或原项目身份缩略图的既有资源：
+
+| 标记 | 稳定引用 | Rust 常量（`cell_icons::builtin` 下） |
+| --- | --- | --- |
+| 立方体 | `cell/resources/model` | `resources::MODEL` |
+| 书本 | `cell/resources/project-book` | `resources::PROJECT_BOOK` |
+| 模拟实验 | `cell/resources/project-simulation` | `resources::PROJECT_SIMULATION` |
+| 演示 | `cell/editor/preview` | `editor::PREVIEW` |
+
+设置页签、项目文件夹与保存继续复用 `cell/editor/settings`、
+`cell/navigation/folder`、`cell/actions/save`。标记是界面展示选择，
+不表示资源类型改变；项目元数据的存储与校验属于项目层。

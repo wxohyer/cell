@@ -54,7 +54,8 @@ impl DesktopProjectWatcher {
     /// A subsequent external edit (even back to the old bytes) remains detectable.
     pub fn acknowledge(&mut self, receipt: &crate::ProjectPublicationReceipt) {
         for (path, hash) in &receipt.paths {
-            if path != ".cell/HEAD.json" && !path.starts_with("Content/") {
+            if path != ".cell/HEAD.json" && path != "project.json" && !path.starts_with("Content/")
+            {
                 continue;
             }
             match hash {

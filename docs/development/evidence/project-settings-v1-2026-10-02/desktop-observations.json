@@ -1,0 +1,19 @@
+{
+  "baseline": "84df3c7716fa2a604cb95afd384874af568d5f2a",
+  "bundle": "/Volumes/App/cell_temp/project-settings-qa/Cell Editor.app",
+  "fixture": "/var/folders/kp/jpwxp06n6773yz8cjp6yhtbm0000gn/T/.tmpAfQ4Tk/blueprint.cell",
+  "native": [
+    "文件 → 项目设置打开工作区页签；仅基本信息和项目入口两项",
+    "输入作者 Cell 项目设置验收，切换分类后草稿保留",
+    "主入口从 Scene 改为 Blueprint，图标从立方体改为书本，Cmd+S后未保存标记消失；磁盘author/icon/entrypoints.main一致",
+    "运行中手改project.json author=外部文件验收 version=1.1.0；刷新显示外改提示，明确载入后表单显示新值",
+    "Cmd+Q退出验收版并重新打开；设置显示书本/外部文件验收/1.1.0，主入口为New Blueprint.blueprint",
+    "点击定位后Project Browser选中New Blueprint.blueprint"
+  ],
+  "visual": "实机2880x1800截图检查页签和字段；持久PNG来自真实Workbench离屏Metal渲染1600x1000，并非桌面窗口截图",
+  "limits": [
+    "未手工操作Web设置页；Chrome测试覆盖Web命令发布和重开",
+    "旧工程兼容不作为首版支持和验收承诺",
+    "Remote设置查询/写入尚不支持"
+  ]
+}

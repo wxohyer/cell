@@ -422,10 +422,18 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
         });
     }
     let id = SystemIdGenerator.generate();
+    let manifest = crate::history::settings::manifest_publication(
+        storage,
+        before_state,
+        after_state,
+        external,
+    )
+    .await?;
+    let manifest_hash = manifest.as_ref().map(|(bytes, _)| BlobId::for_bytes(bytes));
     let prepared = publisher
-        .prepare_checked_with_object_dependencies(
+        .prepare_checked_with_project_manifest(
             id,
-            Some(&head),
+            &head,
             after_revision.value(),
             &crate::publication::readable_json_bytes(&after_state.catalog)?,
             &crate::session_refs::persist_readable_for_epoch(
@@ -439,6 +447,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             &expectations,
             staged_objects,
             &retained_objects,
+            manifest,
         )
         .await?;
     let head = publisher.publish(prepared).await?;
@@ -453,6 +462,9 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             (mutation.path().path().to_owned(), hash)
         })
         .collect::<std::collections::BTreeMap<_, _>>();
+    if let Some(hash) = manifest_hash.or(after_state.catalog.project_manifest_hash) {
+        paths.insert("project.json".into(), Some(hash));
+    }
     for hash in staged_objects.keys() {
         paths.insert(object_path(*hash)?.path().to_owned(), Some(*hash));
     }

@@ -31,6 +31,9 @@ mod relation_publication_tests;
 #[path = "entrypoint.rs"]
 mod entrypoint;
 pub use entrypoint::{ProjectEntrypointPolicy, ProjectEntrypointQuery, ProjectEntrypointView};
+#[path = "settings.rs"]
+pub(crate) mod settings;
+pub use settings::{PROJECT_SETTINGS_EPOCH, ProjectSettingsQuery, ProjectSettingsView};
 #[path = "asset_query.rs"]
 mod asset_query;
 #[path = "author_read.rs"]
@@ -156,7 +159,7 @@ where
 {
     pub async fn create(
         storage: S,
-        state: ProjectResourceState,
+        mut state: ProjectResourceState,
         access_mode: ProjectAccessMode,
         ids: G,
         limits: HistoryLimits,
@@ -168,6 +171,20 @@ where
                     "creating persistent state requires writable access",
                 ),
             ));
+        }
+        let manifest_path = cell_storage::VirtualPath::new(StorageScheme::Project, "project.json")?;
+        match storage.metadata_async(&manifest_path).await {
+            Ok(_) => {
+                let (manifest, _) = settings::read_manifest(&storage, state.catalog.project_id)
+                    .await
+                    .map_err(ProjectResourceSessionError::Command)?;
+                state.catalog.project_metadata = Some(manifest.settings().metadata());
+                state.catalog.project_manifest_hash = Some(db::BlobId::for_bytes(
+                    &crate::publication::readable_json_bytes(&manifest)?,
+                ));
+            }
+            Err(cell_storage::StorageError::NotFound(_)) => {}
+            Err(error) => return Err(error.into()),
         }
         state.validate()?;
         require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
@@ -286,6 +303,9 @@ where
         // hashing its canonical re-serialization would reject every edit as
         // an external modification immediately after opening.
         let mut receipt = crate::ProjectPublicationReceipt::default();
+        if let Some(hash) = published.catalog.project_manifest_hash {
+            receipt.paths.insert("project.json".into(), Some(hash));
+        }
         receipt.head_storage_image = Some(db::BlobId::for_bytes(&head_bytes));
         receipt.paths.insert(
             crate::publication::PROJECT_HEAD_PATH.into(),
@@ -736,6 +756,7 @@ where
                 return self.failure(&request, persistence_error(error.into()));
             }
         };
+        let previous_settings = settings::current_settings(&self.state);
         self.install_state(loaded.state, loaded.revision);
         self.history.clear();
         self.last_publication = match self.authoritative_receipt().await {
@@ -746,6 +767,13 @@ where
             }
         };
         let mut changes = vec![ProjectChange::CheckpointCreated { checkpoint }];
+        let current_settings = settings::current_settings(&self.state);
+        if previous_settings != current_settings {
+            changes.push(ProjectChange::ProjectSettingsChanged {
+                before: previous_settings,
+                after: current_settings,
+            });
+        }
         changes.extend(assets.into_iter().map(|asset| {
             ProjectChange::WorkingCopyChanged {
                 asset,
@@ -1070,6 +1098,7 @@ where
             return self.failure(request, error);
         }
         match request.command {
+            ProjectCommand::UpgradeProjectSettings => self.upgrade_project_settings(request).await,
             ProjectCommand::MigrateDomains { ref assets } => {
                 match self
                     .prepare_domain_migration(request.principal.clone(), assets)
@@ -1110,6 +1139,10 @@ where
         ids: &mut G,
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
         match &request.command {
+            ProjectCommand::UpdateProjectSettings { .. }
+            | ProjectCommand::RefreshProjectSettings { .. } => {
+                self.prepare_settings_change(request, ids).await
+            }
             ProjectCommand::SaveAll => self.prepare_save_all(request, ids),
             ProjectCommand::ExtractDomainArtifact { .. } => {
                 self.prepare_domain_extraction(request, ids).await
@@ -1505,6 +1538,8 @@ where
             .retain_published_history(&self.state)
             .map_err(operation_error)?;
         candidate_state.catalog.updated_at = chrono::Utc::now().max(self.state.catalog.updated_at);
+        self.bind_settings_manifest(&mut candidate_state, external.as_deref())
+            .await?;
         candidate_state.validate().map_err(operation_error)?;
         let evidence = self
             .validate_candidate_relations(
@@ -1569,6 +1604,8 @@ where
             .retain_published_history(&self.state)
             .map_err(operation_error)?;
         candidate_state.catalog.updated_at = chrono::Utc::now().max(self.state.catalog.updated_at);
+        self.bind_settings_manifest(&mut candidate_state, None)
+            .await?;
         candidate_state.validate().map_err(operation_error)?;
         let evidence = self
             .validate_candidate_relations(
@@ -1985,6 +2022,12 @@ where
         change_set: &ProjectChangeSet,
         reverse: bool,
     ) -> Result<(), ProjectCommandError> {
+        for change in change_set.forward_changes() {
+            if let ProjectChange::ProjectSettingsChanged { before, after } = change {
+                self.authorize_settings_main(principal, before.main)?;
+                self.authorize_settings_main(principal, after.main)?;
+            }
+        }
         self.check_reference_changes(principal, change_set, reverse)?;
         for requirement in change_set.requirements_for_history(&self.state.catalog, reverse) {
             self.authorize_requirement(principal, &requirement)?;
@@ -1998,6 +2041,12 @@ where
         change_set: &ProjectChangeSet,
         reverse: bool,
     ) -> Result<(), ProjectCommandError> {
+        for change in change_set.forward_changes() {
+            if let ProjectChange::ProjectSettingsChanged { before, after } = change {
+                self.authorize_settings_main(principal, before.main)?;
+                self.authorize_settings_main(principal, after.main)?;
+            }
+        }
         self.check_reference_changes(principal, change_set, reverse)?;
         for requirement in change_set.authorization_requirements(reverse) {
             self.authorize_requirement(principal, requirement)?;

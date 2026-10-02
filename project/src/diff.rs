@@ -11,6 +11,10 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "change")]
 pub enum ProjectChange {
+    ProjectSettingsChanged {
+        before: db::ProjectSettings,
+        after: db::ProjectSettings,
+    },
     EntryCreated {
         entry: Box<ProjectEntrySnapshot>,
     },

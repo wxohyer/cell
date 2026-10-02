@@ -75,6 +75,44 @@ impl ProjectBrowser {
         true
     }
 
+    /// Reveal a programmatically selected resource without opening its editor.
+    pub fn reveal_selected_entry(&mut self) -> bool {
+        let Some(key) = self
+            .state
+            .selected_entry
+            .as_ref()
+            .map(|entry| entry.entry_key.clone())
+        else {
+            return false;
+        };
+        let Some(index) = self
+            .asset_view()
+            .items
+            .iter()
+            .position(|item| item.key == key)
+        else {
+            return false;
+        };
+        let Some(bounds) = self.asset_view().item_bounds(index) else {
+            return false;
+        };
+        let viewport = self.asset_scroll.viewport_rect();
+        if viewport.height() <= 0. || viewport.width() <= 0. {
+            return false;
+        }
+        let offset = self.asset_scroll.scroll_offset();
+        let delta = if bounds.min.y - offset.y < viewport.min.y {
+            bounds.min.y - offset.y - viewport.min.y
+        } else if bounds.max.y - offset.y > viewport.max.y {
+            bounds.max.y - offset.y - viewport.max.y
+        } else {
+            0.
+        };
+        self.asset_scroll
+            .set_scroll_offset(offset + Vec2::new(0., delta));
+        true
+    }
+
     pub fn go_back(&mut self) -> bool {
         let Some(previous) = self.state.back_stack.pop() else {
             return false;

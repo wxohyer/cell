@@ -107,6 +107,14 @@ impl EditorDocuments {
         dialog.modal = modal;
         self.effect_bindings = Some(dialog);
     }
+
+    /// A utility tab retires author input, but retained records continue to own
+    /// their snapshots and GPU resources until the actual document is closed.
+    pub(crate) fn suspend_author_surface(&mut self) {
+        self.cancel_scene_gestures();
+        self.scene_camera_inertia_active = false;
+        self.active = None;
+    }
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,

@@ -123,6 +123,11 @@ pub struct ResourceCatalog {
     pub schema_version: u32,
     pub project_id: ProjectId,
     pub project_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_metadata: Option<crate::ProjectSettingsMetadata>,
+    /// Exact accepted project.json image. Only the project publication kernel updates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_manifest_hash: Option<crate::BlobId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
@@ -146,6 +151,8 @@ impl ResourceCatalog {
             schema_version: CATALOG_SCHEMA_VERSION,
             project_id,
             project_name: name.into(),
+            project_metadata: None,
+            project_manifest_hash: None,
             created_at: now,
             updated_at: now,
             assets: BTreeMap::new(),

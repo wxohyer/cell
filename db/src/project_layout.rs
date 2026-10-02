@@ -73,10 +73,21 @@ pub struct ProjectManifest {
     pub format_version: u32,
     pub project_id: ProjectId,
     pub name: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default = "crate::project_settings::default_project_icon")]
+    pub icon: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
     pub entrypoints: BTreeMap<String, AssetId>,
+    /// Opaque extension data is round-tripped; settings commands never interpret it.
+    #[serde(default, flatten)]
+    pub extensions: BTreeMap<String, serde_json::Value>,
 }
 
 impl ProjectManifest {
@@ -87,9 +98,14 @@ impl ProjectManifest {
             format_version: PROJECT_FORMAT_VERSION,
             project_id,
             name: name.into(),
+            author: String::new(),
+            description: String::new(),
+            version: String::new(),
+            icon: crate::project_settings::default_project_icon(),
             created_at: now,
             updated_at: now,
             entrypoints: BTreeMap::new(),
+            extensions: BTreeMap::new(),
         }
     }
 
@@ -98,7 +114,37 @@ impl ProjectManifest {
         self.updated_at = Utc::now();
     }
 
+    pub fn settings(&self) -> crate::ProjectSettings {
+        crate::ProjectSettings {
+            name: self.name.clone(),
+            author: self.author.clone(),
+            description: self.description.clone(),
+            version: self.version.clone(),
+            icon: self.icon.clone(),
+            main: self.entrypoints.get("main").copied(),
+        }
+    }
+
+    pub fn apply_settings(&mut self, settings: &crate::ProjectSettings) {
+        self.name.clone_from(&settings.name);
+        self.author.clone_from(&settings.author);
+        self.description.clone_from(&settings.description);
+        self.version.clone_from(&settings.version);
+        self.icon.clone_from(&settings.icon);
+        match settings.main {
+            Some(asset) => {
+                self.entrypoints.insert("main".into(), asset);
+            }
+            None => {
+                self.entrypoints.remove("main");
+            }
+        }
+    }
+
     pub fn validate(&self) -> Result<(), ProjectLayoutError> {
+        self.settings()
+            .validate()
+            .map_err(ProjectLayoutError::InvalidManifest)?;
         if self.format != PROJECT_FORMAT {
             return Err(ProjectLayoutError::UnsupportedFormat(self.format.clone()));
         }

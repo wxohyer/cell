@@ -480,6 +480,12 @@ impl ProjectController {
         mut nodes: Vec<NodeId>,
         primary: Option<NodeId>,
     ) -> ProjectControllerOutcome {
+        if self.author_surface_suspended() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "蓝图作者表面当前未激活",
+            );
+        }
         nodes.sort_unstable();
         nodes.dedup();
         if nodes.iter().any(|id| {

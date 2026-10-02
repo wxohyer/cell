@@ -681,21 +681,31 @@ async fn load_animations(
 mod tests {
     use super::super::tests::{controller_fixture, drain_scene_tasks};
     use super::*;
-    use cell_project::ProjectStoreProvider;
 
     fn legacy_controller_fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join(format!("{name}.cell"));
-        let provider = cell_project::DesktopProjectStoreProvider::with_user_state_root(
-            directory.path().join("state"),
+        // A current product-created project already supports skins. Build a genuine
+        // legacy Catalog instead so import must still request its explicit format barrier.
+        let mut ids = cell_id::SequenceIdGenerator::new(92_800_000);
+        let project = cell_id::IdGeneratorExt::generate::<db::ProjectId>(&mut ids);
+        let workspace =
+            db::ProjectWorkspace::create(&root, db::ProjectManifest::new(project, name)).unwrap();
+        let storage = cell_storage::DesktopFsStorage::builder()
+            .mount(
+                cell_storage::StorageScheme::Project,
+                workspace.layout().resource_storage_root(),
+            )
+            .build()
+            .unwrap();
+        drop(
+            pollster::block_on(db::ResourceRepository::create(
+                storage,
+                cell_id::SequenceIdGenerator::new(92_800_000),
+                name,
+            ))
+            .unwrap(),
         );
-        let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
-            name: name.into(),
-            locator: Some(ProjectLocator::DesktopPath(root.clone())),
-        }))
-        .unwrap();
-        drop(session);
-        drop(provider);
         let mut controller = ProjectController::new();
         let opened = controller.open_project(ProjectSelection::NativePath(
             root.to_string_lossy().into_owned(),
@@ -704,6 +714,12 @@ mod tests {
         assert!(
             outcomes.iter().all(|outcome| outcome.error_code.is_none()),
             "{outcomes:?}"
+        );
+        let head: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join(".cell/HEAD.json")).unwrap()).unwrap();
+        assert_eq!(
+            head["schema_version"], 4,
+            "legacy preview fixture must retain its old format until an explicit migration"
         );
         (directory, controller)
     }

@@ -48,6 +48,8 @@ fn current_main(app: &CellEditor) -> ProjectEntrypointView {
     .unwrap()
 }
 fn select(app: &mut CellEditor, asset: db::AssetId) {
+    app.set_settings_page("entry");
+    pump(app);
     let id = app.project_settings.form.unwrap().choice;
     let (bounds, index) = app
         .declarative
@@ -144,6 +146,37 @@ fn settings_picker_confirms_three_main_types_once_without_saving_dirty_author() 
             "selection is only a Draft"
         );
         let ids = app.project_settings.form.unwrap();
+        let expected_name = app
+            .project_settings
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .assets
+            .iter()
+            .find(|entry| entry.asset == asset)
+            .unwrap()
+            .display_name
+            .clone();
+        let option_label = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(ids.choice, |w| {
+                w.as_any()
+                    .downcast_ref::<Select>()
+                    .unwrap()
+                    .options()
+                    .iter()
+                    .find(|option| option.value() == asset.to_string())
+                    .unwrap()
+                    .label()
+                    .to_owned()
+            })
+            .unwrap();
+        assert_eq!(
+            option_label, expected_name,
+            "root entry names must not repeat their path"
+        );
         let description = app
             .declarative
             .runtime()
@@ -158,8 +191,8 @@ fn settings_picker_confirms_three_main_types_once_without_saving_dirty_author() 
             .unwrap();
         assert!(description.contains(kind), "{kind}: {description}");
         activate(&mut app, ids.apply);
-        settle(&mut app, None);
-        assert!(!app.project_settings.is_open());
+        wait_settings(&mut app);
+        assert!(app.project_settings.is_open());
         let main = current_main(&app);
         assert_eq!(main.entry.unwrap().asset, asset);
         assert_eq!(main.project_revision.value(), rev.value() + 1);
@@ -190,7 +223,7 @@ fn settings_cancel_old_source_and_stale_revision_cannot_change_main() {
     select(&mut app, bp);
     let old = app.project_settings.form.unwrap();
     let before = current_main(&app);
-    activate(&mut app, old.cancel);
+    app.close_project_settings();
     assert_eq!(current_main(&app), before);
     app.open_project_settings().unwrap();
     wait_settings(&mut app);
@@ -209,6 +242,7 @@ fn settings_cancel_old_source_and_stale_revision_cannot_change_main() {
     assert!(
         app.handle_project_settings_action(&UiAction::new(stale.apply, UiActionKind::Activated))
     );
+    wait_settings(&mut app);
     assert_eq!(current_main(&app), after_create);
     assert!(after_create.entry.is_none());
     assert!(app.project_settings.is_open());
@@ -330,7 +364,15 @@ fn readonly_project_settings_are_queryable_but_cannot_apply_main() {
     settle(&mut app, Some(opened));
     app.open_project_settings().unwrap();
     wait_settings(&mut app);
-    select(&mut app, bp);
+    let choice = app.project_settings.form.unwrap().choice;
+    app.handle_project_settings_action(
+        &UiAction::new(choice, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 1,
+                key: Some(UiSelectionKey::Text(bp.to_string())),
+            },
+        ),
+    );
     let form = app.project_settings.form.unwrap();
     assert_eq!(
         app.declarative
@@ -353,11 +395,15 @@ fn metadata_busy_retry_preserves_successful_phase_and_original_revision() {
     app.open_project_settings().unwrap();
     wait_settings(&mut app);
     let snapshot = app.project_settings.snapshot.take().unwrap();
-    let lease = snapshot.lease;
-    let entry = snapshot.entry;
-    app.project_settings.read_progress = Some(ReadProgress::default());
+    let mut lease = snapshot.lease;
+    let entry = current_main(&app);
+    app.project_settings.read_progress = Some(ReadProgress {
+        phase: ReadPhase::Entry,
+        settings: Some(snapshot.settings),
+        ..Default::default()
+    });
     assert!(
-        app.accept_project_settings_read(lease, ReadReply::Entry(entry.clone()))
+        app.accept_project_settings_read(&mut lease, ReadReply::Entry(entry.clone()))
             .unwrap_or_else(|e| panic!("{}", e.message))
             .is_none()
     );
@@ -402,4 +448,361 @@ fn metadata_busy_retry_preserves_successful_phase_and_original_revision() {
     app.close_project_settings();
     assert!(!app.project_settings.needs_frame());
     assert_eq!(current_main(&app), entry);
+}
+
+fn edit_text(app: &mut CellEditor, id: WidgetId, value: &str) {
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: id,
+            action: eui::SemanticsAction::SetValue(value.into()),
+        });
+    pump(app);
+}
+fn request_settings_close(app: &mut CellEditor) {
+    let key = app.project_settings.key.clone().unwrap();
+    let source = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.editor_documents.tabs, |w| {
+            let mut source = None;
+            w.visit_all_children(&mut |child| {
+                if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>()
+                    && tabs
+                        .pages()
+                        .iter()
+                        .any(|page| page.key() == Some(key.as_str()))
+                {
+                    source = Some(child.id());
+                }
+            });
+            source.unwrap()
+        })
+        .unwrap();
+    app.handle_project_settings_action(
+        &UiAction::new(source, UiActionKind::CloseRequested).with_value(UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::Text(key)),
+        }),
+    );
+    pump(app);
+}
+#[test]
+fn project_settings_tab_reuses_draft_and_roundtrips_basic_fields_to_manifest() {
+    let (temp, mut app, bp) = fixture();
+    app.open_project_settings().unwrap();
+    wait_settings(&mut app);
+    let ids = app.project_settings.form.unwrap();
+    let revision = app
+        .project_settings
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .lease
+        .revision;
+    edit_text(&mut app, ids.name, "四冲程课件");
+    edit_text(&mut app, ids.author, "教学团队");
+    edit_text(&mut app, ids.version, "1.2.0");
+    edit_text(&mut app, ids.description, "吸气与压缩\n做功与排气");
+    assert!(app.project_settings.dirty());
+    assert_eq!(
+        current_main(&app).project_revision,
+        revision,
+        "typing must stay a Draft"
+    );
+    app.open_project_settings().unwrap();
+    assert_eq!(app.project_settings.form.unwrap().name, ids.name);
+    assert_eq!(
+        app.project_settings.draft.as_ref().unwrap().author,
+        "教学团队"
+    );
+    let count = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.editor_documents.tabs, |w| {
+            w.as_any()
+                .downcast_ref::<WorkbenchViewGrid>()
+                .unwrap()
+                .snapshot()
+                .groups
+                .iter()
+                .flat_map(|g| &g.view_order)
+                .filter(|key| key.starts_with("project-settings/"))
+                .count()
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+    select(&mut app, bp);
+    activate(&mut app, ids.apply);
+    assert!(
+        app.project_settings.is_open(),
+        "dispatch is not a save receipt"
+    );
+    wait_settings(&mut app);
+    assert!(!app.project_settings.dirty());
+    assert_eq!(
+        app.project_settings.form.unwrap().name,
+        ids.name,
+        "save keeps the live widgets"
+    );
+    let path = temp.path().join("blueprint.cell/project.json");
+    let manifest: db::ProjectManifest =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(manifest.name, "四冲程课件");
+    assert_eq!(manifest.author, "教学团队");
+    assert_eq!(manifest.description, "吸气与压缩\n做功与排气");
+    assert_eq!(manifest.version, "1.2.0");
+    assert_eq!(manifest.entrypoints.get("main"), Some(&bp));
+    assert_eq!(
+        current_main(&app).project_revision.value(),
+        revision.value() + 1
+    );
+    app.set_settings_page("basic");
+    pump(&mut app);
+    edit_text(&mut app, ids.name, "取消这次修改");
+    request_settings_close(&mut app);
+    let cancel = app.project_settings.confirmation.as_ref().unwrap().1.cancel;
+    activate(&mut app, cancel);
+    assert!(app.project_settings.is_open());
+    assert_eq!(
+        app.project_settings.draft.as_ref().unwrap().name,
+        "取消这次修改"
+    );
+    request_settings_close(&mut app);
+    let discard = app
+        .project_settings
+        .confirmation
+        .as_ref()
+        .unwrap()
+        .1
+        .discard;
+    activate(&mut app, discard);
+    assert!(!app.project_settings.is_open());
+    let manifest: db::ProjectManifest =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(manifest.name, "四冲程课件");
+}
+#[test]
+fn external_project_json_refresh_preserves_draft_on_conflict_then_imports_explicitly() {
+    let (temp, mut app, _) = fixture();
+    app.open_project_settings().unwrap();
+    wait_settings(&mut app);
+    let ids = app.project_settings.form.unwrap();
+    edit_text(&mut app, ids.name, "本页草稿");
+    let path = temp.path().join("blueprint.cell/project.json");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    value["name"] = serde_json::json!("外部文件名称");
+    value["author"] = serde_json::json!("外部作者");
+    std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    activate(&mut app, ids.apply);
+    wait_settings(&mut app);
+    assert_eq!(
+        app.project_settings.draft.as_ref().unwrap().name,
+        "本页草稿"
+    );
+    assert!(app.project_settings.stale);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()["name"],
+        "外部文件名称"
+    );
+    activate(&mut app, ids.refresh);
+    let cancel = app.project_settings.confirmation.as_ref().unwrap().1.cancel;
+    activate(&mut app, cancel);
+    assert_eq!(
+        app.project_settings.draft.as_ref().unwrap().name,
+        "本页草稿",
+        "取消刷新确认不能丢弃仍未保存的输入"
+    );
+    assert!(app.project_settings.stale);
+    activate(&mut app, ids.refresh);
+    let reload = app.project_settings.confirmation.as_ref().unwrap().1.save;
+    activate(&mut app, reload);
+    wait_settings(&mut app);
+    assert!(
+        app.project_settings
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .settings
+            .external_settings
+            .is_some()
+    );
+    activate(&mut app, ids.reload);
+    wait_settings(&mut app);
+    assert_eq!(
+        app.project_settings.draft.as_ref().unwrap().name,
+        "外部文件名称"
+    );
+    assert_eq!(
+        app.project_settings.draft.as_ref().unwrap().author,
+        "外部作者"
+    );
+    assert!(!app.project_settings.dirty());
+}
+#[test]
+fn repeated_external_changes_require_a_fresh_query_and_a_new_explicit_acceptance() {
+    for retry_via_reload in [false, true] {
+        let (temp, mut app, _) = fixture();
+        app.open_project_settings().unwrap();
+        wait_settings(&mut app);
+        let ids = app.project_settings.form.unwrap();
+        let baseline = app.project_settings.snapshot.as_ref().unwrap();
+        let original = baseline.settings.settings.clone();
+        let original_revision = baseline.lease.revision;
+        let path = temp.path().join("blueprint.cell/project.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+        manifest["name"] = serde_json::json!("第一次外部修改");
+        std::fs::write(&path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        activate(&mut app, ids.refresh);
+        wait_settings(&mut app);
+        let first_hash = app
+            .project_settings
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .settings
+            .manifest_hash;
+        assert_eq!(app.project_settings.draft.as_ref(), Some(&original));
+        assert!(
+            app.project_settings
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .settings
+                .external_settings
+                .is_some()
+        );
+
+        // A second query over a known external image must still be read-only.
+        activate(&mut app, ids.refresh);
+        wait_settings(&mut app);
+        assert_eq!(app.project_settings.draft.as_ref(), Some(&original));
+        assert_eq!(
+            app.project_settings
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .lease
+                .revision,
+            original_revision
+        );
+
+        // The file changes again after the user reviewed its first hash.
+        manifest["name"] = serde_json::json!("第二次外部修改");
+        std::fs::write(&path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        activate(&mut app, ids.reload);
+        wait_settings(&mut app);
+        assert!(app.project_settings.stale);
+        assert_eq!(app.project_settings.draft.as_ref(), Some(&original));
+
+        // Both the Refresh button and a repeated acceptance of stale evidence
+        // obtain fresh evidence without silently accepting the unseen file.
+        activate(
+            &mut app,
+            if retry_via_reload {
+                ids.reload
+            } else {
+                ids.refresh
+            },
+        );
+        wait_settings(&mut app);
+        let refreshed = app.project_settings.snapshot.as_ref().unwrap();
+        assert!(!app.project_settings.stale);
+        assert_ne!(refreshed.settings.manifest_hash, first_hash);
+        assert_eq!(refreshed.lease.revision, original_revision);
+        assert_eq!(&refreshed.settings.settings, &original);
+        assert_eq!(app.project_settings.draft.as_ref(), Some(&original));
+        assert_eq!(
+            refreshed.settings.external_settings.as_ref().unwrap().name,
+            "第二次外部修改"
+        );
+
+        activate(&mut app, ids.reload);
+        wait_settings(&mut app);
+        let accepted = app.project_settings.snapshot.as_ref().unwrap();
+        assert!(accepted.settings.external_settings.is_none());
+        assert!(accepted.lease.revision > original_revision);
+        assert_eq!(accepted.settings.settings.name, "第二次外部修改");
+        assert!(!app.project_settings.dirty());
+    }
+}
+
+#[test]
+fn settings_tab_preserves_scene_when_switching_and_clean_background_does_not_block_preview() {
+    let (_temp, mut app, _) = fixture();
+    let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
+    open(&mut app, scene);
+    pump(&mut app);
+    let before = app.project_controller.scene_snapshot().unwrap() as *const _;
+    app.open_project_settings().unwrap();
+    wait_settings(&mut app);
+    assert!(app.project_controller.active_document().is_none());
+    assert!(app.project_controller.author_surface_suspended());
+    assert_eq!(
+        app.project_controller.scene_snapshot().unwrap() as *const _,
+        before
+    );
+    open(&mut app, scene);
+    pump(&mut app);
+    assert!(!app.project_controller.author_surface_suspended());
+    assert_eq!(
+        app.project_controller.scene_snapshot().unwrap() as *const _,
+        before
+    );
+    assert!(app.project_settings.is_open());
+    assert_eq!(
+        app.explicit_run_command_enabled(CellEditorCommand::PreviewCurrentResource),
+        Some(true)
+    );
+}
+
+#[test]
+#[ignore = "requires a real GPU; captures the live Workbench settings tab"]
+fn capture_project_settings_tabs_gpu() {
+    let (temp, mut app, _) = fixture();
+    let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
+    app.open_project_settings().unwrap();
+    wait_settings(&mut app);
+    let ids = app.project_settings.form.unwrap();
+    edit_text(&mut app, ids.name, "四冲程内燃机");
+    edit_text(&mut app, ids.author, "Cell 教学工作室");
+    edit_text(&mut app, ids.version, "1.0.0");
+    edit_text(
+        &mut app,
+        ids.description,
+        "通过三维模型、动画与粒子特效，演示内燃机的吸气、压缩、做功与排气过程。",
+    );
+    select(&mut app, scene);
+    activate(&mut app, ids.apply);
+    wait_settings(&mut app);
+    app.with_workbench_mut(|w| {
+        w.set_region_visible(eui_components::WorkbenchRegion::PrimarySideBar, false);
+        w.set_region_visible(eui_components::WorkbenchRegion::SecondarySideBar, false);
+        w.set_region_visible(eui_components::WorkbenchRegion::Panel, false);
+    });
+    app.set_settings_page("basic");
+    pump(&mut app);
+    crate::ui::visual_regression::capture_workbench_page_gpu(
+        &mut app,
+        "/tmp/cell-settings-basic",
+        "Project settings tab: basic info loaded from and saved to project.json.",
+    );
+    app.set_settings_page("entry");
+    pump(&mut app);
+    crate::ui::visual_regression::capture_workbench_page_gpu(
+        &mut app,
+        "/tmp/cell-settings-entry",
+        "The same settings tab: authorized entry resource selection.",
+    );
+    if std::env::var_os("CELL_KEEP_SETTINGS_FIXTURE").is_some() {
+        eprintln!(
+            "Settings acceptance project: {}",
+            temp.keep().join("blueprint.cell").display()
+        );
+    }
 }

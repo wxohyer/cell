@@ -1,15 +1,30 @@
-//! Disposable settings selection over authorized, revision-bound project queries.
+//! A retained project settings tab. The form owns only a disposable Draft;
+//! project.json publication and accepted state belong to ProjectSession.
 use super::*;
+use crate::project_controller::project_settings::{SettingsWrite, SettingsWriteReceipt};
 use cell_project::{
     AuthorizedAssetEntry, ProjectAssetQuery, ProjectEntrypointQuery, ProjectEntrypointView,
-    ProjectRevision, task_host::ProjectTaskHost,
+    ProjectRevision, ProjectSettingsQuery, ProjectSettingsView, task_host::ProjectTaskHost,
 };
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
-use eui::{Button, Label, Select, SelectOption, UiAction};
+use eui::{Button, Label, Select, SelectOption, TextInput, UiAction};
+use eui_components::{WorkbenchView, WorkbenchViewGrid};
+
+#[path = "project_settings/actions.rs"]
+mod actions;
+#[path = "project_settings/read.rs"]
+mod read;
+#[path = "project_settings/view.rs"]
+mod view;
+
 const MAX_CHOICES: usize = 8192;
 thread_local! {
-    static TEMPLATE: ParsedTemplate = ParsedTemplate::parse("cell-editor", "project-settings", 1,
-        include_str!("../../ui/project-settings.eui.xml"), "").expect("valid project settings template");
+    static TEMPLATE: ParsedTemplate = ParsedTemplate::parse("cell-editor", "project-settings", 2,
+        include_str!("../../ui/project-settings.eui.xml"), include_str!("../../ui/project-settings.eui.css"))
+        .expect("valid project settings template");
+    static CONFIRM: ParsedTemplate = ParsedTemplate::parse("cell-editor", "project-settings-confirm", 1,
+        include_str!("../../ui/project-settings-confirm.eui.xml"), include_str!("../../ui/project-settings.eui.css"))
+        .expect("valid settings confirmation template");
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Lease {
@@ -20,30 +35,83 @@ struct Lease {
 }
 struct Snapshot {
     lease: Lease,
-    entry: ProjectEntrypointView,
+    settings: ProjectSettingsView,
     assets: Vec<AuthorizedAssetEntry>,
 }
 #[derive(Clone, Copy)]
 struct FormIds {
+    navigation: WidgetId,
+    pages: WidgetId,
+    heading: WidgetId,
+    subheading: WidgetId,
+    name: WidgetId,
+    author: WidgetId,
+    description: WidgetId,
+    version: WidgetId,
+    icon: WidgetId,
+    icon_preview: WidgetId,
+    project_name: WidgetId,
+    location: WidgetId,
+    project_id: WidgetId,
+    name_error: WidgetId,
     choice: WidgetId,
     kind: WidgetId,
+    path: WidgetId,
+    locate: WidgetId,
+    clear: WidgetId,
     status: WidgetId,
     apply: WidgetId,
     refresh: WidgetId,
+    discard: WidgetId,
+    notice: WidgetId,
+    notice_text: WidgetId,
+    upgrade: WidgetId,
+    reload: WidgetId,
+    upgrade_visible: WidgetId,
+    reload_visible: WidgetId,
+}
+#[derive(Clone, Copy)]
+struct ConfirmIds {
+    save: WidgetId,
+    discard: WidgetId,
     cancel: WidgetId,
+}
+#[derive(Clone, Copy)]
+enum ConfirmIntent {
+    Close,
+    Reload,
+    Upgrade,
+    Command(CellEditorCommand),
+}
+#[derive(Clone, Copy)]
+enum AfterWrite {
+    Close,
+    Command(CellEditorCommand),
+}
+struct PendingWrite {
+    lease: Lease,
+    receipt: SettingsWriteReceipt,
+    submitted: Option<db::ProjectSettings>,
+    after: Option<AfterWrite>,
 }
 #[derive(Clone)]
 enum ReadPhase {
+    Revision,
+    Settings,
     Entry,
     Assets(ProjectAssetQuery),
-    Verify,
+    VerifyEntry,
+    VerifySettings,
 }
 enum ReadReply {
+    Revision(ProjectRevision),
+    Settings(ProjectSettingsView),
     Entry(ProjectEntrypointView),
     Assets(cell_project::ProjectAssetPage),
 }
 struct ReadProgress {
     phase: ReadPhase,
+    settings: Option<ProjectSettingsView>,
     entry: Option<ProjectEntrypointView>,
     assets: Vec<AuthorizedAssetEntry>,
     seen: std::collections::BTreeSet<db::AssetId>,
@@ -53,7 +121,8 @@ struct ReadProgress {
 impl Default for ReadProgress {
     fn default() -> Self {
         Self {
-            phase: ReadPhase::Entry,
+            phase: ReadPhase::Revision,
+            settings: None,
             entry: None,
             assets: Vec::new(),
             seen: Default::default(),
@@ -68,10 +137,7 @@ struct ReadError {
 }
 impl From<&str> for ReadError {
     fn from(message: &str) -> Self {
-        Self {
-            message: message.into(),
-            retryable: false,
-        }
+        message.to_owned().into()
     }
 }
 impl From<String> for ReadError {
@@ -99,20 +165,64 @@ pub(super) struct ProjectSettingsUi {
     read_session: Option<cell_project::ProjectSessionHandle>,
     read_progress: Option<ReadProgress>,
     opened: bool,
+    key: Option<String>,
+    owner: Option<(db::ProjectId, u64)>,
     pending: Option<Lease>,
     snapshot: Option<Snapshot>,
+    draft: Option<db::ProjectSettings>,
+    writing: Option<PendingWrite>,
     form: Option<FormIds>,
     template: Option<TemplateInstance>,
+    confirmation: Option<(ConfirmIntent, ConfirmIds, TemplateInstance)>,
+    status: String,
+    read_failed: bool,
+    stale: bool,
+    tab_dirty: Option<bool>,
+    locate_pending: Option<db::AssetId>,
 }
 impl ProjectSettingsUi {
     pub(super) fn needs_frame(&self) -> bool {
-        self.tasks.is_pending() || self.retry_at.is_some()
+        self.tasks.is_pending()
+            || self.retry_at.is_some()
+            || self.writing.is_some()
+            || self.locate_pending.is_some()
     }
+    #[cfg(test)]
     pub(super) fn is_open(&self) -> bool {
         self.opened
     }
-    pub(super) fn template_output_mut(&mut self) -> Option<&mut eui::BuildOutput> {
-        self.template.as_mut().map(TemplateInstance::output_mut)
+    pub(super) fn dirty(&self) -> bool {
+        self.draft
+            .as_ref()
+            .zip(self.snapshot.as_ref())
+            .is_some_and(|(draft, snapshot)| draft != &snapshot.settings.settings)
+    }
+    pub(super) fn blocks_author_action(&self) -> bool {
+        self.dirty() || self.writing.is_some() || self.confirmation.is_some()
+    }
+    pub(super) fn save_available(&self) -> bool {
+        self.dirty()
+            && self.pending.is_none()
+            && self.writing.is_none()
+            && !self.stale
+            && self.snapshot.as_ref().is_some_and(|s| {
+                !s.settings.requires_upgrade
+                    && s.settings.external_settings.is_none()
+                    && !s.settings.read_only
+            })
+            && self.draft.as_ref().is_some_and(|d| d.validate().is_ok())
+    }
+    pub(super) fn template_outputs_mut(&mut self) -> Vec<&mut eui::BuildOutput> {
+        let mut outputs = self
+            .template
+            .as_mut()
+            .map(TemplateInstance::output_mut)
+            .into_iter()
+            .collect::<Vec<_>>();
+        if let Some((_, _, template)) = self.confirmation.as_mut() {
+            outputs.push(template.output_mut());
+        }
+        outputs
     }
     pub(super) fn set_completion_waker(&self, wake: eui_winit::HostWaker) {
         self.tasks.set_completion_waker(Some(wake));
@@ -127,513 +237,291 @@ fn kind_name(kind: &db::AssetKind) -> &'static str {
     }
 }
 impl CellEditor {
-    fn settings_lease_current(&self, lease: Lease) -> bool {
-        self.project_controller.application_run_source().is_ok_and(
-            |(session, revision, generation)| {
-                session.manifest().project_id == lease.project
-                    && revision == lease.revision
-                    && generation == lease.session
-            },
-        )
-    }
-    fn mount_project_settings_form(&mut self, message: &str) -> Result<(), String> {
-        let mut template = TEMPLATE
-            .with(|parsed| {
-                parsed.instantiate(
-                    &eui::WidgetFactoryRegistry::new(),
-                    &self.declarative.theme(),
-                )
-            })
-            .map_err(|e| e.to_string())?;
-        let id = |name| {
-            template
-                .id(name)
-                .ok_or_else(|| format!("项目设置缺少控件：{name}"))
-        };
-        let ids = FormIds {
-            choice: id("main-choice")?,
-            kind: id("main-kind")?,
-            status: id("main-status")?,
-            apply: id("main-apply")?,
-            refresh: id("main-refresh")?,
-            cancel: id("main-cancel")?,
-        };
-        let root = template.take_root();
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.project_settings_modal,
-            |w| {
-                let modal = w
-                    .as_any_mut()
-                    .downcast_mut::<eui::Modal>()
-                    .expect("project settings modal");
-                modal.set_content(root);
-                modal.set_visible(true);
-            },
-        );
-        self.project_settings.form = Some(ids);
-        self.project_settings.template = Some(template);
-        let options = std::iter::once(SelectOption::new("none", "未设置"))
-            .chain(
-                self.project_settings
-                    .snapshot
-                    .iter()
-                    .flat_map(|s| s.assets.iter())
-                    .map(|a| {
-                        SelectOption::new(
-                            a.asset.to_string(),
-                            format!("{} · {}", a.display_name, a.relative_path.as_str()),
-                        )
-                    }),
-            )
-            .collect();
-        let selected = self.project_settings.snapshot.as_ref().map(|s| {
-            s.entry
-                .entry
-                .as_ref()
-                .and_then(|entry| {
-                    s.assets
-                        .iter()
-                        .position(|a| a.asset == entry.asset)
-                        .map(|i| i + 1)
-                })
-                .unwrap_or(0)
-        });
-        let loaded = self.project_settings.snapshot.is_some();
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(ids.choice, |w| {
-                let select = w.as_any_mut().downcast_mut::<Select>().unwrap();
-                select.set_option_items(options);
-                select.set_selected(selected);
-                select.set_enabled(loaded);
-            });
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(ids.status, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<Label>()
-                    .unwrap()
-                    .set_text(message)
-            });
+    pub(super) fn protect_settings_exit(&mut self) {
+        self.activate_settings_tab();
+        self.project_settings.status = "项目设置尚未保存，请保存或放弃更改后再退出".into();
         self.sync_project_settings_form();
-        Ok(())
+        self.with_workbench_mut(|w| {
+            w.chrome_mut().status_left = "项目设置尚未保存，请先保存或放弃更改".into()
+        });
     }
-    fn sync_project_settings_form(&mut self) {
-        let Some(ids) = self.project_settings.form else {
-            return;
-        };
-        let index = self
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(ids.choice, |w| {
-                w.as_any()
-                    .downcast_ref::<Select>()
-                    .and_then(Select::selected)
-            })
-            .flatten();
-        let (description, enabled) = self
-            .project_settings
-            .snapshot
-            .as_ref()
-            .map(|snapshot| {
-                let current = self.settings_lease_current(snapshot.lease);
-                let selected = index
-                    .and_then(|i| i.checked_sub(1))
-                    .and_then(|i| snapshot.assets.get(i));
-                let changed =
-                    selected.map(|a| a.asset) != snapshot.entry.entry.as_ref().map(|a| a.asset);
-                (
-                    if !current {
-                        "项目已更改，请刷新后重新选择".into()
-                    } else {
-                        selected.map_or("未设置主入口".into(), |a| {
-                            format!("入口类型：{}", kind_name(&a.kind))
-                        })
-                    },
-                    current
-                        && index.is_some()
-                        && changed
-                        && self.project_controller.can_modify_project(),
-                )
-            })
-            .unwrap_or(("正在读取项目入口…".into(), false));
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(ids.kind, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<Label>()
-                    .unwrap()
-                    .set_text(description)
-            });
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(ids.apply, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<Button>()
-                    .unwrap()
-                    .set_enabled(enabled)
-            });
+    fn settings_lease_current(&self, lease: Lease) -> bool {
+        self.project_controller.current_project_id() == Some(lease.project)
+            && self.project_controller.application_session_generation() == lease.session
     }
-    pub(super) fn open_project_settings(&mut self) -> Result<(), String> {
-        if self.author_start_gate() != super::application_run::AuthorStartGate::Ready {
-            return Err("请先确认或取消当前编辑，并等待操作完成".into());
-        }
-        if !self.project_settings.opened
-            && self
-                .declarative
+    pub(super) fn settings_tab_active(&self) -> bool {
+        self.project_settings.key.as_deref().is_some_and(|key| {
+            self.declarative
                 .runtime()
                 .scene()
-                .overlay_manager()
-                .focus_scopes()
-                .next()
-                .is_some()
+                .with_widget(self.editor_documents.tabs, |w| {
+                    w.as_any()
+                        .downcast_ref::<WorkbenchViewGrid>()
+                        .is_some_and(|grid| grid.active_view_key() == Some(key))
+                })
+                .unwrap_or(false)
+        })
+    }
+    pub(super) fn reconcile_project_settings_tab(&mut self) -> bool {
+        if !self.project_settings.opened {
+            return false;
+        }
+        if self
+            .project_settings
+            .owner
+            .is_some_and(|(project, session)| {
+                self.project_controller.current_project_id() != Some(project)
+                    || self.project_controller.application_session_generation() != session
+            })
         {
-            return Err("请先关闭当前弹窗，再打开项目设置".into());
+            self.close_project_settings();
+            return true;
         }
+        if self.settings_tab_active() && !self.project_controller.author_surface_suspended() {
+            self.editor_documents.suspend_author_surface();
+            self.project_controller.suspend_author_surface();
+            self.refresh_scene_ui();
+            self.sync_editor_titlebar();
+            return true;
+        }
+        false
+    }
+    fn activate_settings_tab(&mut self) {
+        let Some(key) = self.project_settings.key.clone() else {
+            return;
+        };
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.editor_documents.tabs,
+            |w| {
+                let grid = w.as_any_mut().downcast_mut::<WorkbenchViewGrid>().unwrap();
+                if let Some(group) = grid
+                    .snapshot()
+                    .groups
+                    .iter()
+                    .find(|g| g.view_order.contains(&key))
+                {
+                    grid.set_active_view(&group.key, &key);
+                }
+            },
+        );
+        self.reconcile_project_settings_tab();
+    }
+    pub(super) fn open_project_settings(&mut self) -> Result<(), String> {
+        if self.project_settings.opened
+            && self.project_settings.owner
+                == self
+                    .project_controller
+                    .current_project_id()
+                    .map(|p| (p, self.project_controller.application_session_generation()))
+        {
+            if !self.settings_tab_active()
+                && self.current_live_gate_without_settings()
+                    != super::application_run::AuthorStartGate::Ready
+            {
+                return Err("请先确认当前编辑并等待操作完成".into());
+            }
+            self.activate_settings_tab();
+            return Ok(());
+        }
+        if self.current_live_gate_without_settings()
+            != super::application_run::AuthorStartGate::Ready
+        {
+            return Err("请先确认或取消当前编辑，并等待操作完成".into());
+        }
+        let (session, generation) = self.project_controller.project_settings_source()?;
+        let project = session.manifest().project_id;
+        self.project_settings.opened = true;
+        self.project_settings.owner = Some((project, generation));
+        self.project_settings.key = Some(format!("project-settings/{project}/{generation}"));
+        self.mount_project_settings_form()?;
+        self.activate_settings_tab();
         if self.project_settings.tasks.is_pending() {
-            return Err("项目设置正在读取，请稍候".into());
+            self.project_settings.status = "等待上一次读取结束…".into();
+            Ok(())
+        } else {
+            self.begin_project_settings_read()
         }
-        let (session, revision, generation) = self.project_controller.application_run_source()?;
-        let sequence = self
+    }
+    fn begin_project_settings_read(&mut self) -> Result<(), String> {
+        if self.project_settings.tasks.is_pending() || self.project_settings.writing.is_some() {
+            return Err("项目设置操作正在进行".into());
+        }
+        let (session, generation) = self.project_controller.project_settings_source()?;
+        self.project_settings.sequence = self
             .project_settings
             .sequence
             .checked_add(1)
             .ok_or("项目设置请求序号已耗尽")?;
-        self.project_settings.sequence = sequence;
         let lease = Lease {
             project: session.manifest().project_id,
-            revision,
+            revision: ProjectRevision::new(0),
             session: generation,
-            sequence,
+            sequence: self.project_settings.sequence,
         };
-        self.project_settings.read_progress = Some(ReadProgress::default());
-        self.project_settings.retries = 0;
-        self.project_settings.retry_at = None;
-        self.project_settings.read_session = Some(session.clone());
-        self.project_settings.opened = true;
-        self.project_settings.snapshot = None;
         self.project_settings.pending = Some(lease);
-        self.mount_project_settings_form("正在读取可用的主入口资源…")?;
+        self.project_settings.read_session = Some(session.clone());
+        self.project_settings.read_progress = Some(ReadProgress::default());
+        self.project_settings.retry_at = None;
+        self.project_settings.retries = 0;
+        self.project_settings.read_failed = false;
+        self.project_settings.status = "正在读取 project.json…".into();
         self.dispatch_project_settings_read(lease, session)
     }
-    fn dispatch_project_settings_read(
-        &mut self,
-        lease: Lease,
-        session: cell_project::ProjectSessionHandle,
-    ) -> Result<(), String> {
-        let phase = self
-            .project_settings
-            .read_progress
-            .as_ref()
-            .ok_or("入口读取已取消")?
-            .phase
-            .clone();
-        self.project_settings
-            .tasks
-            .dispatch(move || async move {
-                // One port call per worker turn: preserve progress instead of replaying a
-                // successful blocking Head read each time the following try-lock is busy.
-                let result = match phase {
-                    ReadPhase::Entry | ReadPhase::Verify => session
-                        .query_entrypoint(ProjectEntrypointQuery {
-                            project: lease.project,
-                            expected_revision: lease.revision,
-                            role: "main".into(),
-                        })
-                        .await
-                        .map(ReadReply::Entry),
-                    ReadPhase::Assets(query) => {
-                        session.query_assets(query).await.map(ReadReply::Assets)
-                    }
-                }
-                .map_err(ReadError::port);
-                (lease, result)
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-    fn accept_project_settings_read(
-        &mut self,
-        lease: Lease,
-        reply: ReadReply,
-    ) -> Result<Option<Snapshot>, ReadError> {
-        let progress = self
-            .project_settings
-            .read_progress
-            .as_mut()
-            .ok_or("入口读取已取消")?;
-        match (&progress.phase, reply) {
-            (ReadPhase::Entry, ReadReply::Entry(entry)) => {
-                if entry.project != lease.project
-                    || entry.project_revision != lease.revision
-                    || entry.role != "main"
-                {
-                    return Err("主入口查询身份已改变".into());
-                }
-                let policy = entry.policy.as_ref().ok_or("项目尚未声明主入口类型")?;
-                let mut query = ProjectAssetQuery::new(lease.project);
-                query.expected_revision = Some(lease.revision);
-                query.limit = 256;
-                query.kinds = policy
-                    .allowed_kinds
-                    .iter()
-                    .filter(|kind| {
-                        matches!(kind, db::AssetKind::Blueprint | db::AssetKind::Scene)
-                            || matches!(kind,db::AssetKind::Custom(name) if name=="ui")
-                    })
-                    .cloned()
-                    .collect();
-                if query.kinds.is_empty() {
-                    return Err("此项目没有可用的主入口类型".into());
-                }
-                progress.entry = Some(entry);
-                progress.phase = ReadPhase::Assets(query);
-                Ok(None)
-            }
-            (ReadPhase::Assets(query), ReadReply::Assets(page)) => {
-                if page.schema_version != cell_project::ASSET_QUERY_SCHEMA_VERSION
-                    || page.project != lease.project
-                    || page.project_revision != lease.revision
-                {
-                    return Err("项目查询版本已改变".into());
-                }
-                progress.pages += 1;
-                if progress.pages > 64 || progress.assets.len() + page.assets.len() > MAX_CHOICES {
-                    return Err("主入口资源列表超出分页预算".into());
-                }
-                for asset in &page.assets {
-                    if !query.kinds.contains(&asset.kind) || !progress.seen.insert(asset.asset) {
-                        return Err("入口查询返回重复或错误类型的资源".into());
-                    }
-                    progress.bytes = progress
-                        .bytes
-                        .saturating_add(128)
-                        .saturating_add(asset.display_name.len())
-                        .saturating_add(asset.relative_path.as_str().len());
-                }
-                if progress.bytes > 4 * 1024 * 1024 {
-                    return Err("主入口资源列表超出显示预算".into());
-                }
-                progress.assets.extend(page.assets);
-                progress.phase = match page.next_cursor {
-                    Some(cursor) => {
-                        if query.cursor.as_ref() == Some(&cursor) {
-                            return Err("入口查询游标未前进".into());
-                        }
-                        let mut query = query.clone();
-                        query.cursor = Some(cursor);
-                        ReadPhase::Assets(query)
-                    }
-                    None => ReadPhase::Verify,
-                };
-                Ok(None)
-            }
-            (ReadPhase::Verify, ReadReply::Entry(entry)) => {
-                if progress.entry.as_ref() != Some(&entry) {
-                    return Err("入口或入口策略已改变，请刷新".into());
-                }
-                if entry.entry.as_ref().is_some_and(|current| {
-                    !progress.assets.iter().any(|a| a.asset == current.asset)
-                }) {
-                    return Err("当前主入口不可用于此项目，请刷新权限后重试".into());
-                }
-                Ok(Some(Snapshot {
-                    lease,
-                    entry,
-                    assets: std::mem::take(&mut progress.assets),
-                }))
-            }
-            _ => Err("入口读取阶段已过期".into()),
-        }
-    }
-    pub(super) fn poll_project_settings(&mut self) -> bool {
-        let lease = self
-            .project_settings
-            .pending
-            .or_else(|| self.project_settings.snapshot.as_ref().map(|s| s.lease));
-        if self.project_settings.opened
-            && lease.is_some_and(|lease| {
-                self.project_controller.current_project_id() != Some(lease.project)
-                    || self.project_controller.application_session_generation() != lease.session
-            })
-        {
-            self.close_project_settings();
-        }
-
-        if self.project_settings.opened
-            && self
-                .project_settings
-                .retry_at
-                .is_some_and(|due| web_time::Instant::now() >= due)
-        {
-            self.project_settings.retry_at = None;
-            if let Some((lease, session)) = self
-                .project_settings
-                .pending
-                .zip(self.project_settings.read_session.clone())
-            {
-                if let Err(error) = self.dispatch_project_settings_read(lease, session) {
-                    self.project_settings.pending = None;
-                    let _ = self.mount_project_settings_form(&error);
-                }
-            }
-        }
-        let Some(completion) = self.project_settings.tasks.poll() else {
-            if self.project_settings.opened {
-                self.sync_project_settings_form();
-            }
-            return false;
-        };
-        let pending = self.project_settings.pending.take();
-        if !self.project_settings.opened {
-            return false;
-        }
-        let result = completion
-            .map_err(|e| ReadError::from(e.to_string()))
-            .and_then(|(lease, result)| {
-                if pending != Some(lease)
-                    || self.project_controller.current_project_id() != Some(lease.project)
-                    || self.project_controller.application_session_generation() != lease.session
-                {
-                    return Err("项目设置读取已过期，请刷新".into());
-                }
-                result
-            });
-        if result.as_ref().is_err_and(|error| error.retryable) && self.project_settings.retries < 8
-        {
-            if let Some(lease) = pending {
-                let delay = 10u64 << self.project_settings.retries.min(4);
-                self.project_settings.retries += 1;
-                self.project_settings.pending = Some(lease);
-                self.project_settings.retry_at =
-                    Some(web_time::Instant::now() + std::time::Duration::from_millis(delay));
-                return true;
-            }
-        }
-        let result = result.and_then(|reply| {
-            self.accept_project_settings_read(pending.ok_or("入口读取已取消")?, reply)
-        });
-        match result {
-            Ok(None) => {
-                self.project_settings.pending = pending;
-                self.project_settings.retry_at = Some(web_time::Instant::now());
-            }
-            Ok(Some(snapshot)) => {
-                self.project_settings.read_progress = None;
-                self.project_settings.read_session = None;
-                self.project_settings.snapshot = Some(snapshot);
-                let message = if self.project_controller.has_project_write_access() {
-                    "选择主入口后点击应用。运行使用已确认的编辑。"
-                } else {
-                    "只读项目：可以查看入口设置，不能应用修改。"
-                };
-                let _ = self.mount_project_settings_form(message);
-            }
-            Err(error) => {
-                self.project_settings.read_progress = None;
-                self.project_settings.read_session = None;
-                self.project_settings.snapshot = None;
-                let _ = self.mount_project_settings_form(&error.message);
-            }
-        }
-        true
-    }
     fn close_project_settings(&mut self) {
+        let was_active = self.settings_tab_active();
+        let mut next = None;
+        if let Some(key) = self.project_settings.key.take() {
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.editor_documents.tabs,
+                |w| {
+                    let grid = w.as_any_mut().downcast_mut::<WorkbenchViewGrid>().unwrap();
+                    grid.close_view(&key);
+                    next = grid.active_view_key().map(str::to_owned);
+                },
+            );
+        }
+        self.hide_settings_confirmation();
         self.project_settings.opened = false;
+        self.project_settings.owner = None;
         self.project_settings.retry_at = None;
         self.project_settings.read_session = None;
         self.project_settings.read_progress = None;
         self.project_settings.pending = None;
         self.project_settings.snapshot = None;
+        self.project_settings.draft = None;
         self.project_settings.form = None;
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.project_settings_modal,
-            |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Modal>()
-                    .unwrap()
-                    .set_visible(false)
-            },
-        );
-    }
-    pub(super) fn handle_project_settings_action(&mut self, action: &UiAction) -> bool {
-        if !self.project_settings.opened {
-            return false;
-        }
-        if action.source == self.ids.project_settings_modal
-            && action.kind == UiActionKind::Dismissed
-        {
-            self.close_project_settings();
-            return true;
-        }
-        let Some(ids) = self.project_settings.form else {
-            return false;
-        };
-        if action.source == ids.choice && action.kind == UiActionKind::SelectionChanged {
-            self.sync_project_settings_form();
-            return true;
-        }
-        if action.kind != UiActionKind::Activated {
-            return false;
-        }
-        if action.source == ids.cancel {
-            self.close_project_settings();
-            return true;
-        }
-        if action.source == ids.refresh {
-            if let Err(error) = self.open_project_settings() {
-                self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+        self.project_settings.template = None;
+        self.project_settings.locate_pending = None;
+        if was_active && let Some(key) = next {
+            let action = UiAction::new(self.editor_documents.tabs, UiActionKind::SelectionChanged)
+                .with_value(UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text(key)),
+                });
+            if let Some(outcome) = self.editor_documents.action(
+                &mut self.declarative,
+                &mut self.project_controller,
+                &action,
+            ) {
+                self.apply_project_outcome(outcome);
             }
-            return true;
         }
-        if action.source != ids.apply {
-            return false;
-        }
-        if self.author_start_gate() != super::application_run::AuthorStartGate::Ready {
-            return true;
+        self.sync_editor_titlebar();
+    }
+    fn save_project_settings(&mut self, after: Option<AfterWrite>) {
+        if self.current_live_gate_without_settings()
+            != super::application_run::AuthorStartGate::Ready
+        {
+            return;
         }
         let Some(snapshot) = self.project_settings.snapshot.as_ref() else {
-            return true;
+            return;
         };
-        let Some(index) = self
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(ids.choice, |w| {
-                w.as_any()
-                    .downcast_ref::<Select>()
-                    .and_then(Select::selected)
-            })
-            .flatten()
-        else {
-            return true;
+        let Some(draft) = self.project_settings.draft.clone() else {
+            return;
         };
-        let asset = if index == 0 {
-            None
-        } else {
-            let Some(asset) = snapshot.assets.get(index - 1) else {
-                return true;
-            };
-            Some(asset.asset)
+        if let Err(error) = draft.validate() {
+            self.project_settings.status = error;
+            self.sync_project_settings_form();
+            return;
+        }
+        if snapshot.settings.requires_upgrade
+            || snapshot.settings.external_settings.is_some()
+            || self.project_settings.stale
+        {
+            self.project_settings.status = "请先处理项目格式或文件变更，再保存设置".into();
+            return;
+        }
+        if !self.project_settings.dirty() {
+            if let Some(after) = after {
+                self.finish_settings_intent(after);
+            }
+            return;
+        }
+        let write = SettingsWrite::Save {
+            settings: draft.clone(),
+            manifest: snapshot.settings.manifest_hash,
         };
-        let lease = snapshot.lease;
-        let outcome = self.project_controller.set_main_entrypoint_at_revision(
+        self.dispatch_settings_write(write, Some(draft), after);
+    }
+    fn dispatch_settings_write(
+        &mut self,
+        write: SettingsWrite,
+        submitted: Option<db::ProjectSettings>,
+        after: Option<AfterWrite>,
+    ) {
+        if self.project_settings.writing.is_some() || self.project_settings.pending.is_some() {
+            return;
+        }
+        let Some(lease) = self.project_settings.snapshot.as_ref().map(|s| s.lease) else {
+            return;
+        };
+        let (outcome, receipt) = self.project_controller.write_project_settings(
             lease.project,
             lease.session,
             lease.revision,
-            asset,
+            write,
         );
-        let accepted = outcome.error_code.is_none();
-        self.apply_project_outcome(outcome);
-        if accepted {
-            self.close_project_settings();
+        if outcome.error_code.is_none() {
+            self.project_settings.writing = Some(PendingWrite {
+                lease,
+                receipt,
+                submitted,
+                after,
+            });
+            self.project_settings.status = "正在保存项目设置…".into();
         } else {
-            self.sync_project_settings_form();
+            self.project_settings.status = outcome.status.clone();
+        }
+        self.apply_project_outcome(outcome);
+        self.sync_project_settings_form();
+    }
+    fn finish_settings_intent(&mut self, after: AfterWrite) {
+        match after {
+            AfterWrite::Close => self.close_project_settings(),
+            AfterWrite::Command(command) => {
+                self.close_project_settings();
+                self.execute_command_id(command.id());
+            }
+        }
+    }
+    fn poll_settings_write(&mut self) -> bool {
+        if self.project_controller.has_pending_operation() {
+            return false;
+        }
+        let Some(write) = self.project_settings.writing.take() else {
+            return false;
+        };
+        let result =
+            write.receipt.lock().unwrap().take().unwrap_or_else(|| {
+                Err("没有收到确切的保存结果，请刷新核对；本次不会自动重试".into())
+            });
+        if !self.settings_lease_current(write.lease) {
+            return true;
+        }
+        match result {
+            Ok(revision) => {
+                if let Some(submitted) = write.submitted
+                    && let Some(snapshot) = self.project_settings.snapshot.as_mut()
+                {
+                    snapshot.settings.settings = submitted.clone();
+                    snapshot.lease.revision = revision;
+                    self.project_settings.draft = Some(submitted);
+                }
+                if let Some(after) = write.after {
+                    self.finish_settings_intent(after);
+                } else {
+                    self.project_settings.draft = None;
+                    if let Err(error) = self.begin_project_settings_read() {
+                        self.project_settings.status = format!("保存已完成，回读失败：{error}");
+                    }
+                }
+            }
+            Err(error) => {
+                self.project_settings.status = format!("{error}；输入已保留，请刷新核对");
+                self.project_settings.stale = true;
+                self.project_settings.read_failed = true;
+            }
         }
         true
     }

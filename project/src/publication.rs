@@ -212,6 +212,77 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             objects,
             retained,
             expected.map_or(4, |head| head.schema_version),
+            false,
+        )
+        .await
+    }
+
+    /// Project-owned metadata publication. Generic domain targets remain Content/CAS only.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn prepare_checked_with_project_manifest(
+        &self,
+        id: ProjectCommitId,
+        expected: &ProjectHead,
+        generation: u64,
+        catalog: &[u8],
+        session: &[u8],
+        mutations: &[StorageMutation],
+        expectations: &BTreeMap<VirtualPath, Option<BlobId>>,
+        objects: &BTreeMap<BlobId, u64>,
+        retained: &BTreeMap<BlobId, u64>,
+        manifest: Option<(Vec<u8>, BlobId)>,
+    ) -> Result<PreparedPublication, ProjectCommitError> {
+        let mut targets = mutations.to_vec();
+        let mut expectations = expectations.clone();
+        let has_manifest = manifest.is_some();
+        if let Some((bytes, before)) = manifest {
+            if expected.schema_version < 14 {
+                return Err(conflict("project settings require epoch 14"));
+            }
+            validate_manifest_image(catalog, session, &bytes)?;
+            let target = path("project.json")?;
+            expectations.insert(target.clone(), Some(before));
+            targets.push(StorageMutation::Write {
+                path: target,
+                bytes,
+            });
+        }
+        self.prepare_checked_at_epoch(
+            id,
+            Some(expected),
+            generation,
+            catalog,
+            session,
+            &targets,
+            &expectations,
+            objects,
+            retained,
+            expected.schema_version,
+            has_manifest,
+        )
+        .await
+    }
+
+    pub(crate) async fn prepare_initial_settings(
+        &self,
+        id: ProjectCommitId,
+        generation: u64,
+        catalog: &[u8],
+        session: &[u8],
+        mutations: &[StorageMutation],
+    ) -> Result<PreparedPublication, ProjectCommitError> {
+        self.prepare_checked_at_epoch(
+            id,
+            None,
+            generation,
+            catalog,
+            session,
+            mutations,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            14,
+            false,
         )
         .await
     }
@@ -229,8 +300,9 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         objects: &BTreeMap<BlobId, u64>,
         retained: &BTreeMap<BlobId, u64>,
         epoch: u32,
+        project_manifest: bool,
     ) -> Result<PreparedPublication, ProjectCommitError> {
-        if !(2..=13).contains(&epoch) || expected.is_some_and(|head| epoch < head.schema_version) {
+        if !(2..=14).contains(&epoch) || expected.is_some_and(|head| epoch < head.schema_version) {
             return Err(conflict("unsupported or decreasing publication epoch"));
         }
         if objects.len() > 4096 || objects.values().any(|len| *len > MAX_IMPORTED_OBJECT_BYTES) {
@@ -268,7 +340,10 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         for mutation in mutations {
             let target = mutation.path();
             // Publication metadata can only be written by this kernel. Domain callers publish Content/objects.
-            if !valid_target(target) || !unique.insert(target.clone()) {
+            if !(valid_target(target)
+                || (project_manifest && epoch >= 14 && target == &path("project.json")?))
+                || !unique.insert(target.clone())
+            {
                 return Err(conflict("invalid or duplicate publication target"));
             }
             let before = match self.optional(target).await? {
@@ -392,7 +467,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         epoch: u32,
     ) -> Result<PreparedPublication, ProjectCommitError> {
         let epoch = epoch.max(expected.schema_version);
-        if !(3..=13).contains(&epoch) {
+        if !(3..=14).contains(&epoch) {
             return Err(conflict("unsupported format barrier epoch"));
         }
         let ready = if self.has_journal(id).await? {
@@ -411,6 +486,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 &BTreeMap::new(),
                 &BTreeMap::new(),
                 epoch,
+                false,
             )
             .await?
         };
@@ -733,7 +809,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     fn validate_head(&self, head: &ProjectHead) -> Result<(), ProjectCommitError> {
-        if !(2..=13).contains(&head.schema_version) {
+        if !(2..=14).contains(&head.schema_version) {
             return Err(conflict("unsupported Head schema"));
         }
         Ok(())
@@ -757,7 +833,14 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         }
         let mut paths = BTreeSet::new();
         for target in &journal.targets {
-            if !valid_target(&target.path) || !paths.insert(&target.path) {
+            if !(valid_target(&target.path)
+                || (journal.after.schema_version >= 14
+                    && target.path == path("project.json")?
+                    && target.after.is_some()
+                    && target.immutable_bytes.is_none()
+                    && !target.existing_only))
+                || !paths.insert(&target.path)
+            {
                 return Err(conflict("invalid journal target"));
             }
             if target.existing_only && target.immutable_bytes.is_none() {
@@ -804,6 +887,13 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
     async fn verify_targets(&self, journal: &Journal) -> Result<(), ProjectCommitError> {
         for target in &journal.targets {
+            if target.path == path("project.json")? {
+                validate_manifest_image(
+                    &self.object(journal.after.catalog_hash).await?,
+                    &self.object(journal.after.session_hash).await?,
+                    &self.target_after_bytes(target).await?,
+                )?;
+            }
             self.verify_target(target).await?;
         }
         Ok(())
@@ -1071,6 +1161,35 @@ fn incomplete(id: ProjectCommitId, error: ProjectCommitError) -> ProjectCommitEr
 fn valid_target(path: &VirtualPath) -> bool {
     path.scheme() == StorageScheme::Project
         && (path.path().starts_with("Content/") || path.path().starts_with(".cell/objects/"))
+}
+
+fn validate_manifest_image(
+    catalog: &[u8],
+    session: &[u8],
+    bytes: &[u8],
+) -> Result<(), ProjectCommitError> {
+    if bytes.len() > 64 * 1024 {
+        return Err(conflict("project manifest exceeds budget"));
+    }
+    let catalog: db::ResourceCatalog = serde_json::from_slice(catalog)?;
+    let manifest: db::ProjectManifest = serde_json::from_slice(bytes)?;
+    manifest
+        .validate()
+        .map_err(|error| conflict(&error.to_string()))?;
+    let session: serde_json::Value = serde_json::from_slice(session)?;
+    let entries: BTreeMap<String, db::AssetId> =
+        serde_json::from_value(session["entrypoints"].clone())?;
+    if manifest.project_id != catalog.project_id
+        || manifest.name != catalog.project_name
+        || manifest.settings().metadata() != catalog.project_metadata.unwrap_or_default()
+        || manifest.entrypoints != entries
+        || catalog.project_manifest_hash != Some(BlobId::for_bytes(bytes))
+    {
+        return Err(conflict(
+            "project manifest differs from the candidate authority",
+        ));
+    }
+    Ok(())
 }
 mod virtual_path_serde {
     use super::*;

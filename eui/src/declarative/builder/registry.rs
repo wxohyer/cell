@@ -961,6 +961,7 @@ impl WidgetFactoryRegistry {
             &[
                 "text",
                 "placeholder",
+                "multiline",
                 "disabled",
                 "read-only",
                 "readonly",

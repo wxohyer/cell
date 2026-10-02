@@ -1,0 +1,9 @@
+<SizeBox width="460" height="230" padding="0"><VBox padding="20" spacing="16">
+  <Label id="settings-confirm-title" class="ps-section" text="项目设置尚未保存"/>
+  <Typography id="settings-confirm-message" class="ps-field-label" variant="paragraph" text="保存更改后关闭，或放弃本次输入。"/>
+  <HBox spacing="8">
+    <Button id="settings-confirm-save" class="ps-button ps-primary" text="保存并继续"/>
+    <Visibility id="settings-confirm-discard-visible"><Button id="settings-confirm-discard" class="ps-button" text="放弃并继续"/></Visibility>
+    <Button id="settings-confirm-cancel" class="ps-button" text="取消"/>
+  </HBox>
+</VBox></SizeBox>

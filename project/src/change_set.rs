@@ -121,6 +121,16 @@ impl ProjectChangeSet {
             .union(&after.folders)
             .cloned()
             .collect::<Vec<_>>();
+        if before.catalog.project_name != after.catalog.project_name
+            || before.catalog.project_metadata != after.catalog.project_metadata
+        {
+            operations.push(ProjectResourceOperation::SetProjectMetadata {
+                before_name: before.catalog.project_name.clone(),
+                after_name: after.catalog.project_name.clone(),
+                before: before.catalog.project_metadata.clone(),
+                after: after.catalog.project_metadata.clone(),
+            });
+        }
         for path in folder_paths {
             let before_present = before.folders.contains(&path);
             let after_present = after.folders.contains(&path);
@@ -314,12 +324,47 @@ impl ProjectChangeSet {
         } else {
             &self.capability
         };
-        crate::authorization::requirements(
+        let mut requirements = crate::authorization::requirements(
             catalog,
             self.operations.operations(),
             capability,
             reverse,
-        )
+        );
+        requirements.extend(self.settings_read_requirements(catalog));
+        requirements.sort();
+        requirements.dedup();
+        requirements
+    }
+
+    fn settings_read_requirements(
+        &self,
+        catalog: &db::ResourceCatalog,
+    ) -> Vec<crate::AuthorizationRequirement> {
+        self.forward_changes
+            .iter()
+            .filter_map(|change| match change {
+                ProjectChange::ProjectSettingsChanged { before, after } => {
+                    Some((before.main, after.main))
+                }
+                _ => None,
+            })
+            .flat_map(|(before, after)| before.into_iter().chain(after))
+            .map(|asset| crate::AuthorizationRequirement::asset(catalog, "asset.view", asset))
+            .collect()
+    }
+
+    /// Settings carry the complete main reference even when only an informational field
+    /// changes. Retain that read obligation in prepare/apply and both history directions.
+    pub(crate) fn with_settings_read_requirements(mut self, catalog: &db::ResourceCatalog) -> Self {
+        let requirements = self.settings_read_requirements(catalog);
+        self.forward_requirements
+            .extend(requirements.iter().cloned());
+        self.reverse_requirements.extend(requirements);
+        self.forward_requirements.sort();
+        self.forward_requirements.dedup();
+        self.reverse_requirements.sort();
+        self.reverse_requirements.dedup();
+        self
     }
     pub(crate) fn with_semantic_mapping(
         mut self,

@@ -89,6 +89,13 @@ pub(crate) async fn load<S: AsyncStorage>(
     {
         return Err(conflict("draft references require Head epoch 4"));
     }
+    let settings_catalog: ResourceCatalog = serde_json::from_slice(&catalog)?;
+    if head.schema_version < crate::PROJECT_SETTINGS_EPOCH
+        && (settings_catalog.project_metadata.is_some()
+            || settings_catalog.project_manifest_hash.is_some())
+    {
+        return Err(conflict("accepted project settings require Head epoch 14"));
+    }
     crate::session_refs::decode(storage, head.generation, &catalog, &session).await
 }
 pub(crate) fn decode_state(
@@ -432,16 +439,28 @@ async fn resume<S: AsyncStorage>(storage: &S) -> Result<(), ProjectCommitError> 
             intent.commit_id.as_raw()
         );
         if read_optional(storage, &journal).await?.is_none() {
-            publisher
-                .prepare(
-                    intent.commit_id,
-                    None,
-                    intent.generation,
-                    &catalog,
-                    &session,
-                    &content,
-                )
-                .await?;
+            if decoded.state.catalog.project_metadata.is_some() {
+                publisher
+                    .prepare_initial_settings(
+                        intent.commit_id,
+                        intent.generation,
+                        &catalog,
+                        &session,
+                        &content,
+                    )
+                    .await?;
+            } else {
+                publisher
+                    .prepare(
+                        intent.commit_id,
+                        None,
+                        intent.generation,
+                        &catalog,
+                        &session,
+                        &content,
+                    )
+                    .await?;
+            }
         }
         // Old readers must reject before any new-format state becomes writable.
         for mutation in &barriers {

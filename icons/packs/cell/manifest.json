@@ -3628,6 +3628,138 @@
           }
         }
       ]
+    },
+    {
+      "name": "editor/project-info",
+      "category": "editor",
+      "tags": [
+        "project",
+        "settings",
+        "information",
+        "metadata"
+      ],
+      "description": "Project information: a folded document with metadata lines",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/project-info.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/project-info.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/project-entry",
+      "category": "editor",
+      "tags": [
+        "project",
+        "settings",
+        "entry",
+        "launch"
+      ],
+      "description": "Project entry: an arrow entering the launch destination",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/project-entry.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/project-entry.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/project-book",
+      "category": "resources",
+      "tags": [
+        "project",
+        "marker",
+        "book",
+        "lesson"
+      ],
+      "description": "Project marker for books, lessons and learning content",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/project-book.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/project-book.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/project-simulation",
+      "category": "resources",
+      "tags": [
+        "project",
+        "marker",
+        "simulation",
+        "experiment"
+      ],
+      "description": "Project marker for experiments and simulations",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/project-simulation.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/project-simulation.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
     }
   ]
 }

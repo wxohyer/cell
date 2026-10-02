@@ -29,6 +29,9 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
 
 ## 当前入口
 
+- [项目设置与 Manifest 双向适配](docs/project-settings.md)：基本信息和主入口通过一条
+  `UpdateProjectSettings` 原子发布；显式接收 project.json 外改，旧工程显式升级 epoch 14。
+
 - `ProjectCommand::ExtractDomainArtifact`：由领域 Adapter 准备不可改写的双资源提取候选，
   一次事务创建新资源并更新来源宿主。宿主已保存镜像与当前作者镜像分别保留，完整来源
   读取和创建权限在发布前复核；Undo/Redo 复用已分配身份。领域地址迁移映射由 Preview
@@ -210,8 +213,9 @@ Deserialize 或 Clone。准备不写盘，应用保留备份并归档旧历史�
 组合根可通过 `configure_domain_adapter` 更新缓存本地 Session 的正式领域配置。
 这是可信 Host 注册端口，未对作者 Command 开放；它只使 prepared 失效，不改作者正文、
 已发布 Revision 或历史。远程不支持时明确拒绝，不由客户端替代服务端规则。
-当前 Head 读取支持 2–8；内嵌行为要求 8。通用新建默认仍为 4，Cell Editor 对其新建的
-空项目通过上述正式端口初始化到 8，已有项目保持显式迁移。
+当前 Head 读取支持 2–14；内嵌行为要求至少 8，项目设置镜像要求 14。
+Desktop/Web 的新建项目直接初始化到 14；已存在的旧项目仍保持显式迁移，不因打开或
+查看设置而升级。旧格式兼容、升级屏障和 Manifest 双向适配见[项目设置协议](docs/project-settings.md)。
 
 ```bash
 cargo test -p cell_project

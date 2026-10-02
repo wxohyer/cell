@@ -1,14 +1,90 @@
-<SizeBox width="540" height="320" padding="0">
-  <VBox padding="20" spacing="12">
-    <Label text="项目设置"/>
-    <Label text="主入口"/>
-    <Select id="main-choice"/>
-    <Label id="main-kind" text="正在读取…"/>
-    <Label id="main-status" text="运行项目将从主入口启动；使用已确认的编辑。"/>
-    <HBox spacing="8">
-      <Button id="main-apply" text="应用" on-click="main-apply"/>
-      <Button id="main-refresh" text="刷新" on-click="main-refresh"/>
-      <Button id="main-cancel" text="取消" on-click="main-cancel"/>
-    </HBox>
-  </VBox>
-</SizeBox>
+<DockPanel id="project-settings-page" class="ps-page" padding="0">
+  <Bottom size="58">
+    <Frame class="ps-footer"><DockPanel padding="12 10">
+      <Right size="240"><HBox spacing="8" padding="0">
+        <Button id="settings-discard" class="ps-button" text="放弃更改"/>
+        <Button id="settings-save" class="ps-button ps-primary" text="保存设置" icon-ref="cell/actions/save"/>
+      </HBox></Right>
+      <Center><Label id="settings-status" class="ps-caption ps-status" text="正在读取 project.json…"/></Center>
+    </DockPanel></Frame>
+  </Bottom>
+  <Left size="184">
+    <Frame class="ps-sidebar"><DockPanel padding="10 12">
+      <Top size="36"><Label class="ps-nav-title" text="项目设置"/></Top>
+      <Bottom size="44"><Label id="settings-project-name" class="ps-caption" text="当前项目"/></Bottom>
+      <Center><TreeView id="settings-navigation" class="ps-tree">
+        <TreeNode key="project" label="项目" expanded="true" icon-ref="cell/navigation/folder">
+          <TreeNode key="basic" label="基本信息" icon-ref="cell/editor/project-info"/>
+          <TreeNode key="entry" label="项目入口" icon-ref="cell/editor/project-entry"/>
+        </TreeNode>
+      </TreeView></Center>
+    </DockPanel></Frame>
+  </Left>
+  <Center><VBox padding="0" spacing="0">
+    <SizeBox height="86" padding="0" slot-cross-align="stretch"><VBox padding="22 16" spacing="8">
+      <SizeBox height="30" padding="0" slot-cross-align="stretch"><AnchorPanel><Label id="settings-heading" class="ps-heading" text="基本信息" slot-x="point(0, 0px)" slot-y="point(0, 0px)"/><Button id="settings-refresh" class="ps-button" text="刷新" icon-ref="cell/navigation/refresh" slot-x="point(1, -84px)" slot-y="point(0, 0px)" slot-width="84px" slot-height="28px"/></AnchorPanel></SizeBox>
+      <Label id="settings-subheading" class="ps-caption" text="用于项目识别与展示，可随时修改。"/>
+    </VBox></SizeBox>
+    <Visibility id="settings-notice-visible" state="collapsed" slot-cross-align="stretch">
+      <VBox id="settings-notice" padding="22 6" spacing="6">
+        <Typography id="settings-notice-text" class="ps-caption" variant="paragraph"/>
+        <HBox spacing="8"><Visibility id="settings-upgrade-visible" state="collapsed"><Button id="settings-upgrade" class="ps-button" text="升级项目格式"/></Visibility><Visibility id="settings-reload-visible" state="collapsed"><Button id="settings-reload" class="ps-button" text="载入文件更改"/></Visibility></HBox>
+      </VBox>
+    </Visibility>
+    <ScrollView class="ps-scroll" horizontal-scroll="false" padding="0" slot-grow="1" slot-cross-align="stretch">
+      <SizeBox max-width="860" padding="0"><TabView id="settings-pages" class="ps-pages" tab-bar="hidden" selected-key="basic">
+        <Tab key="basic" title="基本信息"><VBox class="ps-form" padding="22 10" spacing="12">
+          <Label class="ps-section" text="项目资料"/>
+          <SizeBox height="78" padding="0" slot-cross-align="stretch"><AnchorPanel>
+            <Frame class="ps-icon-frame" slot-x="point(0, 96px)" slot-y="point(0, 4px)" slot-width="64px" slot-height="64px"><Icon id="settings-icon-preview" icon-ref="cell/resources/model" class="ps-project-icon"/></Frame>
+            <Label class="ps-caption" text="项目图标" slot-x="point(0, 178px)" slot-y="point(0, 6px)"/>
+            <SizeBox height="32" padding="0" slot-x="stretch(0, 1, 178px, 0)" slot-y="point(0, 30px)"><Select id="settings-icon" class="ps-select">
+              <Option value="cube" label="立方体"/><Option value="book" label="书本"/>
+              <Option value="simulation" label="实验"/><Option value="presentation" label="演示"/>
+            </Select></SizeBox>
+          </AnchorPanel></SizeBox>
+          <SizeBox height="56" padding="0" slot-cross-align="stretch"><AnchorPanel>
+            <Label class="ps-field-label" text="项目名称 *" slot-x="point(0, 0px)" slot-y="point(0, 9px)"/>
+            <TextInput id="settings-name" class="ps-input" placeholder="项目名称" slot-x="stretch(0, 1, 96px, 0)" slot-y="point(0, 0px)" slot-height="34px"/>
+            <Label id="settings-name-error" class="ps-error" slot-x="point(0, 96px)" slot-y="point(0, 38px)"/>
+          </AnchorPanel></SizeBox>
+          <SizeBox height="34" padding="0" slot-cross-align="stretch"><AnchorPanel>
+            <Label class="ps-field-label" text="作者" slot-x="point(0, 0px)" slot-y="point(0, 9px)"/>
+            <TextInput id="settings-author" class="ps-input" placeholder="作者或团队名称" slot-x="stretch(0, 1, 96px, 0)" slot-y="stretch(0, 1, 0, 0)"/>
+          </AnchorPanel></SizeBox>
+          <SizeBox height="52" padding="0" slot-cross-align="stretch"><AnchorPanel>
+            <Label class="ps-field-label" text="版本号" slot-x="point(0, 0px)" slot-y="point(0, 9px)"/>
+            <TextInput id="settings-version" class="ps-input" placeholder="例如 1.0.0" slot-x="stretch(0, 1, 96px, 0)" slot-y="point(0, 0px)" slot-height="34px"/>
+            <Label class="ps-caption" text="用于区分项目发布版本" slot-x="point(0, 96px)" slot-y="point(0, 38px)"/>
+          </AnchorPanel></SizeBox>
+          <SizeBox height="104" padding="0" slot-cross-align="stretch"><AnchorPanel>
+            <Label class="ps-field-label" text="项目描述" slot-x="point(0, 0px)" slot-y="point(0, 9px)"/>
+            <TextInput id="settings-description" class="ps-input" multiline="true" placeholder="简要描述项目的用途与内容" slot-x="stretch(0, 1, 96px, 0)" slot-y="stretch(0, 1, 0, 0)"/>
+          </AnchorPanel></SizeBox>
+          <Label class="ps-section" text="项目信息"/>
+          <Label class="ps-field-label" text="项目位置"/>
+          <TextInput id="settings-location" class="ps-readonly" readonly="true"/>
+          <Label class="ps-field-label" text="项目标识"/>
+          <TextInput id="settings-project-id" class="ps-readonly" readonly="true"/>
+          <Label class="ps-caption" text="项目标识用于资源引用，创建后保持不变。"/>
+        </VBox></Tab>
+        <Tab key="entry" title="项目入口"><VBox class="ps-form" padding="22 10" spacing="14">
+          <Label class="ps-section" text="主入口"/>
+          <Label class="ps-field-label" text="入口资源"/>
+          <Select id="main-choice" class="ps-entry-select" show-search="true" placeholder="选择场景、界面或蓝图…"/>
+          <Label id="main-kind" class="ps-field-label" text="未设置主入口"/>
+          <Label id="main-path" class="ps-caption"/>
+          <Label class="ps-caption" text="支持场景、界面或蓝图，类型由资源自动识别。"/>
+          <Button id="main-locate" class="ps-link" text="在资源浏览器中定位" icon-ref="cell/navigation/folder"/>
+          <Label class="ps-section" text="启动行为"/>
+          <Label class="ps-field-label" text="启动方式        从主入口启动"/>
+          <Label class="ps-field-label" text="运行内容        使用已确认的编辑"/>
+          <Label class="ps-caption" text="切换编辑器标签页不会改变项目入口。"/>
+          <Label class="ps-caption" text="预览当前资源与运行项目相互独立。"/>
+          <Button id="main-clear" class="ps-link" text="清空主入口"/>
+          <Label class="ps-caption" text="清空后需重新指定入口才能运行项目。"/>
+        </VBox></Tab>
+      </TabView></SizeBox>
+    </ScrollView>
+  </VBox></Center>
+</DockPanel>

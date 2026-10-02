@@ -12,6 +12,17 @@ cell_id::define_id!(pub struct ProjectCommandId("projectcmd"));
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "command")]
 pub enum ProjectCommand {
+    /// One reversible publication for project information and its main entrypoint.
+    UpdateProjectSettings {
+        settings: db::ProjectSettings,
+        expected_manifest: db::BlobId,
+    },
+    /// Explicitly accept the exact external project.json image into the project authority.
+    RefreshProjectSettings {
+        expected_manifest: db::BlobId,
+    },
+    /// Explicit migration barrier; never performed implicitly by settings save.
+    UpgradeProjectSettings,
     CreateFolder {
         parent: ProjectEntryRef,
         name: String,

@@ -36,6 +36,13 @@ impl CellEditor {
         self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
     }
     pub(super) fn current_live_gate(&self) -> AuthorStartGate {
+        match self.current_live_gate_without_settings() {
+            AuthorStartGate::Pending => AuthorStartGate::Pending,
+            _ if self.project_settings.blocks_author_action() => AuthorStartGate::DraftActive,
+            gate => gate,
+        }
+    }
+    pub(super) fn current_live_gate_without_settings(&self) -> AuthorStartGate {
         if self.project_controller.has_pending_author_operation() {
             return AuthorStartGate::Pending;
         }
@@ -160,7 +167,7 @@ impl CellEditor {
         }) {
             return Err("请先关闭当前编辑对话框，再启动运行".into());
         }
-        if self.project_settings.is_open() {
+        if self.project_settings.blocks_author_action() {
             return Err("请先完成或取消项目设置，再运行".into());
         }
         match self.author_start_gate() {

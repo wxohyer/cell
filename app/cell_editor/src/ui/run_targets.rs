@@ -16,7 +16,7 @@ impl CellEditor {
             return Err("请先显示当前资源的编辑区".into());
         }
 
-        if self.project_settings.is_open() {
+        if self.project_settings.blocks_author_action() {
             return Err("请先完成或关闭项目设置".into());
         }
         match self.author_start_gate() {

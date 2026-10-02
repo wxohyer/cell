@@ -10,6 +10,8 @@
 
 当前产品：
 
+- [Cell 项目设置页面](cell-editor-project-settings/README.md)
+
 - [Cell 编辑器家族概念稿](cell-editor-family/README.md)
 - [Cell Blueprint 编辑器](cell-blueprint/README.md)
 - [Cell EUI Console](cell-eui-console/README.md)

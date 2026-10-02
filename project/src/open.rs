@@ -36,6 +36,39 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn query_project_settings(
+        &self,
+        query: crate::ProjectSettingsQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSettingsView> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .as_ref()
+                .ok_or_else(|| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Unsupported,
+                        "query project settings",
+                        "unmanaged project has no settings session",
+                    )
+                })?
+                .lock()
+                .map_err(|_| {
+                    desktop_port_error(
+                        "query project settings",
+                        DesktopProjectCommandError::Poisoned,
+                    )
+                })?;
+            pollster::block_on(resource.query_project_settings(&self.principal, &query)).map_err(
+                |e| {
+                    ProjectSessionPortError::from_command(
+                        "query project settings",
+                        e.code,
+                        e.message,
+                    )
+                },
+            )
+        })
+    }
     fn authorize_asset_views(
         &self,
         project: db::ProjectId,
@@ -863,7 +896,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         expected_revision: ProjectRevision,
     ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
         Box::pin(async move {
-            self.ensure_discovery_write_ready()
+            self.ensure_settings_write_ready(&command)
                 .map_err(|e| desktop_port_error("prepare command", e))?;
             let resource = self
                 .resource
@@ -896,9 +929,9 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         plan: crate::ProjectPreparedCommand,
     ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
         Box::pin(async move {
-            self.ensure_discovery_write_ready()
-                .map_err(|e| desktop_port_error("apply prepared command", e))?;
             let plan = plan.into_local()?;
+            self.ensure_settings_write_ready(&plan.request.command)
+                .map_err(|e| desktop_port_error("apply prepared command", e))?;
             if plan.request.principal != self.principal {
                 return Err(ProjectSessionPortError::new(
                     ProjectSessionErrorCode::PermissionDenied,
@@ -1139,6 +1172,42 @@ impl DesktopProjectSession {
             return Err(DesktopProjectCommandError::ExternalChangesPending(external));
         }
         Ok(())
+    }
+
+    fn ensure_settings_write_ready(
+        &self,
+        command: &ProjectCommand,
+    ) -> Result<(), DesktopProjectCommandError> {
+        if !matches!(
+            command,
+            ProjectCommand::RefreshProjectSettings { .. } | ProjectCommand::UpgradeProjectSettings
+        ) {
+            return self.ensure_discovery_write_ready();
+        }
+        // Only the exact Manifest candidate may pass. Unrelated external files remain blocked.
+        let resource = self
+            .import_resource("project settings", false)
+            .map_err(|e| {
+                DesktopProjectCommandError::Command(crate::ProjectCommandError::new(
+                    crate::ProjectErrorCode::PermissionDenied,
+                    e.to_string(),
+                ))
+            })?;
+        let pending = self
+            .external
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?
+            .poll(resource.has_uncommitted_changes())?;
+        match &pending {
+            ProjectExternalChangeState::Unchanged => Ok(()),
+            ProjectExternalChangeState::ReloadAvailable { paths }
+            | ProjectExternalChangeState::Conflict { paths }
+                if paths.iter().all(|p| p == "project.json") =>
+            {
+                Ok(())
+            }
+            _ => Err(DesktopProjectCommandError::ExternalChangesPending(pending)),
+        }
     }
 
     pub async fn open(
@@ -1458,7 +1527,17 @@ impl DesktopProjectSession {
             .lock()
             .map_err(|_| DesktopProjectCommandError::Poisoned)?;
         let external_state = external.poll(resource.has_uncommitted_changes())?;
-        if external_state != ProjectExternalChangeState::Unchanged {
+        let settings_only = matches!(
+            command,
+            ProjectCommand::RefreshProjectSettings { .. } | ProjectCommand::UpgradeProjectSettings
+        ) && match &external_state {
+            ProjectExternalChangeState::ReloadAvailable { paths }
+            | ProjectExternalChangeState::Conflict { paths } => {
+                paths.iter().all(|p| p == "project.json")
+            }
+            ProjectExternalChangeState::Unchanged => true,
+        };
+        if external_state != ProjectExternalChangeState::Unchanged && !settings_only {
             return Err(DesktopProjectCommandError::ExternalChangesPending(
                 external_state,
             ));
@@ -1586,6 +1665,36 @@ impl DesktopProjectSession {
             ProjectExternalChangeState::ReloadAvailable { paths }
             | ProjectExternalChangeState::Conflict { paths } => paths.as_slice(),
         };
+        if paths == ["project.json"] {
+            let query = crate::ProjectSettingsQuery {
+                project: self.manifest.project_id,
+                expected_revision: self.revision(),
+            };
+            let view =
+                pollster::block_on(ProjectSessionQueryPort::query_project_settings(self, query))
+                    .map_err(|e| {
+                        DesktopProjectCommandError::Command(crate::ProjectCommandError::new(
+                            crate::ProjectErrorCode::InvalidRequest,
+                            e.to_string(),
+                        ))
+                    })?;
+            let result = self.execute_command_at_revision(
+                ProjectCommand::RefreshProjectSettings {
+                    expected_manifest: view.manifest_hash,
+                },
+                "载入文件项目设置",
+                view.revision,
+            )?;
+            if result.status != crate::ProjectCommandStatus::Applied {
+                let diagnostic = result.diagnostics.first().ok_or_else(|| {
+                    DesktopProjectCommandError::ExternalChangesPending(pending.clone())
+                })?;
+                return Err(DesktopProjectCommandError::Command(
+                    crate::ProjectCommandError::new(diagnostic.code, diagnostic.message.clone()),
+                ));
+            }
+            return Ok(());
+        }
         if paths.iter().any(|path| path.starts_with("Content/")) {
             let plan = self.prepare_external_changes()?;
             // Reload receives valid clean updates only. Creation, deletion, and dirty conflict

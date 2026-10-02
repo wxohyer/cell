@@ -1473,6 +1473,49 @@ fn default_value(ty: PinType) -> AuthorValue {
         _ => AuthorValue::None,
     }
 }
+/// A type edit may carry an existing author literal only when its value is
+/// represented exactly by the destination type. Project commands use this for
+/// declaration defaults and instance overrides before touching any signatures.
+pub(crate) fn convert_author_default(
+    value: &AuthorValue,
+    from: PinType,
+    to: PinType,
+) -> Result<AuthorValue, ProjectCommandError> {
+    if from == to {
+        return Ok(value.clone());
+    }
+    let converted = match (value, from, to) {
+        (AuthorValue::Integer(value), PinType::Integer, PinType::Number) => {
+            let number = *value as f64;
+            (number as i128 == i128::from(*value)).then_some(AuthorValue::Number(number))
+        }
+        (AuthorValue::Number(value), PinType::Number, PinType::Integer)
+            if value.is_finite()
+                && value.fract() == 0.
+                && *value >= i64::MIN as f64
+                && *value < -(i64::MIN as f64) =>
+        {
+            Some(AuthorValue::Integer(*value as i64))
+        }
+        (
+            AuthorValue::String(text) | AuthorValue::Text(text) | AuthorValue::Name(text),
+            PinType::String | PinType::Text | PinType::Name,
+            PinType::String | PinType::Text | PinType::Name,
+        ) => Some(match to {
+            PinType::String => AuthorValue::String(text.clone()),
+            PinType::Text => AuthorValue::Text(text.clone()),
+            PinType::Name => AuthorValue::Name(text.clone()),
+            _ => unreachable!(),
+        }),
+        (
+            AuthorValue::None,
+            _,
+            PinType::Any | PinType::Object | PinType::Handle | PinType::Resource,
+        ) => Some(AuthorValue::None),
+        _ => None,
+    };
+    converted.ok_or_else(|| failure("NeedsRebind: existing author value cannot be converted exactly to the requested type; declaration and overrides remain unchanged"))
+}
 fn ports(
     request: &SemanticActionRequest,
     key: &str,
@@ -2632,6 +2675,24 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             let id =
                 member_id::<VariableId>(&request.target, document, definition_id, "variables")?;
             if request.operation.as_str() == "behavior.variable_delete" {
+                let users = behavior
+                    .definition
+                    .graphs
+                    .iter()
+                    .flat_map(|graph| &graph.data.nodes)
+                    .filter(|node| matches!(&node.property, NodeProperty::Variable(Some(candidate)) if *candidate == id))
+                    .count();
+                let interfaces = behavior
+                    .definition
+                    .interfaces
+                    .iter()
+                    .filter(|interface| interface.variable == Some(id))
+                    .count();
+                if users != 0 || interfaces != 0 {
+                    return Err(failure(format!(
+                        "NeedsRebind: variable is referenced by {users} nodes and {interfaces} interfaces; clear or rebind them before deletion"
+                    )));
+                }
                 behavior
                     .definition
                     .variables
@@ -2645,20 +2706,109 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     parse_author_value(argument(request, "behavior.value")?)?,
                 );
             } else {
-                let variable = behavior
+                let before = behavior
                     .definition
                     .variables
-                    .iter_mut()
+                    .iter()
                     .find(|variable| variable.id == id)
-                    .ok_or_else(|| failure("variable missing"))?;
-                if let Some(value) = optional_text(request, "behavior.name")? {
-                    variable.name = value.into();
+                    .ok_or_else(|| failure("variable missing"))?
+                    .clone();
+                let before_pin_type =
+                    blueprint_definition::variable_type(&behavior.definition, &before)
+                        .map_err(definition_error)?;
+                let next_type = request
+                    .arguments
+                    .get(&name("behavior.type"))
+                    .map(crate::public_interface::parse_pin_type_semantic)
+                    .transpose()?
+                    .unwrap_or(before.data_type);
+                let next_default = request
+                    .arguments
+                    .get(&name("behavior.value"))
+                    .map(parse_author_value)
+                    .transpose()?
+                    .map(Ok)
+                    .unwrap_or_else(|| {
+                        convert_author_default(&before.default, before.data_type, next_type)
+                    })?;
+                next_default
+                    .validate_type(next_type)
+                    .map_err(|error| failure(format!(
+                        "NeedsRebind: variable default does not match the requested type; original declaration remains unchanged ({error})"
+                    )))?;
+                if next_type != before.data_type {
+                    if let Some(override_value) = behavior.slot.initial_values.get_mut(&id) {
+                        *override_value =
+                            convert_author_default(override_value, before.data_type, next_type)?;
+                    }
                 }
-                if let Some(value) = request.arguments.get(&name("behavior.type")) {
-                    variable.data_type = crate::public_interface::parse_pin_type_semantic(value)?;
+                {
+                    let variable = behavior
+                        .definition
+                        .variables
+                        .iter_mut()
+                        .find(|variable| variable.id == id)
+                        .unwrap();
+                    variable.data_type = next_type;
+                    variable.default = next_default;
+                    if let Some(value) = optional_text(request, "behavior.name")? {
+                        variable.name = value.into();
+                    }
                 }
-                if let Some(value) = request.arguments.get(&name("behavior.value")) {
-                    variable.default = parse_author_value(value)?;
+                let after = behavior
+                    .definition
+                    .variables
+                    .iter()
+                    .find(|variable| variable.id == id)
+                    .unwrap();
+                let after_pin_type =
+                    blueprint_definition::variable_type(&behavior.definition, after)
+                        .map_err(definition_error)?;
+                if before_pin_type != after_pin_type {
+                    let exported = behavior
+                        .definition
+                        .interfaces
+                        .iter()
+                        .filter(|interface| interface.variable == Some(id))
+                        .count();
+                    if exported != 0 {
+                        return Err(failure(format!(
+                            "NeedsRebind: variable type is used by {exported} exported properties; update their public ports in one explicit transaction"
+                        )));
+                    }
+                    let users: Vec<_> = behavior.definition.graphs.iter().flat_map(|graph| {
+                        graph.data.nodes.iter()
+                            .filter(move |node| matches!(&node.property, NodeProperty::Variable(Some(candidate)) if *candidate == id))
+                            .map(move |node| (graph.id, node.id, node.property.clone()))
+                    }).collect();
+                    let affected: std::collections::BTreeSet<_> = users
+                        .iter()
+                        .map(|(graph, node, _)| (*graph, *node))
+                        .collect();
+                    let links: usize = behavior
+                        .definition
+                        .graphs
+                        .iter()
+                        .map(|graph| {
+                            graph
+                                .data
+                                .connections
+                                .iter()
+                                .filter(|edge| {
+                                    affected.contains(&(graph.id, edge.from_node))
+                                        || affected.contains(&(graph.id, edge.to_node))
+                                })
+                                .count()
+                        })
+                        .sum();
+                    crate::author_signature::configure_nodes(
+                        &mut behavior.definition,
+                        &users,
+                        &host.host_operation_specs(),
+                    ).map_err(|error| failure(format!(
+                        "NeedsRebind: variable type affects {} referenced nodes and {links} connections; {error}",
+                        users.len()
+                    )))?;
                 }
             }
         }

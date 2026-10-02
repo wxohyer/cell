@@ -63,6 +63,7 @@ pub struct SlotInspector {
     staging: bool,
     baseline_choices: Vec<Option<usize>>,
     original_values: Vec<Option<AuthorValue>>,
+    declaration_mode: bool,
 }
 fn name(s: &str) -> SemanticName {
     s.parse().unwrap()
@@ -251,6 +252,7 @@ impl SlotInspector {
             staging: false,
             baseline_choices,
             original_values,
+            declaration_mode: false,
         };
         value.select(0)?;
         value.rebuild = false;
@@ -260,11 +262,35 @@ impl SlotInspector {
         if !self.rebuild {
             return None;
         }
+        Some(self.rebuild_view(theme))
+    }
+    pub fn rebuild_view(&mut self, theme: &Theme) -> WidgetRef {
         self.rebuild = false;
         self.template = FORM
             .with(|p| p.instantiate(&eui::WidgetFactoryRegistry::new(), theme))
             .expect("validated slot template");
-        Some(self.template.take_root())
+        self.template.take_root()
+    }
+    pub fn needs_rebuild(&self) -> bool {
+        self.rebuild
+    }
+    pub fn set_declaration_mode(&mut self) {
+        self.declaration_mode = true;
+        self.staging = true;
+    }
+    pub fn value_candidate(&self) -> Result<AuthorValue, String> {
+        if let Some(error) = &self.error {
+            return Err(error.clone());
+        }
+        if !matches!(
+            self.entries.get(self.selected).map(|entry| &entry.editor),
+            Some(SlotEditorKind::Value { .. })
+        ) {
+            return Err("当前声明默认值已失效".into());
+        }
+        self.draft
+            .clone()
+            .ok_or_else(|| "当前声明默认值已失效".into())
     }
     pub fn accept_staged_candidate(&mut self) {
         if let (
@@ -443,6 +469,29 @@ impl SlotInspector {
             }
         });
         let scene = ui.runtime_mut().scene_mut();
+        if self.declaration_mode {
+            scene.with_widget_mut_preserving_structure(
+                self.template.id("slot-heading").unwrap(),
+                |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<Label>()
+                        .unwrap()
+                        .set_text("声明默认值");
+                },
+            );
+            for (key, label) in [
+                ("slot-apply", "暂存默认值"),
+                ("slot-reset", "恢复声明值"),
+                ("slot-cancel", "取消默认值修改"),
+            ] {
+                scene.with_widget_mut_preserving_structure(self.template.id(key).unwrap(), |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<Button>()
+                        .unwrap()
+                        .set_label(label);
+                });
+            }
+        }
         for (key, options, index) in [
             (
                 "slot-entry",
@@ -474,7 +523,11 @@ impl SlotInspector {
                     select.set_option_items(options);
                 }
                 select.set_selected(index);
-                select.set_enabled(enabled && !select.options().is_empty());
+                select.set_enabled(
+                    enabled
+                        && !select.options().is_empty()
+                        && !(self.declaration_mode && key == "slot-entry"),
+                );
             });
         }
         scene.with_widget_mut_preserving_structure(self.template.id("slot-value").unwrap(), |w| {
@@ -533,6 +586,9 @@ impl SlotInspector {
         };
         if let Some(index) = selected {
             if Some(action.source) == self.template.id("slot-entry") {
+                if self.declaration_mode {
+                    return Ok(None);
+                }
                 if index >= self.entries.len() {
                     return Err("参数已退休".into());
                 }

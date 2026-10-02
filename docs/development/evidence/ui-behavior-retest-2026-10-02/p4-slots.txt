@@ -1,0 +1,7 @@
+
+running 2 tests
+test slot_inspector::tests::invalid_numeric_candidate_cannot_confirm_and_source_choice_stays_typed ... ok
+test slot_inspector::tests::nested_array_draft_is_typed_bounded_and_one_confirmed_request ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 188 filtered out; finished in 8.23s
+

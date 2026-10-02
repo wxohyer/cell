@@ -2474,7 +2474,53 @@ fn reuse_type_and_local_author_commands_share_one_history_and_save_reopen() {
             1,
         );
         f.execute(op).await;
+        let created =
+            blueprint_editor::decode_program(&f.session.state().working_copies[&f.asset].bytes)
+                .unwrap();
+        let variable = created.attachment.inline_definition().unwrap().variables[0].id;
+        let before_default_edit = f.session.state().working_copies[&f.asset].bytes.clone();
+        let op = f.semantic_request(
+            blueprint_editor::behavior::member_ref(
+                f.asset.into_raw(),
+                definition,
+                "variables",
+                variable,
+            ),
+            "behavior.variable_set",
+            BTreeMap::from([(
+                name("behavior.value"),
+                blueprint_editor::behavior::author_value_semantic(&AuthorValue::Array {
+                    ty: PinType::NamedType(type_id),
+                    items: vec![AuthorValue::Integer(7)],
+                }),
+            )]),
+            2,
+        );
+        let count = f.session.history_state().undo_len;
+        f.execute(op).await;
+        assert_eq!(f.session.history_state().undo_len, count + 1);
+        let after_default_edit = f.session.state().working_copies[&f.asset].bytes.clone();
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].bytes,
+            before_default_edit
+        );
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].bytes,
+            after_default_edit
+        );
         let before_local = f.session.state().working_copies[&f.asset].bytes.clone();
+        let revision = f
+            .session
+            .query_domain(
+                &f.principal,
+                &cell_project::ProjectDomainQuery::new(f.asset),
+            )
+            .await
+            .unwrap()
+            .snapshot
+            .revision;
         let op = f.semantic_request(
             blueprint_editor::graph_semantic_ref(
                 f.asset.into_raw(),
@@ -2489,7 +2535,7 @@ fn reuse_type_and_local_author_commands_share_one_history_and_save_reopen() {
                     blueprint_editor::behavior::author_value_semantic(&AuthorValue::Integer(0)),
                 ),
             ]),
-            2,
+            revision,
         );
         let count = f.session.history_state().undo_len;
         f.execute(op).await;
@@ -2522,7 +2568,7 @@ fn reuse_type_and_local_author_commands_share_one_history_and_save_reopen() {
             definition.variables[0].default,
             AuthorValue::Array {
                 ty: PinType::NamedType(type_id),
-                items: vec![]
+                items: vec![AuthorValue::Integer(7)]
             }
         );
         assert_eq!(definition.graphs[0].locals[0].name, "index");

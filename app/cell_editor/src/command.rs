@@ -54,6 +54,7 @@ pub enum CellEditorCommand {
     SceneHierarchy,
     UiHierarchy,
     BlueprintHierarchy,
+    BlueprintVariables,
     OutputConsole,
     Documentation,
     About,
@@ -96,6 +97,7 @@ impl CellEditorCommand {
             Self::SceneHierarchy => "view.scene-hierarchy",
             Self::UiHierarchy => "view.ui-hierarchy",
             Self::BlueprintHierarchy => "view.blueprint-hierarchy",
+            Self::BlueprintVariables => "view.blueprint-variables",
             Self::OutputConsole => "view.output-console",
             Self::Documentation => "help.documentation",
             Self::About => "help.about",
@@ -138,6 +140,7 @@ impl CellEditorCommand {
             Self::SceneHierarchy => "场景层级",
             Self::UiHierarchy => "UI 层级",
             Self::BlueprintHierarchy => "蓝图层级",
+            Self::BlueprintVariables => "当前蓝图变量",
             Self::OutputConsole => "输出控制台",
             Self::Documentation => "Cell 文档",
             Self::About => "关于 Cell Editor",
@@ -180,6 +183,7 @@ impl CellEditorCommand {
             | Self::SceneHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
+            | Self::BlueprintVariables
             | Self::OutputConsole
             | Self::Documentation
             | Self::About => None,
@@ -222,6 +226,7 @@ impl CellEditorCommand {
             | Self::SceneHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
+            | Self::BlueprintVariables
             | Self::OutputConsole
             | Self::Documentation
             | Self::About => None,
@@ -271,6 +276,7 @@ pub const VIEW_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::SceneHierarchy,
     CellEditorCommand::UiHierarchy,
     CellEditorCommand::BlueprintHierarchy,
+    CellEditorCommand::BlueprintVariables,
     CellEditorCommand::OutputConsole,
 ];
 
@@ -330,6 +336,7 @@ pub enum CellEditorCommandExecution {
     NeedsProjectSettings,
     NeedsGlbSelection,
     OpenHierarchy(EditorKind),
+    OpenVariables,
     ToggleOutputConsole,
     ApplicationRuntime(CellEditorCommand),
 }
@@ -427,6 +434,7 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::SceneHierarchy
             | CellEditorCommand::UiHierarchy
             | CellEditorCommand::BlueprintHierarchy
+            | CellEditorCommand::BlueprintVariables
             | CellEditorCommand::OutputConsole
             | CellEditorCommand::Documentation
             | CellEditorCommand::About => true,
@@ -539,6 +547,9 @@ impl CellEditorCommandRegistry {
             }
             CellEditorCommand::BlueprintHierarchy => {
                 return CellEditorCommandExecution::OpenHierarchy(EditorKind::Blueprint);
+            }
+            CellEditorCommand::BlueprintVariables => {
+                return CellEditorCommandExecution::OpenVariables;
             }
             CellEditorCommand::OutputConsole => {
                 return CellEditorCommandExecution::ToggleOutputConsole;

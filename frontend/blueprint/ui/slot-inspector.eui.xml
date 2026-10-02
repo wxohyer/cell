@@ -1,5 +1,5 @@
 <VBox spacing="8" padding="0">
- <Label text="宿主实例参数"/>
+ <Label id="slot-heading" text="宿主实例参数"/>
  <Select id="slot-entry"/>
  <Label text="值路径"/><Select id="slot-path"/>
  <TextInput id="slot-value"/>

@@ -135,3 +135,11 @@ Library 声明使用真实 Definition 上下文，图为可选；零图资源仍
 参数。点击“应用来源与参数”提交一条正式 `behavior.source_set`；不同代码来源需要明确
 `behavior.rebind`，重新建立槽身份。参数缺失或非法时整条命令拒绝，不保存空的失效实例。
 “打开共享库当前版本”经授权 metadata 读取后走正常资源导航；它不把历史 pin 冒充当前作者图。
+
+## 当前变量面板
+
+`author_members::BlueprintAuthorForm::new_variables` 按完整资源/图上下文投影现有声明，
+区分实例变量、图局部变量和函数参数。标量输入使用本地 Draft，Array/Struct/Enum
+默认值复用 SlotInspector 的受约束值树；子项编辑不提交作品命令，顶层确认才提交一次
+原 variable_set/local_set/interface_set。资源或来源变化退休旧选择及按钮，Busy 保留候选。
+名称、类型与引用风险遵守[变量作者契约](../../docs/architecture/blueprint-variable-authoring.md)。

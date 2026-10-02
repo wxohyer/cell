@@ -23,6 +23,8 @@ mod blueprint_pan_visual;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
+#[path = "ui/blueprint_variables.rs"]
+mod blueprint_variables;
 #[path = "ui/debugger.rs"]
 mod debugger;
 #[path = "ui/debugger_host.rs"]
@@ -130,6 +132,7 @@ struct CellEditorIds {
     project_settings_modal: WidgetId,
     debugger_panel: WidgetId,
     behavior_reuse_panel: WidgetId,
+    blueprint_variables_panel: WidgetId,
     ui_resource_author_panel: WidgetId,
     project_name_input: WidgetId,
     project_list: WidgetId,
@@ -182,6 +185,7 @@ pub struct CellEditor {
     project_settings: project_settings::ProjectSettingsUi,
     debugger_ui: debugger::DebuggerUi,
     behavior_reuse: behavior_reuse::BehaviorReuseUi,
+    blueprint_variables: Option<blueprint_editor_frontend::author_members::BlueprintAuthorForm>,
     ui_resource_author: ui_resource_author::UiResourceAuthorUi,
     editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
@@ -245,6 +249,9 @@ impl CellEditor {
             mounted_rows.push(output);
         }
         mounted_rows.extend(self.behavior_reuse.outputs_mut());
+        if let Some(form) = &mut self.blueprint_variables {
+            mounted_rows.extend(form.outputs_mut());
+        }
         mounted_rows.extend(self.ui_resource_author.outputs_mut());
         mounted_rows.push(self.run_output.output_mut());
         self.editor_documents
@@ -487,6 +494,7 @@ impl CellEditor {
             project_settings: Default::default(),
             debugger_ui: Default::default(),
             behavior_reuse: Default::default(),
+            blueprint_variables: None,
             ui_resource_author: Default::default(),
             editor_titlebar: None,
             editor_documents,
@@ -2342,6 +2350,29 @@ impl CellEditor {
             self.toggle_output_console();
             return true;
         }
+        if execution == CellEditorCommandExecution::OpenVariables {
+            match self.open_blueprint_variables() {
+                Ok(()) => {
+                    self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                        self.ids.primary_side_bar,
+                        |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui_components::SideBarHost>()
+                                .unwrap()
+                                .set_active_key("blueprint-variables");
+                        },
+                    );
+                    self.with_workbench_mut(|workbench| {
+                        workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, true)
+                    });
+                }
+                Err(error) => {
+                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                }
+            }
+            return true;
+        }
         if let CellEditorCommandExecution::OpenHierarchy(kind) = execution {
             self.show_hierarchy(kind);
             self.refresh_scene_ui();
@@ -3076,6 +3107,7 @@ impl EuiApplication for CellEditor {
         self.poll_shared_event_navigation();
         self.poll_display_panel_preferences();
         self.poll_behavior_reuse();
+        let _ = self.refresh_blueprint_variables(false);
         self.run_output.sync(&mut self.declarative);
         self.poll_ui_resource_author();
         // Retire completed author forms before freezing the gate for this input frame.
@@ -3616,6 +3648,22 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
+            if matches!(action.source, source if source == self.ids.activity_bar || source == self.ids.primary_side_bar)
+                && matches!(
+                    action.kind,
+                    UiActionKind::SelectionChanged | UiActionKind::Expanded
+                )
+                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "blueprint-variables")
+            {
+                if let Err(error) = self.open_blueprint_variables() {
+                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                }
+                changed = true;
+            }
+            if self.handle_blueprint_variables_action(action) {
+                changed = true;
+                continue;
+            }
             if self.handle_behavior_reuse_action(action) {
                 changed = true;
                 continue;
@@ -4127,6 +4175,7 @@ impl CellEditorIds {
             project_settings_modal: id("project-settings-modal")?,
             debugger_panel: id("runtime-debugger-panel")?,
             behavior_reuse_panel: id("behavior-reuse-panel")?,
+            blueprint_variables_panel: id("blueprint-variables-panel")?,
             ui_resource_author_panel: id("ui-resource-author-panel")?,
             project_name_input: id("project-name-input")?,
             project_list: id("project-list")?,

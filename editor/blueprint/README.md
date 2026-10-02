@@ -237,3 +237,10 @@ App 使用 `event_output_authoring` Adapter；`main_event_authoring` 保留 epoc
 编译仍使用原 Invocation Input 运行语义，并校验所有入口的可达参数闭包。
 `behavior.host_node_create` 的 owner-local Widget target 可生成引用与值／文本查询
 连线；领域 Host 必须确认相应可读能力，整体是一条正式命令。
+
+## 当前变量声明的作者事务
+
+实例变量、图局部变量和函数参数沿用正式声明 Commands 与稳定声明 ID。
+兼容类型变更同时重绑 Get/Set 端口并保留 Pin 和连线；不兼容默认值、已连接端口或
+公共属性类型变更返回 NeedsRebind 影响，不静默删引用。函数参数随签名输入，
+作者默认值不扩展成新参数格式。具体契约见[变量作者说明](../../docs/architecture/blueprint-variable-authoring.md)。

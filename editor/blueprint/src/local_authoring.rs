@@ -195,19 +195,64 @@ pub fn apply(
             }
             definition.graphs[index].locals.retain(|l| l.id != id);
         } else {
-            let local = definition.graphs[index]
+            let before = definition.graphs[index]
                 .locals
-                .iter_mut()
+                .iter()
                 .find(|l| l.id == id)
-                .unwrap();
-            if get("behavior.name").is_some() {
-                local.name = text("behavior.name")?.into();
+                .unwrap()
+                .clone();
+            let next_type = get("behavior.type")
+                .map(crate::public_interface::parse_pin_type_semantic)
+                .transpose()?
+                .unwrap_or(before.data_type);
+            let next_default = get("behavior.value")
+                .map(crate::behavior::parse_author_value)
+                .transpose()?
+                .map(Ok)
+                .unwrap_or_else(|| {
+                    crate::behavior::convert_author_default(
+                        &before.default,
+                        before.data_type,
+                        next_type,
+                    )
+                })?;
+            next_default
+                .validate_type(next_type)
+                .map_err(|error| fail(format!(
+                    "NeedsRebind: local default does not match the requested type; original declaration remains unchanged ({error})"
+                )))?;
+            {
+                let local = definition.graphs[index]
+                    .locals
+                    .iter_mut()
+                    .find(|l| l.id == id)
+                    .unwrap();
+                local.data_type = next_type;
+                local.default = next_default;
+                if get("behavior.name").is_some() {
+                    local.name = text("behavior.name")?.into();
+                }
             }
-            if let Some(value) = get("behavior.type") {
-                local.data_type = crate::public_interface::parse_pin_type_semantic(value)?;
-            }
-            if let Some(value) = get("behavior.value") {
-                local.default = crate::behavior::parse_author_value(value)?;
+            if before.data_type != next_type {
+                let users: Vec<_> = definition.graphs[index].data.nodes.iter()
+                    .filter(|node| matches!(&node.property, NodeProperty::Local(Some(candidate)) if *candidate == id))
+                    .map(|node| (graph, node.id, node.property.clone()))
+                    .collect();
+                let affected: std::collections::BTreeSet<_> =
+                    users.iter().map(|(_, node, _)| *node).collect();
+                let links = definition.graphs[index]
+                    .data
+                    .connections
+                    .iter()
+                    .filter(|edge| {
+                        affected.contains(&edge.from_node) || affected.contains(&edge.to_node)
+                    })
+                    .count();
+                crate::author_signature::configure_nodes(definition, &users, &[])
+                    .map_err(|error| fail(format!(
+                        "NeedsRebind: local type affects {} referenced nodes and {links} connections; {error}",
+                        users.len()
+                    )))?;
             }
         }
     }

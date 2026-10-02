@@ -10,6 +10,7 @@ use eui::{
 use std::collections::BTreeMap;
 thread_local! {
  static FORM:ParsedTemplate=ParsedTemplate::parse("blueprint","author-members",1,include_str!("../ui/author-members.eui.xml"),"").expect("members form");
+ static VARIABLES:ParsedTemplate=ParsedTemplate::parse("blueprint","author-variables",1,include_str!("../ui/author-variables.eui.xml"),"").expect("variables form");
  static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"").expect("members row");
 }
 /// Definition authoring does not require inventing a canvas graph.
@@ -133,6 +134,9 @@ pub struct BlueprintAuthorForm {
     rows: Vec<(bool, usize, TemplateInstance)>,
     types: Vec<(String, PinType)>,
     choices: Vec<(String, Draft)>,
+    variables_page: bool,
+    complex: Option<crate::slot_inspector::SlotInspector>,
+    complex_error: Option<String>,
 }
 fn name(value: &str) -> SemanticName {
     value.parse().unwrap()
@@ -142,9 +146,93 @@ fn scalar_text(value: &AuthorValue) -> Option<String> {
         AuthorValue::Boolean(v) => v.to_string(),
         AuthorValue::Integer(v) => v.to_string(),
         AuthorValue::Number(v) => v.to_string(),
-        AuthorValue::String(v) => v.clone(),
+        AuthorValue::String(v) | AuthorValue::Text(v) | AuthorValue::Name(v) => v.clone(),
+        AuthorValue::Color(v) => v
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
+        AuthorValue::Vector(v) => v
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
         _ => return None,
     })
+}
+fn parse_scalar(ty: PinType, text: &str) -> Result<Option<AuthorValue>, String> {
+    Ok(Some(match ty {
+        PinType::Boolean => {
+            AuthorValue::Boolean(text.parse().map_err(|_| "布尔默认值填写 true 或 false")?)
+        }
+        PinType::Integer => AuthorValue::Integer(text.parse().map_err(|_| "默认值需要整数")?),
+        PinType::Number => {
+            let value: f64 = text.parse().map_err(|_| "默认值需要数值")?;
+            if !value.is_finite() {
+                return Err("默认值需要有限数值".into());
+            }
+            AuthorValue::Number(value)
+        }
+        PinType::String => AuthorValue::String(text.into()),
+        PinType::Text => AuthorValue::Text(text.into()),
+        PinType::Name => AuthorValue::Name(text.into()),
+        PinType::Color => {
+            let values = text
+                .split(',')
+                .map(|s| s.trim().parse::<f32>().map_err(|_| "颜色需要四个有限数值"))
+                .collect::<Result<Vec<_>, _>>()?;
+            if values.len() != 4 || values.iter().any(|v| !v.is_finite()) {
+                return Err("颜色需要四个有限数值".into());
+            }
+            AuthorValue::Color(values.try_into().unwrap())
+        }
+        PinType::Vector => {
+            let values = text
+                .split(',')
+                .map(|s| s.trim().parse::<f64>().map_err(|_| "向量需要三个有限数值"))
+                .collect::<Result<Vec<_>, _>>()?;
+            if values.len() != 3 || values.iter().any(|v| !v.is_finite()) {
+                return Err("向量需要三个有限数值".into());
+            }
+            AuthorValue::Vector(values.try_into().unwrap())
+        }
+        _ => return Ok(None),
+    }))
+}
+fn convert_default(value: &AuthorValue, from: PinType, to: PinType) -> Option<AuthorValue> {
+    if from == to {
+        return Some(value.clone());
+    }
+    match (value, from, to) {
+        (AuthorValue::Integer(value), PinType::Integer, PinType::Number) => {
+            let number = *value as f64;
+            (number as i128 == i128::from(*value)).then_some(AuthorValue::Number(number))
+        }
+        (AuthorValue::Number(value), PinType::Number, PinType::Integer)
+            if value.is_finite()
+                && value.fract() == 0.
+                && *value >= i64::MIN as f64
+                && *value < -(i64::MIN as f64) =>
+        {
+            Some(AuthorValue::Integer(*value as i64))
+        }
+        (
+            AuthorValue::String(text) | AuthorValue::Text(text) | AuthorValue::Name(text),
+            PinType::String | PinType::Text | PinType::Name,
+            PinType::String | PinType::Text | PinType::Name,
+        ) => Some(match to {
+            PinType::String => AuthorValue::String(text.clone()),
+            PinType::Text => AuthorValue::Text(text.clone()),
+            PinType::Name => AuthorValue::Name(text.clone()),
+            _ => unreachable!(),
+        }),
+        (
+            AuthorValue::None,
+            _,
+            PinType::Any | PinType::Object | PinType::Handle | PinType::Resource,
+        ) => Some(AuthorValue::None),
+        _ => None,
+    }
 }
 impl BlueprintAuthorForm {
     pub fn new(
@@ -179,17 +267,100 @@ impl BlueprintAuthorForm {
             rows: vec![],
             types: vec![],
             choices: vec![],
+            variables_page: false,
+            complex: None,
+            complex_error: None,
         };
         value.refresh_choices();
         (root, value)
     }
+    pub fn new_variables(
+        context: DeclarationContext,
+        definition: BlueprintDefinition,
+        theme: &Theme,
+    ) -> (WidgetRef, Self) {
+        let mut template = VARIABLES.with(|p| {
+            p.instantiate(&eui::WidgetFactoryRegistry::new(), theme)
+                .expect("variables build")
+        });
+        let root = template.take_root();
+        let mut value = Self {
+            context,
+            definition,
+            category: MemberCategory::Variable,
+            draft: Draft::default(),
+            dirty: false,
+            selected: 0,
+            template,
+            rows: vec![],
+            types: vec![],
+            choices: vec![],
+            variables_page: true,
+            complex: None,
+            complex_error: None,
+        };
+        value.refresh_choices();
+        (root, value)
+    }
+    fn categories(&self) -> &'static [MemberCategory] {
+        if self.variables_page {
+            &[
+                MemberCategory::Variable,
+                MemberCategory::Local,
+                MemberCategory::Function,
+            ]
+        } else {
+            &MemberCategory::ALL
+        }
+    }
+    fn default_types(&self) -> crate::slot_inspector::SlotTypes {
+        crate::slot_inspector::SlotTypes {
+            local: self.definition.types.clone(),
+            imported: self
+                .definition
+                .imports
+                .iter()
+                .map(|import| (import.id, import.signature.required_types.clone()))
+                .collect(),
+            bindings: Vec::new(),
+        }
+    }
+    fn resolved_default(&self) -> Result<AuthorValue, String> {
+        if let Some(complex) = &self.complex {
+            return complex.value_candidate();
+        }
+        if let Some(error) = &self.complex_error {
+            return Err(error.clone());
+        }
+        if let Some(value) = parse_scalar(self.draft.ty, &self.draft.initial)? {
+            return Ok(value);
+        }
+        if let Some(original) = &self.draft.original {
+            let old_type = self
+                .choices
+                .iter()
+                .find(|(_, draft)| draft.target == self.draft.target)
+                .map(|(_, draft)| draft.ty)
+                .unwrap_or(self.draft.ty);
+            return convert_default(original, old_type, self.draft.ty)
+                .ok_or_else(|| "默认值不能安全转换到所选类型；原值未改变".into());
+        }
+        crate::slot_inspector::default_value(&self.default_types(), self.draft.ty, 0)
+    }
     pub fn outputs_mut(&mut self) -> Vec<&mut eui::BuildOutput> {
         let mut values = vec![self.template.output_mut()];
         values.extend(self.rows.iter_mut().map(|(_, _, t)| t.output_mut()));
+        if let Some(complex) = &mut self.complex {
+            values.push(complex.output_mut());
+        }
         values
     }
     pub fn has_draft(&self, scene: &eui::UiScene) -> bool {
         self.dirty
+            || self
+                .complex
+                .as_ref()
+                .is_some_and(|complex| complex.has_draft(scene))
             || std::iter::once(self.template.id("member-name"))
                 .chain(std::iter::once(self.template.id("member-capacity")))
                 .chain(std::iter::once(self.template.id("member-initial")))
@@ -209,7 +380,12 @@ impl BlueprintAuthorForm {
         self.context
     }
     pub fn rebuild(&mut self, theme: &Theme) -> WidgetRef {
-        self.template = FORM.with(|p| {
+        let template = if self.variables_page {
+            &VARIABLES
+        } else {
+            &FORM
+        };
+        self.template = template.with(|p| {
             p.instantiate(&eui::WidgetFactoryRegistry::new(), theme)
                 .expect("members rebuild")
         });
@@ -343,6 +519,8 @@ impl BlueprintAuthorForm {
                                     )),
                                     name: item.name.clone(),
                                     ty: item.data_type,
+                                    initial: scalar_text(&item.default).unwrap_or_default(),
+                                    original: Some(item.default.clone()),
                                     ..Default::default()
                                 },
                             ));
@@ -424,17 +602,110 @@ impl BlueprintAuthorForm {
                 self.rows.push((output, index, row));
             }
         }
+        self.install_complex(ui);
+    }
+    fn install_complex(&mut self, ui: &mut DeclarativeUi) {
+        let is_complex = matches!(
+            self.category,
+            MemberCategory::Variable | MemberCategory::Local
+        ) && matches!(
+            self.draft.ty,
+            PinType::NamedType(_) | PinType::ImportedType { .. }
+        );
+        if !is_complex {
+            self.complex = None;
+            self.complex_error = None;
+            return;
+        }
+        if self.category == MemberCategory::Local && self.context.graph.is_none() {
+            self.complex_error = Some("局部变量需要选择真实图".into());
+            return;
+        }
+        let theme = ui.theme();
+        let root = if let Some(complex) = &mut self.complex {
+            complex.rebuild_view(&theme)
+        } else {
+            let value = match self.resolved_default() {
+                Ok(value) => value,
+                Err(error) => {
+                    self.complex_error = Some(error);
+                    return;
+                }
+            };
+            let target = self.draft.target.clone().unwrap_or_else(|| {
+                if self.category == MemberCategory::Local {
+                    graph_semantic_ref(
+                        self.context.asset.into_raw(),
+                        GraphTarget::Definition {
+                            definition: self.definition.id,
+                            graph: self.context.graph.expect("local scope validated"),
+                        },
+                    )
+                } else {
+                    blueprint_editor::behavior::definition_ref(
+                        self.context.asset.into_raw(),
+                        self.definition.id,
+                    )
+                }
+            });
+            let entry = crate::slot_inspector::SlotEntry {
+                target,
+                label: self.draft.name.clone(),
+                editor: crate::slot_inspector::SlotEditorKind::Value {
+                    ty: self.draft.ty,
+                    value,
+                    types: self.default_types(),
+                },
+            };
+            match crate::slot_inspector::SlotInspector::new(vec![entry], &theme) {
+                Ok((root, mut complex)) => {
+                    complex.set_declaration_mode();
+                    self.complex = Some(complex);
+                    root
+                }
+                Err(error) => {
+                    self.complex_error = Some(error);
+                    return;
+                }
+            }
+        };
+        self.complex_error = None;
+        let Some(panel_id) = self.template.id("member-complex-editor") else {
+            return;
+        };
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(panel_id, |widget| {
+                let panel = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .unwrap();
+                let old = panel.children().map(|child| child.id()).collect::<Vec<_>>();
+                for id in old {
+                    panel.remove_child(id);
+                }
+                panel
+                    .add_child(
+                        root,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .expect("validated complex default editor");
+            });
     }
     pub fn sync(&self, ui: &mut DeclarativeUi, enabled: bool, status: &str) {
         let scene = ui.runtime_mut().scene_mut();
         for (key, options, selected) in [
             (
                 "member-category",
-                MemberCategory::ALL
+                self.categories()
                     .iter()
                     .map(|c| c.label().to_string())
                     .collect::<Vec<_>>(),
-                MemberCategory::ALL.iter().position(|c| *c == self.category),
+                self.categories().iter().position(|c| *c == self.category),
             ),
             (
                 "member-existing",
@@ -458,7 +729,8 @@ impl BlueprintAuthorForm {
                     .collect();
                 let mut options = options;
                 if key == "member-category" && self.context.graph.is_none() {
-                    let index = MemberCategory::ALL
+                    let index = self
+                        .categories()
                         .iter()
                         .position(|c| *c == MemberCategory::Local)
                         .unwrap();
@@ -471,12 +743,29 @@ impl BlueprintAuthorForm {
                 select.set_enabled(enabled || matches!(key, "member-category" | "member-existing"));
             });
         }
+        if let Some(id) = self.template.id("member-scope") {
+            let scope = match self.category {
+                MemberCategory::Variable => "实例变量 · 属于当前蓝图定义，实例各自持有值",
+                MemberCategory::Local => "图局部变量 · 仅在当前图内可见",
+                MemberCategory::Function => "函数参数 · 调用时提供输入；签名无作者默认值",
+                _ => "蓝图声明 · 当前定义",
+            };
+            scene.with_widget_mut_preserving_structure(id, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<Label>()
+                    .unwrap()
+                    .set_text(scope);
+            });
+        }
         for (key, value) in [
             ("member-name", &self.draft.name),
             ("member-capacity", &self.draft.capacity),
             ("member-initial", &self.draft.initial),
         ] {
-            scene.with_widget_mut_preserving_structure(self.template.id(key).unwrap(), |w| {
+            let Some(id) = self.template.id(key) else {
+                continue;
+            };
+            scene.with_widget_mut_preserving_structure(id, |w| {
                 let field = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
                 if field.text() != value {
                     field.set_text_silent(value);
@@ -485,11 +774,20 @@ impl BlueprintAuthorForm {
                     !enabled
                         || key == "member-initial"
                             && !matches!(
+                                self.category,
+                                MemberCategory::Variable | MemberCategory::Local
+                            )
+                        || key == "member-initial"
+                            && !matches!(
                                 self.draft.ty,
                                 PinType::Boolean
                                     | PinType::Integer
                                     | PinType::Number
                                     | PinType::String
+                                    | PinType::Text
+                                    | PinType::Name
+                                    | PinType::Color
+                                    | PinType::Vector
                             ),
                 );
             });
@@ -567,19 +865,40 @@ impl BlueprintAuthorForm {
                 w.as_any_mut()
                     .downcast_mut::<Label>()
                     .unwrap()
-                    .set_text(status);
+                    .set_text(self.complex_error.as_deref().unwrap_or(status));
             },
         );
+        if let Some(complex) = &self.complex {
+            complex.sync(
+                ui,
+                enabled,
+                "在此编辑嵌套值；点击下方“确认修改”一次提交声明。",
+            );
+        }
     }
     pub fn is_navigation(&self, action: &UiAction) -> bool {
-        action.kind == UiActionKind::SelectionChanged
-            && ["member-category", "member-existing"]
-                .iter()
-                .any(|id| self.template.id(id) == Some(action.source))
+        self.complex
+            .as_ref()
+            .is_some_and(|complex| complex.is_navigation(action))
+            || action.kind == UiActionKind::SelectionChanged
+                && ["member-category", "member-existing"]
+                    .iter()
+                    .any(|id| self.template.id(id) == Some(action.source))
             || action.kind == UiActionKind::Activated
                 && self.template.id("member-cancel") == Some(action.source)
     }
     pub fn action(&mut self, action: &UiAction) -> Result<Option<MemberFormEvent>, String> {
+        if let Some(complex) = &mut self.complex {
+            if let Some(event) = complex.action(action)? {
+                self.dirty = true;
+                return Ok(Some(if complex.needs_rebuild() {
+                    MemberFormEvent::Rebuild
+                } else {
+                    let _ = event; // Slot confirmation only stages this declaration Draft.
+                    MemberFormEvent::Changed
+                }));
+            }
+        }
         let choice = match &action.value {
             UiActionValue::Selection {
                 key: Some(UiSelectionKey::Text(key)),
@@ -607,7 +926,7 @@ impl BlueprintAuthorForm {
         }
         if let Some(index) = choice {
             if self.template.id("member-category") == Some(action.source) {
-                let category = *MemberCategory::ALL.get(index).ok_or("声明类别已失效")?;
+                let category = *self.categories().get(index).ok_or("声明类别已失效")?;
                 if category == MemberCategory::Local && self.context.graph.is_none() {
                     return Err("局部变量需要选择真实图".into());
                 }
@@ -615,6 +934,8 @@ impl BlueprintAuthorForm {
                 self.refresh_choices();
                 self.selected = 0;
                 self.draft = Draft::default();
+                self.complex = None;
+                self.complex_error = None;
                 self.dirty = false;
                 return Ok(Some(MemberFormEvent::Rebuild));
             }
@@ -625,21 +946,46 @@ impl BlueprintAuthorForm {
                     self.choices.get(index - 1).ok_or("声明已失效")?.1.clone()
                 };
                 self.selected = index;
+                self.complex = None;
+                self.complex_error = None;
                 self.dirty = false;
                 return Ok(Some(MemberFormEvent::Rebuild));
             }
             if self.template.id("member-type") == Some(action.source) {
-                self.draft.ty = self.types.get(index).ok_or("类型已失效")?.1;
-                if self.category == MemberCategory::Variable {
-                    self.draft.initial = match self.draft.ty {
-                        PinType::Boolean => "false".into(),
-                        PinType::String => String::new(),
-                        _ => "0".into(),
-                    };
-                    self.draft.original = None;
+                let next_type = self.types.get(index).ok_or("类型已失效")?.1;
+                if next_type == self.draft.ty {
+                    return Ok(None);
                 }
+                let was_complex = self.complex.is_some();
+                if matches!(
+                    self.category,
+                    MemberCategory::Variable | MemberCategory::Local
+                ) {
+                    let next_value = if self.draft.target.is_some() {
+                        let current = self.resolved_default()?;
+                        convert_default(&current, self.draft.ty, next_type)
+                            .ok_or_else(|| "默认值不能安全转换到所选类型；原值未改变".to_string())?
+                    } else {
+                        crate::slot_inspector::default_value(&self.default_types(), next_type, 0)?
+                    };
+                    self.draft.initial = scalar_text(&next_value).unwrap_or_default();
+                }
+                self.draft.ty = next_type;
+                self.complex = None;
+                self.complex_error = None;
                 self.dirty = true;
-                return Ok(Some(MemberFormEvent::Changed));
+                return Ok(Some(
+                    if was_complex
+                        || matches!(
+                            next_type,
+                            PinType::NamedType(_) | PinType::ImportedType { .. }
+                        )
+                    {
+                        MemberFormEvent::Rebuild
+                    } else {
+                        MemberFormEvent::Changed
+                    },
+                ));
             }
         }
         for (output, index, row) in &self.rows {
@@ -684,6 +1030,8 @@ impl BlueprintAuthorForm {
                 self.choices[self.selected - 1].1.clone()
             };
             self.dirty = false;
+            self.complex = None;
+            self.complex_error = None;
             return Ok(Some(MemberFormEvent::Rebuild));
         }
         for (key, output) in [("member-add-input", false), ("member-add-output", true)] {
@@ -851,43 +1199,7 @@ impl BlueprintAuthorForm {
                     name("behavior.type"),
                     blueprint_editor::public_interface::pin_type_semantic(self.draft.ty),
                 );
-                let value = match self.draft.ty {
-                    PinType::Boolean => AuthorValue::Boolean(
-                        self.draft
-                            .initial
-                            .parse()
-                            .map_err(|_| "布尔默认值填写 true 或 false")?,
-                    ),
-                    PinType::Integer => AuthorValue::Integer(
-                        self.draft.initial.parse().map_err(|_| "默认值需要整数")?,
-                    ),
-                    PinType::Number => {
-                        let value: f64 =
-                            self.draft.initial.parse().map_err(|_| "默认值需要数值")?;
-                        if !value.is_finite() {
-                            return Err("默认值需要有限数值".into());
-                        }
-                        AuthorValue::Number(value)
-                    }
-                    PinType::String => AuthorValue::String(self.draft.initial.clone()),
-                    _ => match self
-                        .draft
-                        .original
-                        .clone()
-                        .filter(|v| v.data_type() == Some(self.draft.ty))
-                    {
-                        Some(value) => value,
-                        None => crate::slot_inspector::default_value(
-                            &crate::slot_inspector::SlotTypes {
-                                local: self.definition.types.clone(),
-                                imported: Default::default(),
-                                bindings: Vec::new(),
-                            },
-                            self.draft.ty,
-                            0,
-                        )?,
-                    },
-                };
+                let value = self.resolved_default()?;
                 arguments.insert(
                     name("behavior.value"),
                     blueprint_editor::behavior::author_value_semantic(&value),
@@ -898,25 +1210,19 @@ impl BlueprintAuthorForm {
                     name("behavior.type"),
                     blueprint_editor::public_interface::pin_type_semantic(self.draft.ty),
                 );
-                // A new lexical declaration needs an explicit typed literal. Renaming
-                // an existing declaration preserves its authoritative default.
+                // Existing lexical defaults are loaded by ID; a changed scalar value
+                // becomes one Project Command together with any name/type change.
                 let type_changed = self
                     .choices
                     .iter()
                     .find(|(_, draft)| draft.target == self.draft.target)
                     .is_some_and(|(_, draft)| draft.ty != self.draft.ty);
-                if !exists || type_changed {
-                    let types = crate::slot_inspector::SlotTypes {
-                        local: self.definition.types.clone(),
-                        imported: self
-                            .definition
-                            .imports
-                            .iter()
-                            .map(|i| (i.id, i.signature.required_types.clone()))
-                            .collect(),
-                        bindings: Vec::new(),
-                    };
-                    let value = crate::slot_inspector::default_value(&types, self.draft.ty, 0)?;
+                if !exists
+                    || type_changed
+                    || self.draft.original.as_ref().and_then(scalar_text).as_ref()
+                        != Some(&self.draft.initial)
+                {
+                    let value = self.resolved_default()?;
                     arguments.insert(
                         name("behavior.value"),
                         blueprint_editor::behavior::author_value_semantic(&value),
@@ -978,6 +1284,25 @@ mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     use cell_project::ProjectDomainAdapter;
+    fn select_type(
+        form: &mut BlueprintAuthorForm,
+        ty: PinType,
+    ) -> Result<Option<MemberFormEvent>, String> {
+        let index = form
+            .types
+            .iter()
+            .position(|(_, candidate)| *candidate == ty)
+            .unwrap();
+        let source = form.template.id("member-type").unwrap();
+        form.action(
+            &UiAction::new(source, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index,
+                    key: Some(UiSelectionKey::Text(index.to_string())),
+                },
+            ),
+        )
+    }
     fn fixture() -> (
         BlueprintProjectAdapter,
         Vec<u8>,
@@ -1099,6 +1424,372 @@ mod tests {
             form.request(false).unwrap().operation.as_str(),
             "behavior.type_create"
         );
+    }
+    #[test]
+    fn current_blueprint_variable_mode_uses_existing_declaration_commands() {
+        let (_, _, form, _) = fixture();
+        let (_, mut variables) = BlueprintAuthorForm::new_variables(
+            form.context,
+            form.definition.clone(),
+            &Theme::default(),
+        );
+        assert_eq!(
+            variables.categories(),
+            &[
+                MemberCategory::Variable,
+                MemberCategory::Local,
+                MemberCategory::Function
+            ]
+        );
+        assert_eq!(variables.category, MemberCategory::Variable);
+        assert!(variables.template.id("member-scope").is_some());
+        variables.draft.name = "Speed".into();
+        assert_eq!(
+            variables.request(false).unwrap().operation.as_str(),
+            "behavior.variable_create"
+        );
+        variables.category = MemberCategory::Local;
+        assert_eq!(
+            variables.request(false).unwrap().operation.as_str(),
+            "behavior.local_create"
+        );
+        variables.category = MemberCategory::Function;
+        assert_eq!(
+            variables.request(false).unwrap().operation.as_str(),
+            "behavior.function_create"
+        );
+    }
+    #[test]
+    fn existing_default_type_change_keeps_nonzero_value_and_rejects_incompatible_choice() {
+        let (_, _, mut form, mut ids) = fixture();
+        form.definition.variables.push(VariableDeclaration {
+            id: ids.generate(),
+            name: "count".into(),
+            data_type: PinType::Integer,
+            default: AuthorValue::Integer(37),
+        });
+        form.category = MemberCategory::Variable;
+        form.refresh_choices();
+        form.draft = form.choices[0].1.clone();
+        select_type(&mut form, PinType::Number).unwrap();
+        assert_eq!(form.draft.initial, "37");
+        assert_eq!(form.draft.original, Some(AuthorValue::Integer(37)));
+        let value = &form.request(false).unwrap().arguments[&name("behavior.value")];
+        assert_eq!(
+            blueprint_editor::behavior::parse_author_value(value).unwrap(),
+            AuthorValue::Number(37.)
+        );
+
+        form.definition.variables[0].data_type = PinType::String;
+        form.definition.variables[0].default = AuthorValue::String("true".into());
+        form.refresh_choices();
+        form.draft = form.choices[0].1.clone();
+        let error = match select_type(&mut form, PinType::Boolean) {
+            Err(error) => error,
+            Ok(_) => panic!("incompatible type must retain the current draft"),
+        };
+        assert!(error.contains("不能安全转换"));
+        assert_eq!(form.draft.ty, PinType::String);
+        assert_eq!(form.draft.initial, "true");
+        assert_eq!(
+            form.draft.original,
+            Some(AuthorValue::String("true".into()))
+        );
+
+        let graph = form.context.graph.unwrap();
+        form.definition
+            .graphs
+            .iter_mut()
+            .find(|value| value.id == graph)
+            .unwrap()
+            .locals
+            .push(LocalVariableDeclaration {
+                id: ids.generate(),
+                name: "local_count".into(),
+                data_type: PinType::Integer,
+                default: AuthorValue::Integer(29),
+            });
+        form.category = MemberCategory::Local;
+        form.refresh_choices();
+        form.draft = form.choices[0].1.clone();
+        select_type(&mut form, PinType::Number).unwrap();
+        assert_eq!(form.draft.initial, "29");
+        let value = &form.request(false).unwrap().arguments[&name("behavior.value")];
+        assert_eq!(
+            blueprint_editor::behavior::parse_author_value(value).unwrap(),
+            AuthorValue::Number(29.)
+        );
+    }
+    #[test]
+    fn array_default_tree_stays_draft_until_one_formal_variable_set_and_cancel_restores_original() {
+        let (adapter, bytes, mut form, mut ids) = fixture();
+        let mut document = decode_program(&bytes).unwrap();
+        let array_type = ids.generate();
+        let variable = ids.generate();
+        let definition = document.attachment.inline_definition_mut().unwrap();
+        definition.types.push(TypeDeclaration {
+            id: array_type,
+            name: "Counts".into(),
+            body: TypeDeclarationKind::Array {
+                element: PinType::Integer,
+                max_items: 2,
+            },
+        });
+        definition.variables.push(VariableDeclaration {
+            id: variable,
+            name: "counts".into(),
+            data_type: PinType::NamedType(array_type),
+            default: AuthorValue::Array {
+                ty: PinType::NamedType(array_type),
+                items: vec![],
+            },
+        });
+        let bytes = encode_program(&document).unwrap();
+        form.definition = document.attachment.inline_definition().unwrap().clone();
+        form.category = MemberCategory::Variable;
+        form.refresh_choices();
+        form.draft = form.choices[0].1.clone();
+        // The real member-existing selection sets both the Draft and its index.
+        // Cancel uses that index to restore the selected declaration.
+        form.selected = 1;
+        let (_, mut complex) = crate::slot_inspector::SlotInspector::new(
+            vec![crate::slot_inspector::SlotEntry {
+                target: form.draft.target.clone().unwrap(),
+                label: "counts".into(),
+                editor: crate::slot_inspector::SlotEditorKind::Value {
+                    ty: form.draft.ty,
+                    value: form.draft.original.clone().unwrap(),
+                    types: form.default_types(),
+                },
+            }],
+            &Theme::default(),
+        )
+        .unwrap();
+        complex.set_declaration_mode();
+        form.complex = Some(complex);
+        let add = form
+            .complex
+            .as_mut()
+            .unwrap()
+            .output_mut()
+            .id("slot-add")
+            .unwrap();
+        assert!(matches!(
+            form.action(&UiAction::new(add, UiActionKind::Activated))
+                .unwrap(),
+            Some(MemberFormEvent::Rebuild)
+        ));
+        form.complex
+            .as_mut()
+            .unwrap()
+            .rebuild_view(&Theme::default());
+        let add = form
+            .complex
+            .as_mut()
+            .unwrap()
+            .output_mut()
+            .id("slot-add")
+            .unwrap();
+        form.action(&UiAction::new(add, UiActionKind::Activated))
+            .unwrap();
+        form.complex
+            .as_mut()
+            .unwrap()
+            .rebuild_view(&Theme::default());
+        let add = form
+            .complex
+            .as_mut()
+            .unwrap()
+            .output_mut()
+            .id("slot-add")
+            .unwrap();
+        let budget_error = match form.action(&UiAction::new(add, UiActionKind::Activated)) {
+            Err(error) => error,
+            Ok(_) => panic!("array must obey the declared capacity"),
+        };
+        assert!(budget_error.contains("容量"));
+        let remove = form
+            .complex
+            .as_mut()
+            .unwrap()
+            .output_mut()
+            .id("slot-remove")
+            .unwrap();
+        form.action(&UiAction::new(remove, UiActionKind::Activated))
+            .unwrap();
+        form.complex
+            .as_mut()
+            .unwrap()
+            .rebuild_view(&Theme::default());
+        let path = form
+            .complex
+            .as_mut()
+            .unwrap()
+            .output_mut()
+            .id("slot-path")
+            .unwrap();
+        form.action(
+            &UiAction::new(path, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 1,
+                    key: Some(UiSelectionKey::Text("1".into())),
+                },
+            ),
+        )
+        .unwrap();
+        form.complex
+            .as_mut()
+            .unwrap()
+            .rebuild_view(&Theme::default());
+        let input = form
+            .complex
+            .as_mut()
+            .unwrap()
+            .output_mut()
+            .id("slot-value")
+            .unwrap();
+        form.action(
+            &UiAction::new(input, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("7".into())),
+        )
+        .unwrap();
+        assert_eq!(
+            decode_program(&bytes)
+                .unwrap()
+                .attachment
+                .inline_definition()
+                .unwrap()
+                .variables[0]
+                .default,
+            AuthorValue::Array {
+                ty: PinType::NamedType(array_type),
+                items: vec![]
+            }
+        );
+        let submit = form
+            .action(&UiAction::new(
+                form.template.id("member-apply").unwrap(),
+                UiActionKind::Activated,
+            ))
+            .unwrap();
+        let Some(MemberFormEvent::Submit(intent)) = submit else {
+            panic!("one formal declaration request required")
+        };
+        assert_eq!(intent.operation.as_str(), "behavior.variable_set");
+        let request = cell_semantics::SemanticActionRequest {
+            request_id: ids.generate(),
+            target: intent.target,
+            operation: intent.operation,
+            arguments: intent.arguments,
+            expected_revision: Some(0),
+            dry_run: false,
+        };
+        let result = adapter
+            .apply_action(form.context.asset, &bytes, 0, &request)
+            .unwrap();
+        assert!(!result.diff.changes.is_empty());
+        assert!(!result.reverse_diff.changes.is_empty());
+        let reopened =
+            decode_program(&encode_program(&decode_program(&result.bytes).unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(
+            reopened.attachment.inline_definition().unwrap().variables[0].default,
+            AuthorValue::Array {
+                ty: PinType::NamedType(array_type),
+                items: vec![AuthorValue::Integer(7)]
+            }
+        );
+
+        form.action(&UiAction::new(
+            form.template.id("member-cancel").unwrap(),
+            UiActionKind::Activated,
+        ))
+        .unwrap();
+        assert!(form.complex.is_none());
+        let reset = form.request(false).unwrap();
+        assert_eq!(
+            blueprint_editor::behavior::parse_author_value(
+                &reset.arguments[&name("behavior.value")]
+            )
+            .unwrap(),
+            AuthorValue::Array {
+                ty: PinType::NamedType(array_type),
+                items: vec![]
+            }
+        );
+    }
+    #[test]
+    fn local_default_edit_keeps_id_and_rejects_invalid_scalar() {
+        let (adapter, bytes, mut form, mut ids) = fixture();
+        form.category = MemberCategory::Local;
+        form.draft.name = "offset".into();
+        form.draft.ty = PinType::Vector;
+        form.draft.initial = "1, 2, 3".into();
+        let intent = form.request(false).unwrap();
+        let created = adapter
+            .apply_action(
+                form.context.asset,
+                &bytes,
+                0,
+                &cell_semantics::SemanticActionRequest {
+                    request_id: ids.generate(),
+                    target: intent.target,
+                    operation: intent.operation,
+                    arguments: intent.arguments,
+                    expected_revision: Some(0),
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        let definition = decode_program(&created.bytes)
+            .unwrap()
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .clone();
+        let graph = definition
+            .graphs
+            .iter()
+            .find(|graph| !graph.locals.is_empty())
+            .unwrap();
+        let id = graph.locals[0].id;
+        assert_eq!(graph.locals[0].default, AuthorValue::Vector([1., 2., 3.]));
+        form.definition = definition;
+        form.refresh_choices();
+        form.draft = form.choices[0].1.clone();
+        form.draft.initial = "4, 5, 6".into();
+        let intent = form.request(false).unwrap();
+        assert_eq!(intent.operation.as_str(), "behavior.local_set");
+        let changed = adapter
+            .apply_action(
+                form.context.asset,
+                &created.bytes,
+                1,
+                &cell_semantics::SemanticActionRequest {
+                    request_id: ids.generate(),
+                    target: intent.target,
+                    operation: intent.operation,
+                    arguments: intent.arguments,
+                    expected_revision: Some(1),
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        let definition = decode_program(&changed.bytes)
+            .unwrap()
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .clone();
+        let local = definition
+            .graphs
+            .iter()
+            .flat_map(|graph| &graph.locals)
+            .find(|local| local.id == id)
+            .unwrap();
+        assert_eq!(local.default, AuthorValue::Vector([4., 5., 6.]));
+        form.draft.initial = "1, NaN, 3".into();
+        assert!(form.request(false).is_err());
     }
     #[test]
     fn function_form_builds_one_formal_command_and_port_rename_keeps_identity() {
@@ -1430,20 +2121,23 @@ impl BlueprintAuthorForm {
 
 impl BlueprintAuthorForm {
     pub fn has_composition(&self, scene: &eui::UiScene) -> bool {
-        std::iter::once(self.template.id("member-name"))
-            .chain(std::iter::once(self.template.id("member-capacity")))
-            .chain(std::iter::once(self.template.id("member-initial")))
-            .chain(self.rows.iter().map(|(_, _, row)| row.id("row-name")))
-            .flatten()
-            .any(|id| {
-                scene
-                    .with_widget(id, |w| {
-                        w.as_any()
-                            .downcast_ref::<TextInput>()
-                            .is_some_and(|input| !input.preedit().is_empty())
-                    })
-                    .unwrap_or(false)
-            })
+        self.complex
+            .as_ref()
+            .is_some_and(|complex| complex.has_composition(scene))
+            || std::iter::once(self.template.id("member-name"))
+                .chain(std::iter::once(self.template.id("member-capacity")))
+                .chain(std::iter::once(self.template.id("member-initial")))
+                .chain(self.rows.iter().map(|(_, _, row)| row.id("row-name")))
+                .flatten()
+                .any(|id| {
+                    scene
+                        .with_widget(id, |w| {
+                            w.as_any()
+                                .downcast_ref::<TextInput>()
+                                .is_some_and(|input| !input.preedit().is_empty())
+                        })
+                        .unwrap_or(false)
+                })
     }
     pub fn source_has_composition(&self, scene: &eui::UiScene) -> bool {
         source_has_composition(&self.template, scene)

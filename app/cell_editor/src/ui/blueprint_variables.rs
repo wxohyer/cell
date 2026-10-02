@@ -1,0 +1,182 @@
+//! Current Blueprint declaration view. The form holds only a disposable Draft;
+//! accepted edits use the same Project Command path as the declaration page.
+use super::*;
+use blueprint_editor_frontend::author_members::{
+    BlueprintAuthorForm, DeclarationContext, MemberFormEvent,
+};
+use cell_id::IdGeneratorExt;
+
+impl CellEditor {
+    pub(super) fn open_blueprint_variables(&mut self) -> Result<(), String> {
+        self.refresh_blueprint_variables(self.blueprint_variables.is_none())
+    }
+
+    pub(super) fn refresh_blueprint_variables(&mut self, force: bool) -> Result<(), String> {
+        if !force && self.blueprint_variables.is_none() {
+            return Ok(());
+        }
+        if !self.author_surface_is_blueprint() {
+            self.sync_blueprint_variables();
+            return Err("请先打开蓝图资源或进入资源 Logic 视图".into());
+        }
+        let Some(context) = self.project_controller.blueprint_edit_context() else {
+            self.sync_blueprint_variables();
+            return Err("当前蓝图尚未加载".into());
+        };
+        if !self
+            .project_controller
+            .active_document()
+            .is_some_and(|(asset, _)| asset == context.asset)
+        {
+            self.sync_blueprint_variables();
+            return Err("当前资源与蓝图作者读取未对齐".into());
+        }
+        let Some(definition) = self
+            .project_controller
+            .blueprint_snapshot()
+            .and_then(|snapshot| snapshot.author_definition.as_ref())
+        else {
+            self.sync_blueprint_variables();
+            return Err("当前蓝图没有可编辑定义".into());
+        };
+        let definition = definition.as_ref().clone();
+        let declaration = DeclarationContext::from_graph(context, definition.id);
+        let changed = self
+            .blueprint_variables
+            .as_ref()
+            .is_none_or(|form| form.context() != declaration);
+        if force || changed {
+            let (root, mut form) = BlueprintAuthorForm::new_variables(
+                declaration,
+                definition,
+                &self.declarative.theme(),
+            );
+            self.install_blueprint_variables(root)?;
+            form.install_rows(&mut self.declarative);
+            self.blueprint_variables = Some(form);
+        }
+        self.sync_blueprint_variables();
+        Ok(())
+    }
+
+    fn install_blueprint_variables(&mut self, root: eui::WidgetRef) -> Result<(), String> {
+        let mut result = Ok(());
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.blueprint_variables_panel,
+            |widget| {
+                let panel = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .expect("blueprint variables slot");
+                let old_ids = panel.children().map(|child| child.id()).collect::<Vec<_>>();
+                for id in old_ids {
+                    panel.remove_child(id);
+                }
+                result = panel
+                    .add_child(
+                        root,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .map(|_| ())
+                    .map_err(|error| error.to_string());
+            },
+        );
+        result
+    }
+
+    fn sync_blueprint_variables(&mut self) {
+        if let Some(form) = &self.blueprint_variables {
+            let enabled = self.project_controller.can_modify_project()
+                && !self.project_controller.has_pending_operation()
+                && self.project_controller.blueprint_edit_context()
+                    == form.context().graph_context()
+                && self
+                    .project_controller
+                    .active_document()
+                    .is_some_and(|(asset, _)| asset == form.context().asset)
+                && self.author_surface_is_blueprint();
+            form.sync(
+                &mut self.declarative,
+                enabled,
+                "修改只保存在当前表单；确认后提交一次作品事务。",
+            );
+        }
+    }
+
+    pub(super) fn handle_blueprint_variables_action(&mut self, action: &eui::UiAction) -> bool {
+        let Some(form) = self.blueprint_variables.as_ref() else {
+            return false;
+        };
+        let context = form.context();
+        if self.project_controller.blueprint_edit_context() != context.graph_context()
+            || !self
+                .project_controller
+                .active_document()
+                .is_some_and(|(asset, _)| asset == context.asset)
+            || !self.author_surface_is_blueprint()
+            || self.project_controller.has_pending_operation()
+            || (!self.project_controller.can_modify_project() && !form.is_navigation(action))
+        {
+            return false;
+        }
+        match self.blueprint_variables.as_mut().unwrap().action(action) {
+            Ok(None) => false,
+            Ok(Some(MemberFormEvent::Changed)) => true,
+            Ok(Some(MemberFormEvent::Rebuild)) => {
+                let root = self
+                    .blueprint_variables
+                    .as_mut()
+                    .unwrap()
+                    .rebuild(&self.declarative.theme());
+                if let Err(error) = self.install_blueprint_variables(root) {
+                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                } else {
+                    self.blueprint_variables
+                        .as_mut()
+                        .unwrap()
+                        .install_rows(&mut self.declarative);
+                }
+                self.sync_blueprint_variables();
+                true
+            }
+            Err(error) => {
+                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                self.sync_blueprint_variables();
+                true
+            }
+            Ok(Some(MemberFormEvent::Submit(intent))) => {
+                if self
+                    .blueprint_variables
+                    .as_ref()
+                    .unwrap()
+                    .has_composition(self.declarative.runtime().scene())
+                {
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = "请先结束输入法组合再确认声明".into()
+                    });
+                    return true;
+                }
+                let request = cell_semantics::SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: intent.target,
+                    operation: intent.operation,
+                    arguments: intent.arguments,
+                    expected_revision: Some(context.document_revision),
+                    dry_run: false,
+                };
+                let outcome = self.project_controller.apply_behavior_author_request(
+                    context.graph_context().expect("verified graph context"),
+                    request,
+                    "修改蓝图变量",
+                );
+                self.apply_project_outcome(outcome);
+                self.sync_blueprint_variables();
+                true
+            }
+        }
+    }
+}

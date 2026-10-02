@@ -639,6 +639,7 @@ fn ordinary_library_gui_function_task_type_and_graph_local_confirm_once_and_reop
         (1, "LibraryTask"),
         (3, "LibraryArray"),
         (2, "LibraryLocal"),
+        (6, "LibraryVariable"),
     ] {
         create_member(&mut app, asset, category, label);
     }
@@ -659,6 +660,12 @@ fn ordinary_library_gui_function_task_type_and_graph_local_confirm_once_and_reop
             .any(|i| i.kind == blueprint_editor::InterfaceKind::Task)
     );
     assert_eq!(doc.definition.types.len(), 1);
+    assert!(
+        doc.definition
+            .variables
+            .iter()
+            .any(|v| v.name == "LibraryVariable")
+    );
     assert!(
         doc.definition
             .graphs

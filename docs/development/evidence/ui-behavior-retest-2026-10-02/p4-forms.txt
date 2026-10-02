@@ -1,0 +1,190 @@
+
+running 5 tests
+test ui::behavior_reuse::tests::ordinary_library_gui_function_task_type_and_graph_local_confirm_once_and_reopen ... before=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=29f222ce-302f-451e-9a20-63b2c7a15861 actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic SetValue("LibraryFunction") target=f862e7e5-2a70-4c93-b683-0146b53c73bd actions=[(f862e7e5-2a70-4c93-b683-0146b53c73bd, ValueChanged)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=8cbf2efa-1ce4-4179-8451-ac927132b5b9 actions=[(8cbf2efa-1ce4-4179-8451-ac927132b5b9, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明")))
+declaration=正在提交蓝图库声明… library= pending=true
+before=None primary=Some(Some("behavior-reuse"))
+semantic Activate target=8cbf2efa-1ce4-4179-8451-ac927132b5b9 actions=[]
+after_update=None
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=fd86b46b-d5e5-422e-8596-a527a5f60ef0 actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic SetValue("LibraryTask") target=cc0d00b6-fd03-40a7-a87c-4f945a96d04b actions=[(cc0d00b6-fd03-40a7-a87c-4f945a96d04b, ValueChanged)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=7d3c4ed7-a0ef-40cd-84b1-be4b987f42ca actions=[(7d3c4ed7-a0ef-40cd-84b1-be4b987f42ca, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明")))
+declaration=正在提交蓝图库声明… library= pending=true
+before=None primary=Some(Some("behavior-reuse"))
+semantic Activate target=7d3c4ed7-a0ef-40cd-84b1-be4b987f42ca actions=[]
+after_update=None
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=90b892f0-75a1-46be-945f-148a6eaabc4d actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic SetValue("LibraryArray") target=a2e1eb29-39f2-45b4-825c-8b1634b02cfb actions=[(a2e1eb29-39f2-45b4-825c-8b1634b02cfb, ValueChanged)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=05a39247-6d77-47b2-8c77-525110ccc221 actions=[(05a39247-6d77-47b2-8c77-525110ccc221, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明")))
+declaration=正在提交蓝图库声明… library= pending=true
+before=None primary=Some(Some("behavior-reuse"))
+semantic Activate target=05a39247-6d77-47b2-8c77-525110ccc221 actions=[]
+after_update=None
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=0132ff86-4981-4ac4-ae6c-29f86b7ffac6 actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic SetValue("LibraryLocal") target=263e8aa1-a6b2-4e08-aa13-4b98064f268e actions=[(263e8aa1-a6b2-4e08-aa13-4b98064f268e, ValueChanged)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=b890fa2f-e165-4079-822e-26c0f02f8139 actions=[(b890fa2f-e165-4079-822e-26c0f02f8139, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明")))
+declaration=正在提交蓝图库声明… library= pending=true
+before=None primary=Some(Some("behavior-reuse"))
+semantic Activate target=b890fa2f-e165-4079-822e-26c0f02f8139 actions=[]
+after_update=None
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=a9d517ae-e610-4dad-9045-9ee649074af9 actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic SetValue("LibraryVariable") target=c1d5bf94-b6e2-42f2-97d3-935b56b99715 actions=[(c1d5bf94-b6e2-42f2-97d3-935b56b99715, ValueChanged)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=b46e8da2-b86d-4d7d-b591-db3360898893 actions=[(b46e8da2-b86d-4d7d-b591-db3360898893, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明")))
+declaration=正在提交蓝图库声明… library= pending=true
+before=None primary=Some(Some("behavior-reuse"))
+semantic Activate target=b46e8da2-b86d-4d7d-b591-db3360898893 actions=[]
+after_update=None
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+ok
+test ui::behavior_reuse::tests::real_declaration_field_is_draft_then_one_command_and_stale_button_cannot_write ... before=Some((true, Rect { min: Vec2 { x: 68.0, y: 1076.0 }, max: Vec2 { x: 288.0, y: 1108.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic SetValue("gui_function") target=71e002a0-a1c1-4684-bd77-73c7eee686c8 actions=[(71e002a0-a1c1-4684-bd77-73c7eee686c8, ValueChanged)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 1076.0 }, max: Vec2 { x: 288.0, y: 1108.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 80.0, y: 1582.0 }, max: Vec2 { x: 164.0, y: 1615.0 } }, Some("确认声明"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=14d0b0bc-5a77-4d6a-867a-5c36d7e52cc4 actions=[(14d0b0bc-5a77-4d6a-867a-5c36d7e52cc4, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 80.0, y: 1582.0 }, max: Vec2 { x: 164.0, y: 1615.0 } }, Some("确认声明")))
+declaration=正在更新 Blueprint… library= pending=true
+before=None primary=Some(Some("behavior-reuse"))
+semantic Activate target=14d0b0bc-5a77-4d6a-867a-5c36d7e52cc4 actions=[]
+after_update=None
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+ok
+test ui::behavior_reuse::tests::real_library_picker_and_local_parameter_staging_attach_one_valid_shared_slot ... before=Some((true, Rect { min: Vec2 { x: 68.0, y: 833.0 }, max: Vec2 { x: 287.0, y: 866.0 } }, Some("将当前内嵌定义提取为蓝图库"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=7b93c008-d95c-4362-a7fa-5ccbe1cdb3c8 actions=[(7b93c008-d95c-4362-a7fa-5ccbe1cdb3c8, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 833.0 }, max: Vec2 { x: 287.0, y: 866.0 } }, Some("将当前内嵌定义提取为蓝图库")))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=正在准备共享蓝图提取 · 会话1… pending=true
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 723.0 }, max: Vec2 { x: 197.0, y: 756.0 } }, Some("读取授权蓝图库"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=ecf32169-bce0-47f1-bf1d-4309bd12dbe1 actions=[(ecf32169-bce0-47f1-bf1d-4309bd12dbe1, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 723.0 }, max: Vec2 { x: 197.0, y: 756.0 } }, Some("读取授权蓝图库")))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=正在读取授权蓝图库… pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 683.0 }, max: Vec2 { x: 288.0, y: 715.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=53ae01e9-f3d4-4fcb-8ed3-8eb9f24d664e actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 683.0 }, max: Vec2 { x: 288.0, y: 715.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=已授权读取 1 个蓝图库；选择后明确应用。 pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 436.0 }, max: Vec2 { x: 288.0, y: 468.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=0b7e886b-7bf1-4606-9680-e752b15f7850 actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 436.0 }, max: Vec2 { x: 288.0, y: 468.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=正在读取所选库的类型与参数声明；不会修改作品。 pending=false
+before=Some((true, Rect { min: Vec2 { x: 80.0, y: 553.0 }, max: Vec2 { x: 164.0, y: 586.0 } }, Some("确认参数"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=8e260007-bf62-4d86-a5ee-7265a050428c actions=[(8e260007-bf62-4d86-a5ee-7265a050428c, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 80.0, y: 553.0 }, max: Vec2 { x: 164.0, y: 586.0 } }, Some("确认参数")))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=正在读取所选库的类型与参数声明；不会修改作品。 pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 764.0 }, max: Vec2 { x: 197.0, y: 797.0 } }, Some("应用来源与参数"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=193ff00d-b4db-470e-9006-4e9d636cc0a1 actions=[(193ff00d-b4db-470e-9006-4e9d636cc0a1, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 764.0 }, max: Vec2 { x: 197.0, y: 797.0 } }, Some("应用来源与参数")))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=正在校验并选择共享蓝图来源… pending=true
+ok
+test ui::behavior_reuse::tests::real_library_refresh_recovers_missing_initial_owner_projection_before_publishing_choices ... before=Some((true, Rect { min: Vec2 { x: 68.0, y: 833.0 }, max: Vec2 { x: 287.0, y: 866.0 } }, Some("将当前内嵌定义提取为蓝图库"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=3f490a04-b621-4ecb-a625-1dce42cf7d70 actions=[(3f490a04-b621-4ecb-a625-1dce42cf7d70, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 833.0 }, max: Vec2 { x: 287.0, y: 866.0 } }, Some("将当前内嵌定义提取为蓝图库")))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=正在准备共享蓝图提取 · 会话1… pending=true
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 723.0 }, max: Vec2 { x: 197.0, y: 756.0 } }, Some("读取授权蓝图库"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=ae4a91b2-a4ef-4dcc-a7e8-600633e17c91 actions=[(ae4a91b2-a4ef-4dcc-a7e8-600633e17c91, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 723.0 }, max: Vec2 { x: 197.0, y: 756.0 } }, Some("读取授权蓝图库")))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=正在读取当前宿主参数；完成后读取授权蓝图库… pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 683.0 }, max: Vec2 { x: 288.0, y: 715.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=55548b51-ea58-4e75-98b2-c8f131a48cf6 actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 683.0 }, max: Vec2 { x: 288.0, y: 715.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=已授权读取 1 个蓝图库；选择后明确应用。 pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 436.0 }, max: Vec2 { x: 288.0, y: 468.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=0cb8c502-924d-49ec-a030-94cfa6a13456 actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 436.0 }, max: Vec2 { x: 288.0, y: 468.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=正在读取所选库的类型与参数声明；不会修改作品。 pending=false
+before=Some((true, Rect { min: Vec2 { x: 80.0, y: 553.0 }, max: Vec2 { x: 164.0, y: 586.0 } }, Some("确认参数"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=70027437-e0dc-41b7-b3b2-714bb0ec3c57 actions=[(70027437-e0dc-41b7-b3b2-714bb0ec3c57, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 80.0, y: 553.0 }, max: Vec2 { x: 164.0, y: 586.0 } }, Some("确认参数")))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=正在读取所选库的类型与参数声明；不会修改作品。 pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 764.0 }, max: Vec2 { x: 197.0, y: 797.0 } }, Some("应用来源与参数"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=9f78dc5c-db84-4e95-a45e-d398fdcaf0ff actions=[(9f78dc5c-db84-4e95-a45e-d398fdcaf0ff, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 764.0 }, max: Vec2 { x: 197.0, y: 797.0 } }, Some("应用来源与参数")))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library=正在校验并选择共享蓝图来源… pending=true
+ok
+test ui::behavior_reuse::tests::zero_graph_library_types_and_first_function_use_real_definition_without_fake_graph ... before=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic SetValue("CancelledFunction") target=b6930586-8db4-40b5-9e8a-accfbf2a818f actions=[(b6930586-8db4-40b5-9e8a-accfbf2a818f, ValueChanged)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 260.0, y: 1173.0 }, max: Vec2 { x: 344.0, y: 1206.0 } }, Some("取消修改"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=281d7438-539d-41a5-9190-682f8d5b00dc actions=[(281d7438-539d-41a5-9190-682f8d5b00dc, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 260.0, y: 1173.0 }, max: Vec2 { x: 344.0, y: 1206.0 } }, Some("取消修改")))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=19eedc65-21f6-49b0-8faa-6f029b65a5cc actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic SetValue("Numbers") target=8727e375-614c-4752-bce4-9233445c03fd actions=[(8727e375-614c-4752-bce4-9233445c03fd, ValueChanged)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=9a92bac0-30ca-4be8-8d66-39508770a623 actions=[(9a92bac0-30ca-4be8-8d66-39508770a623, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明")))
+declaration=正在提交蓝图库声明… library= pending=true
+before=None primary=Some(Some("behavior-reuse"))
+semantic Activate target=9a92bac0-30ca-4be8-8d66-39508770a623 actions=[]
+after_update=None
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic ScrollIntoView target=8b21f7f3-0ab2-4fa7-adde-f326a4c8f966 actions=[]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 515.0 }, max: Vec2 { x: 288.0, y: 547.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None)) primary=Some(Some("behavior-reuse"))
+semantic SetValue("FirstFunction") target=d6f60f21-68ae-4bf9-b58c-f1828701241f actions=[(d6f60f21-68ae-4bf9-b58c-f1828701241f, ValueChanged)]
+after_update=Some((true, Rect { min: Vec2 { x: 68.0, y: 667.0 }, max: Vec2 { x: 288.0, y: 699.0 } }, None))
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+before=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明"))) primary=Some(Some("behavior-reuse"))
+semantic Activate target=e5778b6c-879b-4c0a-9fed-7670d203209c actions=[(e5778b6c-879b-4c0a-9fed-7670d203209c, Activated)]
+after_update=Some((true, Rect { min: Vec2 { x: 80.0, y: 1173.0 }, max: Vec2 { x: 164.0, y: 1206.0 } }, Some("确认声明")))
+declaration=正在提交蓝图库声明… library= pending=true
+before=None primary=Some(Some("behavior-reuse"))
+semantic Activate target=e5778b6c-879b-4c0a-9fed-7670d203209c actions=[]
+after_update=None
+declaration=表单确认后提交一次作品事务；来源切换不隐式保存。 library= pending=false
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 668 filtered out; finished in 17.69s
+

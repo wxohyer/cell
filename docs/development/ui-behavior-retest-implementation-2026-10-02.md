@@ -32,7 +32,7 @@
 | P1 结构化输出与 LogView | 阶段编译与回归通过；GUI/协议在 P7 汇总 | T09–T13 |
 | P2 浮窗、遮罩、输入与清理 | 实施中 | T01–T05 |
 | P3 单次上下文与打印路由 | 实施中 | T06–T08、T20–T21 |
-| P4 当前变量面板 | 实施中 | T14–T15 |
+| P4 当前变量面板 | 实现与阶段回归通过；原生操作见 P7 | T14–T15 |
 | P5 控件引用与迁移 | 实施中 | T16–T19 |
 | P6 Color 编辑与运行 | 实施中 | T22–T23 |
 | P7 Native/Web、性能与完整回归 | 待执行；编译不替代 GUI | T01–T23 |
@@ -67,3 +67,13 @@ P0 已完成三份需求资料读取、计划正文一致性核对、基线与�
 
 P1/P2 暂由 `push_legacy_messages` 维持旧 UI 试跑 Screen → Output 的已有展示；正式
 Console 接口仍只收 Console。P3 接通独立 Screen 路由后移除这一过渡方法和测试。
+
+
+### P4 当前变量面板
+
+实例变量、当前图局部变量和函数参数从正式声明查询生成。草稿不改作品，确认由统一 Command 提交；切换来源会清除旧租约。函数参数依照现有必需输入签名，没有新增参数默认值格式。数组默认值支持有界嵌套草稿；类型变更同步既有 Get/Set 节点且保留稳定 pin/连线，冲突拒绝不改变历史。
+
+独立阶段构建通过。表单/作品集成 5 项、声明表单 8 项、数组草稿 2 项、变量改型 2 项、ProjectSession 16 项通过，共 33 项；包括 Undo/Redo 和保存重开。
+[应用构建](evidence/ui-behavior-retest-2026-10-02/p4-build.txt)、[领域构建](evidence/ui-behavior-retest-2026-10-02/p4-domain-build.txt)、[表单集成](evidence/ui-behavior-retest-2026-10-02/p4-forms.txt)、[声明表单](evidence/ui-behavior-retest-2026-10-02/p4-members.txt)、[数组草稿](evidence/ui-behavior-retest-2026-10-02/p4-slots.txt)、[变量改型](evidence/ui-behavior-retest-2026-10-02/p4-variable-type.txt)、[会话回归](evidence/ui-behavior-retest-2026-10-02/p4-project-session.txt)、[源码与二进制哈希](evidence/ui-behavior-retest-2026-10-02/p4-sources.json)。
+
+未在本阶段把构建和无窗口回归当作原生手工操作验收；实际界面另在 P7 记录。

@@ -1,0 +1,13 @@
+
+running 8 tests
+test author_members::tests::array_default_tree_stays_draft_until_one_formal_variable_set_and_cancel_restores_original ... ok
+test author_members::tests::current_blueprint_variable_mode_uses_existing_declaration_commands ... ok
+test author_members::tests::existing_default_type_change_keeps_nonzero_value_and_rejects_incompatible_choice ... ok
+test author_members::tests::function_form_builds_one_formal_command_and_port_rename_keeps_identity ... ok
+test author_members::tests::instance_variable_form_creates_typed_default_and_retains_identity_on_edit ... ok
+test author_members::tests::local_create_has_explicit_literal_and_zero_graph_cannot_create_local ... ok
+test author_members::tests::local_default_edit_keeps_id_and_rejects_invalid_scalar ... ok
+test author_members::tests::typed_members_emit_full_refs_and_cancel_retires_the_old_form_ids ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 182 filtered out; finished in 8.81s
+

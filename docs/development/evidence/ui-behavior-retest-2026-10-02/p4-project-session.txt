@@ -1,0 +1,21 @@
+
+running 16 tests
+test advanced_properties_and_pin_disconnect_share_project_history_and_save ... ok
+test blueprint_and_explorer_edits_share_history_compile_and_reopen ... ok
+test blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview ... ok
+test blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen ... ok
+test blueprint_fragment_failed_batch_preserves_project_revision_history_and_author_bytes ... ok
+test blueprint_group_move_one_history_step_conflict_undo_and_save_reopen ... ok
+test definition_migration_preserves_both_images_and_behavior_edits_share_history_copy_and_reopen ... ok
+test dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history ... ok
+test execution_fan_in_prepare_preserves_previous_flow_and_save_reopen ... ok
+test nullable_reference_types_are_discoverable_and_create_through_project_command_then_reopen ... ok
+test program_symbol_selection_uses_one_project_transaction_and_preserves_diff_history_reopen ... ok
+test property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_repair_and_query_trusted_signature ... ok
+test public_import_formal_commands_verify_dirty_author_signature_keep_history_and_save_reopen ... ok
+test reuse_type_and_local_author_commands_share_one_history_and_save_reopen ... ok
+test stale_semantic_revision_and_delete_are_reversible ... ok
+test standalone_only_empty_project_can_explicitly_upgrade_then_create_its_first_definition ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.26s
+

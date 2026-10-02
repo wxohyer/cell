@@ -697,3 +697,9 @@ UI即时事件的消息在当前ApplicationRun tick之后分发，事件完成�
 仍能定位实际 UI/Scene/Prefab 宿主。列表按可见行绘制，队列、记录、单条文本都有上限和
 可观察计数。业务采集不读取 stdout，也不写入 Bridge 协议流。独占运行可显示所选控制台
 辅助区域，其余作者树保持不可交互。阶段与实测数据见[复测记录](../../docs/development/ui-behavior-retest-implementation-2026-10-02.md)。
+
+
+## 当前蓝图变量
+
+“视图 → 当前蓝图变量”或侧栏“当前蓝图变量”编辑实际资源的实例变量、图局部变量和函数参数。
+草稿与确认、复杂默认值、兼容类型变更和引用保护见[变量作者契约](../../docs/architecture/blueprint-variable-authoring.md)。

@@ -1,0 +1,15 @@
+
+running 9 tests
+test output_service::tests::clear_keeps_sequence_identity_and_wakes_sleeping_host_without_reentrancy_lock ... ok
+test output_service::tests::concurrent_sources_share_sequences_and_report_every_rejected_submission ... ok
+test output_service::tests::overflow_utf8_truncation_and_contention_errors_are_visible ... ok
+test output_service::tests::ten_thousand_records_are_retained_in_monotonic_bounded_batches ... output-service 10000 records: batches=40, stored_payload_bytes=3060000, queued_payload_bytes=0
+ok
+test run_output::tests::explicit_clear_rejects_previous_view_sources_and_preserves_status ... ok
+test run_output::tests::explicit_shared_service_aggregates_multiple_panels_and_stopped_history ... ok
+test run_output::tests::hidden_collection_stays_bounded_and_can_reveal_ten_thousand_records ... ok
+test run_output::tests::original_copy_uses_shared_log_selection_and_a_queued_clipboard_hook ... ok
+test run_output::tests::screen_only_is_never_a_console_record_and_runtime_identity_is_retained ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 670 filtered out; finished in 7.94s
+

@@ -1,0 +1,18 @@
+Documentation checks failed:
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:11: native-build.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:11: wasm-check.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:12: domain-all.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:13: editor-all-initial.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:13: migration-fixture-regression.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:13: model-fixture-regression.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:14: settings-ui-final.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:14: gpu-capture.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:15: eui-declarative.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:15: browser-component.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:16: desktop-roundtrip.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:17: web-roundtrip.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:46: package.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:54: label-regression.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:54: label-build.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:55: label-capture.log
+- broken link: docs/development/evidence/project-settings-v1-2026-10-02/README.md:55: label-package.log

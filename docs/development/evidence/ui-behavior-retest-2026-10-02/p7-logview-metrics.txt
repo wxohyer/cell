@@ -1,0 +1,10 @@
+
+running 1 test
+LogView 10000: offset=0, rendered=0..12, row_widgets=0, fixed_widgets=3, cache_utf8_bytes=286670
+LogView 10000: offset=109882, rendered=4993..5007, row_widgets=0, fixed_widgets=3, cache_utf8_bytes=286670
+LogView 10000: offset=219764, rendered=9988..10000, row_widgets=0, fixed_widgets=3, cache_utf8_bytes=286670
+LogView steady retention: cached_utf8_before=286670, after=294000
+test log_view::tests::ten_thousand_rows_paint_only_first_middle_and_tail_viewports ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 272 filtered out; finished in 7.97s
+

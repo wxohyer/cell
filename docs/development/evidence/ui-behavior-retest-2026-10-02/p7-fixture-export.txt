@@ -1,0 +1,7 @@
+
+running 1 test
+test ui::ui_behavior_tests::export_retest_native_fixture ... native fixture: /tmp/cell-retest-final-20261003.cell
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 688 filtered out; finished in 20.99s
+

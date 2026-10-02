@@ -1,0 +1,335 @@
+    Checking eui v0.1.0 (/Volumes/App/worktrees/2030/Cell/eui)
+warning: methods `edit_document`, `edit_document_for_owner`, `snapshot`, and `snapshot_for_owner` are never used
+   --> editor/scene/src/project_adapter.rs:421:19
+    |
+ 34 | impl SceneProjectAdapter {
+    | ------------------------ methods in this implementation
+...
+421 |     pub(crate) fn edit_document(
+    |                   ^^^^^^^^^^^^^
+...
+431 |     pub(crate) fn edit_document_for_owner(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^
+...
+540 |     fn snapshot(
+    |        ^^^^^^^^
+...
+549 |     pub(crate) fn snapshot_for_owner(
+    |                   ^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` on by default
+
+warning: `scene_editor` (lib) generated 1 warning
+    Checking eui_components v0.1.0 (/Volumes/App/worktrees/2030/Cell/eui_components)
+    Checking render v0.1.0 (/Volumes/App/worktrees/2030/Cell/render)
+    Checking editor_ui_shared v0.1.0 (/Volumes/App/worktrees/2030/Cell/frontend/shared)
+    Checking ui_editor v0.1.0 (/Volumes/App/worktrees/2030/Cell/editor/ui)
+    Checking eui_project v0.1.0 (/Volumes/App/worktrees/2030/Cell/eui_project)
+    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/2030/Cell/eui_winit)
+    Checking effect_render_shared v0.1.0 (/Volumes/App/worktrees/2030/Cell/frontend/effect_runtime)
+    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/2030/Cell/frontend/blueprint)
+    Checking ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/2030/Cell/frontend/ui)
+    Checking resource_browser v0.1.0 (/Volumes/App/worktrees/2030/Cell/frontend/resource_browser)
+    Checking scene_view v0.1.0 (/Volumes/App/worktrees/2030/Cell/frontend/scene_view)
+    Checking scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/2030/Cell/frontend/scene)
+    Checking asset_preview v0.1.0 (/Volumes/App/worktrees/2030/Cell/frontend/asset_preview)
+    Checking cell_editor v0.1.0 (/Volumes/App/worktrees/2030/Cell/app/cell_editor)
+warning: fields `sequence`, `project`, `project_revision`, `session_generation`, and `author_cursor` are never read
+  --> app/cell_editor/src/application_run_control.rs:66:9
+   |
+65 | pub(crate) struct RunStartIdentity {
+   |                   ---------------- fields in this struct
+66 |     pub sequence: u64,
+   |         ^^^^^^^^
+67 |     pub project: db::ProjectId,
+   |         ^^^^^^^
+68 |     pub project_revision: cell_project::ProjectRevision,
+   |         ^^^^^^^^^^^^^^^^
+69 |     pub session_generation: u64,
+   |         ^^^^^^^^^^^^^^^^^^
+70 |     pub author_cursor: Option<cell_project::ProjectEditCursor>,
+   |         ^^^^^^^^^^^^^
+   |
+   = note: `RunStartIdentity` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` on by default
+
+warning: methods `entries`, `status`, `retained_bytes`, `service`, `output_stats`, and `publish_error` are never used
+   --> app/cell_editor/src/run_output.rs:102:19
+    |
+ 40 | impl RunOutputPanel {
+    | ------------------- methods in this implementation
+...
+102 |     pub(crate) fn entries(&self) -> &VecDeque<Arc<RunOutputEntry>> {
+    |                   ^^^^^^^
+...
+105 |     pub(crate) fn status(&self) -> &str {
+    |                   ^^^^^^
+...
+108 |     pub(crate) fn retained_bytes(&self) -> usize {
+    |                   ^^^^^^^^^^^^^^
+...
+111 |     pub(crate) fn service(&self) -> Arc<OutputService> {
+    |                   ^^^^^^^
+...
+117 |     pub(crate) fn output_stats(&self) -> OutputStats {
+    |                   ^^^^^^^^^^^^
+...
+234 |     pub(crate) fn publish_error(
+    |                   ^^^^^^^^^^^^^
+
+warning: methods `limits` and `stats` are never used
+   --> app/cell_editor/src/output_service.rs:170:19
+    |
+139 | impl OutputService {
+    | ------------------ methods in this implementation
+...
+170 |     pub(crate) fn limits(&self) -> OutputLimits {
+    |                   ^^^^^^
+...
+330 |     pub(crate) fn stats(&self) -> OutputStats {
+    |                   ^^^^^
+
+warning: method `run` is never used
+  --> app/cell_editor/src/ui_test_layer.rs:92:19
+   |
+21 | impl UiTestLayer {
+   | ---------------- method in this implementation
+...
+92 |     pub(crate) fn run(&self) -> Option<blueprint::RunId> {
+   |                   ^^^
+
+warning: field `sequence` is never read
+   --> app/cell_editor/src/runtime_scene_host.rs:187:9
+    |
+186 | pub(crate) struct RuntimeInstallPlan {
+    |                   ------------------ field in this struct
+187 |     pub sequence: u64,
+    |         ^^^^^^^^
+
+warning: method `diagnostics` is never used
+   --> app/cell_editor/src/runtime_scene_host.rs:608:19
+    |
+248 | impl RuntimeSceneHost {
+    | --------------------- method in this implementation
+...
+608 |     pub(crate) fn diagnostics(&self) -> impl Iterator<Item = &str> {
+    |                   ^^^^^^^^^^^
+
+warning: methods `image`, `observer`, `bounds`, and `budget_deferred` are never used
+   --> app/cell_editor/src/runtime_scene_surface.rs:68:12
+    |
+ 33 | impl RuntimeScenePresentation {
+    | ----------------------------- methods in this implementation
+...
+ 68 |     pub fn image(&self) -> ExternalImageId {
+    |            ^^^^^
+...
+ 71 |     pub fn observer(&self) -> OrbitCamera {
+    |            ^^^^^^^^
+...
+ 74 |     pub fn bounds(&self) -> Rect {
+    |            ^^^^^^
+...
+195 |     pub fn budget_deferred(&self) -> bool {
+    |            ^^^^^^^^^^^^^^^
+
+warning: struct `RuntimeUiRegionObservation` is never constructed
+   --> app/cell_editor/src/runtime_ui_host.rs:140:19
+    |
+140 | pub(crate) struct RuntimeUiRegionObservation {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `observe_regions` is never used
+   --> app/cell_editor/src/runtime_ui_host.rs:360:19
+    |
+229 | impl RuntimeUiHost {
+    | ------------------ method in this implementation
+...
+360 |     pub(crate) fn observe_regions(&self, run: RunId) -> Result<Vec<RuntimeUiRegionObservation>> {
+    |                   ^^^^^^^^^^^^^^^
+
+warning: variant `LifecycleCompleted` is never constructed
+   --> app/cell_editor/src/project_controller.rs:268:5
+    |
+267 | enum ProjectTaskEvent {
+    |      ---------------- variant in this enum
+268 |     LifecycleCompleted {
+    |     ^^^^^^^^^^^^^^^^^^
+
+warning: fields `sequence`, `project`, `generation`, `error`, and `status` are never read
+  --> app/cell_editor/src/project_controller/lifecycle.rs:9:9
+   |
+ 8 | pub(crate) struct ProjectLifecycleCompletion {
+   |                   -------------------------- fields in this struct
+ 9 |     pub sequence: u64,
+   |         ^^^^^^^^
+10 |     pub project: Option<ProjectId>,
+   |         ^^^^^^^
+11 |     pub generation: u64,
+   |         ^^^^^^^^^^
+12 |     pub error: Option<ProjectControllerErrorCode>,
+   |         ^^^^^
+13 |     pub status: String,
+   |         ^^^^^^
+
+warning: methods `tracks_automation_lifecycle`, `take_automation_lifecycle_completion`, and `begin_automation_lifecycle` are never used
+  --> app/cell_editor/src/project_controller/lifecycle.rs:16:19
+   |
+15 | impl ProjectController {
+   | ---------------------- methods in this implementation
+16 |     pub(crate) fn tracks_automation_lifecycle(&self, sequence: u64) -> bool {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+24 |     pub(crate) fn take_automation_lifecycle_completion(
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+58 |     pub(crate) fn begin_automation_lifecycle(
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `guard_author_state` is never used
+   --> app/cell_editor/src/project_controller/lifecycle.rs:160:10
+    |
+160 | async fn guard_author_state(
+    |          ^^^^^^^^^^^^^^^^^^
+
+warning: method `ui_behavior_graph` is never used
+   --> app/cell_editor/src/project_controller/ui_author.rs:798:12
+    |
+184 | impl ProjectController {
+    | ---------------------- method in this implementation
+...
+798 |     pub fn ui_behavior_graph(
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: field `automation_lifecycle` is never read
+   --> app/cell_editor/src/ui.rs:170:5
+    |
+169 | pub struct CellEditor {
+    |            ---------- field in this struct
+170 |     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `rejected` is never used
+ --> app/cell_editor/src/ui/automation_debug.rs:6:4
+  |
+6 | fn rejected(_error: impl std::fmt::Display) -> BridgeError {
+  |    ^^^^^^^^
+
+warning: methods `automation_debug_intent` and `automation_debug_control` are never used
+   --> app/cell_editor/src/ui/automation_debug.rs:13:19
+    |
+ 12 | impl CellEditor {
+    | --------------- methods in this implementation
+ 13 |     pub(super) fn automation_debug_intent(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^
+...
+167 |     fn automation_debug_control(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `next_sequence`, `pending`, and `completed` are never read
+  --> app/cell_editor/src/ui/automation_lifecycle.rs:8:5
+   |
+ 7 | pub(super) struct AutomationLifecycleState {
+   |                   ------------------------ fields in this struct
+ 8 |     next_sequence: u64,
+   |     ^^^^^^^^^^^^^
+ 9 |     pending: Option<(u64, u64, String)>,
+   |     ^^^^^^^
+10 |     completed: BTreeMap<u64, Result<Value, BridgeError>>,
+   |     ^^^^^^^^^
+
+warning: methods `automation_project_intent`, `automation_project_poll`, and `retain_lifecycle_terminal` are never used
+   --> app/cell_editor/src/ui/automation_lifecycle.rs:13:19
+    |
+ 12 | impl CellEditor {
+    | --------------- methods in this implementation
+ 13 |     pub(super) fn automation_project_intent(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+104 |     pub(super) fn automation_project_poll(&mut self, sequence: u64) -> Result<Value, BridgeError> {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^
+...
+163 |     fn retain_lifecycle_terminal(&mut self, sequence: u64, result: Result<Value, BridgeError>) {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `runtime_error` is never used
+   --> app/cell_editor/src/ui/automation_runtime.rs:351:4
+    |
+351 | fn runtime_error(_error: impl std::fmt::Display) -> BridgeError {
+    |    ^^^^^^^^^^^^^
+
+warning: function `property_value` is never used
+   --> app/cell_editor/src/ui/automation_runtime.rs:358:4
+    |
+358 | fn property_value(value: ::blueprint::Value) -> Value {
+    |    ^^^^^^^^^^^^^^
+
+warning: methods `automation_runtime_access`, `authorize_runtime_observation`, `runtime_observation`, `automation_runtime_poll`, and `automation_runtime_intent` are never used
+   --> app/cell_editor/src/ui/automation_runtime.rs:380:19
+    |
+379 | impl CellEditor {
+    | --------------- methods in this implementation
+380 |     pub(super) fn automation_runtime_access(&self) -> Option<RuntimeAccess> {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+397 |     fn authorize_runtime_observation(&self) -> Result<(), BridgeError> {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+442 |     fn runtime_observation(&self) -> Reply {
+    |        ^^^^^^^^^^^^^^^^^^^
+...
+470 |     pub(super) fn automation_runtime_poll(&self, sequence: u64) -> Reply {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^
+...
+501 |     pub(super) fn automation_runtime_intent(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `automation_action` is never used
+   --> app/cell_editor/src/ui/automation_runtime.rs:625:4
+    |
+625 | fn automation_action(
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: methods `runtime_modal_blocks_input`, `runtime_overlay_blocks_target`, `automation_runtime_ui_observe`, and `automation_runtime_ui_perform` are never used
+   --> app/cell_editor/src/ui/automation_runtime.rs:639:8
+    |
+638 | impl CellEditor {
+    | --------------- methods in this implementation
+639 |     fn runtime_modal_blocks_input(&self) -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+651 |     fn runtime_overlay_blocks_target(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+667 |     fn automation_runtime_ui_observe(&self, owner: RuntimeOwnerRef) -> Reply {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+705 |     fn automation_runtime_ui_perform(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `debug_current_lease` is never used
+   --> app/cell_editor/src/ui/debugger.rs:606:19
+    |
+553 | impl CellEditor {
+    | --------------- method in this implementation
+...
+606 |     pub(super) fn debug_current_lease(&self) -> Option<cell_runtime::DebugTaskLease> {
+    |                   ^^^^^^^^^^^^^^^^^^^
+
+warning: method `ui_behavior_test_running` is never used
+  --> app/cell_editor/src/ui/ui_behavior_test.rs:13:19
+   |
+ 6 | impl CellEditor {
+   | --------------- method in this implementation
+...
+13 |     pub(super) fn ui_behavior_test_running(&self) -> bool {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `is_automation_observation` is never used
+ --> app/cell_editor/src/ui/automation_host.rs:4:4
+  |
+4 | fn is_automation_observation(intent: &crate::automation::ViewIntent) -> bool {
+  |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_editor` (lib) generated 27 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11m 41s

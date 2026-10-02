@@ -1,0 +1,21 @@
+{
+  "protocol_ok": true,
+  "instance": "06d20f7f-a157-487b-bd0c-e1bf6e495917",
+  "bridge_sha256": "5f3ae580354b1f5a28efd1f03080eb7f0e7f2569d5fefe443ce3c74c41dd9556",
+  "bridge_bytes": 8137520,
+  "unix_frames": 48,
+  "mcp_frames": 34,
+  "mutation": {
+    "action": "runtime_ui_set_value",
+    "accepted": true,
+    "requested_value": 0.812345,
+    "value_observed": 0.812345027923584,
+    "value_changed_expected": true,
+    "author_write_performed": false
+  },
+  "author_history_changed_in_run_observe": false,
+  "business_console_observed_by_gui": true,
+  "business_observation": "Root observed the Slider event value in the Console after the formal runtime Focus/SetValue operation. Metadata strings are not evidence of business output.",
+  "validation": "All 48 Unix and 34 MCP frames were valid JSON envelopes/responses. JSON string content is not protocol pollution.",
+  "raw_credentials_included": false
+}

@@ -1,6 +1,12 @@
 //! Shared semantic input vocabulary plus the Blueprint fixture-only disconnect fallback.
 pub use editor_ui_shared::input_intent::*;
 
+/// Device binding for the read-only node context action. Views consume the intent.
+pub fn context_request_position(pointer: &PointerIntent) -> Option<math::Vec2> {
+    (pointer.phase == PointerPhase::Begin && pointer.button == eui::PointerButton::Secondary)
+        .then_some(pointer.position)
+}
+
 pub fn disconnect_requested(configured: bool, pointer: &PointerIntent) -> bool {
     #[cfg(test)]
     {

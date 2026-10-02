@@ -288,6 +288,18 @@ pub fn prepare_graph_trial_from_entry(
         }
     };
     let mut seen_entries = std::collections::BTreeSet::new();
+    if selected.is_some_and(|node| {
+        program.entries.iter().any(|(key, entry)| {
+            entry.graph == graph
+                && matches!(key, blueprint::EntryKey::Handler(_))
+                && entry.node == format!("editor_{node}")
+                && !entry.inputs.is_empty()
+        })
+    }) {
+        return Err(
+            "此事件带参数，单次触发目前仅支持零参数事件；请用“测试当前界面”操作控件触发它".into(),
+        );
+    }
     let entries = program
         .entries
         .iter()
@@ -301,7 +313,10 @@ pub fn prepare_graph_trial_from_entry(
         })
         .collect::<Vec<_>>();
     if entries.len() != 1 {
-        return Err("请选中一个零参数事件入口；有参数事件请通过实际控件预览或运行项目".into());
+        return Err(
+            "请在零参数事件节点的右键菜单选择“触发此事件一次”；完整界面交互请用“测试当前界面”"
+                .into(),
+        );
     }
     let mut program = program.as_ref().clone();
     program.startup = entries;

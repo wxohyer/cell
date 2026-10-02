@@ -297,7 +297,8 @@ Undo、SaveAll、grant/Busy、切项目、IPC 重连与 stdio 协商有可执行
 
 ## 项目运行与运行界面（M6）
 
-运行工具操作当前窗口的独立 `ApplicationRun`，启动入口始终为项目 `main`，与活动作者 Tab 无关。
+运行工具操作当前窗口的独立 `ApplicationRun`。`run.start` 读取项目 `main`；
+`run.test_ui` 使用明确指定的 UI 资产，两者都不依赖活动作者 Tab 的事件选择。
 它们复用本机 grant、原 ProjectSession generation 和 `operation.get/wait/ack`；不会创建作者历史、
 修改已确认正文或执行自由 Host RPC。控制与 UI 输入需要显式 write grant。所有运行查询和控制
 都重新授权完整冻结资源闭包，校验原 Run / Owner / Instance / Object generation；权限丢失、
@@ -306,6 +307,7 @@ Undo、SaveAll、grant/Busy、切项目、IPC 重连与 stdio 协商有可执行
 | CLI | MCP | 必需输入 |
 | --- | --- | --- |
 | `run-start` | `run.start` | `expected_revision`，来自正式当前项目查询 |
+| `run-test-ui` | `run.test_ui` | `asset`、`expected_revision`；完整测试指定 UI，不要求或修改 main |
 | `run-pause` / `run-resume` / `run-stop` | `run.pause` / `run.resume` / `run.stop` | `run`，完整 `bprun:<UUID>` |
 | `run-observe` | `run.observe` | `run: null` 发现当前运行；随后传确切 RunId |
 | `run-ui-observe` | `run.ui.observe` | `owner`，完整回传运行目录中的对象 |
@@ -333,7 +335,9 @@ Run / Owner / generation 身份。`available` 仅表示当前区域没有占用�
 Name choices 猜测。尺寸、挂载、预留或退休后应重新观察；整个目录沿用确切 Run 与完整
 冻结资源闭包授权，退休 Run 或授权不可用不能读取旧目录。无已安装 Run 的发现响应不含目录。
 
-`run.start` 的 operation 保持 Pending，直到正式冻结、编译及安装实际成功或失败。
+`run.start` 与 `run.test_ui` 的 operation 保持 Pending，直到正式冻结、编译及安装实际成功或失败。
+`run.test_ui` 与 GUI 的“测试当前界面”共用入口，保留全部事件处理器，并挂载临时测试视图。
+它读取已确认的未保存正文，仍受 Draft、待回执、权限与原项目版本门禁限制。
 成功结果包含确切 RunId；取消、代际退休和安装失败返回确定错误。Ready 之后的业务故障在
 `run.observe` 中观察，不把“已入准备队列”当作安装完成。读取确定终态后 ack；Pending 和
 Unknown 不可 ack，Unknown 不可盲目重新启动。启动后的动态导航服务不受 receipt ack 影响。

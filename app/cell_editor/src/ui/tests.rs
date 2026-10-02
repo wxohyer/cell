@@ -394,11 +394,11 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                     .as_any()
                     .downcast_ref::<SideBarHost>()
                     .is_some_and(|host| {
-                        host.pages()
-                            .iter()
-                            .map(|page| page.key.as_str())
-                            .eq(["project", "debugger"])
-                            && host.page_is_movable("project")
+                        host.pages().iter().map(|page| page.key.as_str()).eq([
+                            "project",
+                            "debugger",
+                            "run-output",
+                        ]) && host.page_is_movable("project")
                     })
             })
             .unwrap()
@@ -801,7 +801,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
     for command in [
         "run.project",
         "run.preview-resource",
-        "run.try-graph",
+        "run.test-ui",
         "run.pause",
         "run.resume",
         "run.stop",
@@ -811,6 +811,12 @@ fn macos_uses_native_file_edit_and_help_menus() {
             "missing runtime target {command}"
         );
     }
+    assert!(
+        !groups[2]
+            .items
+            .iter()
+            .any(|item| item.command == "run.try-graph")
+    );
     let save = groups[0]
         .items
         .iter()

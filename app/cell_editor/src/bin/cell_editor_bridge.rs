@@ -29,7 +29,7 @@ fn run() -> Result<(), BridgeError> {
     }
     if command == "help" || command == "--help" {
         println!(
-            "cell_editor_bridge [--instance ID] instances|attach|state|discover|catalog|query|prepare|apply|operation|ack|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|import3d-prepare|import3d-cancel|project-create|project-open|run-start|run-cancel-start|run-pause|run-resume|run-stop|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nWrites return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
+            "cell_editor_bridge [--instance ID] instances|attach|state|discover|catalog|query|prepare|apply|operation|ack|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|import3d-prepare|import3d-cancel|project-create|project-open|run-start|run-test-ui|run-cancel-start|run-pause|run-resume|run-stop|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nWrites return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
         );
         return Ok(());
     }

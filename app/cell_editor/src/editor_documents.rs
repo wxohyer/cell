@@ -854,6 +854,23 @@ impl EditorDocuments {
         Option<String>,
         String,
     )> {
+        self.titlebar_document_with_auxiliary(ui, None)
+    }
+
+    /// A runtime-only view has no author record. Its focus can retain the last
+    /// actual author identity, but only for the exact auxiliary view supplied by Host.
+    pub(crate) fn titlebar_document_with_auxiliary(
+        &self,
+        ui: &DeclarativeUi,
+        auxiliary: Option<&str>,
+    ) -> Option<(
+        ProjectId,
+        AssetId,
+        EditorKind,
+        WidgetId,
+        Option<String>,
+        String,
+    )> {
         let active = self.active.as_ref()?;
         let record = self.records.get(active)?;
         let kind = match record.surface {
@@ -869,13 +886,19 @@ impl EditorDocuments {
             .with_widget(self.tabs, |w| {
                 w.as_any().downcast_ref::<WorkbenchViewGrid>().map(|g| {
                     (
-                        g.active_group_key().map(str::to_owned),
+                        g.snapshot()
+                            .groups
+                            .iter()
+                            .find(|group| group.view_order.contains(active))
+                            .map(|group| group.key.clone()),
                         g.active_view_key().map(str::to_owned),
                     )
                 })
             })
             .flatten()?;
-        if grid_view.as_ref() != Some(active) {
+        if grid_view.as_ref() != Some(active)
+            && !auxiliary.is_some_and(|key| grid_view.as_deref() == Some(key))
+        {
             return None;
         }
         Some((

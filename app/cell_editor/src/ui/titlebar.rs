@@ -100,7 +100,20 @@ impl CellEditor {
                 ],
             });
         }
-        if let Some(preparing) = &self.application_run_ui.preparing {
+        let ui_test_author = self.ui_behavior_test_asset().is_some()
+            && self
+                .editor_documents
+                .titlebar_document_with_auxiliary(
+                    &self.declarative,
+                    self.application_run_ui.ui_test_view_key.as_deref(),
+                )
+                .is_some();
+        if let Some(preparing) = self
+            .application_run_ui
+            .preparing
+            .as_ref()
+            .filter(|_| !ui_test_author)
+        {
             return Some(ToolbarModel {
                 owner: ToolbarOwner::ApplicationPreparing {
                     project: preparing.project,
@@ -134,7 +147,7 @@ impl CellEditor {
                 .with_widget(id, |w| w.visibility().is_visible())
                 .unwrap_or(false)
         });
-        if run_view_active {
+        if run_view_active && !ui_test_author {
             let shared = self.application_run_ui.shared.borrow();
             let live = shared.as_ref()?;
             let input = live.host.frozen_input();
@@ -157,6 +170,8 @@ impl CellEditor {
                     "{} · {name}",
                     if self.application_run_ui.scene_preview.is_some() {
                         "场景预览"
+                    } else if self.ui_behavior_test_asset().is_some() {
+                        "界面测试"
                     } else if input.trial_graph.is_some() {
                         "图试跑"
                     } else {
@@ -195,9 +210,11 @@ impl CellEditor {
                 ],
             });
         }
-        let (project, asset, kind, root, group, name) = self
-            .editor_documents
-            .active_titlebar_document(&self.declarative)?;
+        let (project, asset, kind, root, group, name) =
+            self.editor_documents.titlebar_document_with_auxiliary(
+                &self.declarative,
+                self.application_run_ui.ui_test_view_key.as_deref(),
+            )?;
         if self.project_controller.current_project_id() != Some(project)
             || self.project_controller.active_document() != Some((asset, kind))
         {
@@ -309,9 +326,9 @@ impl CellEditor {
                     ),
                     action(
                         PrimaryAction::UiPreview,
-                        "预览",
+                        "布局预览",
                         "cell/editor/preview",
-                        visible,
+                        visible && !self.ui_behavior_test_active(),
                         mode == UiAuthorMode::Preview,
                     ),
                     action(
@@ -320,6 +337,21 @@ impl CellEditor {
                         "cell/resources/blueprint-scene",
                         visible,
                         logic,
+                    ),
+                    action(
+                        PrimaryAction::UiTest,
+                        "测试当前界面",
+                        "cell/actions/play",
+                        self.explicit_run_command_enabled(CellEditorCommand::TestCurrentUi)
+                            == Some(true),
+                        false,
+                    ),
+                    action(
+                        PrimaryAction::UiTestStop,
+                        "停止测试",
+                        "cell/actions/stop",
+                        self.ui_behavior_test_active(),
+                        false,
                     ),
                     item(
                         PrimaryAction::UiSave,
@@ -546,7 +578,10 @@ impl CellEditor {
                     .map_or("尚未创建逻辑".into(), |name| format!("图：{name}"))
             };
         }
-        if kind != EditorKind::Blueprint && self.author_surface_is_blueprint() {
+        if kind != EditorKind::Blueprint
+            && kind != EditorKind::Ui
+            && self.author_surface_is_blueprint()
+        {
             actions.push(action(
                 PrimaryAction::BlueprintRun,
                 "试跑当前图",
@@ -561,6 +596,9 @@ impl CellEditor {
                 self.current_graph_trial().is_some(),
                 false,
             ));
+        }
+        if kind == EditorKind::Ui && self.ui_behavior_test_asset().is_some() {
+            status = self.application_run_ui.status.clone();
         }
         Some(ToolbarModel {
             zoom: match kind {
@@ -586,6 +624,9 @@ impl CellEditor {
             },
             owner: ToolbarOwner::Document {
                 graph_trial: self.current_graph_trial().map(|(_, sequence)| sequence),
+                ui_test: self
+                    .ui_behavior_test_active()
+                    .then_some(self.application_run_ui.next_sequence),
                 graph: self
                     .author_surface_is_blueprint()
                     .then(|| self.project_controller.blueprint_graph_target()),
@@ -727,6 +768,11 @@ impl CellEditor {
             return true;
         }
         let result = match command {
+            PrimaryAction::UiTest => self.test_current_ui(),
+            PrimaryAction::UiTestStop => {
+                self.stop_application_run();
+                Ok(())
+            }
             PrimaryAction::ApplicationPause => self.pause_application_run(),
             PrimaryAction::ApplicationResume => self.resume_application_run(),
             PrimaryAction::ApplicationStop => {

@@ -46,6 +46,14 @@ Compatible Pin wire fusion has a narrow bright rim and bounded colored glow;
 its SDF geometry and GPU paint share the same radii, while hit testing and
 command submission remain independent.
 
+## Event testing
+
+Secondary click on an event node opens “触发此事件一次”. The menu retains the full
+context and node identity, and retires on navigation or an input-draft transition.
+The frontend emits `EventOnceRequest`; the Host validates and compiles it. Ordinary
+node/blank secondary dragging continues to pan. Parameter input is not synthesized.
+UI behavior testing belongs to the Host and runs the complete current UI continuously.
+
 ## Graph identity
 
 The Host supplies `BlueprintEditContext.graph: GraphTarget` and the matching

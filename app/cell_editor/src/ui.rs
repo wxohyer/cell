@@ -57,6 +57,9 @@ mod titlebar;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/titlebar_tests.rs"]
 mod titlebar_tests;
+mod ui_behavior_test;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod ui_behavior_tests;
 #[path = "ui/ui_logic.rs"]
 mod ui_logic;
 #[path = "ui/ui_resource_author.rs"]
@@ -168,6 +171,7 @@ pub struct CellEditor {
     hierarchy_sources: [Option<(db::ProjectId, db::AssetId)>; 3],
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,
     blueprint_run: crate::blueprint_runtime::BlueprintRunState,
+    run_output: crate::run_output::RunOutputPanel,
     blueprint_view_key: Option<(db::ProjectId, db::AssetId)>,
     ids: CellEditorIds,
     platform: PlatformCapabilities,
@@ -242,6 +246,7 @@ impl CellEditor {
         }
         mounted_rows.extend(self.behavior_reuse.outputs_mut());
         mounted_rows.extend(self.ui_resource_author.outputs_mut());
+        mounted_rows.push(self.run_output.output_mut());
         self.editor_documents
             .set_theme(&mut self.declarative, theme, &mut mounted_rows)?;
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
@@ -441,10 +446,28 @@ impl CellEditor {
                 .expect("document tabs"),
         );
         editor_documents.set_effect_modal(ids.effect_binding_modal);
+        let (output_root, run_output) =
+            crate::run_output::RunOutputPanel::new(&declarative.theme());
+        let output_slot = declarative
+            .output()
+            .id("run-output-panel")
+            .expect("output panel");
+        declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(output_slot, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .unwrap()
+                    .add_child(output_root, crate::run_output::RunOutputPanel::mount_slot())
+                    .expect("mount output");
+            });
         let mut app = Self {
             #[cfg(all(unix, not(target_arch = "wasm32")))]
             automation: None,
             declarative,
+            run_output,
             author_views,
             ui_inspector_rows,
             blueprint_views,
@@ -748,7 +771,7 @@ impl CellEditor {
                     });
                 } else {
                     self.inspector_owner = InspectorOwner::Editor;
-                    self.show_hierarchy(kind);
+                    self.show_author_hierarchy(kind);
                 }
             }
         }
@@ -1185,6 +1208,14 @@ impl CellEditor {
         None
     }
 
+    fn show_author_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
+        self.show_hierarchy(if self.author_surface_is_blueprint() {
+            crate::editor_registry::EditorKind::Blueprint
+        } else {
+            kind
+        });
+    }
+
     fn show_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
         if matches!(
             kind,
@@ -1389,7 +1420,7 @@ impl CellEditor {
         if self.presented_document != document {
             self.presented_document = document;
             if let Some((_, _, kind)) = document {
-                self.show_hierarchy(kind);
+                self.show_author_hierarchy(kind);
                 if kind == crate::editor_registry::EditorKind::Scene {
                     self.restore_scene_tool_state();
                 }
@@ -3044,17 +3075,18 @@ impl EuiApplication for CellEditor {
             .window_focused()
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
         self.author_views.set_preview_host_window_focused(focused);
-        let run_view_visible = self.application_run_ui.view.is_some_and(|id| {
-            self.declarative
-                .runtime()
-                .scene()
-                .with_widget(id, |w| {
-                    w.visibility().is_visible()
-                        && w.bounds().width() > 0.
-                        && w.bounds().height() > 0.
-                })
-                .unwrap_or(false)
-        });
+        let run_view_visible = self.ui_behavior_test_view_visible()
+            && self.application_run_ui.view.is_some_and(|id| {
+                self.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |w| {
+                        w.visibility().is_visible()
+                            && w.bounds().width() > 0.
+                            && w.bounds().height() > 0.
+                    })
+                    .unwrap_or(false)
+            });
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             let retire_scene_input =
                 (!focused && live.window_focused) || (!run_view_visible && live.surface_visible);
@@ -3467,6 +3499,14 @@ impl EuiApplication for CellEditor {
             .begin_action_batch(&self.author_views);
         let mut changed = self.declarative.capture_bindings(&frame);
         changed |= self.process_author_actions();
+        for request in self.blueprint_views.take_event_once_requests() {
+            if let Err(error) = self.trigger_event_once(request) {
+                self.run_output.fail(&error);
+                self.show_run_output();
+                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+            }
+            changed = true;
+        }
         for edit in self.blueprint_views.take_edit_actions() {
             self.apply_blueprint_action(edit);
             changed = true;
@@ -3514,6 +3554,11 @@ impl EuiApplication for CellEditor {
         }
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if self.run_output.handle_action(action) {
+                self.run_output.sync(&mut self.declarative);
+                changed = true;
+                continue;
+            }
             if self.process_graph_directory_action(action) {
                 changed = true;
                 continue;
@@ -3680,7 +3725,7 @@ impl EuiApplication for CellEditor {
                         .editor_documents
                         .is_navigation_action(&self.declarative, action)
                     {
-                        self.show_hierarchy(kind);
+                        self.show_author_hierarchy(kind);
                     }
                 }
                 self.apply_project_outcome(outcome);

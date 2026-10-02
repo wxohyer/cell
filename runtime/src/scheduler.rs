@@ -979,6 +979,7 @@ impl RunSession {
             queued_events: self.events.events.len(),
             ready_items: self.scheduler.ready_count(),
             source_stale: self.source_stale,
+            diagnostics_total: self.diagnostics_total,
             diagnostics: self.diagnostics.iter().cloned().collect(),
         }
     }

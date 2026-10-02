@@ -521,6 +521,27 @@ impl CellEditor {
                 json!({"sequence":sequence,"cancel_requested":true,"author_history_changed":false}),
             );
         }
+        if let RuntimeIntent::TestUi {
+            asset,
+            expected_revision,
+        } = intent
+        {
+            let (_, actual, _) = self
+                .project_controller
+                .application_run_source()
+                .map_err(runtime_error)?;
+            if actual != expected_revision {
+                return Err(BridgeError::new(
+                    "revision_conflict",
+                    "UI test baseline changed",
+                ));
+            }
+            self.start_application_ui_test(asset)
+                .map_err(runtime_error)?;
+            return Ok(
+                json!({"runtime_pending":true,"sequence":self.application_run_ui.next_sequence}),
+            );
+        }
         if let RuntimeIntent::Start {
             expected_revision,
             debug,
@@ -559,7 +580,9 @@ impl CellEditor {
         }
         match intent {
             RuntimeIntent::Debug { control } => self.automation_debug_intent(_operation, control),
-            RuntimeIntent::CancelStart { .. } | RuntimeIntent::Start { .. } => unreachable!(),
+            RuntimeIntent::CancelStart { .. }
+            | RuntimeIntent::Start { .. }
+            | RuntimeIntent::TestUi { .. } => unreachable!(),
             RuntimeIntent::Pause { .. } => {
                 self.pause_application_run().map_err(runtime_error)?;
                 self.runtime_observation()
@@ -613,6 +636,33 @@ fn automation_action(
     }
 }
 impl CellEditor {
+    fn runtime_modal_blocks_input(&self) -> bool {
+        self.declarative
+            .runtime()
+            .scene()
+            .overlay_manager()
+            .entries()
+            .iter()
+            .any(|entry| {
+                entry.focus_scope || entry.pointer_policy == eui::OverlayPointerPolicy::BlockAll
+            })
+    }
+    fn runtime_overlay_blocks_target(
+        &self,
+        bounds: math::Rect,
+        clip: math::Rect,
+        offset: math::Vec2,
+    ) -> bool {
+        let min = math::Vec2::new(bounds.min.x.max(clip.min.x), bounds.min.y.max(clip.min.y));
+        let max = math::Vec2::new(bounds.max.x.min(clip.max.x), bounds.max.y.min(clip.max.y));
+        let position = (min + max) * 0.5 + offset;
+        self.declarative
+            .runtime()
+            .scene()
+            .overlay_manager()
+            .topmost_blocking(position)
+            .is_some()
+    }
     fn automation_runtime_ui_observe(&self, owner: RuntimeOwnerRef) -> Reply {
         use crate::automation::RuntimeObjectRef;
         let shared = self.application_run_ui.shared.borrow();
@@ -631,17 +681,19 @@ impl CellEditor {
             || !live.surface_visible
             || !live.window_focused
             || live.run.observe().state != cell_runtime::RunState::Running
-            || !self
-                .declarative
-                .runtime()
-                .scene()
-                .overlay_manager()
-                .entries()
-                .is_empty();
+            || self.runtime_modal_blocks_input();
+        let offset = live
+            .host
+            .renderables()
+            .into_iter()
+            .find(|entry| entry.region == observation.region)
+            .and_then(|entry| live.regions.get(&entry.owner))
+            .map(|rect| rect.min)
+            .unwrap_or(live.bounds.min);
         let nodes=observation.nodes.into_iter().map(|node|{
             let target=RuntimeObjectRef::from_ui(node.object)?;
             let parent=node.parent.map(RuntimeObjectRef::from_ui).transpose()?;
-            let actions=if blocked||!node.visible||!node.enabled {vec![]}else {node.actions.into_iter().map(automation_action).collect::<Vec<_>>()};
+            let actions=if blocked||!node.visible||!node.enabled||self.runtime_overlay_blocks_target(node.bounds,node.clip,offset) {vec![]}else {node.actions.into_iter().map(automation_action).collect::<Vec<_>>()};
             let value=if node.sensitive {Value::Null}else {match node.value {Some(eui::UiValue::Text(text))=>json!({"kind":"text","value":text}),Some(eui::UiValue::Bool(value))=>json!({"kind":"boolean","value":value}),Some(eui::UiValue::Number(value))=>json!({"kind":"number","value":value}),None=>Value::Null}};
             Ok(json!({"source":node.source,"target":target,"input_generation":node.input_generation,"parent":parent,"tag":node.tag,"label":node.label,"value":value,"sensitive":node.sensitive,"visible":node.visible&&live.surface_visible,"enabled":node.enabled,"focused":node.focused,"bounds":{"x":node.bounds.min.x,"y":node.bounds.min.y,"width":node.bounds.width(),"height":node.bounds.height()},"clip":{"x":node.clip.min.x,"y":node.clip.min.y,"width":node.clip.width(),"height":node.clip.height()},"actions":actions}))
         }).collect::<Result<Vec<_>,BridgeError>>()?;
@@ -660,14 +712,7 @@ impl CellEditor {
             automation::{RuntimeUiAction, RuntimeUiScalar},
             runtime_ui_host::{RuntimeUiAutomationAction, RuntimeUiHostTarget},
         };
-        if !self
-            .declarative
-            .runtime()
-            .scene()
-            .overlay_manager()
-            .entries()
-            .is_empty()
-        {
+        if self.runtime_modal_blocks_input() {
             return Err(BridgeError::new(
                 "interaction_blocked",
                 "a Workbench overlay owns input",
@@ -718,6 +763,20 @@ impl CellEditor {
                     "object was not found in the exact owner observation",
                 )
             })?;
+        let offset = live
+            .host
+            .renderables()
+            .into_iter()
+            .find(|entry| entry.region == observation.region)
+            .and_then(|entry| live.regions.get(&entry.owner))
+            .map(|rect| rect.min)
+            .unwrap_or(live.bounds.min);
+        if self.runtime_overlay_blocks_target(node.bounds, node.clip, offset) {
+            return Err(BridgeError::new(
+                "interaction_blocked",
+                "a Workbench overlay covers this target",
+            ));
+        }
         let target_generation = node.input_generation.clone();
         let owner_generation = observation.generation.clone();
         let target_lease = generation == target_generation;

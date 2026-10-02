@@ -372,6 +372,13 @@ pub trait EuiApplication: 'static {
         WindowChromeHitTest::Client
     }
 
+    /// Last arranged logical rectangles occupied by controls or blocking overlays
+    /// over the native title bar. Native callbacks read this snapshot without
+    /// borrowing the application or waiting for queued input delivery.
+    fn window_chrome_interactive_regions(&self, _window_size: Vec2) -> Vec<math::Rect> {
+        Vec::new()
+    }
+
     /// Returns text that should replace the platform clipboard contents.
     ///
     /// Applications keep ownership of selection semantics; the desktop host
@@ -2103,14 +2110,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 };
                 let hit = self.app.window_chrome_hit_test(position, self.logical_size);
                 let drag_region = hit == WindowChromeHitTest::DragRegion;
-                #[cfg(target_os = "macos")]
-                if let Some(guard) = &self.title_bar_zoom_guard {
-                    guard.note_click(
-                        position,
-                        hit == WindowChromeHitTest::InteractiveTitleBar,
-                        Instant::now(),
-                    );
-                }
                 match self
                     .overlay_title_bar
                     .register_click(position, Instant::now(), drag_region)
@@ -2122,6 +2121,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                         true
                     }
                     Some(OverlayTitleBarAction::ToggleMaximize) => {
+                        #[cfg(target_os = "macos")]
+                        let _explicit_zoom = self
+                            .title_bar_zoom_guard
+                            .as_ref()
+                            .map(macos_titlebar_zoom::Registration::allow_explicit_zoom);
                         self.window.set_maximized(!self.window.is_maximized());
                         true
                     }
@@ -2197,6 +2201,13 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.clipboard.execute(request, &self.window);
         }
         let output = self.app.process_frame(frame, self.logical_size);
+        #[cfg(target_os = "macos")]
+        if let Some(guard) = &self.title_bar_zoom_guard {
+            guard.update_regions(
+                self.app
+                    .window_chrome_interactive_regions(self.logical_size),
+            );
+        }
         log::debug!(target: "cell_host_trace", "window={:?} update_ui input_events={} mesh_changed={} vertices={} indices={} glyphs={}", self.window.id(), input.ui().events().len(), output.mesh_changed, output.mesh.vertices.len(), output.mesh.indices.len(), output.mesh.glyphs.len());
         self.clipboard.publish(self.app.clipboard_context());
         self.accessibility

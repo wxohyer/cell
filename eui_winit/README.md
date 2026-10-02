@@ -83,9 +83,15 @@ Title Bar 左侧预留交通灯区域；`eui_workbench` 使用 `title-bar-leadin
 
 Overlay 应用通过 `EuiApplication::window_chrome_hit_test` 区分非交互的 `DragRegion`、
 `InteractiveTitleBar` 与普通 `Client`。Host 只在 `DragRegion` 主动启动原生窗口拖动。
-macOS 的透明标题栏仍可能把交互控件上的双击当作原生缩放；宿主在 winit 窗口代理上为
-每个 Overlay 窗口登记短时拦截，只拒绝同一交互区域内第二次相邻点击引发的缩放，
-保留系统绿色按钮的原生缩放行为。登记随窗口释放，Web 与其它桌面平台不安装该回调。
+macOS 的透明标题栏仍可能把交互控件上的双击当作原生缩放。Overlay 应用同时通过
+`window_chrome_interactive_regions` 提供已布局的控件及阻挡弹层矩形；Host 在 UI 更新后发布
+每窗口快照，原生回调直接使用 AppKit 当前鼠标事件的 `clickCount` 和转换后的逻辑位置，
+不依赖第二次 winit 点击通知已经送达，也不设置另一个固定双击时间/距离阈值。
+同一次双击的重复缩放询问持续被拒绝；空白拖窗区域的显式最大化和原生绿色按钮仍可执行。
+新增可选代理方法后重新登记原有 winit delegate，让 AppKit 刷新方法可用性。登记随窗口释放，
+Web 与其它桌面平台不安装该回调。契约参见 AppKit 的
+[缩放决定](https://developer.apple.com/documentation/appkit/nswindowdelegate/windowshouldzoom%28_%3Atoframe%3A%29)
+与 [鼠标点击次数](https://developer.apple.com/documentation/appkit/nsevent/clickcount)。
 
 当前 Overlay 平台实现仅启用 macOS；其它平台安全回退到系统标题栏。Floating View 没有
 Workbench Title Bar，因此示例仍为它保留系统标题栏。

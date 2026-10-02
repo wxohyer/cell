@@ -2857,6 +2857,25 @@ impl CellEditor {
             self.author_views.zoom_canvas_at(point, factor);
         }
     }
+
+    /// Last arranged title-bar geometry, shared by live hit testing and the
+    /// host's native-event snapshot. This is presentation, not author state.
+    fn title_bar_interaction_geometry(&self) -> Option<(math::Rect, Vec<math::Rect>)> {
+        if !self.platform.supports_title_bar_overlay() {
+            return None;
+        }
+        let scene = self.declarative.runtime().scene();
+        let (chrome, regions) = scene
+            .with_widget(self.ids.workbench, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>()?;
+                Some((
+                    workbench.title_bar_custom_chrome_bounds(),
+                    workbench.title_bar_interactive_regions_with_overlays(scene.overlay_manager()),
+                ))
+            })
+            .flatten()?;
+        Some((chrome, regions))
+    }
 }
 
 impl EuiApplication for CellEditor {
@@ -4138,25 +4157,28 @@ impl EuiApplication for CellEditor {
     }
 
     fn window_chrome_hit_test(&self, position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
-        if !self.platform.supports_title_bar_overlay() {
+        let Some((chrome, regions)) = self.title_bar_interaction_geometry() else {
             return WindowChromeHitTest::Client;
+        };
+        let contains = |bounds: math::Rect| {
+            position.x >= bounds.min.x
+                && position.x <= bounds.max.x
+                && position.y >= bounds.min.y
+                && position.y <= bounds.max.y
+        };
+        if regions.into_iter().any(contains) {
+            WindowChromeHitTest::InteractiveTitleBar
+        } else if chrome.width() > 0.0 && chrome.height() > 0.0 && contains(chrome) {
+            WindowChromeHitTest::DragRegion
+        } else {
+            WindowChromeHitTest::Client
         }
-        self.declarative
-            .runtime()
-            .scene()
-            .with_widget(self.ids.workbench, |widget| {
-                let Some(workbench) = widget.as_any().downcast_ref::<Workbench>() else {
-                    return WindowChromeHitTest::Client;
-                };
-                if workbench.is_title_bar_interactive_region(position) {
-                    WindowChromeHitTest::InteractiveTitleBar
-                } else if workbench.is_title_bar_drag_region(position) {
-                    WindowChromeHitTest::DragRegion
-                } else {
-                    WindowChromeHitTest::Client
-                }
-            })
-            .unwrap_or(WindowChromeHitTest::Client)
+    }
+
+    fn window_chrome_interactive_regions(&self, _window_size: Vec2) -> Vec<math::Rect> {
+        self.title_bar_interaction_geometry()
+            .map(|(_, regions)| regions)
+            .unwrap_or_default()
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {

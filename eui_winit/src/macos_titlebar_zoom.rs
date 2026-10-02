@@ -1,61 +1,63 @@
-//! AppKit zoom guard for interactive content in a transparent title bar.
+//! AppKit zoom guard for retained content in a transparent title bar.
 //!
-//! Winit receives both client clicks, but AppKit can still interpret their
-//! double-click as a native title-bar zoom. The window delegate hook prevents
-//! that one zoom without changing the native traffic-light buttons or the
-//! Workbench's explicit drag-region behavior.
+//! AppKit can ask its delegate before a queued winit click reaches the host.
+//! Classify the native event against the last arranged control geometry instead
+//! of timing two host callbacks. Explicit host zoom and the native zoom button
+//! retain their ordinary behavior.
 
 use std::{
     collections::HashMap,
     ffi::{c_char, c_void},
     sync::{Mutex, OnceLock},
-    time::{Duration, Instant},
 };
 
-use math::Vec2;
+use math::{Rect, Vec2};
 use winit::{
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::Window,
 };
 
-const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(500);
-const DOUBLE_CLICK_DISTANCE: f32 = 5.0;
-const ZOOM_CALLBACK_WINDOW: Duration = Duration::from_millis(200);
+#[cfg(target_arch = "aarch64")]
+type NativeBool = bool;
+#[cfg(not(target_arch = "aarch64"))]
+type NativeBool = i8;
 
-#[derive(Default)]
+fn native_bool_is_true(value: NativeBool) -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        value
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        value != 0
+    }
+}
+
+#[derive(Clone, Default)]
 struct ZoomGate {
-    previous: Option<(Instant, Vec2)>,
-    suppress_until: Option<Instant>,
+    view: usize,
+    regions: Vec<Rect>,
+    explicit_zoom_depth: usize,
 }
 
 impl ZoomGate {
-    fn note_click(&mut self, position: Vec2, interactive: bool, now: Instant) {
-        if !interactive {
-            self.previous = None;
-            self.suppress_until = None;
-            return;
-        }
-        let repeated = self
-            .previous
-            .is_some_and(|(previous_time, previous_position)| {
-                now.saturating_duration_since(previous_time) <= DOUBLE_CLICK_INTERVAL
-                    && (position - previous_position).length_squared()
-                        <= DOUBLE_CLICK_DISTANCE * DOUBLE_CLICK_DISTANCE
-            });
-        self.previous = Some((now, position));
-        self.suppress_until = repeated.then_some(now + ZOOM_CALLBACK_WINDOW);
-    }
-
-    fn should_block_zoom(&mut self, now: Instant) -> bool {
-        let blocked = self.suppress_until.take().is_some_and(|until| now <= until);
-        if blocked {
-            self.previous = None;
-        }
-        blocked
+    fn should_block_zoom(&self, mouse: Option<(Vec2, isize)>) -> bool {
+        let Some((point, click_count)) = mouse else {
+            return false;
+        };
+        self.explicit_zoom_depth == 0
+            && click_count >= 2
+            && self.regions.iter().any(|bounds| {
+                point.x >= bounds.min.x
+                    && point.x <= bounds.max.x
+                    && point.y >= bounds.min.y
+                    && point.y <= bounds.max.y
+            })
     }
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct NativePoint {
     x: f64,
     y: f64,
@@ -83,7 +85,7 @@ unsafe extern "C" {
         selector: *mut c_void,
         implementation: *const c_void,
         types: *const c_char,
-    ) -> i8;
+    ) -> NativeBool;
 }
 
 static INSTALLED: OnceLock<bool> = OnceLock::new();
@@ -93,35 +95,118 @@ fn guards() -> &'static Mutex<HashMap<usize, ZoomGate>> {
     GUARDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// AppKit invokes the delegate on its main thread. Winit's NSView is flipped,
+/// so convertPoint:fromView:nil yields the host's logical top-left coordinates.
+unsafe fn current_mouse_event(window: *mut c_void, view: *mut c_void) -> Option<(Vec2, isize)> {
+    unsafe {
+        let event = objc_msgSend(window, sel_registerName(c"currentEvent".as_ptr()));
+        if event.is_null() || objc_msgSend(event, sel_registerName(c"window".as_ptr())) != window {
+            return None;
+        }
+        let send_integer: unsafe extern "C" fn(*mut c_void, *mut c_void) -> isize =
+            std::mem::transmute(objc_msgSend as *const ());
+        // NSEventTypeLeftMouseDown / LeftMouseUp. Other event kinds do not
+        // support clickCount and must not inherit a previous click's decision.
+        if !matches!(
+            send_integer(event, sel_registerName(c"type".as_ptr())),
+            1 | 2
+        ) {
+            return None;
+        }
+        let click_count = send_integer(event, sel_registerName(c"clickCount".as_ptr()));
+        if click_count < 2 {
+            return None;
+        }
+        let send_point: unsafe extern "C" fn(*mut c_void, *mut c_void) -> NativePoint =
+            std::mem::transmute(objc_msgSend as *const ());
+        let convert_point: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            NativePoint,
+            *mut c_void,
+        ) -> NativePoint = std::mem::transmute(objc_msgSend as *const ());
+        let location = send_point(event, sel_registerName(c"locationInWindow".as_ptr()));
+        let send_button: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let hit_test: unsafe extern "C" fn(*mut c_void, *mut c_void, NativePoint) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        // Native buttons sit above the EUI surface even in very narrow windows.
+        // Exempt their actual hit regions, not their highlighted state: an
+        // automatic title-bar zoom may itself highlight the zoom button.
+        for kind in 0..3 {
+            let button = send_button(
+                window,
+                sel_registerName(c"standardWindowButton:".as_ptr()),
+                kind,
+            );
+            if button.is_null() {
+                continue;
+            }
+            let parent = objc_msgSend(button, sel_registerName(c"superview".as_ptr()));
+            if parent.is_null() {
+                continue;
+            }
+            let parent_point = convert_point(
+                parent,
+                sel_registerName(c"convertPoint:fromView:".as_ptr()),
+                location,
+                std::ptr::null_mut(),
+            );
+            if !hit_test(button, sel_registerName(c"hitTest:".as_ptr()), parent_point).is_null() {
+                return None;
+            }
+        }
+        let point = convert_point(
+            view,
+            sel_registerName(c"convertPoint:fromView:".as_ptr()),
+            location,
+            std::ptr::null_mut(),
+        );
+        let point = Vec2::new(point.x as f32, point.y as f32);
+        (point.x.is_finite() && point.y.is_finite()).then_some((point, click_count))
+    }
+}
+
 unsafe extern "C" fn should_zoom(
     _delegate: *mut c_void,
     _selector: *mut c_void,
     window: *mut c_void,
     _frame: NativeRect,
-) -> i8 {
-    let blocked = guards().lock().is_ok_and(|mut guards| {
-        guards
-            .get_mut(&(window as usize))
-            .is_some_and(|gate| gate.should_block_zoom(Instant::now()))
-    });
-    if blocked { 0 } else { 1 }
+) -> NativeBool {
+    // Never hold the registry lock across AppKit calls: native dispatch may
+    // re-enter the host. Registration and native callbacks share the main thread.
+    let gate = guards()
+        .lock()
+        .ok()
+        .and_then(|guards| guards.get(&(window as usize)).cloned());
+    let Some(gate) = gate else {
+        return true.into();
+    };
+    if gate.explicit_zoom_depth > 0 {
+        return true.into();
+    }
+    let mouse = unsafe { current_mouse_event(window, gate.view as *mut c_void) };
+    (!gate.should_block_zoom(mouse)).into()
 }
 
 fn install_delegate_method() -> anyhow::Result<()> {
     let installed = INSTALLED.get_or_init(|| unsafe {
-        // Winit 0.30.13 registers this delegate while constructing NSWindow.
-        // Add only the optional AppKit zoom decision; Winit keeps ownership of
-        // every existing window lifecycle delegate method.
+        // Winit 0.30.13 owns every existing lifecycle delegate method. Add only
+        // the optional AppKit zoom decision, without replacing the delegate.
         let class = objc_getClass(c"WinitWindowDelegate".as_ptr());
         let selector = sel_registerName(c"windowShouldZoom:toFrame:".as_ptr());
+        #[cfg(target_arch = "aarch64")]
+        let types = c"B@:@{CGRect={CGPoint=dd}{CGSize=dd}}";
+        #[cfg(not(target_arch = "aarch64"))]
+        let types = c"c@:@{CGRect={CGPoint=dd}{CGSize=dd}}";
         !class.is_null()
             && !selector.is_null()
-            && class_addMethod(
+            && native_bool_is_true(class_addMethod(
                 class,
                 selector,
                 should_zoom as *const c_void,
-                c"c@:@{CGRect={CGPoint=dd}{CGSize=dd}}".as_ptr(),
-            ) != 0
+                types.as_ptr(),
+            ))
     });
     anyhow::ensure!(*installed, "could not install macOS title-bar zoom guard");
     Ok(())
@@ -132,11 +217,44 @@ pub(crate) struct Registration {
 }
 
 impl Registration {
-    pub(crate) fn note_click(&self, position: Vec2, interactive: bool, now: Instant) {
+    pub(crate) fn update_regions(&self, mut regions: Vec<Rect>) {
+        regions.retain(|rect| {
+            rect.min.x.is_finite()
+                && rect.min.y.is_finite()
+                && rect.max.x.is_finite()
+                && rect.max.y.is_finite()
+                && rect.width() > 0.0
+                && rect.height() > 0.0
+        });
         if let Ok(mut guards) = guards().lock()
             && let Some(gate) = guards.get_mut(&self.window)
         {
-            gate.note_click(position, interactive, now);
+            gate.regions = regions;
+        }
+    }
+
+    pub(crate) fn allow_explicit_zoom(&self) -> ExplicitZoom {
+        if let Ok(mut guards) = guards().lock()
+            && let Some(gate) = guards.get_mut(&self.window)
+        {
+            gate.explicit_zoom_depth += 1;
+        }
+        ExplicitZoom {
+            window: self.window,
+        }
+    }
+}
+
+pub(crate) struct ExplicitZoom {
+    window: usize,
+}
+
+impl Drop for ExplicitZoom {
+    fn drop(&mut self) {
+        if let Ok(mut guards) = guards().lock()
+            && let Some(gate) = guards.get_mut(&self.window)
+        {
+            gate.explicit_zoom_depth = gate.explicit_zoom_depth.saturating_sub(1);
         }
     }
 }
@@ -155,20 +273,34 @@ pub(crate) fn register(window: &Window) -> anyhow::Result<Registration> {
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
         anyhow::bail!("macOS overlay window has no AppKit handle");
     };
-    // AppKit's callback receives NSWindow, while winit exposes its NSView.
-    let ns_window = unsafe {
-        objc_msgSend(
-            handle.ns_view.as_ptr(),
-            sel_registerName(c"window".as_ptr()),
-        )
-    };
+    let view = handle.ns_view.as_ptr();
+    let ns_window = unsafe { objc_msgSend(view, sel_registerName(c"window".as_ptr())) };
     anyhow::ensure!(!ns_window.is_null(), "macOS overlay view has no window");
     let key = ns_window as usize;
     guards()
         .lock()
         .map_err(|_| anyhow::anyhow!("macOS title-bar zoom guard poisoned"))?
-        .insert(key, ZoomGate::default());
-    Ok(Registration { window: key })
+        .insert(
+            key,
+            ZoomGate {
+                view: view as usize,
+                ..ZoomGate::default()
+            },
+        );
+    let registration = Registration { window: key };
+    unsafe {
+        // Winit assigned its delegate before registration. Refresh AppKit's
+        // optional-method cache after adding windowShouldZoom:toFrame:.
+        let delegate = objc_msgSend(ns_window, sel_registerName(c"delegate".as_ptr()));
+        anyhow::ensure!(!delegate.is_null(), "macOS overlay window has no delegate");
+        let set_delegate: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+        let selector = sel_registerName(c"setDelegate:".as_ptr());
+        // Winit retains this delegate independently of NSWindow's weak slot.
+        set_delegate(ns_window, selector, std::ptr::null_mut());
+        set_delegate(ns_window, selector, delegate);
+    }
+    Ok(registration)
 }
 
 #[cfg(test)]
@@ -176,31 +308,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_second_nearby_interactive_click_blocks_one_native_zoom() {
-        let mut gate = ZoomGate::default();
-        let now = Instant::now();
-        let point = Vec2::new(1419.0, 17.0);
-        gate.note_click(point, true, now);
-        assert!(!gate.should_block_zoom(now));
-        gate.note_click(
-            point + Vec2::new(2.0, 1.0),
-            true,
-            now + Duration::from_millis(200),
-        );
-        assert!(gate.should_block_zoom(now + Duration::from_millis(201)));
-        assert!(!gate.should_block_zoom(now + Duration::from_millis(202)));
+    fn native_click_count_and_current_control_coverage_block_repeated_zoom_callbacks() {
+        let gate = ZoomGate {
+            regions: vec![Rect::from_min_max(
+                Vec2::new(1400., 4.),
+                Vec2::new(1430., 30.),
+            )],
+            ..ZoomGate::default()
+        };
+        let point = Vec2::new(1419., 17.);
+        assert!(!gate.should_block_zoom(Some((point, 1))));
+        assert!(gate.should_block_zoom(Some((point, 2))));
+        assert!(gate.should_block_zoom(Some((point, 2))));
     }
 
     #[test]
-    fn ordinary_client_or_old_click_does_not_block_native_zoom() {
-        let mut gate = ZoomGate::default();
-        let now = Instant::now();
-        let point = Vec2::new(1419.0, 17.0);
-        gate.note_click(point, true, now);
-        gate.note_click(point, false, now + Duration::from_millis(100));
-        assert!(!gate.should_block_zoom(now + Duration::from_millis(101)));
-        gate.note_click(point, true, now);
-        gate.note_click(point, true, now + Duration::from_millis(501));
-        assert!(!gate.should_block_zoom(now + Duration::from_millis(502)));
+    fn client_points_non_mouse_actions_and_explicit_zoom_are_not_blocked() {
+        let mut gate = ZoomGate {
+            regions: vec![Rect::from_min_max(
+                Vec2::new(1400., 4.),
+                Vec2::new(1430., 30.),
+            )],
+            ..ZoomGate::default()
+        };
+        assert!(!gate.should_block_zoom(None));
+        assert!(!gate.should_block_zoom(Some((Vec2::new(62., 17.), 2))));
+        assert!(!gate.should_block_zoom(Some((Vec2::new(1419., 80.), 2))));
+        gate.explicit_zoom_depth = 1;
+        assert!(!gate.should_block_zoom(Some((Vec2::new(1419., 17.), 2))));
     }
 }

@@ -178,6 +178,8 @@ TitleBar 中槽显示活动文档身份。UI 与 Blueprint 工具按运行、保
 缩小与放大之间提供实际倍率输入框，支持 Enter／失焦确认及 Esc 取消，fit 使用正式图标资源。
 UI 画幅默认全屏，跟随 Host 客户区，也保留固定画幅。Scene 显示正式运行／暂停／终止，局部动画使用“预演”措辞。
 应用标题栏为 35px，窄窗口缩略文档名、辅助状态和按钮文字；保存与历史继续通过原 Project Command 入口。
+标题栏控件（含禁用按钮）和阻挡弹层的最后布局区域同时用于窗口命中及原生双击遮挡快照；
+系统窗口按钮区域保持原生行为，空白标题栏可拖窗，穿透 Tooltip 不阻挡。快照只含视图几何，不写作品。
 呈现与目标复核位于 [`titlebar_toolbar`](src/titlebar_toolbar.rs) 和 [`ui/titlebar`](src/ui/titlebar.rs)，
 领域状态仍在原 frontend／控制器中。规格、当前验证状态和平台验收要求见
 [TitleBar 主工具栏实施说明](../../docs/architecture/editor-titlebar-toolbar.md)。

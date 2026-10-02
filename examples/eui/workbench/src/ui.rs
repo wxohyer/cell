@@ -488,9 +488,21 @@ impl EuiApplication for WorkbenchDemo {
         self.execute(command)
     }
 
-    fn window_chrome_hit_test(&self, position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
+    fn window_chrome_hit_test(&self, position: Vec2, window_size: Vec2) -> WindowChromeHitTest {
         if !self.platform.supports_title_bar_overlay() {
             return WindowChromeHitTest::Client;
+        }
+        if self
+            .window_chrome_interactive_regions(window_size)
+            .into_iter()
+            .any(|bounds| {
+                position.x >= bounds.min.x
+                    && position.x <= bounds.max.x
+                    && position.y >= bounds.min.y
+                    && position.y <= bounds.max.y
+            })
+        {
+            return WindowChromeHitTest::InteractiveTitleBar;
         }
         self.declarative
             .runtime()
@@ -499,15 +511,32 @@ impl EuiApplication for WorkbenchDemo {
                 let Some(workbench) = widget.as_any().downcast_ref::<Workbench>() else {
                     return WindowChromeHitTest::Client;
                 };
-                if workbench.is_title_bar_interactive_region(position) {
-                    WindowChromeHitTest::InteractiveTitleBar
-                } else if workbench.is_title_bar_drag_region(position) {
+                if workbench.is_title_bar_drag_region(position) {
                     WindowChromeHitTest::DragRegion
                 } else {
                     WindowChromeHitTest::Client
                 }
             })
             .unwrap_or(WindowChromeHitTest::Client)
+    }
+
+    fn window_chrome_interactive_regions(&self, _window_size: Vec2) -> Vec<math::Rect> {
+        if !self.platform.supports_title_bar_overlay() {
+            return Vec::new();
+        }
+        let scene = self.declarative.runtime().scene();
+        scene
+            .with_widget(self.ids.workbench, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .map(|workbench| {
+                        workbench
+                            .title_bar_interactive_regions_with_overlays(scene.overlay_manager())
+                    })
+            })
+            .flatten()
+            .unwrap_or_default()
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {

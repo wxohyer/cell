@@ -257,24 +257,44 @@ impl WorkbenchTitleBar {
     }
 
     pub(crate) fn is_interactive_region(&self, position: Vec2) -> bool {
-        rect_contains(self.bounds, position)
-            && ((self.center.is_none() && rect_contains(self.command_bounds(), position))
-                || self
-                    .leading
-                    .as_ref()
-                    .is_some_and(|slot| rect_contains(slot.bounds(), position))
-                || self
-                    .center
-                    .as_ref()
-                    .is_some_and(|slot| slot_contains_interaction(slot.as_ref(), position))
-                || self
-                    .trailing
-                    .as_ref()
-                    .is_some_and(|slot| rect_contains(slot.bounds(), position))
-                || self
-                    .control_bounds
-                    .iter()
-                    .any(|bounds| rect_contains(*bounds, position)))
+        self.interactive_regions()
+            .iter()
+            .any(|bounds| rect_contains(*bounds, position))
+    }
+
+    /// Arranged EUI chrome excluding the platform's reserved window buttons.
+    pub(crate) fn custom_chrome_bounds(&self) -> Rect {
+        Rect::from_min_max(
+            Vec2::new(
+                (self.bounds.min.x + self.style.leading_inset.max(0.0)).min(self.bounds.max.x),
+                self.bounds.min.y,
+            ),
+            self.bounds.max,
+        )
+    }
+
+    /// Logical window geometry shared by point hit testing and native guards.
+    /// Disabled controls retain their coverage; ChildrenOnly center containers
+    /// reserve only visible descendants, clipped to each ancestor's bounds.
+    pub(crate) fn interactive_regions(&self) -> Vec<Rect> {
+        let mut regions = Vec::new();
+        let clip = self.bounds;
+        if self.center.is_none() {
+            push_clipped_region(&mut regions, self.command_bounds(), clip);
+        }
+        if let Some(slot) = &self.leading {
+            push_clipped_region(&mut regions, slot.bounds(), clip);
+        }
+        if let Some(slot) = &self.center {
+            collect_slot_interactive_regions(slot.as_ref(), clip, &mut regions);
+        }
+        if let Some(slot) = &self.trailing {
+            push_clipped_region(&mut regions, slot.bounds(), clip);
+        }
+        for bounds in self.control_bounds {
+            push_clipped_region(&mut regions, bounds, clip);
+        }
+        regions
     }
 
     fn layout_slots(&mut self) {
@@ -903,20 +923,35 @@ fn arrange_title_slot(slot: &mut dyn Widget, origin: Vec2, size: Vec2) {
     }
 }
 
-fn slot_contains_interaction(slot: &dyn Widget, position: Vec2) -> bool {
-    if !slot.visibility().is_visible() || !rect_contains(slot.bounds(), position) {
-        return false;
+fn collect_slot_interactive_regions(slot: &dyn Widget, clip: Rect, regions: &mut Vec<Rect>) {
+    if !slot.visibility().is_visible() {
+        return;
     }
+    let Some(bounds) = clipped_region(slot.bounds(), clip) else {
+        return;
+    };
     match slot.hit_test_behavior() {
-        HitTestBehavior::SelfAndChildren => true,
-        HitTestBehavior::None => false,
+        HitTestBehavior::SelfAndChildren => regions.push(bounds),
+        HitTestBehavior::None => {}
         HitTestBehavior::ChildrenOnly => {
-            let mut contains = false;
             slot.visit_children(&mut |child| {
-                contains |= slot_contains_interaction(child, position);
+                collect_slot_interactive_regions(child, bounds, regions);
             });
-            contains
         }
+    }
+}
+
+fn clipped_region(bounds: Rect, clip: Rect) -> Option<Rect> {
+    let bounds = Rect::from_min_max(
+        Vec2::new(bounds.min.x.max(clip.min.x), bounds.min.y.max(clip.min.y)),
+        Vec2::new(bounds.max.x.min(clip.max.x), bounds.max.y.min(clip.max.y)),
+    );
+    (bounds.width() > 0.0 && bounds.height() > 0.0).then_some(bounds)
+}
+
+fn push_clipped_region(regions: &mut Vec<Rect>, bounds: Rect, clip: Rect) {
+    if let Some(bounds) = clipped_region(bounds, clip) {
+        regions.push(bounds);
     }
 }
 

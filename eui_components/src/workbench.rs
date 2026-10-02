@@ -1108,6 +1108,52 @@ impl Workbench {
         self.title_bar.is_interactive_region(position)
     }
 
+    /// Arranged custom title-bar chrome, excluding native window buttons.
+    pub fn title_bar_custom_chrome_bounds(&self) -> Rect {
+        self.title_bar.custom_chrome_bounds()
+    }
+
+    /// Arranged logical regions whose controls block native title-bar behavior.
+    /// This uses the same coverage policy as title-bar point hit testing.
+    pub fn title_bar_interactive_regions(&self) -> Vec<Rect> {
+        self.title_bar.interactive_regions()
+    }
+
+    /// Adds retained overlay pointer coverage to the same title-bar snapshot.
+    /// Overlays cannot claim the reserved native-button area; actual EUI
+    /// controls retain their complete arranged bounds, including inset edges.
+    pub fn title_bar_interactive_regions_with_overlays(
+        &self,
+        overlays: &eui::OverlayManager,
+    ) -> Vec<Rect> {
+        let mut regions = self.title_bar_interactive_regions();
+        let chrome = self.title_bar_custom_chrome_bounds();
+        if chrome.width() <= 0.0 || chrome.height() <= 0.0 {
+            return regions;
+        }
+        for overlay in overlays.entries() {
+            let bounds = match overlay.pointer_policy {
+                eui::OverlayPointerPolicy::PassThrough => continue,
+                eui::OverlayPointerPolicy::BlockWithin => overlay.bounds,
+                eui::OverlayPointerPolicy::BlockAll => chrome,
+            };
+            let bounds = Rect::from_min_max(
+                Vec2::new(
+                    bounds.min.x.max(chrome.min.x),
+                    bounds.min.y.max(chrome.min.y),
+                ),
+                Vec2::new(
+                    bounds.max.x.min(chrome.max.x),
+                    bounds.max.y.min(chrome.max.y),
+                ),
+            );
+            if bounds.width() > 0.0 && bounds.height() > 0.0 {
+                regions.push(bounds);
+            }
+        }
+        regions
+    }
+
     fn children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if let Some(body) = &self.exclusive_body {
             visitor(&self.title_bar);

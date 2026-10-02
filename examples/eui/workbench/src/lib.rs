@@ -74,6 +74,13 @@ impl EuiApplication for WorkbenchHostApp {
         }
     }
 
+    fn window_chrome_interactive_regions(&self, window_size: Vec2) -> Vec<math::Rect> {
+        match self {
+            Self::Main(app) => app.window_chrome_interactive_regions(window_size),
+            Self::Floating(_) => Vec::new(),
+        }
+    }
+
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
         match self {
             Self::Main(app) => app.native_menu_groups(),

@@ -99,23 +99,20 @@ impl RunOutputPanel {
     pub(crate) fn output_mut(&mut self) -> &mut eui::BuildOutput {
         self.template.output_mut()
     }
+    #[cfg(test)]
     pub(crate) fn entries(&self) -> &VecDeque<Arc<RunOutputEntry>> {
         &self.entries
     }
+    #[cfg(test)]
     pub(crate) fn status(&self) -> &str {
         &self.status
     }
-    pub(crate) fn retained_bytes(&self) -> usize {
-        self.stats.retained_bytes
-    }
+    #[cfg(test)]
     pub(crate) fn service(&self) -> Arc<OutputService> {
         self.service.clone()
     }
     pub(crate) fn set_waker(&self, wake: eui_winit::HostWaker) {
         self.service.set_waker(Some(wake));
-    }
-    pub(crate) fn output_stats(&self) -> OutputStats {
-        self.service.stats()
     }
     pub(crate) fn needs_frame(&self) -> bool {
         self.service.has_pending()
@@ -230,16 +227,6 @@ impl RunOutputPanel {
         text: &str,
     ) {
         self.publish(RunOutputKind::Print, run, owner, source, origin, text);
-    }
-    pub(crate) fn publish_error(
-        &mut self,
-        origin: OutputSource,
-        run: Option<RunId>,
-        owner: Option<OwnerHandle>,
-        source: Option<SourceLocation>,
-        text: &str,
-    ) {
-        self.publish(RunOutputKind::Error, run, owner, source, origin, text);
     }
     pub(crate) fn push_messages(&mut self, messages: &[RuntimeOutput]) {
         for output in messages {

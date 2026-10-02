@@ -10,6 +10,7 @@ impl CellEditor {
             _ => None,
         }
     }
+    #[cfg(test)]
     pub(super) fn ui_behavior_test_running(&self) -> bool {
         self.ui_behavior_test_asset().is_some() && self.application_run_ui.running()
     }

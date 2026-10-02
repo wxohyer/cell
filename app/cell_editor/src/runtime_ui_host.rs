@@ -136,6 +136,7 @@ struct Region {
     occupant: Option<OwnerHandle>,
     reserved: Option<OwnerHandle>,
 }
+#[cfg(any(test, not(target_arch = "wasm32")))]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RuntimeUiRegionObservation {
     pub run: RunId,
@@ -357,6 +358,7 @@ impl RuntimeUiHost {
     }
     /// Read the registered table, including empty and pending mount regions.
     /// The caller authorizes the exact Run's frozen resource closure.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(crate) fn observe_regions(&self, run: RunId) -> Result<Vec<RuntimeUiRegionObservation>> {
         if self.owners.keys().any(|owner| owner.run != run)
             || self.regions.values().any(|region| {

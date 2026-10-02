@@ -61,14 +61,6 @@ pub(crate) struct PreparingRun {
     pub token: cell_storage::CancellationToken,
     pub graph: Option<crate::blueprint_actions::BlueprintEditContext>,
 }
-#[derive(Clone, Copy)]
-pub(crate) struct RunStartIdentity {
-    pub sequence: u64,
-    pub project: db::ProjectId,
-    pub project_revision: cell_project::ProjectRevision,
-    pub session_generation: u64,
-    pub author_cursor: Option<cell_project::ProjectEditCursor>,
-}
 pub(crate) struct DeferredRunInput {
     pub sequence: u64,
     pub input: Arc<PreparedRunInput>,
@@ -107,7 +99,6 @@ pub(crate) struct ApplicationRunUi {
     )>,
     pub scene_read_active: Option<(blueprint::RunId, u64)>,
     pub automation_start_outcome: Option<(u64, Result<(), String>)>,
-    pub automation_start_identity: Option<RunStartIdentity>,
     pub deferred_start_input: Option<DeferredRunInput>,
 }
 impl Default for ApplicationRunUi {
@@ -136,7 +127,6 @@ impl Default for ApplicationRunUi {
             scene_read_queue: VecDeque::new(),
             scene_read_active: None,
             automation_start_outcome: None,
-            automation_start_identity: None,
             deferred_start_input: None,
         }
     }

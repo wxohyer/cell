@@ -65,12 +65,15 @@ impl RuntimeScenePresentation {
         self.input_owner = owner;
         true
     }
+    #[cfg(test)]
     pub fn image(&self) -> ExternalImageId {
         self.image
     }
+    #[cfg(test)]
     pub fn observer(&self) -> OrbitCamera {
         self.observer
     }
+    #[cfg(test)]
     pub fn bounds(&self) -> Rect {
         self.bounds
     }
@@ -191,9 +194,6 @@ impl RuntimeScenePresentation {
     }
     pub fn needs_frame(&self) -> bool {
         self.dirty || self.view.cpu_preparation_pending()
-    }
-    pub fn budget_deferred(&self) -> bool {
-        self.view.budget_deferred()
     }
     pub fn encode(
         &mut self,

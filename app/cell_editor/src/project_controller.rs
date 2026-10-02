@@ -1,6 +1,7 @@
 mod automation_port;
 mod browser_port;
 mod entrypoints;
+#[cfg(not(target_arch = "wasm32"))]
 mod lifecycle;
 mod project_save;
 pub(crate) mod project_settings;
@@ -99,6 +100,7 @@ pub struct ProjectController {
     session: Option<ProjectSessionHandle>,
     session_binding_generation: u64,
     external_command_pending: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     lifecycle: lifecycle::LifecycleControllerState,
     provider: Option<ProjectStoreProviderHandle>,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
@@ -265,6 +267,7 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    #[cfg(not(target_arch = "wasm32"))]
     LifecycleCompleted {
         sequence: u64,
         event: Box<ProjectTaskEvent>,
@@ -433,7 +436,6 @@ impl ProjectController {
                 session: None,
                 session_binding_generation: 0,
                 external_command_pending: false,
-                lifecycle: Default::default(),
                 provider: None,
                 tasks: ProjectTaskHost::new(),
                 #[cfg(feature = "memory-authoring-test")]
@@ -3212,6 +3214,7 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::LifecycleCompleted { sequence, event } => {
                 if self.lifecycle.active != Some(sequence) {
                     return controller_error(
@@ -3831,6 +3834,7 @@ impl ProjectController {
                 (message, ProjectControllerErrorCode::Internal)
             }
         };
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(sequence) = self.lifecycle.active {
             self.complete_automation_lifecycle(sequence, Some(error_code), message.clone());
         }

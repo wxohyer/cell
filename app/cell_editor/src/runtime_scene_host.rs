@@ -184,7 +184,6 @@ pub(crate) struct RuntimePrefabClosePlan {
     pub call: EffectCallId,
 }
 pub(crate) struct RuntimeInstallPlan {
-    pub sequence: u64,
     /// Work belongs to this live owner; scope is only the original return address.
     pub service_owner: OwnerHandle,
     pub scope: InvocationScope,
@@ -605,9 +604,6 @@ impl RuntimeSceneHost {
     pub(crate) fn defer_snapshot_for_test(&mut self, key: FrozenAssetKey) {
         self.prepared.remove(&key);
     }
-    pub(crate) fn diagnostics(&self) -> impl Iterator<Item = &str> {
-        self.diagnostics.iter().map(String::as_str)
-    }
     fn diagnose(&mut self, error: String) {
         if self.diagnostics.len() == 64 {
             self.diagnostics.pop_front();
@@ -994,7 +990,6 @@ impl RuntimeSceneHost {
                 continue;
             }
             ready.push(RuntimeInstallPlan {
-                sequence: pending.sequence,
                 service_owner: pending.service_owner,
                 scope: pending.scope,
                 call: pending.call,
@@ -1076,7 +1071,6 @@ impl RuntimeSceneHost {
                 let _ = session;
                 self.diagnose(error.clone());
                 result.push(RuntimeInstallPlan {
-                    sequence: pending.sequence,
                     service_owner: pending.service_owner,
                     scope: pending.scope,
                     call: pending.call,
@@ -1090,7 +1084,6 @@ impl RuntimeSceneHost {
             }
             if self.prepared.contains_key(&pending.key) {
                 result.push(RuntimeInstallPlan {
-                    sequence: pending.sequence,
                     service_owner: pending.service_owner,
                     scope: pending.scope,
                     call: pending.call,

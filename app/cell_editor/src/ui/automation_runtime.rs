@@ -1,10 +1,14 @@
 //! Public runtime automation uses the same frozen ApplicationRun and semantic UI driver.
 //! No author writer, device event synthesis, private variable or free Host RPC.
+#[cfg(not(target_arch = "wasm32"))]
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::automation::{
     BridgeError, Reply, RuntimeAccess, RuntimeInstanceRef, RuntimeIntent, RuntimeOwnerRef,
 };
+#[cfg(any(test, not(target_arch = "wasm32")))]
 use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeSet;
 
 pub(super) fn bounded_start_diagnostic(message: &str) -> String {
@@ -31,7 +35,7 @@ pub(super) fn bounded_start_diagnostic(message: &str) -> String {
 ))]
 mod start_diagnostic_tests {
     use super::*;
-    use crate::application_run_control::{PreparingRun, RunStartIdentity};
+    use crate::application_run_control::PreparingRun;
     fn deferred_fixture() -> (
         tempfile::TempDir,
         CellEditor,
@@ -283,16 +287,8 @@ mod start_diagnostic_tests {
     #[test]
     fn run_start_diagnostic_async_failure_updates_existing_gui_and_outcome_once() {
         let (_temp, mut app, _) = super::super::blueprint_tests::fixture();
-        let (session, revision, generation) =
-            app.project_controller.application_run_source().unwrap();
+        let (session, _, generation) = app.project_controller.application_run_source().unwrap();
         app.application_run_ui.next_sequence = 1;
-        app.application_run_ui.automation_start_identity = Some(RunStartIdentity {
-            sequence: 1,
-            project: session.manifest().project_id,
-            project_revision: revision,
-            session_generation: generation,
-            author_cursor: session.author_cursor().unwrap(),
-        });
         app.application_run_ui.preparing = Some(PreparingRun {
             debug_on_start: false,
             sequence: 1,
@@ -348,6 +344,7 @@ mod start_diagnostic_tests {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn runtime_error(_error: impl std::fmt::Display) -> BridgeError {
     // Host/domain errors can contain user supplied text. Never serialize those payloads outward.
     BridgeError::new(
@@ -355,6 +352,7 @@ fn runtime_error(_error: impl std::fmt::Display) -> BridgeError {
         "runtime operation rejected; inspect editor diagnostics",
     )
 }
+#[cfg(any(test, not(target_arch = "wasm32")))]
 fn property_value(value: ::blueprint::Value) -> Value {
     match value {
         ::blueprint::Value::Int(value) => json!({"kind":"integer","value":value}),
@@ -376,6 +374,7 @@ fn property_value(value: ::blueprint::Value) -> Value {
         _ => json!({"redacted":true}),
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl CellEditor {
     pub(super) fn automation_runtime_access(&self) -> Option<RuntimeAccess> {
         let shared = self.application_run_ui.shared.borrow();
@@ -622,6 +621,7 @@ impl CellEditor {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn automation_action(
     action: crate::runtime_ui_host::RuntimeUiAutomationActionKind,
 ) -> &'static str {
@@ -635,6 +635,7 @@ fn automation_action(
         Kind::SetValue => "set_value",
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl CellEditor {
     fn runtime_modal_blocks_input(&self) -> bool {
         self.declarative

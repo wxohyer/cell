@@ -89,9 +89,6 @@ impl UiTestLayer {
     pub(crate) fn window(&self) -> Option<&eui::Window> {
         self.window.as_ref()
     }
-    pub(crate) fn run(&self) -> Option<blueprint::RunId> {
-        self.run
-    }
     pub(crate) fn sequence(&self) -> u64 {
         self.sequence
     }

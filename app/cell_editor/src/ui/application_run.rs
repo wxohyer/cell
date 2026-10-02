@@ -362,14 +362,6 @@ impl CellEditor {
         });
         self.application_run_ui.automation_start_outcome = None;
         self.application_run_ui.deferred_start_input = None;
-        self.application_run_ui.automation_start_identity =
-            Some(crate::application_run_control::RunStartIdentity {
-                sequence,
-                project,
-                project_revision: revision,
-                session_generation: generation,
-                author_cursor,
-            });
         let trial_entry = explicit_entry.or_else(|| {
             graph.and_then(|context| {
                 self.project_controller

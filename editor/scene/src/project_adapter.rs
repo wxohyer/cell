@@ -418,27 +418,6 @@ impl SceneProjectAdapter {
         Ok(scene)
     }
 
-    pub(crate) fn edit_document(
-        &self,
-        asset: AssetId,
-        scene: &mut SceneDocument,
-        revision: u64,
-        request: &SemanticActionRequest,
-    ) -> Result<(), ProjectCommandError> {
-        self.edit_document_for_owner(asset, scene, revision, request, false)
-    }
-
-    pub(crate) fn edit_document_for_owner(
-        &self,
-        asset: AssetId,
-        scene: &mut SceneDocument,
-        revision: u64,
-        request: &SemanticActionRequest,
-        is_prefab: bool,
-    ) -> Result<(), ProjectCommandError> {
-        self.edit_document_for_owner_with_source(asset, scene, revision, request, is_prefab, None)
-    }
-
     pub(crate) fn edit_document_for_owner_with_source(
         &self,
         asset: AssetId,
@@ -537,23 +516,14 @@ impl SceneProjectAdapter {
         crate::behavior::validate_host(Some(asset), scene, is_prefab)
     }
 
+    #[cfg(test)]
     fn snapshot(
         &self,
         asset: AssetId,
         revision: u64,
         scene: &SceneDocument,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        self.snapshot_for_owner(asset, revision, scene, false)
-    }
-
-    pub(crate) fn snapshot_for_owner(
-        &self,
-        asset: AssetId,
-        revision: u64,
-        scene: &SceneDocument,
-        is_prefab: bool,
-    ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        self.snapshot_for_owner_with_source(asset, revision, scene, is_prefab, None)
+        self.snapshot_for_owner_with_source(asset, revision, scene, false, None)
     }
 
     pub(crate) fn snapshot_for_owner_with_source(

@@ -3,8 +3,10 @@ mod application_run;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/application_run_tests.rs"]
 mod application_run_tests;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "ui/automation_debug.rs"]
 mod automation_debug;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "ui/automation_lifecycle.rs"]
 mod automation_lifecycle;
 #[path = "ui/automation_runtime.rs"]
@@ -167,6 +169,7 @@ struct EditorInputState {
 }
 
 pub struct CellEditor {
+    #[cfg(not(target_arch = "wasm32"))]
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     automation: Option<crate::automation::Automation>,
@@ -493,6 +496,7 @@ impl CellEditor {
             ids,
             platform,
             project_controller,
+            #[cfg(not(target_arch = "wasm32"))]
             automation_lifecycle: Default::default(),
             scene_ui,
             scene_run: Default::default(),

@@ -795,6 +795,7 @@ impl ProjectController {
         )
     }
 
+    #[cfg(test)]
     pub fn ui_behavior_graph(
         &self,
         host_event: &str,

@@ -3,7 +3,7 @@ use blueprint::{OwnerHandle, RunId, SourceLocation};
 use std::{
     collections::VecDeque,
     sync::{
-        Arc, Mutex, OnceLock, TryLockError,
+        Arc, Mutex, TryLockError,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
@@ -137,8 +137,9 @@ pub(crate) struct OutputService {
     wake: Mutex<Option<eui_winit::HostWaker>>,
 }
 impl OutputService {
+    #[cfg(not(test))]
     pub(crate) fn global() -> Arc<Self> {
-        static SERVICE: OnceLock<Arc<OutputService>> = OnceLock::new();
+        static SERVICE: std::sync::OnceLock<Arc<OutputService>> = std::sync::OnceLock::new();
         SERVICE
             .get_or_init(|| Arc::new(Self::new(OutputLimits::default())))
             .clone()
@@ -166,9 +167,6 @@ impl OutputService {
             contention_errors: AtomicU64::new(0),
             wake: Mutex::new(None),
         }
-    }
-    pub(crate) fn limits(&self) -> OutputLimits {
-        self.limits
     }
     pub(crate) fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
@@ -327,6 +325,7 @@ impl OutputService {
         let store = self.store.lock().unwrap_or_else(|error| error.into_inner());
         (store.records.clone(), self.complete_stats(store.stats))
     }
+    #[cfg(test)]
     pub(crate) fn stats(&self) -> OutputStats {
         let store = self.store.lock().unwrap_or_else(|error| error.into_inner());
         self.complete_stats(store.stats)

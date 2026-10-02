@@ -603,9 +603,6 @@ impl CellEditor {
         self.accept_debug_report(report)?;
         Ok(self.debugger_ui.lease.clone())
     }
-    pub(super) fn debug_current_lease(&self) -> Option<cell_runtime::DebugTaskLease> {
-        self.debugger_ui.lease.clone()
-    }
 }
 
 impl CellEditor {

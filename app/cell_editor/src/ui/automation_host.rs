@@ -1,6 +1,7 @@
 //! Running-window automation: observations and view intents share the existing Host.
 use super::*;
 
+#[cfg(all(unix, not(target_arch = "wasm32")))]
 fn is_automation_observation(intent: &crate::automation::ViewIntent) -> bool {
     matches!(
         intent,

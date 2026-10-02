@@ -799,7 +799,6 @@ fn dynamic_prefab_uses_view_namespace_and_retirement_removes_every_composed_enti
             .unwrap();
         let source = scope(&host.scene_host, root);
         let plan = RuntimeInstallPlan {
-            sequence: 900,
             call: call(),
             service_owner: source.owner,
             scope: source,

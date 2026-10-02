@@ -5,8 +5,8 @@
 
 | 原稿 | 用途 |
 | --- | --- |
-| [app-dark](source/cell-icon-app-dark.svg) | 默认桌面应用图标，保留底座、渐变和光晕 |
-| [app-light](source/cell-icon-app-light.svg) | 浅色底座备选，macOS 打包可选 |
+| [app-dark](source/cell-icon-app-dark.svg) | Windows/Linux 默认窗口图标；macOS 可显式选用的深色底座 |
+| [app-light](source/cell-icon-app-light.svg) | macOS Dock/Finder 打包默认图标，浅色底座与蓝青渐变标志 |
 | [primary](source/cell-icon-primary.svg) | 透明背景彩色品牌标志 |
 | [flat-blue](source/cell-icon-flat-blue.svg) | 固定蓝色品牌标志 |
 | [current-color](source/cell-icon-current-color.svg) | 跟随界面颜色的品牌标志 |
@@ -37,10 +37,10 @@ python3 scripts/generate_app_icons.py --check
 
 ```sh
 python3 scripts/package_macos_app.py cell_editor
-python3 scripts/package_macos_app.py cell_editor --theme light --output /tmp/cell-light
+python3 scripts/package_macos_app.py cell_editor --theme dark --output /tmp/cell-dark
 ```
 
-当前为正式 Cell Editor 应用包生成图标。默认输出 `target/app-bundles/<程序名>.app`，已有输出不会覆盖。
+当前为正式 Cell Editor 应用包生成图标。默认选用亮色 `cell-icon-app-light.icns`；深色版只在显式 `--theme dark` 时使用。默认输出 `target/app-bundles/<程序名>.app`，已有输出不会覆盖。
 `--release` 生成优化构建。脚本写入 `CFBundleIconFile` 并复制 ICNS，执行本机临时签名；
 生成物用于本机开发运行，未做发布公证。直接 `cargo run` 启动裸二进制不会拥有 Finder 应用包图标。
 

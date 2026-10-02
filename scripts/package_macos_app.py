@@ -31,7 +31,7 @@ def parser():
     result.add_argument('--release', action='store_true')
     result.add_argument('--offline', action='store_true', help='Use Cargo offline with --locked')
     result.add_argument('--update', action='store_true', help='Update a verified managed bundle')
-    result.add_argument('--theme', choices=('dark', 'light'), default='dark')
+    result.add_argument('--theme', choices=('dark', 'light'), default='light')
     result.add_argument('--output', type=Path, help='Parent output directory')
     result.add_argument('--bundle-id', help='Override the Bundle ID for an isolated QA app')
     result.add_argument('--project', type=Path, help='Existing .cell directory opened by official Startup')

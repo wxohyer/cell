@@ -156,6 +156,7 @@
     </Modal>
     <Modal id="project-settings-modal" open="false" dismiss-on-background="true" dismiss-on-escape="true"><Label text="项目设置"/></Modal>
     <Modal id="effect-binding-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true"><Label text="特效绑定"/></Modal>
+    <UiTestLayer id="ui-test-layer"/>
     <BlueprintMessages id="blueprint-messages"/>
     <ProjectImportMessages id="project-import-messages"/>
   </GlobalOverlays>

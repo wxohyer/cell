@@ -1,7 +1,7 @@
-//! Current UI behavior tests are transient runtime views, never author documents.
+//! Current UI tests mount a transient EUI Window above the original Workbench.
 use super::*;
 pub(super) use crate::application_run_control::RunPurpose;
-use eui_components::{ViewDropDirection, WorkbenchView, WorkbenchViewGrid};
+use eui::Widget;
 
 impl CellEditor {
     pub(super) fn ui_behavior_test_asset(&self) -> Option<db::AssetId> {
@@ -10,41 +10,35 @@ impl CellEditor {
             _ => None,
         }
     }
-
     pub(super) fn ui_behavior_test_running(&self) -> bool {
         self.ui_behavior_test_asset().is_some() && self.application_run_ui.running()
     }
-
     pub(super) fn ui_behavior_test_active(&self) -> bool {
         self.ui_behavior_test_asset().is_some()
             && (self.application_run_ui.preparing.is_some()
                 || self.application_run_ui.shared.borrow().is_some()
-                || self.application_run_ui.ui_test_view_key.is_some())
+                || self.application_run_ui.ui_test_window.is_some())
     }
-
     pub(super) fn ui_behavior_test_view_visible(&self) -> bool {
-        let Some(key) = self.application_run_ui.ui_test_view_key.as_deref() else {
+        if self.application_run_ui.ui_test_window.is_none() {
             return true;
-        };
-        self.editor_area_visible()
-            && self
-                .declarative
-                .runtime()
-                .scene()
-                .with_widget(self.ids.editor_focus_target, |widget| {
-                    let Some(grid) = widget.as_any().downcast_ref::<WorkbenchViewGrid>() else {
-                        return false;
-                    };
-                    grid.snapshot().groups.iter().any(|group| {
-                        group.active_view.as_deref() == Some(key)
-                            && grid
-                                .group_bounds(&group.key)
-                                .is_some_and(|bounds| bounds.width() > 0. && bounds.height() > 0.)
+        }
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.ui_test_layer, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<crate::ui_test_layer::UiTestLayer>()
+                    .and_then(|layer| layer.window())
+                    .is_some_and(|window| {
+                        window.is_open()
+                            && window.content_bounds().width() > 0.
+                            && window.content_bounds().height() > 0.
                     })
-                })
-                .unwrap_or(false)
+            })
+            .unwrap_or(false)
     }
-
     pub(super) fn show_run_output(&mut self) {
         if let Some((region, host, container)) = self.tool_view_owner("run-output") {
             self.declarative
@@ -102,138 +96,203 @@ impl CellEditor {
         } else {
             self.show_run_output();
         }
+        self.refresh_ui_test_layer_context();
+    }
+    /// Arrange changed host geometry before reading sibling rectangles for input fences.
+    /// The regular scene pass then indexes the final overlay before dispatching input.
+    pub(super) fn prepare_ui_test_geometry(&mut self, size: Vec2) {
+        if size.x <= 0. || size.y <= 0. {
+            return;
+        }
+        let changed = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.workbench, |widget| {
+                widget.bounds().size() != size || widget.invalidation().needs_layout()
+            })
+            .unwrap_or(false);
+        if changed {
+            let scene = self.declarative.runtime_mut().scene_mut();
+            let origin = scene.root().bounds().min;
+            scene
+                .root_mut()
+                .arrange(math::Rect::from_min_max(origin, origin + size));
+        }
+    }
+    pub(super) fn refresh_ui_test_layer_context(&mut self) {
+        let size = self.declarative.runtime().scene().root().bounds().size();
+        self.prepare_ui_test_geometry(size);
+        let mut body = math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
+        self.with_workbench_mut(|workbench| {
+            let bounds = workbench.bounds();
+            body = math::Rect::from_min_max(
+                bounds.min + Vec2::new(0., workbench.style().title_bar_height.min(bounds.height())),
+                bounds.max,
+            );
+        });
+        let console = self
+            .tool_view_owner("run-output")
+            .and_then(|(region, host, container)| {
+                let selected = self
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(host, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui_components::SideBarHost>()
+                            .unwrap()
+                            .active_key()
+                            == Some(container.as_str())
+                    })
+                    .unwrap_or(false);
+                if !selected {
+                    return None;
+                }
+                let mut region_bounds = body;
+                self.with_workbench_mut(|workbench| {
+                    region_bounds = workbench.region_bounds(region)
+                });
+                if region_bounds.width() <= 0. || region_bounds.height() <= 0. {
+                    return None;
+                }
+                self.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(self.run_output.root_id(), |widget| widget.bounds())
+            });
+        let mut roots = vec![self.run_output.root_id(), self.ids.title_menu];
+        if let Some((id, _)) = self.editor_titlebar.as_ref() {
+            let buttons = self
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(*id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<crate::titlebar_toolbar::TitlebarToolbar>()
+                        .map(|toolbar| {
+                            use crate::titlebar_toolbar::PrimaryAction;
+                            [
+                                PrimaryAction::UiTestStop,
+                                PrimaryAction::ApplicationStop,
+                                PrimaryAction::UiDesign,
+                                PrimaryAction::UiLogic,
+                            ]
+                            .into_iter()
+                            .filter_map(|action| toolbar.action_id(action))
+                            .collect::<Vec<_>>()
+                        })
+                })
+                .flatten()
+                .unwrap_or_default();
+            roots.extend(buttons);
+        }
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.ui_test_layer,
+            |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::ui_test_layer::UiTestLayer>()
+                    .unwrap()
+                    .set_context(body, console, roots);
+            },
+        );
     }
     pub(super) fn install_ui_behavior_test_view(
         &mut self,
         surface: eui::WidgetRef,
         asset: db::AssetId,
+        run: ::blueprint::RunId,
     ) -> Result<(), String> {
-        let project = self
-            .project_controller
-            .current_project_id()
-            .ok_or("测试项目已关闭")?;
-        let author_key = format!("{project}/{asset}");
-        let sequence = self.application_run_ui.next_sequence;
-        let group_key = format!("ui-test-{sequence}");
-        let view_key = format!("ui-test/{project}/{asset}/{sequence}");
+        self.refresh_ui_test_layer_context();
         let title = self
             .editor_documents
-            .titlebar_document_with_auxiliary(&self.declarative, None)
+            .active_titlebar_document(&self.declarative)
             .filter(|(_, current, ..)| *current == asset)
             .map(|(_, _, _, _, _, name)| name)
             .unwrap_or_else(|| "当前界面".into());
-        let inserted = self
+        if let Some(focused) = self.declarative.runtime().scene().focused_widget() {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .retire_widget_edit_session(focused, true);
+        }
+        let sequence = self.application_run_ui.next_sequence;
+        let window = self
             .declarative
             .runtime_mut()
             .scene_mut()
-            .with_widget_mut(self.ids.editor_focus_target, |widget| {
-                let grid = widget
+            .with_widget_mut(self.ids.ui_test_layer, |widget| {
+                widget
                     .as_any_mut()
-                    .downcast_mut::<WorkbenchViewGrid>()
-                    .unwrap();
-                let state = grid.snapshot();
-                let target = state
-                    .groups
-                    .iter()
-                    .find(|group| group.view_order.contains(&author_key))
-                    .or_else(|| state.groups.first())
-                    .map(|group| group.key.clone());
-                let Some(target) = target else { return false };
-                if !grid.split_group(&target, &group_key, ViewDropDirection::Right, 0.6) {
-                    return false;
-                }
-                grid.add_view(
-                    &group_key,
-                    WorkbenchView::new(&view_key, format!("测试界面 · {title}"), surface)
-                        .with_icon(cell_icons::builtin::actions::PLAY)
-                        .closable(false),
-                )
+                    .downcast_mut::<crate::ui_test_layer::UiTestLayer>()
+                    .unwrap()
+                    .install(surface, &title, run, sequence)
             })
-            .unwrap_or(false);
-        if !inserted {
-            return Err("无法安装当前界面的测试视图".into());
-        }
-        self.application_run_ui.ui_test_view_key = Some(view_key);
-        if self.project_controller.active_document() == Some((asset, EditorKind::Ui)) {
-            if let Some(views) = self.editor_documents.active_ui_views() {
-                views.activate_titlebar_mode(ui_editor_frontend::author_view::UiAuthorMode::Design);
-                views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
-            }
-        }
-        self.show_run_output();
+            .ok_or("测试窗口宿主已失效")?;
+        self.application_run_ui.ui_test_window = Some(window);
         Ok(())
     }
-
     pub(super) fn close_ui_behavior_test_view(&mut self, restore_focus: bool) {
-        if let Some(key) = self.application_run_ui.ui_test_view_key.take() {
-            let author = self
-                .project_controller
-                .current_project_id()
-                .zip(
-                    self.project_controller
-                        .active_document()
-                        .map(|(asset, _)| asset),
-                )
-                .map(|(project, asset)| format!("{project}/{asset}"));
-            self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                self.ids.editor_focus_target,
-                |widget| {
-                    let grid = widget
-                        .as_any_mut()
-                        .downcast_mut::<WorkbenchViewGrid>()
-                        .unwrap();
-                    grid.close_view(&key);
-                    // Removing the focused test group can leave no active group.
-                    // Restore a surviving author tab without replacing the user layout.
-                    if grid.active_view_key().is_none() {
-                        let state = grid.snapshot();
-                        let target = author
-                            .as_ref()
-                            .and_then(|author| {
-                                state
-                                    .groups
-                                    .iter()
-                                    .find(|group| group.view_order.contains(author))
-                                    .map(|group| (group.key.clone(), author.clone()))
-                            })
-                            .or_else(|| {
-                                state.groups.iter().find_map(|group| {
-                                    group
-                                        .active_view
-                                        .as_ref()
-                                        .map(|view| (group.key.clone(), view.clone()))
-                                })
-                            });
-                        if let Some((group, view)) = target {
-                            grid.set_active_view(&group, &view);
-                        }
-                    }
-                },
-            );
-            // A draft in the author pane keeps its current focus. Only the removed
-            // runtime surface needs a replacement target, never the pre-run field.
-            if restore_focus {
-                let canvas = if self.author_surface_is_blueprint() {
-                    self.editor_documents
-                        .active_blueprint_views()
-                        .and_then(|views| {
-                            views.canvas_widget_id(self.declarative.runtime().scene())
-                        })
-                } else {
-                    self.editor_documents.active_ui_views().and_then(|views| {
-                        views.canvas_widget_id(self.declarative.runtime().scene())
-                    })
-                };
-                if let Some(canvas) = canvas {
-                    self.declarative
-                        .runtime_mut()
-                        .scene_mut()
-                        .request_focus(canvas);
-                }
+        self.application_run_ui.ui_test_window = None;
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.ui_test_layer,
+            |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::ui_test_layer::UiTestLayer>()
+                    .unwrap()
+                    .close();
+            },
+        );
+        if restore_focus {
+            let canvas = if self.author_surface_is_blueprint() {
+                self.editor_documents
+                    .active_blueprint_views()
+                    .and_then(|views| views.canvas_widget_id(self.declarative.runtime().scene()))
+            } else {
+                self.editor_documents
+                    .active_ui_views()
+                    .and_then(|views| views.canvas_widget_id(self.declarative.runtime().scene()))
+            };
+            if let Some(canvas) = canvas {
+                self.declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .request_focus(canvas);
             }
         }
     }
+    pub(super) fn handle_ui_test_window_action(&mut self, action: &eui::UiAction) -> bool {
+        if Some(action.source) != self.application_run_ui.ui_test_window
+            || action.kind != eui::UiActionKind::Closed
+        {
+            return false;
+        }
+        let sequence = self.application_run_ui.next_sequence;
+        let valid = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.ui_test_layer, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<crate::ui_test_layer::UiTestLayer>()
+                    .unwrap()
+                    .sequence()
+                    == sequence
+            })
+            .unwrap_or(false);
+        if valid {
+            self.stop_application_run();
+        }
+        true
+    }
+}
 
+impl CellEditor {
     pub(super) fn trigger_event_once(
         &mut self,
         request: crate::blueprint_surface::EventOnceRequest,

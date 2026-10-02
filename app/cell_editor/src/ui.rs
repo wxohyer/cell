@@ -135,6 +135,7 @@ struct CellEditorIds {
     debugger_panel: WidgetId,
     behavior_reuse_panel: WidgetId,
     blueprint_variables_panel: WidgetId,
+    ui_test_layer: WidgetId,
     ui_resource_author_panel: WidgetId,
     project_name_input: WidgetId,
     project_list: WidgetId,
@@ -309,6 +310,7 @@ impl CellEditor {
         author_views
             .register_factories(&mut factories)
             .expect("UI author view factories");
+        crate::ui_test_layer::UiTestLayer::register(&mut factories).expect("UI test layer factory");
         crate::blueprint_messages::BlueprintMessages::register(&mut factories)
             .expect("Blueprint message overlay");
         let blueprint_palette = crate::blueprint_palette::BlueprintPalette::new();
@@ -2212,6 +2214,17 @@ impl CellEditor {
         if self.scene_run.active() && command != CellEditorCommand::OutputConsole {
             return false;
         }
+        if self.ui_behavior_test_active()
+            && !matches!(
+                command,
+                CellEditorCommand::StopProject
+                    | CellEditorCommand::PauseProject
+                    | CellEditorCommand::ResumeProject
+                    | CellEditorCommand::OutputConsole
+            )
+        {
+            return false;
+        }
         if self.handle_settings_command(command) {
             return true;
         }
@@ -2396,6 +2409,17 @@ impl CellEditor {
         command: CellEditorCommand,
         context: &CellEditorCommandContext,
     ) -> bool {
+        if self.ui_behavior_test_active()
+            && !matches!(
+                command,
+                CellEditorCommand::StopProject
+                    | CellEditorCommand::PauseProject
+                    | CellEditorCommand::ResumeProject
+                    | CellEditorCommand::OutputConsole
+            )
+        {
+            return false;
+        }
         if command == CellEditorCommand::SaveProject && self.settings_tab_active() {
             return self.project_settings.save_available()
                 && self.project_controller.can_modify_project();
@@ -3108,6 +3132,8 @@ impl EuiApplication for CellEditor {
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
         self.poll_project_settings();
         self.poll_runtime_debugger();
+        self.prepare_ui_test_geometry(size);
+        self.refresh_ui_test_layer_context();
         self.poll_shared_event_navigation();
         self.poll_display_panel_preferences();
         self.poll_behavior_reuse();
@@ -3605,6 +3631,10 @@ impl EuiApplication for CellEditor {
         }
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if self.handle_ui_test_window_action(action) {
+                changed = true;
+                continue;
+            }
             if self.run_output.handle_action(action) {
                 self.run_output.sync(&mut self.declarative);
                 changed = true;
@@ -4181,6 +4211,7 @@ impl CellEditorIds {
             debugger_panel: id("runtime-debugger-panel")?,
             behavior_reuse_panel: id("behavior-reuse-panel")?,
             blueprint_variables_panel: id("blueprint-variables-panel")?,
+            ui_test_layer: id("ui-test-layer")?,
             ui_resource_author_panel: id("ui-resource-author-panel")?,
             project_name_input: id("project-name-input")?,
             project_list: id("project-list")?,

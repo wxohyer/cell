@@ -10,9 +10,16 @@ pub enum FocusOrigin {
     Restore,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ModalFocusScope {
+    pub owner: WidgetId,
+    pub roots: Vec<WidgetId>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct FocusScope {
     owner: WidgetId,
+    roots: Vec<WidgetId>,
     restore: Option<WidgetId>,
 }
 
@@ -53,6 +60,10 @@ impl FocusManager {
         self.scopes.last().map(|scope| scope.owner)
     }
 
+    pub(crate) fn active_roots(&self) -> Option<&[WidgetId]> {
+        self.scopes.last().map(|scope| scope.roots.as_slice())
+    }
+
     pub fn request_next(&mut self) {
         self.pending_traversal = self.pending_traversal.saturating_add(1);
     }
@@ -90,29 +101,47 @@ impl FocusManager {
     }
 
     pub(crate) fn accepts_path(&self, path: &[WidgetId]) -> bool {
-        self.active_scope()
-            .is_none_or(|owner| path.contains(&owner))
+        self.active_roots()
+            .is_none_or(|roots| roots.iter().any(|root| path.contains(root)))
     }
 
     /// Synchronizes the focus-scope stack with the visible modal chain.
-    pub(crate) fn sync_modal_scopes(&mut self, owners: &[WidgetId]) -> bool {
+    pub(crate) fn sync_modal_scopes(
+        &mut self,
+        scopes: &[ModalFocusScope],
+        is_valid_external_focus: impl Fn(WidgetId, WidgetId, &[WidgetId]) -> bool,
+    ) -> bool {
         let common = self
             .scopes
             .iter()
             .map(|scope| scope.owner)
-            .zip(owners.iter().copied())
+            .zip(scopes.iter().map(|scope| scope.owner))
             .take_while(|(current, next)| current == next)
             .count();
         let mut changed = false;
 
         while self.scopes.len() > common {
             let scope = self.scopes.pop().expect("scope length checked");
-            changed |= self.set(scope.restore, false, FocusOrigin::Restore);
+            // A multi-root task may end while focus is in a persistent external
+            // surface, such as its read-only Console. Keep that actual focus and
+            // its clipboard/IME lease. Ordinary single-root Modal restoration,
+            // and focus in the disappearing task itself, retain the old behavior.
+            let keep_external = scope.roots.len() > 1
+                && self.current.is_some_and(|current| {
+                    is_valid_external_focus(current, scope.owner, &scope.roots)
+                });
+            if !keep_external {
+                changed |= self.set(scope.restore, false, FocusOrigin::Restore);
+            }
         }
 
-        for owner in owners.iter().copied().skip(common) {
+        for (current, next) in self.scopes.iter_mut().zip(scopes).take(common) {
+            current.roots.clone_from(&next.roots);
+        }
+        for scope in scopes.iter().skip(common) {
             self.scopes.push(FocusScope {
-                owner,
+                owner: scope.owner,
+                roots: scope.roots.clone(),
                 restore: self.current,
             });
             changed |= self.set(None, false, FocusOrigin::Programmatic);

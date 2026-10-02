@@ -16,8 +16,7 @@ impl CellEditor {
             .scene()
             .overlay_manager()
             .focus_scopes()
-            .next()
-            .is_some();
+            .any(|owner| owner != self.ids.ui_test_layer);
         // Visibility can change earlier in this same action batch, before overlays are rebuilt.
         let modal_blocked = !self.scene_run.active()
             && [
@@ -43,7 +42,18 @@ impl CellEditor {
             action,
             label: label.into(),
             icon,
-            enabled: enabled && !blocked,
+            enabled: enabled
+                && !blocked
+                && (!self.ui_behavior_test_active()
+                    || matches!(
+                        action,
+                        PrimaryAction::UiTestStop
+                            | PrimaryAction::ApplicationStop
+                            | PrimaryAction::ApplicationPause
+                            | PrimaryAction::ApplicationResume
+                            | PrimaryAction::UiDesign
+                            | PrimaryAction::UiLogic
+                    )),
             selected,
             icon_only: false,
             group: ToolbarGroup::Runtime,
@@ -103,10 +113,7 @@ impl CellEditor {
         let ui_test_author = self.ui_behavior_test_asset().is_some()
             && self
                 .editor_documents
-                .titlebar_document_with_auxiliary(
-                    &self.declarative,
-                    self.application_run_ui.ui_test_view_key.as_deref(),
-                )
+                .titlebar_document_with_auxiliary(&self.declarative, None)
                 .is_some();
         if let Some(preparing) = self
             .application_run_ui
@@ -210,11 +217,9 @@ impl CellEditor {
                 ],
             });
         }
-        let (project, asset, kind, root, group, name) =
-            self.editor_documents.titlebar_document_with_auxiliary(
-                &self.declarative,
-                self.application_run_ui.ui_test_view_key.as_deref(),
-            )?;
+        let (project, asset, kind, root, group, name) = self
+            .editor_documents
+            .titlebar_document_with_auxiliary(&self.declarative, None)?;
         if self.project_controller.current_project_id() != Some(project)
             || self.project_controller.active_document() != Some((asset, kind))
         {

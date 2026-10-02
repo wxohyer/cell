@@ -945,6 +945,39 @@ impl Widget for Window {
         }
     }
 
+    fn handle_event(
+        &mut self,
+        ctx: &mut super::widget::EventContext<'_>,
+        event: &super::widget::UiEvent,
+    ) {
+        use super::widget::{PointerEventKind, UiEventKind, UiEventPhase};
+        if let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.kind == PointerEventKind::Leave
+            && (self.dragging || self.resizing || self.close_pressed || self.collapse_pressed)
+        {
+            // Leave updates the hover path; it does not retire pointer capture.
+            // An outward resize leaves the old bounds before the captured Move
+            // updates them. Normalizing Leave to pointer=None would infer a
+            // release and silently end this still-held gesture.
+            return;
+        }
+        if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Pointer(pointer) = &event.kind
+        {
+            match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+            }
+        }
+        if let Some(interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
+            ctx.apply_widget_update(update);
+        }
+    }
+
     fn apply_event_state(
         &mut self,
         interaction: EventState,
@@ -1012,6 +1045,12 @@ impl Widget for Window {
         );
 
         if self.constrain_to_parent {
+            // A smaller host must keep the title bar and close affordance reachable,
+            // even when its viewport is smaller than this window's normal minimum.
+            self.size = Vec2::new(
+                self.size.x.min(max_size.x.max(0.)),
+                self.size.y.min(max_size.y.max(0.)),
+            );
             let parent_min = self.parent_bounds.min;
             let parent_max = self.parent_bounds.max;
             let actual_height = if self.collapsed {
@@ -1246,6 +1285,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn constrained_window_shrinks_with_host_and_keeps_close_control_accessible() {
+        let mut window = Window::new("viewport constrained");
+        window.set_constrain_to_parent(true);
+        window.set_size(Vec2::new(900., 700.));
+        window.set_position(Vec2::new(500., 500.));
+        let origin = Vec2::new(24., 35.);
+        for viewport in [Vec2::new(420., 260.), Vec2::new(160., 100.)] {
+            window.layout(origin, viewport);
+            assert!(window.bounds().min.x >= origin.x && window.bounds().min.y >= origin.y);
+            assert!(
+                window.bounds().max.x <= origin.x + viewport.x
+                    && window.bounds().max.y <= origin.y + viewport.y
+            );
+            let close = window.close_button_bounds();
+            assert!(close.width() > 0. && close.height() > 0.);
+            assert!(close.min.x >= origin.x && close.min.y >= origin.y);
+            assert!(close.max.x <= origin.x + viewport.x && close.max.y <= origin.y + viewport.y);
+            assert!(window.content_bounds().width() > 0. && window.content_bounds().height() > 0.);
+        }
+        window.layout(origin, Vec2::new(640., 480.));
+        window.set_size(Vec2::new(500., 300.));
+        window.layout(origin, Vec2::new(640., 480.));
+        assert_eq!(window.size(), Vec2::new(500., 300.));
+    }
+
+    #[test]
     fn position_remains_relative_to_parent_after_layout() {
         let mut window = Window::new("test");
         let relative = Vec2::new(24.0, 36.0);
@@ -1256,5 +1321,123 @@ mod tests {
 
         assert_eq!(window.position(), relative);
         assert_eq!(window.bounds().min, parent_origin + relative);
+    }
+    fn pointer(
+        scene: &mut crate::UiScene,
+        position: Vec2,
+        down: bool,
+        pressed: bool,
+        released: bool,
+    ) -> crate::UiFrame {
+        scene.update(
+            Vec2::new(800., 600.),
+            crate::UiInput {
+                pointer: Some(super::super::widget::PointerState {
+                    position,
+                    pressed: down,
+                    released,
+                }),
+                pointer_pressed: pressed,
+                ..Default::default()
+            },
+        )
+    }
+    fn routed_window() -> (crate::UiScene, WidgetId) {
+        let mut window = Window::new("captured resize");
+        window.set_position(Vec2::new(40., 30.));
+        window.set_size(Vec2::new(260., 180.));
+        window.set_min_size(Vec2::new(100., 80.));
+        window.set_constrain_to_parent(true);
+        let id = window.id();
+        let mut scene = crate::UiScene::from_boxed(Box::new(window));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        (scene, id)
+    }
+    fn corner(scene: &crate::UiScene, id: WidgetId) -> Vec2 {
+        scene
+            .with_widget(id, |widget| {
+                let bounds = widget
+                    .as_any()
+                    .downcast_ref::<Window>()
+                    .unwrap()
+                    .resize_handle_bounds();
+                (bounds.min + bounds.max) * 0.5
+            })
+            .unwrap()
+    }
+    fn size(scene: &crate::UiScene, id: WidgetId) -> Vec2 {
+        scene
+            .with_widget(id, |widget| {
+                widget.as_any().downcast_ref::<Window>().unwrap().size()
+            })
+            .unwrap()
+    }
+    #[test]
+    fn routed_shrink_then_outward_expand_keeps_capture_across_pointer_leave() {
+        let (mut scene, id) = routed_window();
+        let original = size(&scene, id);
+        let start = corner(&scene, id);
+        assert_eq!(scene.hit_test_widget(start), Some(id));
+        pointer(&mut scene, start, true, true, false);
+        let end = start - Vec2::new(40., 30.);
+        assert!(
+            pointer(&mut scene, end, true, false, false)
+                .actions
+                .iter()
+                .any(|action| action.source == id && action.kind == UiActionKind::Resized)
+        );
+        pointer(&mut scene, end, false, false, true);
+        let shrunk = size(&scene, id);
+        assert!(shrunk.x < original.x && shrunk.y < original.y);
+        let start = corner(&scene, id);
+        pointer(&mut scene, start, true, true, false);
+        let end = start + Vec2::new(25., 20.);
+        // The actual pointer is outside the old Window before its captured Move.
+        assert_ne!(scene.hit_test_widget(end), Some(id));
+        assert!(
+            pointer(&mut scene, end, true, false, false)
+                .actions
+                .iter()
+                .any(|action| action.source == id && action.kind == UiActionKind::Resized)
+        );
+        pointer(&mut scene, end, false, false, true);
+        let grown = size(&scene, id);
+        assert!(grown.x > shrunk.x && grown.y > shrunk.y);
+        scene.with_widget(id, |widget| {
+            let window = widget.as_any().downcast_ref::<Window>().unwrap();
+            assert!(!window.resizing && !window.dragging && !window.pointer_down);
+        });
+    }
+    #[test]
+    fn routed_capture_cancellation_ends_resize_and_a_new_gesture_can_start() {
+        let (mut scene, id) = routed_window();
+        let start = corner(&scene, id);
+        pointer(&mut scene, start, true, true, false);
+        scene.update(
+            Vec2::new(800., 600.),
+            crate::UiInput {
+                window_focused: Some(false),
+                ..Default::default()
+            },
+        );
+        scene.with_widget(id, |widget| {
+            let window = widget.as_any().downcast_ref::<Window>().unwrap();
+            assert!(!window.resizing && !window.dragging && !window.pointer_down);
+        });
+        scene.update(
+            Vec2::new(800., 600.),
+            crate::UiInput {
+                window_focused: Some(true),
+                ..Default::default()
+            },
+        );
+        let before = size(&scene, id);
+        let start = corner(&scene, id);
+        pointer(&mut scene, start, true, true, false);
+        let end = start + Vec2::new(15., 10.);
+        pointer(&mut scene, end, true, false, false);
+        pointer(&mut scene, end, false, false, true);
+        let after = size(&scene, id);
+        assert!(after.x > before.x && after.y > before.y);
     }
 }

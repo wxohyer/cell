@@ -644,7 +644,8 @@ impl CellEditor {
             .entries()
             .iter()
             .any(|entry| {
-                entry.focus_scope || entry.pointer_policy == eui::OverlayPointerPolicy::BlockAll
+                (entry.focus_scope && entry.owner != self.ids.ui_test_layer)
+                    || entry.pointer_policy == eui::OverlayPointerPolicy::BlockAll
             })
     }
     fn runtime_overlay_blocks_target(
@@ -661,7 +662,7 @@ impl CellEditor {
             .scene()
             .overlay_manager()
             .topmost_blocking(position)
-            .is_some()
+            .is_some_and(|entry| Some(entry.owner) != self.application_run_ui.ui_test_window)
     }
     fn automation_runtime_ui_observe(&self, owner: RuntimeOwnerRef) -> Reply {
         use crate::automation::RuntimeObjectRef;

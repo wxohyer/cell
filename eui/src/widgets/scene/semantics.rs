@@ -3,16 +3,18 @@ use crate::{SemanticsAction, SemanticsActionKind, SemanticsActionRequest};
 
 impl UiScene {
     pub(super) fn build_semantics_tree(&self) -> Option<SemanticsNode> {
-        let scope = self
-            .focus
-            .active_scope()
-            .and_then(|owner| self.widget_index.active_path(owner));
+        let scope_paths = self.focus.active_roots().map(|roots| {
+            roots
+                .iter()
+                .filter_map(|root| self.widget_index.active_path(*root))
+                .collect::<Vec<_>>()
+        });
         build_tree(
             self.root(),
             self.window_focused.then(|| self.focused_widget()).flatten(),
             true,
             Vec2::ZERO,
-            scope,
+            scope_paths.as_deref(),
         )
     }
 
@@ -203,15 +205,16 @@ fn build_tree(
     focused: Option<WidgetId>,
     ancestors_enabled: bool,
     translation: Vec2,
-    scope_path: Option<&[WidgetId]>,
+    scope_paths: Option<&[&[WidgetId]]>,
 ) -> Option<SemanticsNode> {
     let mut state = widget.widget_state();
     if !state.visibility.is_visible() {
         return None;
     }
     state.enabled &= ancestors_enabled;
-    let scope_path = scope_path.filter(|path| path.last() != Some(&state.id));
-    let mut children = if scope_path.is_none() {
+    let scope_paths =
+        scope_paths.filter(|paths| !paths.iter().any(|path| path.last() == Some(&state.id)));
+    let mut children = if scope_paths.is_none() {
         widget.semantics_children()
     } else {
         Vec::new()
@@ -221,9 +224,14 @@ fn build_tree(
     }
     let child_translation = translation + widget.children_translation();
     widget.visit_children(&mut |child| {
-        if scope_path.is_none_or(|path| path.contains(&child.id()))
-            && let Some(child) =
-                build_tree(child, focused, state.enabled, child_translation, scope_path)
+        if scope_paths.is_none_or(|paths| paths.iter().any(|path| path.contains(&child.id())))
+            && let Some(child) = build_tree(
+                child,
+                focused,
+                state.enabled,
+                child_translation,
+                scope_paths,
+            )
         {
             children.push(child);
         }

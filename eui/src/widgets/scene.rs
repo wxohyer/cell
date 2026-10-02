@@ -341,7 +341,7 @@ impl UiScene {
     /// Actual retained focus order, filtered by visibility, enabled state, tab
     /// index and the current modal scope. No author hierarchy is consulted.
     pub fn navigation_focus_order(&self) -> Vec<WidgetId> {
-        self.widget_index.focus_order(self.focus.active_scope())
+        self.widget_index.focus_order(self.focus.active_roots())
     }
     pub fn navigation_modal_scope(&self) -> Option<WidgetId> {
         self.focus.active_scope()
@@ -352,7 +352,7 @@ impl UiScene {
         self.rebuild_widget_index();
         if !self
             .widget_index
-            .focus_order(self.focus.active_scope())
+            .focus_order(self.focus.active_roots())
             .contains(&widget)
         {
             return false;
@@ -787,10 +787,14 @@ impl UiScene {
         let mut announced_focus = self.focus.current();
         for transaction in &inputs {
             let input = &transaction.input;
+            let scopes =
+                collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
+            self.dirty |= sync_modal_focus(&mut self.focus, &self.widget_index, &scopes);
+            self.dirty |= settle_focus(&mut self.focus, &self.widget_index);
             if let Some(widget) = self.pending_keyboard_focus.take()
                 && self
                     .widget_index
-                    .focus_order(self.focus.active_scope())
+                    .focus_order(self.focus.active_roots())
                     .contains(&widget)
             {
                 self.focus.take_request();
@@ -837,21 +841,6 @@ impl UiScene {
                 self.focus.invalidate_lease();
                 self.window_focused = window_focused;
                 window_focus_changed = Some(window_focused);
-                self.dirty = true;
-            }
-            let visible_modals = self
-                .overlays
-                .focus_scopes()
-                .filter(|id| {
-                    self.widget_index
-                        .active_state(*id)
-                        .is_some_and(|state| state.enabled && state.visibility.is_visible())
-                })
-                .collect::<Vec<_>>();
-            if self.focus.sync_modal_scopes(&visible_modals) {
-                self.dirty = true;
-            }
-            if settle_focus(&mut self.focus, &self.widget_index) {
                 self.dirty = true;
             }
 
@@ -919,7 +908,7 @@ impl UiScene {
                         &self.widget_index,
                         self.focus.current(),
                         direction,
-                        self.focus.active_scope(),
+                        self.focus.active_roots(),
                     );
                     self.focus.set_keyboard_focus(next);
                 }
@@ -942,31 +931,7 @@ impl UiScene {
             frame.blocking_overlay_path = blocking_overlay_path;
             frame.focused_widget = self.focus.current();
             frame.focus_visible = self.is_focus_visible();
-            if self.pointer_capture.as_ref().is_some_and(|path| {
-                !self.window_focused
-                    || path.last().is_none_or(|id| {
-                        self.widget_index
-                            .active_state(*id)
-                            .is_none_or(|state| !state.accepts_pointer())
-                            || self.widget_index.active_path(*id) != Some(path.as_slice())
-                    })
-            }) {
-                let path = self.pointer_capture.take().expect("capture was checked");
-                dispatch_pointer_event_on_path(
-                    self.root.as_mut(),
-                    PointerState {
-                        position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
-                        pressed: false,
-                        released: false,
-                    },
-                    self.pointer_capture_button,
-                    PointerEventKind::Cancel,
-                    &path,
-                    input.modifiers,
-                    &mut frame,
-                );
-                frame.pointer_capture_request = None;
-            }
+            self.cancel_invalid_pointer_capture(input.modifiers, &mut frame);
             if let Some(window_focused) = window_focus_changed {
                 let logical_focus = self.focus.current();
                 let (previous, current) = if window_focused {
@@ -1379,17 +1344,11 @@ impl UiScene {
                 self.overlays = collect_overlay_manager(self.root.as_ref());
                 self.refresh_overlay_keyboard_owner();
             }
-            let scopes = self
-                .overlays
-                .focus_scopes()
-                .filter(|id| {
-                    self.widget_index
-                        .active_state(*id)
-                        .is_some_and(|state| state.enabled && state.visibility.is_visible())
-                })
-                .collect::<Vec<_>>();
-            self.dirty |= self.focus.sync_modal_scopes(&scopes);
+            let scopes =
+                collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
+            self.dirty |= sync_modal_focus(&mut self.focus, &self.widget_index, &scopes);
             self.dirty |= settle_focus(&mut self.focus, &self.widget_index);
+            self.cancel_invalid_pointer_capture(input.modifiers, &mut frame);
             let settled = self.focus.current();
             dispatch_focus_transition(
                 self.root.as_mut(),
@@ -1473,22 +1432,24 @@ impl UiScene {
             self.overlays = collect_overlay_manager(self.root.as_ref());
             self.refresh_overlay_keyboard_owner();
         }
-        let visible_modals_after_interaction = self
-            .overlays
-            .focus_scopes()
-            .filter(|id| {
-                self.widget_index
-                    .active_state(*id)
-                    .is_some_and(|state| state.enabled && state.visibility.is_visible())
-            })
-            .collect::<Vec<_>>();
-        let scope_changed = self
-            .focus
-            .sync_modal_scopes(&visible_modals_after_interaction);
+        let visible_modals_after_interaction =
+            collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
+        let scope_changed = sync_modal_focus(
+            &mut self.focus,
+            &self.widget_index,
+            &visible_modals_after_interaction,
+        );
         let focus_changed = settle_focus(&mut self.focus, &self.widget_index);
         if scope_changed || focus_changed {
             self.dirty = true;
         }
+        self.cancel_invalid_pointer_capture(
+            inputs
+                .last()
+                .map(|transaction| transaction.input.modifiers)
+                .unwrap_or_default(),
+            &mut frame,
+        );
         let settled_focus = self.focus.current();
         dispatch_focus_transition(
             self.root.as_mut(),
@@ -1869,6 +1830,9 @@ mod root_slot_compatibility {
 
 #[cfg(test)]
 mod focus_activation_tests;
+#[cfg(test)]
+#[path = "scene/multi_root_scope_tests.rs"]
+mod multi_root_scope_tests;
 
 #[cfg(test)]
 #[path = "scene/host_pointer_tests.rs"]

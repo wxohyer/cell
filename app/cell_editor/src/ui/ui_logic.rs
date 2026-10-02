@@ -26,10 +26,7 @@ impl CellEditor {
     pub(super) fn set_ui_author_surface(&mut self, surface: UiAuthorSurface) -> Result<(), String> {
         let (project, asset, kind, ..) = self
             .editor_documents
-            .titlebar_document_with_auxiliary(
-                &self.declarative,
-                self.application_run_ui.ui_test_view_key.as_deref(),
-            )
+            .titlebar_document_with_auxiliary(&self.declarative, None)
             .ok_or("当前活动文档组已改变")?;
         if kind != EditorKind::Ui
             || self.project_controller.current_project_id() != Some(project)
@@ -47,8 +44,7 @@ impl CellEditor {
             .scene()
             .overlay_manager()
             .focus_scopes()
-            .next()
-            .is_some()
+            .any(|owner| owner != self.ids.ui_test_layer)
         {
             return Err("请先关闭当前弹层再切换作者表面".into());
         }
@@ -77,7 +73,8 @@ impl CellEditor {
         self.refresh_scene_ui();
         self.refresh_author_ui();
         self.refresh_inspector_binding();
-        // Keep the current UI author tree available for control references in Logic.
+        // The same author tree remains reachable while creating control references in Logic.
+        // Blueprint graph navigation remains available through the existing sidebar page.
         self.show_hierarchy(EditorKind::Ui);
         let canvas = if surface == UiAuthorSurface::Logic {
             self.editor_documents

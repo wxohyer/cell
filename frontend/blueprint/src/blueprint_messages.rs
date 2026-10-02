@@ -9,6 +9,18 @@ pub struct BlueprintMessages {
     runtime_scope: Option<blueprint::RunId>,
 }
 impl BlueprintMessages {
+    pub fn new_screen() -> Self {
+        let mut message = Message::new();
+        message.set_max_count(8);
+        message.set_top(12.);
+        Self {
+            message,
+            viewport: None,
+            global: false,
+            runtime_scope: None,
+        }
+    }
+
     /// Presentation lease only. A different run never inherits previous screen output.
     pub fn set_runtime_scope(&mut self, scope: Option<blueprint::RunId>) {
         if self.runtime_scope != scope {
@@ -30,6 +42,16 @@ impl BlueprintMessages {
                 runtime_scope: None,
             }))
         })?;
+        registry.register("SingleEventMessages", |_, _| {
+            Ok(Box::new(Self::new_screen()))
+        })?;
+        registry.register_layout_descriptor(
+            "SingleEventMessages",
+            eui::WidgetLayoutDescriptor {
+                participation: Some(eui::LayoutParticipation::Overlay),
+                ..Default::default()
+            },
+        )?;
         registry.register("ProjectImportMessages", |_, _| {
             let mut message = Message::new();
             message.set_max_count(2);
@@ -103,7 +125,12 @@ impl Widget for BlueprintMessages {
         self.message.apply_event_state(state, delta, theme)
     }
     fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
-        self.message.overlay_descriptor()
+        self.message.overlay_descriptor().map(|mut descriptor| {
+            if !self.global {
+                descriptor.pointer_policy = eui::OverlayPointerPolicy::PassThrough;
+            }
+            descriptor
+        })
     }
     fn prepare_overlay(&mut self, viewport: Rect) {
         if self.global {

@@ -51,10 +51,7 @@ impl CellEditor {
         self.explicit_run_start_guard()?;
         let (_, asset, kind, ..) = self
             .editor_documents
-            .titlebar_document_with_auxiliary(
-                &self.declarative,
-                self.application_run_ui.ui_test_view_key.as_deref(),
-            )
+            .titlebar_document_with_auxiliary(&self.declarative, None)
             .ok_or("请先打开要测试的界面")?;
         if kind != EditorKind::Ui
             || self.project_controller.active_document() != Some((asset, kind))

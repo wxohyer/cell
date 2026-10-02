@@ -145,7 +145,7 @@ fn start_current_ui(app: &mut CellEditor) {
         "{}",
         app.application_run_ui.status
     );
-    assert!(app.application_run_ui.ui_test_view_key.is_some());
+    assert!(app.application_run_ui.ui_test_window.is_some());
 }
 fn identity(app: &CellEditor) -> (::blueprint::RunId, ::blueprint::OwnerHandle) {
     let shared = app.application_run_ui.shared.borrow();
@@ -427,19 +427,9 @@ fn current_ui_test_without_main_or_event_selection_keeps_events_alive_across_aut
     ] {
         app.set_ui_author_surface(surface).unwrap();
         settle(&mut app, None);
-        let expected_kind = if surface == UiAuthorSurface::Logic {
-            EditorKind::Blueprint
-        } else {
-            EditorKind::Ui
-        };
-        let expected_sidebar = if surface == UiAuthorSurface::Logic {
-            "blueprint-hierarchy-view"
-        } else {
-            "ui-hierarchy-view"
-        };
-        // Settling processes the real canvas-focus/ViewGrid navigation action.
-        // AssetKind::Ui must not overwrite the embedded Logic page's sidebar.
-        assert_eq!(app.structure_editor, Some(expected_kind));
+        // UI Hierarchy remains the host-widget reference source in both surfaces.
+        let expected_sidebar = "ui-hierarchy-view";
+        assert_eq!(app.structure_editor, Some(EditorKind::Ui));
         let active_sidebar = app
             .declarative
             .runtime()
@@ -472,7 +462,7 @@ fn current_ui_test_without_main_or_event_selection_keeps_events_alive_across_aut
     toolbar_activate(&mut app, PrimaryAction::UiTestStop);
     frame(&mut app);
     assert!(app.application_run_ui.shared.borrow().is_none());
-    assert!(app.application_run_ui.ui_test_view_key.is_none());
+    assert!(app.application_run_ui.ui_test_window.is_none());
     assert!(!app.ui_behavior_test_running());
     assert_eq!(
         print_texts(&app),
@@ -531,7 +521,7 @@ fn empty_ui_without_behavior_or_main_tests_from_both_author_pages_without_author
             assert_eq!(accepted["runtime_pending"], true);
             await_prepared(&mut app, ready);
             assert!(app.ui_behavior_test_running());
-            assert!(app.application_run_ui.ui_test_view_key.is_some());
+            assert!(app.application_run_ui.ui_test_window.is_some());
         }
         assert!(print_texts(&app).is_empty());
         toolbar_activate(&mut app, PrimaryAction::UiTestStop);
@@ -543,67 +533,9 @@ fn empty_ui_without_behavior_or_main_tests_from_both_author_pages_without_author
 }
 
 #[test]
-fn explicit_event_once_runs_only_requested_zero_argument_entry_and_retains_output() {
-    let (_temporary, mut app, ui) = empty_ui();
-    let controls = controls(&mut app, ui);
-    let before = author(&app, ui);
-    let context = app.project_controller.blueprint_edit_context().unwrap();
-    let ready = completion(&mut app);
-    app.trigger_event_once(crate::blueprint_surface::EventOnceRequest {
-        context,
-        node: controls.click,
-    })
-    .unwrap();
-    await_prepared(&mut app, ready);
-    assert_eq!(print_texts(&app), ["按钮验证通过"]);
-    assert!(!app.ui_behavior_test_running());
-    // A one-shot graph has deliberately retired its host event registrations.
-    for _ in 0..2 {
-        perform(&mut app, "Button", RuntimeUiAction::Activate);
-    }
-    perform(
-        &mut app,
-        "Slider",
-        RuntimeUiAction::SetValue {
-            value: RuntimeUiScalar::Number(0.875),
-        },
-    );
-    assert_eq!(print_texts(&app), ["按钮验证通过"]);
-    app.stop_application_run();
-    assert_eq!(print_texts(&app), ["按钮验证通过"]);
-    assert_eq!(author(&app, ui), before);
-    assert_main_is_unset(&app);
-}
-
-#[test]
-fn parameterized_event_once_reports_error_without_creating_a_runtime_or_author_edits() {
-    let (_temporary, mut app, ui) = empty_ui();
-    let controls = controls(&mut app, ui);
-    let before = author(&app, ui);
-    let context = app.project_controller.blueprint_edit_context().unwrap();
-    let ready = completion(&mut app);
-    app.trigger_event_once(crate::blueprint_surface::EventOnceRequest {
-        context,
-        node: controls.value_changed,
-    })
-    .unwrap();
-    await_prepared(&mut app, ready);
-    assert!(app.application_run_ui.shared.borrow().is_none());
-    assert!(!app.ui_behavior_test_running());
-    assert!(
-        app.run_output
-            .entries()
-            .iter()
-            .any(|entry| entry.kind == RunOutputKind::Error && entry.text.contains("参数"))
-    );
-    assert_eq!(author(&app, ui), before);
-    assert_main_is_unset(&app);
-}
-
-#[test]
 fn current_ui_compile_failure_is_retained_and_never_installs_partial_runtime() {
     let (_temporary, mut app, ui) = empty_ui();
-    controls(&mut app, ui);
+    let controls = controls(&mut app, ui);
     // A typed author node without its declaration is a valid editable intermediate
     // state; compilation must reject it with a persistent, visible diagnostic.
     create_node(&mut app, NodeTemplate::HostQuery);
@@ -613,7 +545,7 @@ fn current_ui_compile_failure_is_retained_and_never_installs_partial_runtime() {
     app.test_current_ui().unwrap();
     await_prepared(&mut app, ready);
     assert!(app.application_run_ui.shared.borrow().is_none());
-    assert!(app.application_run_ui.ui_test_view_key.is_none());
+    assert!(app.application_run_ui.ui_test_window.is_none());
     assert!(
         app.run_output
             .entries()
@@ -621,9 +553,42 @@ fn current_ui_compile_failure_is_retained_and_never_installs_partial_runtime() {
             .any(|entry| entry.kind == RunOutputKind::Error
                 && entry.text.contains("host operation is unselected"))
     );
+    let error = app
+        .run_output
+        .entries()
+        .iter()
+        .find(|entry| entry.kind == RunOutputKind::Error)
+        .unwrap();
+    assert_eq!(error.origin.origin, crate::output_service::OutputOrigin::Ui);
+    assert_eq!(error.origin.asset, Some(ui));
     let errors = app.run_output.entries().clone();
     frame(&mut app);
     assert_eq!(app.run_output.entries(), &errors);
+    let error_count = errors
+        .iter()
+        .filter(|entry| entry.kind == RunOutputKind::Error)
+        .count();
+    let ready = completion(&mut app);
+    app.trigger_event_once(crate::blueprint_surface::EventOnceRequest {
+        context: app.project_controller.blueprint_edit_context().unwrap(),
+        node: controls.click,
+    })
+    .unwrap();
+    await_prepared(&mut app, ready);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(app.application_run_ui.ui_test_window.is_none());
+    let after_errors = app
+        .run_output
+        .entries()
+        .iter()
+        .filter(|entry| entry.kind == RunOutputKind::Error)
+        .collect::<Vec<_>>();
+    assert_eq!(after_errors.len(), error_count + 1);
+    assert_eq!(
+        after_errors.last().unwrap().origin.origin,
+        crate::output_service::OutputOrigin::Ui
+    );
+    assert_eq!(after_errors.last().unwrap().origin.asset, Some(ui));
     assert_eq!(author(&app, ui), before);
     assert_eq!(session(&app).history_state().unwrap(), history);
     assert_main_is_unset(&app);
@@ -660,7 +625,7 @@ fn current_ui_test_continues_dispatching_text_input_events_without_changing_auth
 }
 
 #[test]
-fn modal_still_blocks_runtime_ui_input_without_changing_author_or_restarting_run() {
+fn foreign_modal_still_blocks_runtime_ui_input_without_changing_author_or_restarting_run() {
     let (_temporary, mut app, ui) = empty_ui();
     controls(&mut app, ui);
     let before = author(&app, ui);
@@ -668,104 +633,20 @@ fn modal_still_blocks_runtime_ui_input_without_changing_author_or_restarting_run
     start_current_ui(&mut app);
     let initial = identity(&app);
     let owner = initial.1.into();
-    // Mount settings beside the runtime, so the modal (not a hidden test tab)
-    // is what prevents input below it.
-    let author_key = format!("{}/{}", before.project, ui);
-    app.declarative.runtime_mut().scene_mut().with_widget_mut(
-        app.ids.editor_focus_target,
-        |widget| {
-            let grid = widget
-                .as_any_mut()
-                .downcast_mut::<eui_components::WorkbenchViewGrid>()
-                .unwrap();
-            let group = grid
-                .snapshot()
-                .groups
-                .iter()
-                .find(|group| group.view_order.contains(&author_key))
-                .unwrap()
-                .key
-                .clone();
-            assert!(grid.set_active_view(&group, &author_key));
-        },
-    );
-    app.open_project_settings().unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    while app.project_settings.needs_frame() {
-        frame(&mut app);
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::yield_now();
-    }
-    let name = app
-        .project_settings
-        .template_outputs_mut()
-        .into_iter()
-        .find_map(|output| output.id("settings-name"))
-        .unwrap();
     app.declarative
         .runtime_mut()
-        .perform_semantics_action(eui::SemanticsActionRequest {
-            target: name,
-            action: eui::SemanticsAction::SetValue("未保存的设置输入".into()),
+        .scene_mut()
+        .with_widget_mut(app.ids.project_modal, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Modal>()
+                .unwrap()
+                .set_visible(true);
         });
     frame(&mut app);
-    assert!(app.project_settings.dirty());
-    assert!(app.ui_behavior_test_view_visible());
-    assert!(
-        app.declarative
-            .runtime()
-            .scene()
-            .overlay_manager()
-            .focus_scopes()
-            .next()
-            .is_none(),
-        "常驻设置页本身不应形成模态屏障"
-    );
-    let (settings_key, tabs_id) = app
-        .declarative
-        .runtime()
-        .scene()
-        .with_widget(app.editor_documents.tabs, |widget| {
-            let grid = widget
-                .as_any()
-                .downcast_ref::<eui_components::WorkbenchViewGrid>()
-                .unwrap();
-            let key = grid.active_view_key().unwrap().to_owned();
-            let mut source = None;
-            widget.visit_all_children(&mut |child| {
-                if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>()
-                    && tabs
-                        .pages()
-                        .iter()
-                        .any(|page| page.key() == Some(key.as_str()))
-                {
-                    source = Some(child.id());
-                }
-            });
-            (key, source.unwrap())
-        })
-        .unwrap();
-    assert!(app.handle_project_settings_action(
-        &eui::UiAction::new(tabs_id, UiActionKind::CloseRequested).with_value(
-            UiActionValue::Selection {
-                index: 0,
-                key: Some(UiSelectionKey::Text(settings_key)),
-            },
-        ),
-    ));
-    frame(&mut app);
-    assert!(
-        app.declarative
-            .runtime()
-            .scene()
-            .overlay_manager()
-            .focus_scopes()
-            .next()
-            .is_some()
-    );
     let observation = app
         .automation_runtime_intent(
-            "observe modal input barrier".into(),
+            "observe a genuine foreign modal".into(),
             RuntimeIntent::UiObserve { owner },
         )
         .unwrap();
@@ -779,7 +660,7 @@ fn modal_still_blocks_runtime_ui_input_without_changing_author_or_restarting_run
     assert!(target["actions"].as_array().unwrap().is_empty());
     let rejected = app
         .automation_runtime_intent(
-            "activate runtime behind actual modal".into(),
+            "activate behind foreign modal".into(),
             RuntimeIntent::UiPerform {
                 owner,
                 expected_generation: target["input_generation"].as_str().unwrap().into(),
@@ -790,54 +671,30 @@ fn modal_still_blocks_runtime_ui_input_without_changing_author_or_restarting_run
         .unwrap_err();
     assert_eq!(rejected.code, "interaction_blocked");
     assert!(print_texts(&app).is_empty());
-    assert_eq!(identity(&app), initial);
-    let cancel = app
-        .project_settings
-        .template_outputs_mut()
-        .into_iter()
-        .find_map(|output| output.id("settings-confirm-cancel"))
-        .unwrap();
     app.declarative
         .runtime_mut()
-        .perform_semantics_action(eui::SemanticsActionRequest {
-            target: cancel,
-            action: eui::SemanticsAction::Activate,
+        .scene_mut()
+        .with_widget_mut(app.ids.project_modal, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Modal>()
+                .unwrap()
+                .set_visible(false);
         });
     frame(&mut app);
-    assert!(app.project_settings.dirty(), "取消关闭保留设置草稿");
-    assert!(app.ui_behavior_test_view_visible());
-    // Moving runtime focus still requires confirming or cancelling author Draft.
-    let discard = app
-        .project_settings
-        .template_outputs_mut()
-        .into_iter()
-        .find_map(|output| output.id("settings-discard"))
-        .unwrap();
-    app.declarative
-        .runtime_mut()
-        .perform_semantics_action(eui::SemanticsActionRequest {
-            target: discard,
-            action: eui::SemanticsAction::Activate,
-        });
-    frame(&mut app);
-    assert!(!app.project_settings.dirty());
     perform(&mut app, "Button", RuntimeUiAction::Activate);
     assert_eq!(print_texts(&app), ["按钮验证通过"]);
     assert_eq!(identity(&app), initial);
-    open(&mut app, ui);
-    frame(&mut app);
     toolbar_activate(&mut app, PrimaryAction::UiTestStop);
     settle(&mut app, None);
     assert_eq!(author(&app, ui), before);
     assert_eq!(session(&app).history_state().unwrap(), history);
-    assert_main_is_unset(&app);
 }
 
 #[test]
-fn stop_ui_test_preserves_author_draft_created_while_runtime_was_active() {
+fn test_window_mask_blocks_author_pointer_and_accessibility_edits_until_stop() {
     let (_temporary, mut app, ui) = empty_ui();
     controls(&mut app, ui);
-    start_current_ui(&mut app);
     app.set_ui_author_surface(UiAuthorSurface::Layout).unwrap();
     settle(&mut app, None);
     let root = app
@@ -850,44 +707,34 @@ fn stop_ui_test_preserves_author_draft_created_while_runtime_was_active() {
         .root;
     let outcome = app.project_controller.ui_select_node(root);
     settle(&mut app, Some(outcome));
-    let fields = app
-        .ui_inspector_rows
-        .outputs_mut()
-        .into_iter()
-        .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))
-        .collect::<Vec<_>>();
-    let field = fields
-        .into_iter()
-        .find_map(|(label, input)| {
-            app.declarative
-                .runtime()
-                .scene()
-                .with_widget(label, |widget| {
-                    (widget.as_any().downcast_ref::<eui::Label>().unwrap().text() == "名称")
-                        .then_some(input)
-                })
-                .flatten()
-        })
-        .expect("author name field");
+    let field = author_name_field(&mut app);
     let before = author(&app, ui);
     let history = session(&app).history_state().unwrap();
-    let cursor = session(&app).author_cursor().unwrap();
+    start_current_ui(&mut app);
+    let point = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(field, |w| (w.bounds().min + w.bounds().max) * 0.5)
+        .unwrap();
+    pointer_click(&mut app, point);
+    assert_ne!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(field)
+    );
     app.declarative
         .runtime_mut()
         .perform_semantics_action(eui::SemanticsActionRequest {
             target: field,
-            action: eui::SemanticsAction::SetValue("停止测试后保留的未确认名称".into()),
+            action: eui::SemanticsAction::SetValue("遮罩禁止此作者修改".into()),
         });
     frame(&mut app);
-    assert_eq!(
-        app.declarative.runtime().scene().focused_widget(),
-        Some(field)
-    );
     assert!(
-        app.ui_inspector_rows
+        !app.ui_inspector_rows
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_eq!(author(&app, ui), before);
+    assert_eq!(session(&app).history_state().unwrap(), history);
     let stop = toolbar_source(&mut app, PrimaryAction::UiTestStop);
     app.declarative
         .runtime_mut()
@@ -895,129 +742,202 @@ fn stop_ui_test_preserves_author_draft_created_while_runtime_was_active() {
             target: stop,
             action: eui::SemanticsAction::Activate,
         });
-    let output = app.update(&Default::default(), SIZE);
-    assert!(
-        !output
-            .actions
-            .iter()
-            .any(|action| action.source == field && action.kind == eui::UiActionKind::Submitted),
-        "stopping must never confirm the author's new draft"
-    );
-    app.process_frame(output, SIZE);
+    frame(&mut app);
     settle(&mut app, None);
     assert!(app.application_run_ui.shared.borrow().is_none());
+    let field = author_name_field(&mut app);
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: field,
+            action: eui::SemanticsAction::SetValue("停止后可继续编辑的作者草稿".into()),
+        });
+    frame(&mut app);
     assert_eq!(
         app.declarative.runtime().scene().focused_widget(),
         Some(field)
     );
-    let retained = app
-        .declarative
-        .runtime()
-        .scene()
-        .with_widget(field, |widget| {
-            widget
-                .as_any()
-                .downcast_ref::<eui::TextInput>()
-                .unwrap()
-                .text()
-                .to_owned()
-        })
-        .expect("same author field survives runtime teardown");
-    assert_eq!(retained, "停止测试后保留的未确认名称");
     assert!(
         app.ui_inspector_rows
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_eq!(author(&app, ui), before);
     assert_eq!(session(&app).history_state().unwrap(), history);
-    assert_eq!(session(&app).author_cursor().unwrap(), cursor);
     assert_main_is_unset(&app);
 }
 
 #[test]
-fn moving_test_view_into_author_tabs_retires_hidden_input_and_reactivates_same_run() {
-    use eui_components::WorkbenchViewGrid;
+fn floating_window_move_resize_close_preserve_dock_and_stale_close_cannot_stop_new_run() {
     let (_temporary, mut app, ui) = empty_ui();
     controls(&mut app, ui);
     let before = author(&app, ui);
-    let history = session(&app).history_state().unwrap();
+    let dock = dock_snapshot(&app);
     start_current_ui(&mut app);
     let initial = identity(&app);
-    let owner = initial.1.into();
-    let test_key = app.application_run_ui.ui_test_view_key.clone().unwrap();
-    let author_key = format!("{}/{}", before.project, ui);
-    let author_group = app
-        .declarative
-        .runtime_mut()
-        .scene_mut()
-        .with_widget_mut(app.ids.editor_focus_target, |widget| {
-            let grid = widget
-                .as_any_mut()
-                .downcast_mut::<WorkbenchViewGrid>()
-                .unwrap();
-            let group = grid
-                .snapshot()
-                .groups
-                .iter()
-                .find(|group| group.view_order.contains(&author_key))
-                .unwrap()
-                .key
-                .clone();
-            assert!(grid.move_view(&test_key, &group, 1));
-            assert!(grid.set_active_view(&group, &author_key));
-            group
-        })
-        .unwrap();
-    frame(&mut app);
+    let old_window = app.application_run_ui.ui_test_window.unwrap();
+    assert_eq!(dock_snapshot(&app), dock);
+    assert!(!has_exclusive_body(&app));
+    let (title, _, _, old_position, old_size) = window_geometry(&app);
+    pointer_drag(
+        &mut app,
+        title.min + Vec2::new(80., 14.),
+        Vec2::new(40., 20.),
+    );
+    let (_, resize, _, position, _) = window_geometry(&app);
+    assert_ne!(position, old_position);
+    // Defaults may already be at their maximum. Exercise an actual shrink first.
+    pointer_drag(
+        &mut app,
+        (resize.min + resize.max) * 0.5,
+        Vec2::new(-80., -60.),
+    );
+    let (_, resize, _, _, shrunk) = window_geometry(&app);
+    assert!(shrunk.x < old_size.x && shrunk.y < old_size.y);
+    assert_runtime_viewport_matches_window(&mut app);
+    pointer_drag(
+        &mut app,
+        (resize.min + resize.max) * 0.5,
+        Vec2::new(25., 20.),
+    );
+    let (_, _, close, _, size) = window_geometry(&app);
+    assert!(size.x > shrunk.x && size.y > shrunk.y);
+    assert_runtime_viewport_matches_window(&mut app);
     assert_eq!(identity(&app), initial);
-    let hidden = app
+    assert_eq!(dock_snapshot(&app), dock);
+    pointer_click(&mut app, (close.min + close.max) * 0.5);
+    settle(&mut app, None);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(app.application_run_ui.ui_test_window.is_none());
+    assert_eq!(author(&app, ui), before);
+    start_current_ui(&mut app);
+    let newer = identity(&app);
+    assert_ne!(newer.0, initial.0);
+    assert!(
+        !app.handle_ui_test_window_action(&eui::UiAction::new(old_window, UiActionKind::Closed))
+    );
+    assert_eq!(identity(&app), newer);
+    toolbar_activate(&mut app, PrimaryAction::UiTestStop);
+    settle(&mut app, None);
+    assert_eq!(dock_snapshot(&app), dock);
+    assert_eq!(author(&app, ui), before);
+}
+
+fn dock_snapshot(app: &CellEditor) -> eui_components::WorkbenchViewGridState {
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.editor_focus_target, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui_components::WorkbenchViewGrid>()
+                .unwrap()
+                .snapshot()
+        })
+        .unwrap()
+}
+fn has_exclusive_body(app: &CellEditor) -> bool {
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.workbench, |w| {
+            w.as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .has_exclusive_body()
+        })
+        .unwrap()
+}
+fn author_name_field(app: &mut CellEditor) -> WidgetId {
+    let fields = app
+        .ui_inspector_rows
+        .outputs_mut()
+        .into_iter()
+        .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))
+        .collect::<Vec<_>>();
+    fields
+        .into_iter()
+        .find_map(|(label, input)| {
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(label, |w| {
+                    (w.as_any().downcast_ref::<eui::Label>().unwrap().text() == "名称")
+                        .then_some(input)
+                })
+                .flatten()
+        })
+        .unwrap()
+}
+fn window_geometry(app: &CellEditor) -> (math::Rect, math::Rect, math::Rect, Vec2, Vec2) {
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.ui_test_layer, |w| {
+            let window = w
+                .as_any()
+                .downcast_ref::<crate::ui_test_layer::UiTestLayer>()
+                .unwrap()
+                .window()
+                .unwrap();
+            (
+                window.title_bar_bounds(),
+                window.resize_handle_bounds(),
+                window.close_button_bounds(),
+                window.position(),
+                window.size(),
+            )
+        })
+        .unwrap()
+}
+fn assert_runtime_viewport_matches_window(app: &mut CellEditor) {
+    let owner = identity(app).1.into();
+    let observed = app
         .automation_runtime_intent(
-            "observe inactive runtime tab".into(),
+            "observe resized runtime viewport".into(),
             RuntimeIntent::UiObserve { owner },
         )
         .unwrap();
-    assert_eq!(hidden["interaction_blocked"], true);
-    let button = hidden["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| node["tag"] == "Button")
+    let content = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.ui_test_layer, |w| {
+            w.as_any()
+                .downcast_ref::<crate::ui_test_layer::UiTestLayer>()
+                .unwrap()
+                .window()
+                .unwrap()
+                .content_bounds()
+        })
         .unwrap();
-    assert_eq!(button["visible"], false);
-    assert!(button["actions"].as_array().unwrap().is_empty());
-    let rejected = app
-        .automation_runtime_intent(
-            "focus hidden runtime tab".into(),
-            RuntimeIntent::UiPerform {
-                owner,
-                expected_generation: button["input_generation"].as_str().unwrap().into(),
-                target: serde_json::from_value(button["target"].clone()).unwrap(),
-                action: RuntimeUiAction::Focus,
-            },
-        )
-        .unwrap_err();
-    assert_eq!(rejected.code, "interaction_blocked");
-    assert!(print_texts(&app).is_empty());
-    app.declarative.runtime_mut().scene_mut().with_widget_mut(
-        app.ids.editor_focus_target,
-        |widget| {
-            assert!(
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<WorkbenchViewGrid>()
-                    .unwrap()
-                    .set_active_view(&author_group, &test_key)
-            );
-        },
+    assert!(
+        (observed["viewport"]["width"].as_f64().unwrap() - f64::from(content.width())).abs() < 0.1,
+        "observed={observed}; content={content:?}"
     );
-    frame(&mut app);
-    assert_eq!(identity(&app), initial);
-    perform(&mut app, "Button", RuntimeUiAction::Activate);
-    assert_eq!(print_texts(&app), ["按钮验证通过"]);
-    assert_eq!(identity(&app), initial);
-    toolbar_activate(&mut app, PrimaryAction::UiTestStop);
-    settle(&mut app, None);
-    assert_eq!(author(&app, ui), before);
-    assert_eq!(session(&app).history_state().unwrap(), history);
-    assert_main_is_unset(&app);
+    assert!(
+        (observed["viewport"]["height"].as_f64().unwrap() - f64::from(content.height())).abs()
+            < 0.1
+    );
+}
+fn dispatch_input(app: &mut CellEditor, collector: &mut input::UiInputCollector) {
+    let output = app.update(&collector.next_frame_with_delta(None, 0.1), SIZE);
+    app.process_frame(output, SIZE);
+}
+fn pointer_drag(app: &mut CellEditor, start: Vec2, delta: Vec2) {
+    let mut collector = input::UiInputCollector::default();
+    collector.pointer_moved(start);
+    collector.primary_pressed();
+    dispatch_input(app, &mut collector);
+    collector.pointer_moved(start + delta);
+    dispatch_input(app, &mut collector);
+    collector.primary_released();
+    dispatch_input(app, &mut collector);
+}
+fn pointer_click(app: &mut CellEditor, point: Vec2) {
+    let mut collector = input::UiInputCollector::default();
+    collector.pointer_moved(point);
+    collector.primary_pressed();
+    dispatch_input(app, &mut collector);
+    collector.primary_released();
+    dispatch_input(app, &mut collector);
 }

@@ -30,7 +30,7 @@
 | --- | --- | --- |
 | P0 当前事实、资料、隔离与决策 | 已完成源码核对；真实新基线复现待记录 | 缺口索引 |
 | P1 结构化输出与 LogView | 阶段编译与回归通过；GUI/协议在 P7 汇总 | T09–T13 |
-| P2 浮窗、遮罩、输入与清理 | 实施中 | T01–T05 |
+| P2 浮窗、遮罩、输入与清理 | 实现与阶段回归通过；原生观察见 P7 | T01–T05 |
 | P3 单次上下文与打印路由 | 实施中 | T06–T08、T20–T21 |
 | P4 当前变量面板 | 实现与阶段回归通过；原生操作见 P7 | T14–T15 |
 | P5 控件引用与迁移 | 实现与阶段回归通过；联合运行与 GUI 见 P7 | T16–T19 |
@@ -95,3 +95,13 @@ Color 沿用已有 float4 与稳定 Pin，Inspector 共享颜色草稿，确认�
 
 独立阶段构建通过；共享颜色 4 项、UI Color 9 项、Blueprint Color 5 项、正式 Command/保存重开/运行颜色 2 项通过，共 20 项。5 项 Blueprint 回归包含两套真实 Modal 的四通道 bounds、内容范围、命中与点击聚焦；此处是 UiScene 输入回归，原生修复后像素检查另记。
 [前端构建](evidence/ui-behavior-retest-2026-10-02/p6-build.txt)、[领域构建](evidence/ui-behavior-retest-2026-10-02/p6-domain-build.txt)、[共享草稿](evidence/ui-behavior-retest-2026-10-02/p6-shared-color.txt)、[UI Color](evidence/ui-behavior-retest-2026-10-02/p6-ui-color.txt)、[Blueprint Color](evidence/ui-behavior-retest-2026-10-02/p6-bp-color.txt)、[正式 Command](evidence/ui-behavior-retest-2026-10-02/p6-domain.txt)、[源码与二进制哈希](evidence/ui-behavior-retest-2026-10-02/p6-sources.json)。
+
+
+### P2 EUI 浮窗与有限遮罩
+
+测试界面改为现有 EUI Window；标题栏下的有限遮罩保护作者正文，保留具体停止、Layout/Logic、视图菜单与可见只读 Console 根。移动/缩放不修改 Dock 或作者默认值；关闭按钮和 Stop 共用清理入口，旧 Window 关闭事件不能结束新 Run。窗口缩小到宿主视区后仍可恢复标题栏；修复捕获中 PointerLeave 错误终止向外 resize 的通用 Window 缺陷。
+
+独立阶段构建通过；App 浮窗/作者隔离 7 项、多根焦点与键盘 11 项、EUI Window 4 项通过，共 22 项。覆盖非法旧焦点与捕获取消、菜单 Esc 不停止运行、移除测试作用域后保留仍合法的 Console 焦点。
+[构建](evidence/ui-behavior-retest-2026-10-02/p2-build.txt)、[App 浮窗](evidence/ui-behavior-retest-2026-10-02/p2-window.txt)、[焦点与键盘](evidence/ui-behavior-retest-2026-10-02/p2-focus.txt)、[EUI Window](evidence/ui-behavior-retest-2026-10-02/p2-eui-window.txt)、[源码与二进制哈希](evidence/ui-behavior-retest-2026-10-02/p2-sources.json)。
+
+P2 保留原单次事件展示，P3 再接入无运行视图的单次上下文及独立 Screen 路由；本阶段不将这部分过渡状态计作最终行为。

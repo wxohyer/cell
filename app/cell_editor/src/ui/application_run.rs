@@ -558,7 +558,7 @@ impl CellEditor {
         self.run_output.stop();
         self.publish_application_run_diagnostic(None);
         if self.application_run_ui.view.take().is_some() {
-            if self.application_run_ui.ui_test_view_key.is_some() {
+            if self.application_run_ui.ui_test_window.is_some() {
                 self.close_ui_behavior_test_view(restore_test_focus);
             } else {
                 self.with_workbench_mut(|workbench| {
@@ -1117,7 +1117,7 @@ impl CellEditor {
             .unwrap_or("当前资源")
             .to_owned();
         let label = if let Some(asset) = self.ui_behavior_test_asset() {
-            if let Err(error) = self.install_ui_behavior_test_view(surface, asset) {
+            if let Err(error) = self.install_ui_behavior_test_view(surface, asset, run_id) {
                 run.stop(&mut host);
                 return Err(error);
             }
@@ -1161,6 +1161,7 @@ impl CellEditor {
         }
         .into();
         self.declarative.runtime_mut().focus_widget(id);
+        self.refresh_ui_test_layer_context();
         if debug_on_start {
             if let Err(error) = self.adopt_debug_start(debug_lease) {
                 // Runtime installation already succeeded and its real startup

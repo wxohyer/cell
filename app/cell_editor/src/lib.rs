@@ -32,6 +32,7 @@ pub mod runtime_ui_host;
 mod spatial_author_document;
 mod titlebar_toolbar;
 mod ui_editor_document;
+mod ui_test_layer;
 use scene_editor_frontend::effect_binding_dialog;
 mod effect_file_picker;
 mod gltf_source;

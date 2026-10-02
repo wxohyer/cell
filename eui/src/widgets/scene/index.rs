@@ -98,7 +98,7 @@ impl WidgetTreeIndex {
             .flatten()
     }
 
-    pub(super) fn focus_order(&self, scope: Option<WidgetId>) -> Vec<WidgetId> {
+    pub(super) fn focus_order(&self, roots: Option<&[WidgetId]>) -> Vec<WidgetId> {
         let mut entries = self
             .active
             .values()
@@ -106,7 +106,7 @@ impl WidgetTreeIndex {
                 !self.duplicates.contains(&entry.state.id)
                     && entry.state.accepts_tab_focus()
                     && entry.state.tab_index >= 0
-                    && scope.is_none_or(|scope| entry.path.contains(&scope))
+                    && roots.is_none_or(|roots| roots.iter().any(|root| entry.path.contains(root)))
             })
             .collect::<Vec<_>>();
         entries.sort_by_key(|entry| {

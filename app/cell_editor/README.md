@@ -711,3 +711,11 @@ UI即时事件的消息在当前ApplicationRun tick之后分发，事件完成�
 仍能定位实际 UI/Scene/Prefab 宿主。列表按可见行绘制，队列、记录、单条文本都有上限和
 可观察计数。业务采集不读取 stdout，也不写入 Bridge 协议流。独占运行可显示所选控制台
 辅助区域，其余作者树保持不可交互。阶段与实测数据见[复测记录](../../docs/development/ui-behavior-retest-implementation-2026-10-02.md)。
+
+## UI 测试浮窗（P2）
+
+当前 UI 的“测试界面”复用 EUI Window，挂在标题栏以下的有限遮罩上；不插入 Dock。
+顶部停止、Layout/Logic 导航及可见控制台的只读交互仍可达。窗口关闭与停止回收同一
+ApplicationRun，运行中的输入不改作者默认值或项目历史。窗口位置与尺寸只属于展示状态。
+此阶段保留原有 EventOnce 和图试跑的全视图运行路径；自动清理预算及独立 Screen 消息层
+由后续 P3 接入。

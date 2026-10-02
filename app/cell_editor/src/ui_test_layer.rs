@@ -1,0 +1,340 @@
+//! Transient composition of the shared EUI Window and the existing screen-message widget.
+//! It owns presentation geometry and an input fence, never an author document or VM.
+use crate::blueprint_messages::BlueprintMessages;
+use eui::{Widget, WidgetId, WidgetRef};
+use math::{Color32, Rect, Vec2};
+
+pub(crate) struct UiTestLayer {
+    id: WidgetId,
+    window: Option<eui::Window>,
+    screen: BlueprintMessages,
+    backdrops: Vec<TestBackdrop>,
+    run: Option<blueprint::RunId>,
+    sequence: u64,
+    body: Rect,
+    window_area: Rect,
+    console: Option<Rect>,
+    focus_roots: Vec<WidgetId>,
+    dirty: bool,
+}
+
+impl UiTestLayer {
+    pub(crate) fn new() -> Self {
+        let empty = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
+        Self {
+            id: uuid::Uuid::new_v4(),
+            window: None,
+            screen: BlueprintMessages::new_screen(),
+            backdrops: Vec::new(),
+            run: None,
+            sequence: 0,
+            body: empty,
+            window_area: empty,
+            console: None,
+            focus_roots: Vec::new(),
+            dirty: true,
+        }
+    }
+    pub(crate) fn register(
+        registry: &mut eui::WidgetFactoryRegistry,
+    ) -> Result<(), eui::DeclarativeError> {
+        registry.register("UiTestLayer", |_, _| Ok(Box::new(Self::new())))?;
+        registry.register_layout_descriptor(
+            "UiTestLayer",
+            eui::WidgetLayoutDescriptor {
+                participation: Some(eui::LayoutParticipation::Overlay),
+                ..Default::default()
+            },
+        )
+    }
+    pub(crate) fn install(
+        &mut self,
+        surface: WidgetRef,
+        title: &str,
+        run: blueprint::RunId,
+        sequence: u64,
+    ) -> WidgetId {
+        self.close();
+        let mut window = eui::Window::new(format!("测试界面 · {title}"));
+        window.set_min_size(Vec2::new(260., 180.));
+        let area = self.window_area.size();
+        let size = Vec2::new(
+            (area.x * 0.72).clamp(260., 900.),
+            (area.y * 0.8).clamp(180., 640.),
+        );
+        window.set_size(size);
+        window.set_position(Vec2::new((area.x - size.x).max(0.), (area.y - size.y).max(0.)) * 0.5);
+        window.set_constrain_to_parent(true);
+        window.set_closable(true);
+        window.set_collapsible(false);
+        window.set_resizable(true);
+        window.set_horizontal_scroll(false);
+        window.set_vertical_scroll(false);
+        window.content_mut().set_padding(0.);
+        window.content_mut().set_spacing(0.);
+        window.content_mut().add_child(surface);
+        let id = window.id();
+        self.window = Some(window);
+        self.run = Some(run);
+        self.sequence = sequence;
+        self.dirty = true;
+        id
+    }
+    pub(crate) fn close(&mut self) {
+        self.window = None;
+        self.screen.message.destroy(None);
+        self.run = None;
+        self.dirty = true;
+    }
+    pub(crate) fn window(&self) -> Option<&eui::Window> {
+        self.window.as_ref()
+    }
+    pub(crate) fn run(&self) -> Option<blueprint::RunId> {
+        self.run
+    }
+    pub(crate) fn sequence(&self) -> u64 {
+        self.sequence
+    }
+    #[cfg(test)]
+    pub(crate) fn screen_messages(&self) -> &eui::Message {
+        &self.screen.message
+    }
+    pub(crate) fn set_context(
+        &mut self,
+        body: Rect,
+        console: Option<Rect>,
+        focus_roots: Vec<WidgetId>,
+    ) {
+        if self.body == body && self.console == console && self.focus_roots == focus_roots {
+            return;
+        }
+        self.body = body;
+        self.console = console;
+        self.focus_roots = focus_roots;
+        let fragments = subtract(body, console);
+        self.window_area = fragments
+            .iter()
+            .copied()
+            .max_by(|a, b| (a.width() * a.height()).total_cmp(&(b.width() * b.height())))
+            .unwrap_or(body);
+        self.backdrops = fragments.into_iter().map(TestBackdrop::new).collect();
+        self.dirty = true;
+    }
+    pub(crate) fn push_screen(&mut self, message: &blueprint::RuntimeMessage) -> bool {
+        if self.run != Some(message.scope.run) || self.window.is_none() {
+            return false;
+        }
+        self.screen.message.open(screen_config(message));
+        self.dirty = true;
+        true
+    }
+}
+
+pub(crate) fn screen_config(message: &blueprint::RuntimeMessage) -> eui::MessageConfig {
+    let rgba = message
+        .color
+        .map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
+    let mut config = eui::MessageConfig::new(message.text.clone(), eui::MessageKind::Info)
+        .with_duration(message.duration.as_secs_f32().min(86_400.))
+        .pause_on_hover(false)
+        .with_text_color(Color32::from_rgba_unmultiplied(
+            rgba[0], rgba[1], rgba[2], rgba[3],
+        ));
+    config.key = message.key.as_ref().map(|key| {
+        format!(
+            "{}:{}:{}:{key}",
+            message.scope.run, message.scope.owner.owner, message.scope.instance.instance
+        )
+    });
+    config
+}
+
+fn subtract(body: Rect, excluded: Option<Rect>) -> Vec<Rect> {
+    if body.width() <= 0. || body.height() <= 0. {
+        return Vec::new();
+    }
+    let Some(excluded) = excluded else {
+        return vec![body];
+    };
+    let min = Vec2::new(
+        body.min.x.max(excluded.min.x),
+        body.min.y.max(excluded.min.y),
+    );
+    let max = Vec2::new(
+        body.max.x.min(excluded.max.x),
+        body.max.y.min(excluded.max.y),
+    );
+    if max.x <= min.x || max.y <= min.y {
+        return vec![body];
+    }
+    [
+        Rect::from_min_max(body.min, Vec2::new(body.max.x, min.y)),
+        Rect::from_min_max(Vec2::new(body.min.x, max.y), body.max),
+        Rect::from_min_max(Vec2::new(body.min.x, min.y), Vec2::new(min.x, max.y)),
+        Rect::from_min_max(Vec2::new(max.x, min.y), Vec2::new(body.max.x, max.y)),
+    ]
+    .into_iter()
+    .filter(|r| r.width() > 0. && r.height() > 0.)
+    .collect()
+}
+
+struct TestBackdrop {
+    id: WidgetId,
+    bounds: Rect,
+}
+impl TestBackdrop {
+    fn new(bounds: Rect) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4(),
+            bounds,
+        }
+    }
+}
+impl Widget for TestBackdrop {
+    fn is_dirty(&self) -> bool {
+        false
+    }
+    fn mark_clean(&mut self) {}
+    fn activation_focus_policy(&self) -> eui::ActivationFocusPolicy {
+        eui::ActivationFocusPolicy::Preserve
+    }
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::ZERO
+    }
+    fn layout(&mut self, _: Vec2, _: Vec2) {}
+    fn layout_participation(&self) -> eui::LayoutParticipation {
+        eui::LayoutParticipation::Overlay
+    }
+    fn render(&self, renderer: &mut eui::Renderer) {
+        renderer.draw_rect(
+            self.bounds,
+            Some(Color32::from_rgba_unmultiplied(0, 0, 0, 112)),
+            None,
+        );
+    }
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        Some(eui::OverlayDescriptor {
+            kind: eui::OverlayKind::CustomWindow,
+            bounds: self.bounds,
+            pointer_policy: eui::OverlayPointerPolicy::BlockWithin,
+            dismiss_policy: eui::OverlayDismissPolicy::MANUAL,
+            focus_scope: false,
+            portal: true,
+            creates_stacking_context: false,
+        })
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+impl Widget for UiTestLayer {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::ZERO
+    }
+    fn bounds(&self) -> Rect {
+        self.body
+    }
+    fn layout_participation(&self) -> eui::LayoutParticipation {
+        eui::LayoutParticipation::Overlay
+    }
+    fn hit_test_behavior(&self) -> eui::HitTestBehavior {
+        eui::HitTestBehavior::ChildrenOnly
+    }
+    fn visibility(&self) -> eui::WidgetVisibility {
+        if self.window.is_some() {
+            eui::WidgetVisibility::Visible
+        } else {
+            eui::WidgetVisibility::Collapsed
+        }
+    }
+    fn layout(&mut self, _: Vec2, _: Vec2) {
+        if let Some(window) = &mut self.window {
+            window.arrange(self.window_area);
+            self.screen.viewport = Some(window.content_bounds());
+        }
+    }
+    fn render(&self, _: &mut eui::Renderer) {}
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        self.window.as_ref().map(|_| eui::OverlayDescriptor {
+            kind: eui::OverlayKind::CustomModal,
+            bounds: self.body,
+            pointer_policy: eui::OverlayPointerPolicy::PassThrough,
+            dismiss_policy: eui::OverlayDismissPolicy::MANUAL,
+            focus_scope: true,
+            portal: true,
+            creates_stacking_context: true,
+        })
+    }
+    fn overlay_focus_roots(&self) -> &[WidgetId] {
+        &self.focus_roots
+    }
+    fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
+        if self.window.is_some() {
+            for backdrop in &self.backdrops {
+                visit(backdrop);
+            }
+            visit(self.window.as_ref().unwrap());
+            visit(&self.screen);
+        }
+    }
+    fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.window.is_some() {
+            for backdrop in &mut self.backdrops {
+                visit(backdrop);
+            }
+            visit(self.window.as_mut().unwrap());
+            visit(&mut self.screen);
+        }
+    }
+    fn visit_all_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
+        self.visit_children(visit);
+    }
+    fn visit_all_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
+        self.visit_children_mut(visit);
+    }
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        if let Some(window) = &mut self.window {
+            window.apply_theme(theme);
+        }
+        self.screen.apply_theme(theme);
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.window.as_ref().is_some_and(|w| w.is_dirty()) || self.screen.is_dirty()
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        let mut value = if self.dirty {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        };
+        if let Some(window) = &self.window {
+            value = value.max(window.invalidation());
+        }
+        value.max(self.screen.invalidation())
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        if let Some(window) = &mut self.window {
+            window.mark_clean();
+        }
+        self.screen.mark_clean();
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}

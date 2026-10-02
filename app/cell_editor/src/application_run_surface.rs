@@ -261,6 +261,11 @@ impl Widget for ApplicationRunSurface {
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(800., 600.)
     }
+    fn layout_participation(&self) -> eui::LayoutParticipation {
+        // The host allocates this viewport; preferred content dimensions must not
+        // introduce a scroll region or retain stale input geometry after resize.
+        eui::LayoutParticipation::Overlay
+    }
     fn is_focusable(&self) -> bool {
         true
     }

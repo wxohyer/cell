@@ -210,6 +210,15 @@ pub trait Widget: Any {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         None
     }
+    /// Additional retained roots allowed by this overlay's modal focus scope.
+    /// The owner subtree is always included. Only visible `focus_scope` overlays
+    /// use these roots; a higher modal scope replaces the entire allowed set.
+    /// External roots inside another visible modal scope are rejected.
+    /// Roots affect focus, keyboard contexts, capture validity and accessibility,
+    /// while pointer blocking continues to use the overlay descriptor's bounds.
+    fn overlay_focus_roots(&self) -> &[WidgetId] {
+        &[]
+    }
     /// Applies a dismissal selected by the global Overlay Manager.
     ///
     /// Returning `None` means this widget does not own a dismissible overlay.
@@ -282,7 +291,8 @@ pub trait Widget: Any {
         0
     }
     /// An open overlay may own keyboard/text commands without transferring the
-    /// logical editor focus. Only the topmost interactive overlay is considered.
+    /// logical editor focus. Only eligible overlays inside the active modal roots
+    /// are considered. Focus-scope owners retain normal descendant keyboard routing.
     fn captures_overlay_keyboard(&self) -> bool {
         false
     }

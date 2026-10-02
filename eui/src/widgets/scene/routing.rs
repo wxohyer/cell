@@ -17,14 +17,20 @@ pub(super) fn blocks_host_wheel_at(root: &dyn Widget, position: Vec2) -> bool {
     match hit_result(root, position, Vec2::ZERO, true, false) {
         HitResult::Blocked => true,
         HitResult::Miss => false,
-        HitResult::Target(path) => wheel_input_on_path(root, &path),
+        HitResult::Target(path) => wheel_input_on_path(root, &path, position, Vec2::ZERO),
     }
 }
-fn wheel_input_on_path(widget: &dyn Widget, path: &[WidgetId]) -> bool {
+fn wheel_input_on_path(
+    widget: &dyn Widget,
+    path: &[WidgetId],
+    position: Vec2,
+    translation: Vec2,
+) -> bool {
     if path.first().copied() != Some(widget.id()) {
         return false;
     }
-    if widget.accepts_wheel_input() {
+    let translation = overlay_owner_translation(widget, translation);
+    if widget.accepts_wheel_input_at(position - translation) {
         return true;
     }
     let Some(child) = path.get(1) else {
@@ -33,7 +39,12 @@ fn wheel_input_on_path(widget: &dyn Widget, path: &[WidgetId]) -> bool {
     let mut accepts = false;
     widget.visit_children(&mut |w| {
         if w.id() == *child {
-            accepts = wheel_input_on_path(w, &path[1..]);
+            accepts = wheel_input_on_path(
+                w,
+                &path[1..],
+                position,
+                translation + widget.children_translation(),
+            );
         }
     });
     accepts

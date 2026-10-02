@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::{
     IconRef, IconRequestCollector,
     layout::container::{ContainerStyle, draw_container_background},
+    layout::panel::ScrollMetrics,
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
     style::Theme,
@@ -15,7 +16,8 @@ use crate::{
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     widget::{
-        EventState, SemanticsRole, Widget, WidgetId, WidgetRef, WidgetSemantics, WidgetUpdate,
+        EventContext, EventState, PointerEventKind, SemanticsRole, UiEvent, UiEventKind,
+        UiEventPhase, Widget, WidgetId, WidgetRef, WidgetSemantics, WidgetUpdate,
         estimate_text_size,
     },
 };
@@ -345,6 +347,8 @@ pub struct TabView {
     tab_bar_visibility: TabBarVisibility,
     bounds: Rect,
     tab_bar_bounds: Rect,
+    tab_scroll: ScrollMetrics,
+    reveal_active_tab: bool,
     content_bounds: Rect,
     layouts: Vec<TabLayout>,
     hovered_tab: Option<usize>,
@@ -383,6 +387,8 @@ impl TabView {
             tab_bar_visibility: TabBarVisibility::Visible,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             tab_bar_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            tab_scroll: ScrollMetrics::default(),
+            reveal_active_tab: true,
             content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             layouts: Vec::new(),
             hovered_tab: None,
@@ -419,6 +425,7 @@ impl TabView {
     pub fn set_tab_bar_visibility(&mut self, visibility: TabBarVisibility) {
         if self.tab_bar_visibility != visibility {
             self.tab_bar_visibility = visibility;
+            self.reveal_active_tab = true;
             self.dirty = true;
             self.layout_dirty = true;
         }
@@ -428,6 +435,7 @@ impl TabView {
         let id = page.id();
         if self.active.is_none() {
             self.active = Some(self.pages.len());
+            self.reveal_active_tab = true;
         }
         self.pages.push(page);
         self.reset_transient_tab_state();
@@ -446,6 +454,7 @@ impl TabView {
         }
         self.pages.insert(index, page);
         self.active = Some(index);
+        self.reveal_active_tab = true;
         self.reset_transient_tab_state();
         self.dirty = true;
         self.layout_dirty = true;
@@ -495,6 +504,7 @@ impl TabView {
             && self.active != Some(index)
         {
             self.active = Some(index);
+            self.reveal_active_tab = true;
             self.dirty = true;
             self.layout_dirty = true;
         }
@@ -506,6 +516,7 @@ impl TabView {
         };
         if self.active != Some(index) {
             self.active = Some(index);
+            self.reveal_active_tab = true;
             self.dirty = true;
             self.layout_dirty = true;
         }
@@ -518,6 +529,7 @@ impl TabView {
 
     pub fn take_page(&mut self, id: TabId) -> Option<TabPage> {
         if let Some(index) = self.pages.iter().position(|page| page.id() == id) {
+            let previous_active = self.active();
             let page = self.pages.remove(index);
             if let Some(active) = self.active {
                 if active == index {
@@ -531,6 +543,7 @@ impl TabView {
                 }
             }
             self.reset_transient_tab_state();
+            self.reveal_active_tab |= self.active() != previous_active;
             self.layouts.truncate(self.pages.len());
             self.dirty = true;
             self.layout_dirty = true;
@@ -606,18 +619,10 @@ impl TabView {
             return event;
         }
         if let Some(pointer) = interaction.pointer {
-            let hovered_tab = self
-                .layouts
-                .iter()
-                .enumerate()
-                .find(|(_, layout)| rect_contains(layout.bounds, pointer.position))
-                .map(|(index, _)| index);
-            let hovered_close = self.layouts.iter().enumerate().find_map(|(index, layout)| {
-                match layout.close_rect {
-                    Some(rect) if rect_contains(rect, pointer.position) => Some(index),
-                    _ => None,
-                }
-            });
+            let hovered_tab = self.tab_at(pointer.position).map(|(index, _)| index);
+            let hovered_close = self
+                .close_button_at(pointer.position)
+                .and_then(|id| self.pages.iter().position(|page| page.id() == id));
 
             if hovered_close != self.hovered_close {
                 self.hovered_close = hovered_close;
@@ -652,6 +657,7 @@ impl TabView {
                 } else if let Some(index) = self.pressed_tab.take() {
                     if hovered_tab == Some(index) && self.active != Some(index) {
                         self.active = Some(index);
+                        self.reveal_active_tab = true;
                         event = TabEvent::Selected(self.pages[index].id());
                     }
                     self.dirty = true;
@@ -760,11 +766,17 @@ impl Widget for TabView {
             .id();
         let previous = self.active;
         self.set_active(id);
-        Some(self.event_update(if previous == self.active {
-            TabEvent::None
-        } else {
-            TabEvent::Selected(id)
-        }))
+        self.reveal_active_tab = true;
+        self.dirty = true;
+        self.layout_dirty = true;
+        Some(WidgetUpdate {
+            layout_requested: true,
+            ..self.event_update(if previous == self.active {
+                TabEvent::None
+            } else {
+                TabEvent::Selected(id)
+            })
+        })
     }
 
     fn id(&self) -> WidgetId {
@@ -791,6 +803,51 @@ impl Widget for TabView {
 
     fn is_focusable(&self) -> bool {
         true
+    }
+
+    fn accepts_wheel_input_at(&self, position: Vec2) -> bool {
+        self.tab_bar_visibility == TabBarVisibility::Visible
+            && self.tab_bar_bounds.width() > f32::EPSILON
+            && self.tab_bar_bounds.height() > f32::EPSILON
+            && self.tab_scroll.max_scroll > f32::EPSILON
+            && rect_contains(self.tab_bar_bounds, position)
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let UiEventKind::Wheel(wheel) = &event.kind {
+            if ctx.phase() == UiEventPhase::Target && self.accepts_wheel_input_at(wheel.position) {
+                // A horizontal strip also accepts an ordinary mouse wheel.
+                let delta = if wheel.delta.x.abs() >= wheel.delta.y.abs() {
+                    wheel.delta.x
+                } else {
+                    wheel.delta.y
+                };
+                if delta.is_finite() && self.tab_scroll.set_offset(self.tab_scroll.offset + delta) {
+                    self.reveal_active_tab = false;
+                    self.reset_transient_tab_state();
+                    self.dirty = true;
+                    self.layout_dirty = true;
+                    ctx.request_layout();
+                }
+                ctx.stop_propagation();
+            }
+            return;
+        }
+        if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Pointer(pointer) = &event.kind
+        {
+            match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+            }
+        }
+        if let Some(interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
+            ctx.apply_widget_update(update);
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -876,6 +933,7 @@ impl Widget for TabView {
             Vec2::new(cursor_x, bar_min_y),
             Vec2::new(origin.x + width - self.style.outer_padding.x, bar_max_y),
         );
+        let bar_width_changed = self.tab_bar_bounds.width() != new_bar_bounds.width();
         if self.tab_bar_bounds.min != new_bar_bounds.min
             || self.tab_bar_bounds.max != new_bar_bounds.max
         {
@@ -904,11 +962,25 @@ impl Widget for TabView {
                 )
             })
             .collect::<Vec<_>>();
-        let active_end = self.active.map_or(0.0, |active| {
-            tab_widths.iter().take(active + 1).sum::<f32>() + self.style.tab_spacing * active as f32
-        });
-        let scroll_offset = (active_end - self.tab_bar_bounds.width()).max(0.0);
-        cursor_x = self.tab_bar_bounds.min.x - scroll_offset;
+        let viewport_width = self.tab_bar_bounds.width().max(0.0);
+        let total_width = tab_widths.iter().sum::<f32>()
+            + self.style.tab_spacing * tab_widths.len().saturating_sub(1) as f32;
+        self.tab_scroll.max_scroll = (total_width - viewport_width).max(0.0);
+        self.tab_scroll.clamp_offset();
+        if (self.reveal_active_tab || bar_width_changed)
+            && let Some(active) = self.active.filter(|index| *index < tab_widths.len())
+        {
+            let start = tab_widths.iter().take(active).sum::<f32>()
+                + self.style.tab_spacing * active as f32;
+            let end = start + tab_widths[active];
+            if end > self.tab_scroll.offset + viewport_width {
+                self.tab_scroll.set_offset(end - viewport_width);
+            } else if start < self.tab_scroll.offset {
+                self.tab_scroll.set_offset(start);
+            }
+        }
+        self.reveal_active_tab = false;
+        cursor_x = self.tab_bar_bounds.min.x - self.tab_scroll.offset;
         for (index, page) in self.pages.iter().enumerate().take(label_sizes.len()) {
             let tab_width = tab_widths[index];
             let tab_max_x = cursor_x + tab_width;

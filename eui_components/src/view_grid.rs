@@ -1770,6 +1770,19 @@ impl Widget for WorkbenchViewGrid {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target)
+            && (self.view_drag.is_some() || self.view_drag_candidate.is_some())
+            && let UiEventKind::Wheel(wheel) = &event.kind
+            && self.groups.iter().any(|group| {
+                group.bounds.width() > 0.0
+                    && group.bounds.height() > 0.0
+                    && rect_contains(group.tabs.tab_bar_bounds(), wheel.position)
+            })
+        {
+            // Keep the drag's tab geometry and cached insertion target together.
+            ctx.stop_propagation();
+            return;
+        }
         if ctx.phase() == UiEventPhase::Capture
             && let UiEventKind::Focus(focus) = &event.kind
             && focus.kind == UiFocusEventKind::In

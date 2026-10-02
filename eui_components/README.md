@@ -332,6 +332,10 @@ splitter。
 splitter 比例、View 顺序、活动 View、活动 Group 和 Locked 状态进入
 `WorkbenchViewGridState`。
 
+每个文档组的页签栏在溢出时支持触控板左右滑动和鼠标滚轮横向浏览，滚动不切换文档或移动正文。
+选择页签及组宽度变化时会将活动页签移入可见范围；关闭页面后夹紧滚动边界。
+页签拖放期间暂不处理栏内滚轮，保留拖放落点与页签几何的一致性。
+
 ```xml
 <WorkbenchViewGrid id="view-grid">
   <ViewGroup key="main" selected-key="rust">

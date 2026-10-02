@@ -27,6 +27,7 @@
 - Button 可通过 `set_semantics_label` 给纯图标操作设置独立辅助功能名称，不添加可见文字。
 - Menu 支持按稳定 key 动态更新叶子项的 enabled/extra，供菜单灰态和快捷键提示与应用命令状态同步；
 - `TabView` 支持应用稳定 key、`selected-key` 与隐藏页签栏，可作为外部导航控件驱动的保状态页面宿主；
+  页签溢出时可在栏内用触控板横向手势或普通滚轮左右滚动；滚动位置跨重绘保留，选择隐藏页签时自动移入可见区。
 - `Collapse` 支持精确 Slot 拉伸排列；折叠保留内容身份。自定义锚定弹窗可通过
   `overlay_escapes_parent_clip` 使用完整场景边界定位，仍保留所属控件的滚动坐标转换。
 - 由统一 `WidgetFactoryRegistry` 驱动内置与自定义控件的声明式 EUI XML/CSS 构建，并通过

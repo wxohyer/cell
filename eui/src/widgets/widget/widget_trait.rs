@@ -387,6 +387,11 @@ pub trait Widget: Any {
     fn accepts_wheel_input(&self) -> bool {
         false
     }
+    /// Position-aware wheel admission for chrome that occupies only part of a widget.
+    /// The position uses this widget's arranged coordinate space.
+    fn accepts_wheel_input_at(&self, _position: Vec2) -> bool {
+        self.accepts_wheel_input()
+    }
     fn handle_scroll(&mut self, _delta: Vec2) -> bool {
         false
     }

@@ -54,7 +54,7 @@ impl EventState {
             UiEventKind::Key(key) => match key.key {
                 // Cancellation is handled by the Overlay Manager or by a
                 // component's direct routed handler.
-                UiKey::Escape => return None,
+                UiKey::Escape | UiKey::PageUp | UiKey::PageDown => return None,
                 UiKey::Enter => {
                     interaction.text_edit = Some(TextEditState {
                         submit: true,

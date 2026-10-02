@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, ops::Range};
 
 use eui::widgets::widget::{
     EventContext, PointerEventKind, SemanticsRole, UiCommand, UiEvent, UiEventKind, UiEventPhase,
@@ -498,6 +498,8 @@ struct LogBody {
     theme_managed: bool,
     dirty: bool,
     layout_dirty: bool,
+    rendered_range: Cell<(usize, usize)>,
+    rendered_rows: Cell<usize>,
 }
 
 impl LogBody {
@@ -521,6 +523,8 @@ impl LogBody {
             theme_managed,
             dirty: true,
             layout_dirty: true,
+            rendered_range: Cell::new((0, 0)),
+            rendered_rows: Cell::new(0),
         }
     }
 
@@ -1007,8 +1011,12 @@ impl LogView {
 
     pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
         let follow_tail = self.follow_tail && self.is_at_tail();
+        let anchor = self.scroll_anchor();
         if self.body_mut_untracked().set_rows(rows) {
             self.commit_data_layout_change(follow_tail);
+            if !follow_tail {
+                self.restore_scroll_anchor(anchor);
+            }
         }
     }
 
@@ -1045,9 +1053,13 @@ impl LogView {
 
     pub fn truncate(&mut self, max_rows: usize) -> bool {
         let follow_tail = self.follow_tail && self.is_at_tail();
+        let anchor = self.scroll_anchor();
         let changed = self.body_mut_untracked().truncate(max_rows);
         if changed {
             self.commit_data_layout_change(follow_tail);
+            if !follow_tail {
+                self.restore_scroll_anchor(anchor);
+            }
         }
         changed
     }
@@ -1062,9 +1074,14 @@ impl LogView {
     }
 
     pub fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) {
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        let anchor = self.scroll_anchor();
         if self.body_mut_untracked().set_filter(query, kinds) {
-            self.pending_follow_tail = self.follow_tail;
+            self.pending_follow_tail = follow_tail;
             self.scroll.invalidate_content_layout();
+            if !follow_tail {
+                self.restore_scroll_anchor(anchor);
+            }
         }
     }
 
@@ -1084,6 +1101,115 @@ impl LogView {
 
     pub fn selected_text(&self) -> Option<String> {
         self.body().selected_text()
+    }
+
+    /// Full original selected rows, including original whitespace/newlines, with a
+    /// caller-owned clipboard budget. A click selects its current row for this action.
+    pub fn selected_original_text(&self, max_bytes: usize) -> Option<String> {
+        let body = self.body();
+        let (start, end) = body
+            .ordered_selection()
+            .map(|(start, end)| {
+                (
+                    body.store.visible_position(start.sequence).unwrap(),
+                    body.store.visible_position(end.sequence).unwrap(),
+                )
+            })
+            .or_else(|| {
+                body.selection_head.and_then(|head| {
+                    body.store
+                        .visible_position(head.sequence)
+                        .map(|rank| (rank, rank))
+                })
+            })?;
+        let mut text = String::new();
+        for rank in start..=end {
+            let row = body.filtered_row(rank)?;
+            let separator = if text.is_empty() { "" } else { "\n" };
+            if text
+                .len()
+                .saturating_add(separator.len())
+                .saturating_add(row.text.len())
+                > max_bytes
+            {
+                const MARKER: &str = "\n[复制内容过长，已截断]";
+                if max_bytes < MARKER.len() {
+                    return None;
+                }
+                let remaining =
+                    max_bytes.saturating_sub(text.len() + separator.len() + MARKER.len());
+                let mut end = remaining.min(row.text.len());
+                while !row.text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                if text.len() + separator.len() + end + MARKER.len() > max_bytes {
+                    while text.len() + MARKER.len() > max_bytes {
+                        text.pop();
+                    }
+                } else {
+                    text.push_str(separator);
+                    text.push_str(&row.text[..end]);
+                }
+                text.push_str(MARKER);
+                return Some(text);
+            }
+            text.push_str(separator);
+            text.push_str(&row.text);
+        }
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Actual rows visited by the most recent paint, after clipping and overscan.
+    pub fn last_rendered_row_count(&self) -> usize {
+        self.body().rendered_rows.get()
+    }
+    pub fn last_rendered_row_range(&self) -> Range<usize> {
+        let (start, end) = self.body().rendered_range.get();
+        start..end
+    }
+    /// LogView retains one LogBody and zero per-record row Widgets.
+    pub fn retained_row_widget_count(&self) -> usize {
+        0
+    }
+    /// UTF-8 payload in original/display/search/sequence caches; excludes allocator
+    /// and index overhead. This diagnostic query is O(total records), never in paint.
+    pub fn cached_text_bytes(&self) -> usize {
+        let store = &self.body().store;
+        store.rows.iter().map(|row| row.text.len()).sum::<usize>()
+            + [
+                &store.display_text,
+                &store.search_text,
+                &store.sequence_text,
+            ]
+            .into_iter()
+            .flat_map(|texts| texts.iter())
+            .map(String::len)
+            .sum::<usize>()
+    }
+
+    fn scroll_anchor(&self) -> Option<(u64, f32)> {
+        let body = self.body();
+        let height = body.style.row_height.max(1.);
+        let offset = self.scroll_offset().y;
+        let rank = ((offset - body.style.content_padding).max(0.) / height).floor() as usize;
+        let row = body.filtered_row(rank.min(body.filtered_count().saturating_sub(1)))?;
+        Some((
+            row.sequence,
+            offset - body.style.content_padding - rank as f32 * height,
+        ))
+    }
+    fn restore_scroll_anchor(&mut self, anchor: Option<(u64, f32)>) {
+        let Some((sequence, inside)) = anchor else {
+            return;
+        };
+        let body = self.body();
+        let rank = body.store.visible_position(sequence).unwrap_or(0);
+        let offset =
+            (body.style.content_padding + rank as f32 * body.style.row_height.max(1.) + inside)
+                .max(0.);
+        self.pending_follow_tail = false;
+        self.scroll
+            .set_scroll_offset(Vec2::new(self.scroll.scroll_offset().x, offset));
     }
 
     pub fn scroll_id(&self) -> WidgetId {
@@ -1128,6 +1254,31 @@ impl LogView {
             self.scroll.vertical_scroll_range(),
         ));
     }
+
+    /// Shared retained-UI navigation, used by normalized keyboard events and accessibility hosts.
+    pub fn navigate_key(&mut self, key: eui::UiKey, repeats: u32) -> bool {
+        let repeats = repeats.max(1).min(256) as f32;
+        let row = self.style().row_height.max(1.);
+        let page = (self.bounds.height() - row).max(row);
+        match key {
+            eui::UiKey::ArrowUp => {
+                self.scroll_by(Vec2::new(0., -row * repeats));
+            }
+            eui::UiKey::ArrowDown => {
+                self.scroll_by(Vec2::new(0., row * repeats));
+            }
+            eui::UiKey::PageUp => {
+                self.scroll_by(Vec2::new(0., -page * repeats));
+            }
+            eui::UiKey::PageDown => {
+                self.scroll_by(Vec2::new(0., page * repeats));
+            }
+            eui::UiKey::Home => self.set_scroll_offset(Vec2::new(self.scroll_offset().x, 0.)),
+            eui::UiKey::End => self.scroll_to_end(),
+            _ => return false,
+        }
+        true
+    }
 }
 
 impl Default for LogView {
@@ -1154,6 +1305,10 @@ impl Widget for LogView {
 
     fn is_focusable(&self) -> bool {
         true
+    }
+
+    fn layout_support(&self) -> eui::LayoutSupport {
+        eui::LayoutSupport::Slot
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -1239,9 +1394,15 @@ impl Widget for LogView {
                 }
                 UiCommand::Cut | UiCommand::Paste => {}
             },
+            UiEventKind::Key(key) => {
+                if self.navigate_key(key.key, key.repeat_count) {
+                    ctx.request_paint();
+                    ctx.request_layout();
+                    ctx.stop_propagation();
+                }
+            }
             UiEventKind::Pointer(_)
             | UiEventKind::Wheel(_)
-            | UiEventKind::Key(_)
             | UiEventKind::Text(_)
             | UiEventKind::Ime(_)
             | UiEventKind::FocusNavigation(_) => {}
@@ -1282,6 +1443,8 @@ impl Widget for LogBody {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        self.rendered_rows.set(0);
+        self.rendered_range.set((0, 0));
         if self.store.rows.is_empty() {
             renderer.draw_text_with_request(
                 self.bounds.min + Vec2::new(10.0, 10.0),
@@ -1298,6 +1461,14 @@ impl Widget for LogBody {
         let message_request = FontRequest::role(self.style.message_font_role);
         let viewport = renderer.clip_rect().unwrap_or(self.viewport);
         for (visible_index, row) in self.visible_rows_in(viewport) {
+            let count = self.rendered_rows.get();
+            if count == 0 {
+                self.rendered_range.set((visible_index, visible_index + 1));
+            } else {
+                self.rendered_range
+                    .set((self.rendered_range.get().0, visible_index + 1));
+            }
+            self.rendered_rows.set(count + 1);
             let y = self.bounds.min.y
                 + self.style.content_padding
                 + visible_index as f32 * self.style.row_height;
@@ -1545,6 +1716,180 @@ mod tests {
         assert_eq!(view.filtered_count(), 2_048);
         let viewport_rows = (600.0 / view.style().row_height).ceil() as usize + 4;
         assert!(view.body().visible_rows().count() <= viewport_rows);
+    }
+
+    #[test]
+    fn ten_thousand_rows_paint_only_first_middle_and_tail_viewports() {
+        fn widgets(widget: &dyn Widget) -> usize {
+            let mut count = 1;
+            widget.visit_all_children(&mut |child| count += widgets(child));
+            count
+        }
+        let mut view = LogView::new();
+        let initial_widgets = widgets(&view);
+        view.set_follow_tail(false);
+        view.extend((0..10_000).map(row));
+        let size = Vec2::new(900., 240.);
+        view.layout(Vec2::ZERO, size);
+        let range = view.vertical_scroll_range();
+        assert!(range > 200_000.);
+        let mut font = FontAtlas::default();
+        let max_rows = (size.y / view.style().row_height).ceil() as usize + 4;
+        for offset in [0., range * 0.5, range] {
+            view.set_scroll_offset(Vec2::new(0., offset));
+            view.layout(Vec2::ZERO, size);
+            let mut renderer = Renderer::new(&mut font, None);
+            renderer.render_widget(&view);
+            let mesh = renderer.into_mesh();
+            assert!(!mesh.vertices.is_empty());
+            let visible = view.last_rendered_row_range();
+            assert!(view.last_rendered_row_count() > 0);
+            assert!(view.last_rendered_row_count() <= max_rows);
+            assert_eq!(visible.len(), view.last_rendered_row_count());
+            if offset == 0. {
+                assert_eq!(visible.start, 0);
+            } else if offset == range {
+                assert_eq!(visible.end, 10_000);
+            } else {
+                assert!(visible.start > 4_000 && visible.end < 6_000);
+            }
+            println!(
+                "LogView 10000: offset={offset}, rendered={visible:?}, row_widgets={}, fixed_widgets={}, cache_utf8_bytes={}",
+                view.retained_row_widget_count(),
+                widgets(&view),
+                view.cached_text_bytes()
+            );
+        }
+        assert_eq!(widgets(&view), initial_widgets);
+        assert_eq!(view.retained_row_widget_count(), 0);
+        let cache = view.cached_text_bytes();
+        view.extend((10_000..11_000).map(row));
+        view.truncate(10_000);
+        assert_eq!(view.rows().len(), 10_000);
+        assert!(view.cached_text_bytes() < cache * 2);
+        println!(
+            "LogView steady retention: cached_utf8_before={cache}, after={}",
+            view.cached_text_bytes()
+        );
+    }
+
+    #[test]
+    fn truncation_and_filter_preserve_the_retained_sequence_scroll_anchor() {
+        let mut view = LogView::new();
+        view.set_follow_tail(false);
+        view.set_rows((0..10_000).map(row));
+        let size = Vec2::new(800., 240.);
+        view.layout(Vec2::ZERO, size);
+        let offset = view.style().content_padding + 5_000. * view.style().row_height + 7.;
+        view.set_scroll_offset(Vec2::new(0., offset));
+        let anchor = view.scroll_anchor().unwrap();
+        assert_eq!(anchor.0, 5_000);
+        view.extend((10_000..11_000).map(row));
+        view.truncate(10_000);
+        view.layout(Vec2::ZERO, size);
+        assert_eq!(view.scroll_anchor().unwrap(), anchor);
+        view.set_filter("row", Vec::new());
+        view.layout(Vec2::ZERO, size);
+        assert_eq!(view.scroll_anchor().unwrap(), anchor);
+        view.layout(Vec2::ZERO, Vec2::new(420., 180.));
+        assert_eq!(view.scroll_anchor().unwrap(), anchor);
+    }
+
+    #[test]
+    fn normalized_keyboard_reaches_home_middle_tail_without_losing_selection() {
+        let mut view = LogView::new();
+        view.set_rows((0..10_000).map(row));
+        view.select_all();
+        let id = view.id();
+        let mut scene = UiScene::new(view);
+        let size = Vec2::new(800., 240.);
+        scene.update(size, UiInput::default());
+        scene.request_focus(id);
+        scene.update(size, UiInput::default());
+        let key = |scene: &mut UiScene, key| {
+            scene.update_with_event(
+                size,
+                UiInput::default(),
+                UiEventKind::Key(eui::UiKeyEvent {
+                    key,
+                    repeat_count: 1,
+                    modifiers: Default::default(),
+                }),
+            );
+        };
+        key(&mut scene, eui::UiKey::Home);
+        scene.with_widget(id, |widget| {
+            assert_eq!(
+                widget
+                    .as_any()
+                    .downcast_ref::<LogView>()
+                    .unwrap()
+                    .scroll_offset()
+                    .y,
+                0.
+            )
+        });
+        key(&mut scene, eui::UiKey::ArrowDown);
+        key(&mut scene, eui::UiKey::PageDown);
+        let first = scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<LogView>()
+                    .unwrap()
+                    .scroll_offset()
+                    .y
+            })
+            .unwrap();
+        assert!(first > 100.);
+        for _ in 0..500 {
+            key(&mut scene, eui::UiKey::PageDown);
+        }
+        let middle = scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<LogView>()
+                    .unwrap()
+                    .scroll_offset()
+                    .y
+            })
+            .unwrap();
+        assert!(middle > 90_000. && middle < 130_000.);
+        key(&mut scene, eui::UiKey::End);
+        scene.with_widget(id, |widget| {
+            let log = widget.as_any().downcast_ref::<LogView>().unwrap();
+            assert!(log.is_at_tail());
+            assert!(log.selected_text().unwrap().contains("row 9999"));
+        });
+        key(&mut scene, eui::UiKey::PageUp);
+        key(&mut scene, eui::UiKey::ArrowUp);
+        scene.with_widget(id, |widget| {
+            assert!(
+                !widget
+                    .as_any()
+                    .downcast_ref::<LogView>()
+                    .unwrap()
+                    .is_at_tail()
+            )
+        });
+    }
+
+    #[test]
+    fn original_copy_preserves_newlines_and_has_an_explicit_utf8_budget() {
+        let mut view = LogView::new();
+        view.set_rows([LogEntry::new(1, LogKind::Info, "  first\n second🙂  ")]);
+        view.select_all();
+        assert_eq!(view.selected_text().as_deref(), Some("first  ·  second🙂"));
+        assert_eq!(
+            view.selected_original_text(1024).as_deref(),
+            Some("  first\n second🙂  ")
+        );
+        view.append(LogEntry::new(2, LogKind::Error, "很长🙂".repeat(100)));
+        view.select_all();
+        let copied = view.selected_original_text(128).unwrap();
+        assert!(copied.len() <= 128);
+        assert!(copied.ends_with("[复制内容过长，已截断]"));
     }
 
     #[test]

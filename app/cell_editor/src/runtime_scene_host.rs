@@ -406,6 +406,12 @@ impl RuntimeSceneHost {
     pub(crate) fn active_scene(&self) -> Option<OwnerHandle> {
         self.active
     }
+    pub(crate) fn owner_asset(&self, owner: OwnerHandle) -> Result<FrozenAssetKey> {
+        self.records
+            .get(&owner)
+            .map(|record| record.key)
+            .ok_or(RuntimeSceneHostError::InvalidHandle)
+    }
     pub(crate) fn render_source(&self, owner: OwnerHandle) -> Result<RuntimeSceneRenderRef<'_>> {
         let root = self
             .records

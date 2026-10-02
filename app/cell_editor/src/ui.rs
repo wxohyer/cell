@@ -2194,12 +2194,12 @@ impl CellEditor {
     }
 
     fn execute_command_id(&mut self, id: &str) -> bool {
-        if self.scene_run.active() {
-            return false;
-        }
         let Some(command) = self.commands.resolve(id) else {
             return false;
         };
+        if self.scene_run.active() && command != CellEditorCommand::OutputConsole {
+            return false;
+        }
         if self.handle_settings_command(command) {
             return true;
         }
@@ -2338,6 +2338,10 @@ impl CellEditor {
                 }
             }
         }
+        if execution == CellEditorCommandExecution::ToggleOutputConsole {
+            self.toggle_output_console();
+            return true;
+        }
         if let CellEditorCommandExecution::OpenHierarchy(kind) = execution {
             self.show_hierarchy(kind);
             self.refresh_scene_ui();
@@ -2369,7 +2373,7 @@ impl CellEditor {
             return false;
         }
         if self.scene_run.active() {
-            return false;
+            return command == CellEditorCommand::OutputConsole;
         }
         if matches!(
             command,
@@ -2805,6 +2809,7 @@ impl EuiApplication for CellEditor {
             .set_completion_waker(Some(wake.clone()));
         self.project_settings.set_completion_waker(wake.clone());
         self.behavior_reuse.set_completion_waker(wake.clone());
+        self.run_output.set_waker(wake.clone());
         self.ui_resource_author.set_completion_waker(wake.clone());
         self.application_run_ui
             .scene_tasks
@@ -2956,7 +2961,9 @@ impl EuiApplication for CellEditor {
             return true;
         }
         if self.scene_run.active() {
-            return self.scene_run.needs_frame() || self.project_controller.needs_background_poll();
+            return self.scene_run.needs_frame()
+                || self.run_output.needs_frame()
+                || self.project_controller.needs_background_poll();
         }
         self.shared_event_navigation.tasks.is_pending()
             || self.display_panel_preferences.tasks.is_pending()
@@ -2964,6 +2971,7 @@ impl EuiApplication for CellEditor {
             || self.project_settings.needs_frame()
             || self.debugger_ui.needs_frame()
             || self.behavior_reuse.needs_frame()
+            || self.run_output.needs_frame()
             || self.ui_resource_author.needs_frame()
             || self.blueprint_run.is_running()
             || self.editor_documents.scene_animation_playing()
@@ -3068,6 +3076,7 @@ impl EuiApplication for CellEditor {
         self.poll_shared_event_navigation();
         self.poll_display_panel_preferences();
         self.poll_behavior_reuse();
+        self.run_output.sync(&mut self.declarative);
         self.poll_ui_resource_author();
         // Retire completed author forms before freezing the gate for this input frame.
         self.application_run_ui.gate = self.current_live_gate();
@@ -3145,10 +3154,14 @@ impl EuiApplication for CellEditor {
                     .accept_asset_thumbnail_result(result);
             }
             self.sync_scene_run_toolbar();
-            return self
+            let mut frame = self
                 .declarative
                 .runtime_mut()
                 .update_with_input(size, input);
+            if let Some(text) = self.run_output.take_clipboard_text() {
+                frame.clipboard_text = Some(text);
+            }
+            return frame;
         }
         if let Some(demand) = self.editor_documents.active_scene_display_demand() {
             self.project_controller.set_scene_resource_demand(demand);
@@ -3484,6 +3497,9 @@ impl EuiApplication for CellEditor {
             .update_scene_hover(&self.declarative, hover);
         self.finish_application_input_batch();
         self.merge_application_platform(&mut frame);
+        if let Some(text) = self.run_output.take_clipboard_text() {
+            frame.clipboard_text = Some(text);
+        }
         self.author_views.merge_platform_frame(&mut frame);
         self.basic_edits.merge_frame(&mut frame);
         self.author_views
@@ -3502,7 +3518,6 @@ impl EuiApplication for CellEditor {
         for request in self.blueprint_views.take_event_once_requests() {
             if let Err(error) = self.trigger_event_once(request) {
                 self.run_output.fail(&error);
-                self.show_run_output();
                 self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
             }
             changed = true;

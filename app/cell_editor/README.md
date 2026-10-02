@@ -688,3 +688,12 @@ Inspector 事件以添加／跳转按钮呈现；新参数事件直接输出 Val
 
 UI即时事件的消息在当前ApplicationRun tick之后分发，事件完成进入闲置时不会等待
 下一次用户输入才显示。定向回归按实际needs_frame推进，校验数值Alert和作者不变。
+
+
+## 共享输出控制台
+
+“视图 → 输出控制台”切换进程内共享 LogView；隐藏仍采集，停止运行后保留历史。
+结构化记录保存冻结宿主来源、原代码位置、Run/Owner/Asset 身份和单调序号，共享库输出
+仍能定位实际 UI/Scene/Prefab 宿主。列表按可见行绘制，队列、记录、单条文本都有上限和
+可观察计数。业务采集不读取 stdout，也不写入 Bridge 协议流。独占运行可显示所选控制台
+辅助区域，其余作者树保持不可交互。阶段与实测数据见[复测记录](../../docs/development/ui-behavior-retest-implementation-2026-10-02.md)。

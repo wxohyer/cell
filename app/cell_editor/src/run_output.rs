@@ -1,62 +1,62 @@
-//! Bounded, retained runtime output. This presentation model owns no author or VM state.
-use blueprint::{RunId, RuntimeMessage, SourceLocation};
-use editor_ui_shared::{ParsedTemplate, TemplateInstance};
-use eui::{
-    Button, DeclarativeUi, Label, TextInput, Theme, UiAction, UiActionKind, WidgetId, WidgetRef,
+//! Shared-process output projection. It owns neither a VM nor author state.
+use crate::application_runtime_host::RuntimeOutput;
+use crate::output_service::{
+    OutputDraft, OutputOrigin, OutputService, OutputSource, OutputStats, bounded_text,
 };
-use std::collections::{HashSet, VecDeque};
-
-const MAX_ENTRIES: usize = 256;
-const MAX_BYTES: usize = 1024 * 1024;
-const MAX_TEXT_BYTES: usize = MAX_BYTES / 4;
-const TRUNCATED_SUFFIX: &str = "\n[此条输出过长，已截断]";
+pub(crate) use crate::output_service::{
+    OutputKind as RunOutputKind, OutputRecord as RunOutputEntry,
+};
+use blueprint::{OwnerHandle, RunId, RuntimeMessageChannel, SourceLocation};
+use editor_ui_shared::{ParsedTemplate, TemplateInstance};
+use eui::{Button, DeclarativeUi, Label, Theme, UiAction, UiActionKind, WidgetId, WidgetRef};
+use eui_components::{LogEntry, LogKind, LogView};
+use std::{collections::VecDeque, sync::Arc};
 
 thread_local! {
-    static TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
-        "cell-editor", "run-output", 1,
-        include_str!("../ui/run_output.eui.xml"),
-        include_str!("../ui/run_output.eui.css"),
-    ).expect("valid run output template");
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RunOutputKind {
-    Session,
-    Print,
-    Error,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RunOutputEntry {
-    pub kind: RunOutputKind,
-    pub run: Option<RunId>,
-    pub source: Option<SourceLocation>,
-    pub text: String,
-}
-
-impl RunOutputEntry {
-    fn retained_bytes(&self) -> usize {
-        self.text.len() + std::mem::size_of::<Self>()
-    }
+    static TEMPLATE: ParsedTemplate = ParsedTemplate::parse("cell-editor", "run-output", 2,
+        include_str!("../ui/run_output.eui.xml"), include_str!("../ui/run_output.eui.css"))
+        .expect("valid process output template");
 }
 
 pub(crate) struct RunOutputPanel {
     template: TemplateInstance,
     root: WidgetId,
-    entries: VecDeque<RunOutputEntry>,
-    retained_bytes: usize,
-    discarded: usize,
+    service: Arc<OutputService>,
+    entries: VecDeque<Arc<RunOutputEntry>>,
+    stats: OutputStats,
+    seen_generation: u64,
     active_run: Option<RunId>,
+    source_run: Option<RunId>,
+    default_source: OutputSource,
     status: String,
     dirty: bool,
+    rows_dirty: bool,
+    follow_requested: bool,
+    selected_original: Option<String>,
+    clipboard_text: Option<String>,
+    last_tail_sequence: u64,
+    last_at_tail: bool,
 }
-
 impl RunOutputPanel {
     pub(crate) fn new(theme: &Theme) -> (WidgetRef, Self) {
+        // CellEditor unit fixtures must not share process history accidentally.
+        #[cfg(test)]
+        let service = Arc::new(OutputService::new(Default::default()));
+        #[cfg(not(test))]
+        let service = OutputService::global();
+        Self::new_with_service(theme, service)
+    }
+    pub(crate) fn new_with_service(
+        theme: &Theme,
+        service: Arc<OutputService>,
+    ) -> (WidgetRef, Self) {
+        let mut registry = eui::WidgetFactoryRegistry::new();
+        eui_components::register_declarative_factories(&mut registry)
+            .expect("shared LogView factories");
         let mut template = TEMPLATE.with(|parsed| {
             parsed
-                .instantiate(&eui::WidgetFactoryRegistry::new(), theme)
-                .expect("run output template build")
+                .instantiate(&registry, theme)
+                .expect("process output build")
         });
         let root = template.take_root();
         let root_id = root.id();
@@ -65,22 +65,27 @@ impl RunOutputPanel {
             Self {
                 template,
                 root: root_id,
+                service,
                 entries: VecDeque::new(),
-                retained_bytes: 0,
-                discarded: 0,
+                stats: OutputStats::default(),
+                seen_generation: u64::MAX,
                 active_run: None,
+                source_run: None,
+                default_source: OutputSource::default(),
                 status: "尚未开始测试".into(),
                 dirty: true,
+                rows_dirty: true,
+                follow_requested: false,
+                selected_original: None,
+                clipboard_text: None,
+                last_tail_sequence: 0,
+                last_at_tail: true,
             },
         )
     }
-
     pub(crate) fn root_id(&self) -> WidgetId {
         self.root
     }
-
-    /// Anchor content has no intrinsic size. Its shell-owned Overlay slot must
-    /// fill both axes so records receive a real viewport instead of a zero box.
     pub(crate) fn mount_slot() -> eui::OverlaySlot {
         eui::OverlaySlot {
             horizontal: eui::Align::Stretch,
@@ -94,72 +99,171 @@ impl RunOutputPanel {
     pub(crate) fn output_mut(&mut self) -> &mut eui::BuildOutput {
         self.template.output_mut()
     }
-    pub(crate) fn entries(&self) -> &VecDeque<RunOutputEntry> {
+    pub(crate) fn entries(&self) -> &VecDeque<Arc<RunOutputEntry>> {
         &self.entries
     }
     pub(crate) fn status(&self) -> &str {
         &self.status
     }
     pub(crate) fn retained_bytes(&self) -> usize {
-        self.retained_bytes
+        self.stats.retained_bytes
+    }
+    pub(crate) fn service(&self) -> Arc<OutputService> {
+        self.service.clone()
+    }
+    pub(crate) fn set_waker(&self, wake: eui_winit::HostWaker) {
+        self.service.set_waker(Some(wake));
+    }
+    pub(crate) fn output_stats(&self) -> OutputStats {
+        self.service.stats()
+    }
+    pub(crate) fn needs_frame(&self) -> bool {
+        self.service.has_pending()
+            || self.service.generation() != self.seen_generation
+            || self.clipboard_text.is_some()
+            || self.follow_requested
+    }
+    pub(crate) fn log_source(&self) -> WidgetId {
+        self.template.id("run-output-log").unwrap()
+    }
+    pub(crate) fn take_clipboard_text(&mut self) -> Option<String> {
+        self.clipboard_text.take()
     }
 
+    /// Session separators use the frozen root; individual messages carry their host snapshot.
+    pub(crate) fn register_runtime_sources(
+        &mut self,
+        run: RunId,
+        input: &crate::run_input::FrozenRunInput,
+    ) {
+        self.source_run = Some(run);
+        self.default_source = input
+            .assets
+            .get(&input.root)
+            .map(|asset| {
+                let origin = match &asset.kind {
+                    db::AssetKind::Scene | db::AssetKind::Prefab => OutputOrigin::Scene,
+                    db::AssetKind::Custom(name) if name == "ui" => OutputOrigin::Ui,
+                    _ => OutputOrigin::Blueprint,
+                };
+                OutputSource {
+                    origin,
+                    asset: Some(asset.key.asset),
+                    display_name: asset
+                        .path
+                        .as_str()
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(asset.path.as_str())
+                        .into(),
+                }
+            })
+            .unwrap_or_default();
+    }
     pub(crate) fn set_status(&mut self, status: &str) {
-        let status = bounded_text(status);
+        let status = bounded_text(status, 4096).0;
         if self.status != status {
             self.status = status;
             self.dirty = true;
         }
     }
-
-    pub(crate) fn preparing(&mut self, label: &str) {
-        self.status = bounded_text(&format!("正在准备：{label}"));
-        self.dirty = true;
+    pub(crate) fn set_preparation_source(&mut self, origin: OutputSource) {
+        self.default_source = origin;
+        self.source_run = None;
     }
-
+    pub(crate) fn preparing(&mut self, label: &str) {
+        self.set_status(&format!("正在准备：{label}"));
+    }
     pub(crate) fn begin(&mut self, run: RunId, label: &str) {
         self.active_run = Some(run);
-        self.status = bounded_text(&format!("运行中：{label}"));
-        self.append(RunOutputEntry {
-            kind: RunOutputKind::Session,
-            run: Some(run),
-            source: None,
-            text: format!("开始测试：{label}"),
-        });
+        if self.source_run != Some(run) {
+            self.source_run = Some(run);
+            self.default_source = OutputSource {
+                display_name: bounded_text(label, 512).0,
+                ..Default::default()
+            };
+        }
+        self.set_status(&format!("运行中：{label}"));
+        self.publish(
+            RunOutputKind::Session,
+            Some(run),
+            None,
+            None,
+            self.default_source.clone(),
+            &format!("开始：{label}"),
+        );
     }
-
     pub(crate) fn stop(&mut self) {
         if let Some(run) = self.active_run.take() {
-            self.append(RunOutputEntry {
-                kind: RunOutputKind::Session,
-                run: Some(run),
-                source: None,
-                text: "测试已停止，运行实例已销毁。".into(),
-            });
+            self.publish(
+                RunOutputKind::Session,
+                Some(run),
+                None,
+                None,
+                self.default_source.clone(),
+                "运行已停止，记录已保留。",
+            );
         }
-        self.status = "已停止 · 记录已保留".into();
-        self.dirty = true;
+        self.set_status("已停止 · 记录已保留");
     }
-
     pub(crate) fn fail(&mut self, error: &str) {
-        self.status = "测试失败 · 查看错误记录".into();
+        self.set_status("测试失败 · 查看错误记录");
         self.push_error(self.active_run, error);
     }
-
     pub(crate) fn push_error(&mut self, run: Option<RunId>, error: &str) {
-        self.append(RunOutputEntry {
-            kind: RunOutputKind::Error,
+        self.publish(
+            RunOutputKind::Error,
             run,
-            source: None,
-            text: error.into(),
-        });
+            None,
+            None,
+            self.default_source.clone(),
+            error,
+        );
     }
-
-    /// Screen and Console copies of the same effect form one printed record.
-    /// Deduplication is confined to this drained batch: repeated invocations remain visible.
-    pub(crate) fn push_messages(&mut self, messages: &[RuntimeMessage]) {
-        let mut seen = HashSet::new();
-        for message in messages {
+    /// Adapter for legacy Blueprint/Scene output; never reads process stdout.
+    pub(crate) fn publish_console(
+        &mut self,
+        origin: OutputSource,
+        run: Option<RunId>,
+        owner: Option<OwnerHandle>,
+        source: Option<SourceLocation>,
+        text: &str,
+    ) {
+        self.publish(RunOutputKind::Print, run, owner, source, origin, text);
+    }
+    pub(crate) fn publish_error(
+        &mut self,
+        origin: OutputSource,
+        run: Option<RunId>,
+        owner: Option<OwnerHandle>,
+        source: Option<SourceLocation>,
+        text: &str,
+    ) {
+        self.publish(RunOutputKind::Error, run, owner, source, origin, text);
+    }
+    pub(crate) fn push_messages(&mut self, messages: &[RuntimeOutput]) {
+        for output in messages {
+            let message = &output.message;
+            if message.channel != RuntimeMessageChannel::Console {
+                continue;
+            }
+            self.service.publish(OutputDraft {
+                kind: RunOutputKind::Print,
+                run: Some(message.scope.run),
+                owner: Some(message.scope.owner),
+                source: Some(message.source.clone()),
+                origin: output.origin.clone(),
+                text: message.text.clone(),
+            });
+        }
+    }
+    /// P1/P4 compatibility adapter. The old UI test dock displayed Screen in
+    /// Output. P3 replaces this with a separate Screen presenter and removes
+    /// this method. Deduplication is confined to one drained runtime batch.
+    pub(crate) fn push_legacy_messages(&mut self, outputs: &[RuntimeOutput]) {
+        let mut seen = std::collections::HashSet::new();
+        for output in outputs {
+            let message = &output.message;
             let key = (
                 message.scope,
                 &message.call,
@@ -169,69 +273,151 @@ impl RunOutputPanel {
             if !seen.insert(key) {
                 continue;
             }
-            self.append(RunOutputEntry {
-                kind: RunOutputKind::Print,
-                run: Some(message.scope.run),
-                source: Some(message.source.clone()),
-                text: message.text.clone(),
-            });
+            let mut copy = output.clone();
+            copy.message.channel = RuntimeMessageChannel::Console;
+            self.push_messages(std::slice::from_ref(&copy));
         }
     }
-
-    fn append(&mut self, mut entry: RunOutputEntry) {
-        entry.text = bounded_text(&entry.text);
-        self.retained_bytes += entry.retained_bytes();
-        self.entries.push_back(entry);
-        while self.entries.len() > MAX_ENTRIES || self.retained_bytes > MAX_BYTES {
-            let removed = self
-                .entries
-                .pop_front()
-                .expect("bounded output contains an entry");
-            self.retained_bytes -= removed.retained_bytes();
-            self.discarded = self.discarded.saturating_add(1);
-        }
-        self.dirty = true;
+    fn publish(
+        &mut self,
+        kind: RunOutputKind,
+        run: Option<RunId>,
+        owner: Option<OwnerHandle>,
+        source: Option<SourceLocation>,
+        origin: OutputSource,
+        text: &str,
+    ) {
+        self.service.publish(OutputDraft {
+            kind,
+            run,
+            owner,
+            source,
+            origin,
+            text: text.into(),
+        });
     }
-
-    /// A local presentation operation; it never sends a Project Command.
+    /// Call even while Console is hidden. One call drains at most consume_batch records.
+    pub(crate) fn collect(&mut self) -> usize {
+        let count = self.service.collect();
+        if self.service.generation() != self.seen_generation {
+            let (entries, stats) = self.service.snapshot();
+            self.rows_dirty |= self.entries.len() != entries.len()
+                || self.entries.front().map(|entry| entry.sequence)
+                    != entries.front().map(|entry| entry.sequence)
+                || self.entries.back().map(|entry| entry.sequence)
+                    != entries.back().map(|entry| entry.sequence);
+            self.entries = entries;
+            self.stats = stats;
+            self.seen_generation = stats.generation;
+            self.dirty = true;
+        }
+        count
+    }
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-        self.retained_bytes = 0;
-        self.discarded = 0;
-        self.dirty = true;
+        self.service.clear();
+        self.collect();
+        self.last_tail_sequence = 0;
     }
-
     pub(crate) fn handle_action(&mut self, action: &UiAction) -> bool {
-        if action.source != self.clear_source() || action.kind != UiActionKind::Activated {
+        if action.kind != UiActionKind::Activated {
             return false;
         }
-        self.clear();
-        true
-    }
-
-    pub(crate) fn sync(&mut self, ui: &mut DeclarativeUi) {
-        if !self.dirty {
-            return;
+        if action.source == self.clear_source() {
+            self.clear();
+            return true;
         }
+        if Some(action.source) == self.template.id("run-output-follow") {
+            self.follow_requested = true;
+            self.dirty = true;
+            return true;
+        }
+        if Some(action.source) == self.template.id("run-output-copy") {
+            self.clipboard_text = self.selected_original.clone();
+            return true;
+        }
+        false
+    }
+    pub(crate) fn sync(&mut self, ui: &mut DeclarativeUi) {
+        self.collect();
+        let log_id = self.log_source();
         let scene = ui.runtime_mut().scene_mut();
-        // Leave the model dirty if it has not yet been mounted into the shell's one UiScene.
         if scene.with_widget(self.root, |_| ()).is_none() {
             return;
         }
+        let rows_changed = self.rows_dirty;
+        let entries = &self.entries;
+        let follow = self.follow_requested;
+        let observation = scene
+            .with_widget_mut_preserving_structure(log_id, |widget| {
+                let log = widget.as_any_mut().downcast_mut::<LogView>().unwrap();
+                if rows_changed {
+                    let old_last = log.rows().last().map(|row| row.sequence);
+                    let first = entries.front().map(|record| record.sequence);
+                    let last = entries.back().map(|record| record.sequence);
+                    if entries.is_empty() {
+                        log.clear();
+                    } else if log.rows().is_empty()
+                        || old_last.is_some_and(|old| first.is_some_and(|first| old < first))
+                        || old_last.is_some_and(|old| last.is_some_and(|last| old > last))
+                    {
+                        log.set_rows(entries.iter().map(|record| log_row(record)));
+                    } else {
+                        log.extend(
+                            entries
+                                .iter()
+                                .filter(|record| {
+                                    old_last.is_none_or(|sequence| record.sequence > sequence)
+                                })
+                                .map(|record| log_row(record)),
+                        );
+                        log.truncate(entries.len());
+                    }
+                }
+                if follow {
+                    log.set_follow_tail(true);
+                    log.scroll_to_end();
+                }
+                (log.is_at_tail(), log.selected_original_text(1024 * 1024))
+            })
+            .unwrap();
+        let tail_sequence = self
+            .entries
+            .back()
+            .map(|record| record.sequence)
+            .unwrap_or(0);
+        if observation.0 {
+            self.last_tail_sequence = tail_sequence;
+        }
+        let copy_changed = self.selected_original != observation.1;
+        let tail_changed = self.last_at_tail != observation.0;
+        self.last_at_tail = observation.0;
+        self.selected_original = observation.1;
+        let new_records = !observation.0 && tail_sequence > self.last_tail_sequence;
+        if !self.dirty && !copy_changed && !tail_changed {
+            return;
+        }
+        let stats = self.stats;
+        let pressure = if stats.dropped_errors > 0 {
+            format!("注意：丢弃错误 {} · ", stats.dropped_errors)
+        } else {
+            String::new()
+        };
+        let count = format!(
+            "{pressure}{} 条 · 待入库 {} · 淘汰 {} · 丢弃 {} · 截断 {}{}",
+            stats.retained_records,
+            stats.queued_records,
+            stats.evicted,
+            stats.dropped,
+            stats.truncated,
+            if new_records {
+                " · 有新记录，点击跟随"
+            } else {
+                ""
+            }
+        );
         for (name, text) in [
             ("run-output-status", self.status.clone()),
-            (
-                "run-output-count",
-                if self.discarded == 0 {
-                    format!("{} 条记录 · 停止后保留 · 可选中复制", self.entries.len())
-                } else {
-                    format!(
-                        "{} 条记录 · 已移除 {} 条较早记录 · 可选中复制",
-                        self.entries.len(),
-                        self.discarded
-                    )
-                },
-            ),
+            ("run-output-count", count),
         ] {
             scene.with_widget_mut_preserving_structure(self.template.id(name).unwrap(), |widget| {
                 widget
@@ -241,65 +427,70 @@ impl RunOutputPanel {
                     .set_text(text);
             });
         }
-        let text = self.display_text();
-        scene.with_widget_mut_preserving_structure(
-            self.template.id("run-output-text").unwrap(),
-            |widget| {
-                let input = widget.as_any_mut().downcast_mut::<TextInput>().unwrap();
-                input.set_multiline(true);
-                input.set_read_only(true);
-                if input.text() != text {
-                    input.set_text(text);
-                }
-            },
-        );
-        scene.with_widget_mut_preserving_structure(self.clear_source(), |widget| {
-            let button = widget.as_any_mut().downcast_mut::<Button>().unwrap();
-            button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-            button.set_enabled(!self.entries.is_empty());
-        });
+        for (name, enabled) in [
+            (
+                "run-output-clear",
+                !self.entries.is_empty() || stats.queued_records > 0,
+            ),
+            ("run-output-follow", !observation.0 || new_records),
+            ("run-output-copy", self.selected_original.is_some()),
+        ] {
+            scene.with_widget_mut_preserving_structure(self.template.id(name).unwrap(), |widget| {
+                let button = widget.as_any_mut().downcast_mut::<Button>().unwrap();
+                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+                button.set_enabled(enabled);
+            });
+        }
         self.dirty = false;
-    }
-
-    fn display_text(&self) -> String {
-        if self.entries.is_empty() {
-            return "尚无输出。点击按钮或拖动滑块，查看蓝图打印与错误。".into();
-        }
-        let mut text = String::new();
-        for entry in &self.entries {
-            let kind = match entry.kind {
-                RunOutputKind::Session => "会话",
-                RunOutputKind::Print => "打印",
-                RunOutputKind::Error => "错误",
-            };
-            text.push_str(&format!("[{kind}] {}\n", entry.text));
-        }
-        text
+        self.rows_dirty = false;
+        self.follow_requested = false;
     }
 }
-
-fn bounded_text(text: &str) -> String {
-    if text.len() <= MAX_TEXT_BYTES {
-        return text.into();
-    }
-    let mut end = MAX_TEXT_BYTES - TRUNCATED_SUFFIX.len();
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{TRUNCATED_SUFFIX}", &text[..end])
+fn log_row(record: &RunOutputEntry) -> LogEntry {
+    let kind = match record.kind {
+        RunOutputKind::Error => LogKind::Error,
+        RunOutputKind::Session => LogKind::Success,
+        RunOutputKind::Print => LogKind::Info,
+    };
+    LogEntry::new(
+        record.sequence,
+        kind,
+        format!(
+            "{}{} · {} · Run:{} · Owner:{} · Asset:{}\n{}",
+            if record.truncated {
+                "[正文已截断] "
+            } else {
+                ""
+            },
+            record.origin.origin.label(),
+            record.origin.display_name,
+            short_id(record.run.map(|run| run.into_raw())),
+            record.owner.map_or_else(
+                || "—".into(),
+                |owner| {
+                    format!(
+                        "{}/{}",
+                        short_id(Some(owner.owner.into_raw())),
+                        owner.generation
+                    )
+                }
+            ),
+            short_id(record.origin.asset.map(|asset| asset.into_raw())),
+            record.text
+        ),
+    )
+}
+fn short_id(id: Option<cell_id::CellId>) -> String {
+    // UUID v7 starts with a timestamp, so preserve its distinguishing random tail.
+    id.map_or_else(|| "—".into(), |id| id.to_string()[24..].to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use blueprint::{
-        EffectCallId, InstanceHandle, InvocationScope, OwnerHandle, RuntimeMessageChannel,
-        SourceOwner,
-    };
+    use blueprint::{EffectCallId, InstanceHandle, InvocationScope, RuntimeMessage, SourceOwner};
     use cell_id::IdGeneratorExt;
     use eui::Widget;
-    use std::{collections::BTreeMap, time::Duration};
-
     fn message(text: &str) -> RuntimeMessage {
         let mut ids = cell_id::SystemIdGenerator;
         let run = ids.generate();
@@ -308,17 +499,16 @@ mod tests {
             owner: ids.generate(),
             generation: 1,
         };
-        let instance = InstanceHandle {
-            owner,
-            instance: ids.generate(),
-            generation: 1,
-        };
         let invocation = ids.generate();
         RuntimeMessage {
             scope: InvocationScope {
                 run,
                 owner,
-                instance,
+                instance: InstanceHandle {
+                    owner,
+                    instance: ids.generate(),
+                    generation: 1,
+                },
                 invocation,
                 task: ids.generate(),
             },
@@ -339,87 +529,209 @@ mod tests {
                 pin: None,
                 port: None,
             },
-            channel: RuntimeMessageChannel::Screen,
+            channel: RuntimeMessageChannel::Console,
             text: text.into(),
             color: [1.; 4],
-            duration: Duration::from_secs(3),
+            duration: std::time::Duration::from_secs(3),
             key: None,
         }
     }
-
-    #[test]
-    fn one_effect_prints_once_but_multiple_clicks_and_values_remain_visible() {
-        let (_, mut panel) = RunOutputPanel::new(&Theme::default());
-        let first = message("按钮验证通过");
-        let mut console = first.clone();
-        console.channel = RuntimeMessageChannel::Console;
-        panel.push_messages(&[first.clone(), console]);
-        assert_eq!(panel.entries().len(), 1);
-        assert_eq!(panel.entries()[0].run, Some(first.scope.run));
-        assert_eq!(panel.entries()[0].source, Some(first.source.clone()));
-        let mut second_click = first.clone();
-        second_click.scope.invocation = cell_id::SystemIdGenerator.generate();
-        second_click.call.invocation = second_click.scope.invocation;
-        panel.push_messages(&[second_click, message("0.375"), message("0.625")]);
-        assert_eq!(panel.entries().len(), 4);
-        assert_eq!(panel.entries()[2].text, "0.375");
-        assert_eq!(panel.entries()[3].text, "0.625");
+    fn mounted() -> (DeclarativeUi, RunOutputPanel) {
+        let (root, panel) = RunOutputPanel::new(&Theme::default());
+        let mut ui = DeclarativeUi::new_with_theme(
+            "<OverlayPanel id=\"fixture\"/>",
+            "",
+            &eui::WidgetFactoryRegistry::new(),
+            Default::default(),
+            Theme::default(),
+            eui::FontAtlas::default(),
+        )
+        .unwrap();
+        let slot = ui.output().id("fixture").unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(slot, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .unwrap()
+                    .add_child(root, RunOutputPanel::mount_slot())
+                    .unwrap();
+            });
+        (ui, panel)
     }
-
     #[test]
-    fn stop_preserves_records_and_new_run_appends_a_separator() {
+    fn screen_only_is_never_a_console_record_and_runtime_identity_is_retained() {
         let (_, mut panel) = RunOutputPanel::new(&Theme::default());
-        let first = message("first");
-        panel.begin(first.scope.run, "当前界面");
-        panel.push_messages(&[first]);
-        panel.stop();
-        assert_eq!(panel.entries().len(), 3);
-        assert!(panel.status().contains("记录已保留"));
-        let next = message("second");
-        panel.begin(next.scope.run, "下一次界面测试");
-        panel.push_messages(&[next]);
-        assert_eq!(panel.entries().len(), 5);
-        assert_eq!(panel.entries()[3].kind, RunOutputKind::Session);
-        assert_eq!(panel.entries()[1].text, "first");
-    }
-
-    #[test]
-    fn bounded_records_and_utf8_truncation_preserve_recent_output() {
-        let (_, mut panel) = RunOutputPanel::new(&Theme::default());
-        for index in 0..300 {
-            panel.push_error(None, &index.to_string());
-        }
-        assert_eq!(panel.entries().len(), MAX_ENTRIES);
-        assert_eq!(panel.entries().front().unwrap().text, "44");
-        assert_eq!(panel.entries().back().unwrap().text, "299");
-        assert!(panel.retained_bytes() <= MAX_BYTES);
-        let oversized = "滑块数值".repeat(MAX_TEXT_BYTES);
-        for _ in 0..8 {
-            panel.push_error(None, &oversized);
-        }
-        assert!(panel.retained_bytes() <= MAX_BYTES);
-        assert!(panel.entries().len() < MAX_ENTRIES);
-        assert!(
-            panel
-                .entries()
-                .back()
-                .unwrap()
-                .text
-                .ends_with(TRUNCATED_SUFFIX)
-        );
-        assert!(panel.entries().back().unwrap().text.len() <= MAX_TEXT_BYTES);
-        panel.clear();
+        let console = message("按钮验证通过");
+        let mut screen = console.clone();
+        screen.channel = RuntimeMessageChannel::Screen;
+        let host_asset = cell_id::SystemIdGenerator.generate();
+        let source = OutputSource {
+            origin: OutputOrigin::Ui,
+            asset: Some(host_asset),
+            display_name: "Original UI.eui".into(),
+        };
+        panel.push_messages(&[RuntimeOutput {
+            message: screen,
+            origin: source.clone(),
+        }]);
+        panel.collect();
         assert!(panel.entries().is_empty());
-        assert_eq!(panel.retained_bytes(), 0);
-        assert_eq!(panel.discarded, 0);
+        panel.push_messages(&[RuntimeOutput {
+            message: console.clone(),
+            origin: source,
+        }]);
+        panel.collect();
+        assert_eq!(panel.entries().len(), 1);
+        let record = &panel.entries()[0];
+        assert_eq!(record.run, Some(console.scope.run));
+        assert_eq!(record.owner, Some(console.scope.owner));
+        assert_eq!(record.source, Some(console.source.clone()));
+        assert_eq!(record.origin.display_name, "Original UI.eui");
+        assert_eq!(record.origin.origin, OutputOrigin::Ui);
+        assert_eq!(record.origin.asset, Some(host_asset));
+        assert_ne!(
+            record.origin.asset.unwrap().into_raw(),
+            console.source.owner.resource
+        );
     }
-
     #[test]
-    fn clear_rejects_previous_views_and_non_activation_actions() {
+    fn row_headers_distinguish_same_named_assets_runs_and_owner_generations() {
+        let mut ids = cell_id::SequenceIdGenerator::new(106_300_000);
+        let run = ids.generate();
+        let owner = OwnerHandle {
+            run,
+            owner: ids.generate(),
+            generation: 1,
+        };
+        let record = RunOutputEntry {
+            sequence: 1,
+            timestamp_millis: 0,
+            kind: RunOutputKind::Print,
+            level: crate::output_service::OutputLevel::Info,
+            run: Some(run),
+            owner: Some(owner),
+            source: None,
+            origin: OutputSource {
+                origin: OutputOrigin::Ui,
+                asset: Some(ids.generate()),
+                display_name: "Same UI.eui".into(),
+            },
+            text: "first line\n  second line🙂".into(),
+            truncated: false,
+        };
+        let row = log_row(&record);
+        let header = row.text.split_once('\n').unwrap().0;
+        assert!(header.contains("Run:") && header.contains("Owner:") && header.contains("Asset:"));
+        let mut other_asset = record.clone();
+        other_asset.origin.asset = Some(ids.generate());
+        let mut other_run = record.clone();
+        let next_run = ids.generate();
+        other_run.run = Some(next_run);
+        other_run.owner.as_mut().unwrap().run = next_run;
+        let mut other_owner = record.clone();
+        other_owner.owner.as_mut().unwrap().owner = ids.generate();
+        let mut next_generation = record.clone();
+        next_generation.owner.as_mut().unwrap().generation += 1;
+        for other in [other_asset, other_run, other_owner, next_generation] {
+            let other_row = log_row(&other);
+            assert_ne!(header, other_row.text.split_once('\n').unwrap().0);
+            assert_eq!(other_row.text.split_once('\n').unwrap().1, record.text);
+        }
+        assert_eq!(row.text.split_once('\n').unwrap().1, record.text);
+    }
+    #[test]
+    fn explicit_shared_service_aggregates_multiple_panels_and_stopped_history() {
+        let service = Arc::new(OutputService::new(Default::default()));
+        let (_, mut first) = RunOutputPanel::new_with_service(&Theme::default(), service.clone());
+        let (_, mut second) = RunOutputPanel::new_with_service(&Theme::default(), service);
+        let run = cell_id::SystemIdGenerator.generate();
+        first.begin(run, "UI A");
+        first.publish_console(
+            OutputSource {
+                origin: OutputOrigin::Ui,
+                asset: None,
+                display_name: "A.eui".into(),
+            },
+            Some(run),
+            None,
+            None,
+            "A print",
+        );
+        second.publish_console(
+            OutputSource {
+                origin: OutputOrigin::Scene,
+                asset: None,
+                display_name: "B.scene".into(),
+            },
+            None,
+            None,
+            None,
+            "B print",
+        );
+        first.stop();
+        first.collect();
+        second.collect();
+        assert_eq!(first.entries(), second.entries());
+        assert_eq!(first.entries().len(), 4);
+        assert_eq!(first.entries()[1].origin.display_name, "A.eui");
+        assert_eq!(first.entries()[2].origin.display_name, "B.scene");
+        assert!(first.status().contains("已停止"));
+        first.clear();
+        second.collect();
+        assert!(second.entries().is_empty());
+        let (_, isolated_a) = RunOutputPanel::new(&Theme::default());
+        let (_, isolated_b) = RunOutputPanel::new(&Theme::default());
+        assert!(!Arc::ptr_eq(&isolated_a.service(), &isolated_b.service()));
+    }
+    #[test]
+    fn hidden_collection_stays_bounded_and_can_reveal_ten_thousand_records() {
+        let (mut ui, mut panel) = mounted();
+        let service = panel.service();
+        for index in 0..10_000 {
+            service.publish(OutputDraft {
+                kind: RunOutputKind::Print,
+                run: None,
+                owner: None,
+                source: None,
+                origin: OutputSource::default(),
+                text: format!("record {index}"),
+            });
+        }
+        // Collection is independent from visibility, layout and the existence of a runtime.
+        let mut passes = 0;
+        while panel.needs_frame() {
+            assert!(panel.collect() <= 256);
+            passes += 1;
+        }
+        assert_eq!(passes, 40);
+        assert_eq!(panel.entries().len(), 10_000);
+        panel.sync(&mut ui);
+        ui.runtime_mut().update(math::Vec2::new(640., 240.));
+        ui.runtime()
+            .scene()
+            .with_widget(panel.log_source(), |widget| {
+                let log = widget.as_any().downcast_ref::<LogView>().unwrap();
+                assert_eq!(log.rows().len(), 10_000);
+                assert!(log.bounds().width() > 600. && log.bounds().height() > 160.);
+                assert!(log.vertical_scroll_range() > 200_000.);
+            });
+        assert!(
+            ui.runtime()
+                .scene()
+                .semantics_tree()
+                .unwrap()
+                .find(panel.log_source())
+                .is_some()
+        );
+    }
+    #[test]
+    fn explicit_clear_rejects_previous_view_sources_and_preserves_status() {
         let (_, old) = RunOutputPanel::new(&Theme::default());
         let (_, mut current) = RunOutputPanel::new(&Theme::default());
-        current.fail("编译失败：事件连线类型不匹配");
-        assert_eq!(current.entries()[0].kind, RunOutputKind::Error);
+        current.fail("编译失败");
+        current.collect();
         assert!(
             !current.handle_action(&UiAction::new(old.clear_source(), UiActionKind::Activated))
         );
@@ -435,123 +747,68 @@ mod tests {
         assert!(current.entries().is_empty());
         assert!(current.status().contains("失败"));
     }
-
     #[test]
-    fn mounted_panel_is_read_only_and_idle_sync_keeps_text_selection() {
-        let (root, mut panel) = RunOutputPanel::new(&Theme::default());
-        let mut ui = DeclarativeUi::new_with_theme(
-            "<OverlayPanel id=\"fixture\"/>",
-            "",
-            &eui::WidgetFactoryRegistry::new(),
-            BTreeMap::new(),
-            Theme::default(),
-            eui::FontAtlas::default(),
-        )
-        .unwrap();
-        let slot = ui.output().id("fixture").unwrap();
+    fn original_copy_uses_shared_log_selection_and_a_queued_clipboard_hook() {
+        let (mut ui, mut panel) = mounted();
+        panel.publish_console(
+            OutputSource::default(),
+            None,
+            None,
+            None,
+            "line one\n  line two🙂",
+        );
+        panel.sync(&mut ui);
+        ui.runtime_mut().update(math::Vec2::new(640., 240.));
         ui.runtime_mut()
             .scene_mut()
-            .with_widget_mut(slot, |widget| {
+            .with_widget_mut(panel.log_source(), |widget| {
                 widget
                     .as_any_mut()
-                    .downcast_mut::<eui::OverlayPanel>()
+                    .downcast_mut::<LogView>()
                     .unwrap()
-                    .add_child(root, RunOutputPanel::mount_slot())
-                    .unwrap();
-            });
-        panel.push_error(None, "编译错误");
-        panel.sync(&mut ui);
-        let input = panel.template.id("run-output-text").unwrap();
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(input, |widget| {
-                let input = widget.as_any_mut().downcast_mut::<TextInput>().unwrap();
-                assert!(input.is_read_only());
-                assert!(input.is_multiline());
-                assert!(input.text().contains("编译错误"));
-                input.select_all();
+                    .select_all();
             });
         panel.sync(&mut ui);
-        ui.runtime().scene().with_widget(input, |widget| {
-            let input = widget.as_any().downcast_ref::<TextInput>().unwrap();
-            assert_eq!(input.selection_range(), Some(0..input.text().len()));
-        });
-        let action = UiAction::new(panel.clear_source(), UiActionKind::Activated);
-        assert!(panel.handle_action(&action));
-        panel.sync(&mut ui);
-        ui.runtime().scene().with_widget(input, |widget| {
-            assert!(
-                widget
-                    .as_any()
-                    .downcast_ref::<TextInput>()
-                    .unwrap()
-                    .text()
-                    .contains("尚无输出")
-            );
-        });
+        let copy = panel.template.id("run-output-copy").unwrap();
+        assert!(panel.handle_action(&UiAction::new(copy, UiActionKind::Activated)));
+        assert!(panel.needs_frame());
+        let copied = panel.take_clipboard_text().unwrap();
+        assert!(copied.contains("line one\n  line two🙂"));
+        assert!(panel.take_clipboard_text().is_none());
     }
-
     #[test]
-    fn output_viewport_fills_shell_slot_and_exposes_visible_multiline_records() {
-        let (root, mut panel) = RunOutputPanel::new(&Theme::default());
-        let mut ui = DeclarativeUi::new_with_theme(
-            "<OverlayPanel id=\"fixture\"/>",
-            "",
-            &eui::WidgetFactoryRegistry::new(),
-            BTreeMap::new(),
-            Theme::default(),
-            eui::FontAtlas::default(),
-        )
-        .unwrap();
-        let slot = ui.output().id("fixture").unwrap();
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(slot, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::OverlayPanel>()
-                    .unwrap()
-                    .add_child(root, RunOutputPanel::mount_slot())
-                    .unwrap();
-            });
-        let message = message("0.625");
-        panel.begin(message.scope.run, "New UI.eui");
-        panel.push_messages(&[message]);
-        panel.sync(&mut ui);
-        for size in [math::Vec2::new(640., 240.), math::Vec2::new(420., 180.)] {
-            ui.runtime_mut().update(size);
-            let panel_bounds = ui
-                .runtime()
-                .scene()
-                .with_widget(panel.root_id(), |widget| widget.bounds())
-                .unwrap();
-            assert_eq!(panel_bounds.size(), size);
-            let input_id = panel.template.id("run-output-text").unwrap();
-            let input_bounds = ui
-                .runtime()
-                .scene()
-                .with_widget(input_id, |widget| {
-                    let input = widget.as_any().downcast_ref::<TextInput>().unwrap();
-                    assert!(input.is_multiline() && input.is_read_only());
-                    assert!(input.text().contains("0.625"));
-                    input.bounds()
-                })
-                .unwrap();
-            assert!(input_bounds.width() >= size.x - 24.);
-            assert!(input_bounds.height() >= size.y - 76.);
-            assert!(
-                input_bounds.min.x >= panel_bounds.min.x
-                    && input_bounds.max.x <= panel_bounds.max.x
-            );
-            assert!(
-                input_bounds.min.y >= panel_bounds.min.y
-                    && input_bounds.max.y <= panel_bounds.max.y
-            );
-            let semantics = ui.runtime().scene().semantics_tree().unwrap();
-            let input = semantics
-                .find(input_id)
-                .expect("visible output must have an accessibility node");
-            assert!(input.bounds.width() > 0. && input.bounds.height() > 0.);
-        }
+    fn legacy_screen_only_remains_visible_and_cross_channel_twins_deduplicate() {
+        let (_, mut panel) = RunOutputPanel::new(&Theme::default());
+        let console = message("legacy UI Screen");
+        let mut screen = console.clone();
+        screen.channel = RuntimeMessageChannel::Screen;
+        let source = OutputSource {
+            origin: OutputOrigin::Ui,
+            asset: Some(cell_id::SystemIdGenerator.generate()),
+            display_name: "Original UI.eui".into(),
+        };
+        panel.push_legacy_messages(&[RuntimeOutput {
+            message: screen.clone(),
+            origin: source.clone(),
+        }]);
+        panel.collect();
+        assert_eq!(panel.entries().len(), 1);
+        assert_eq!(panel.entries()[0].text, "legacy UI Screen");
+        assert_eq!(panel.entries()[0].origin, source);
+
+        let (_, mut another) = RunOutputPanel::new(&Theme::default());
+        another.push_legacy_messages(&[
+            RuntimeOutput {
+                message: screen,
+                origin: source.clone(),
+            },
+            RuntimeOutput {
+                message: console,
+                origin: source.clone(),
+            },
+        ]);
+        another.collect();
+        assert_eq!(another.entries().len(), 1);
+        assert_eq!(another.entries()[0].origin, source);
     }
 }

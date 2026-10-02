@@ -155,10 +155,10 @@ impl CellEditor {
             .borrow_mut()
             .as_mut()
             .filter(|live| live.authorized)
-            .map(|live| live.host.take_messages())
+            .map(|live| live.host.take_outputs())
             .unwrap_or_default();
         if !runtime_messages.is_empty() {
-            self.run_output.push_messages(&runtime_messages);
+            self.run_output.push_legacy_messages(&runtime_messages);
             // The compact test pane must remain interactive. Its Screen output is
             // retained in the visible Output panel instead of covering controls.
             let show_screen_overlay = self.ui_behavior_test_asset().is_none();
@@ -172,9 +172,9 @@ impl CellEditor {
                             .downcast_mut::<crate::blueprint_messages::BlueprintMessages>()
                             .unwrap()
                             .message;
-                        for message in runtime_messages {
+                        for output in runtime_messages {
+                            let message = output.message;
                             if message.channel == ::blueprint::RuntimeMessageChannel::Console {
-                                log::info!("[{}] {}", message.scope.owner.owner, message.text);
                                 continue;
                             }
                             if runtime_bounds.is_none() || !show_screen_overlay {
@@ -195,8 +195,26 @@ impl CellEditor {
                     });
             }
         }
-        // print_to_log is already respected by the runtime's normal console output.
-        let _ = self.blueprint_run.take_console_messages();
+        // The legacy executor already evaluated the Log switch. Publish that
+        // result without reinterpreting its Screen decision.
+        let console = self.blueprint_run.take_console_messages();
+        if !console.is_empty() {
+            let asset = self.blueprint_target().map(|target| target.asset);
+            let name = self
+                .editor_documents
+                .active_titlebar_document(&self.declarative)
+                .map(|(_, _, _, _, _, name)| name)
+                .unwrap_or_else(|| "蓝图".into());
+            let source = crate::output_service::OutputSource {
+                origin: crate::output_service::OutputOrigin::Blueprint,
+                asset,
+                display_name: name,
+            };
+            for text in console {
+                self.run_output
+                    .publish_console(source.clone(), None, None, None, &text);
+            }
+        }
         self.run_output.set_status(&self.application_run_ui.status);
         self.run_output.sync(&mut self.declarative);
         if !messages.is_empty() {

@@ -3016,3 +3016,217 @@ fn exclusive_body_keeps_title_above_maximized_panel_and_restores_maximization() 
     assert_eq!(workbench.title_bar.bounds().height(), 0.);
     assert!(workbench.layout_state().panel_maximized);
 }
+
+#[test]
+fn exclusive_auxiliary_area_is_the_only_live_attachment_and_restores_original_dock() {
+    use std::{cell::Cell, rc::Rc};
+    struct Probe {
+        id: WidgetId,
+        bounds: Rect,
+        color: Color32,
+        layouts: Rc<Cell<usize>>,
+        paints: Rc<Cell<usize>>,
+    }
+    impl Widget for Probe {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn is_dirty(&self) -> bool {
+            false
+        }
+        fn mark_clean(&mut self) {}
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(100., 100.)
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.layouts.set(self.layouts.get() + 1);
+            self.bounds = Rect::from_min_max(origin, origin + size);
+        }
+        fn render(&self, renderer: &mut Renderer) {
+            self.paints.set(self.paints.get() + 1);
+            renderer.draw_rect(self.bounds, Some(self.color), None);
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    let authors: Vec<_> = (0..4)
+        .map(|_| (Rc::new(Cell::new(0)), Rc::new(Cell::new(0))))
+        .collect();
+    let probe = |index: usize| {
+        Box::new(Probe {
+            id: WidgetId::new_v4(),
+            bounds: zero_rect(),
+            color: Color32::from_rgb(0, 240, 0),
+            layouts: authors[index].0.clone(),
+            paints: authors[index].1.clone(),
+        }) as WidgetRef
+    };
+    let mut workbench = Workbench::new(probe(0), probe(1), probe(2), probe(3));
+    let mut style = workbench.style;
+    style.title_background = Color32::from_rgb(0, 0, 240);
+    workbench = workbench.with_style(style);
+    let size = Vec2::new(1200., 800.);
+    workbench.layout(Vec2::ZERO, size);
+    let before = workbench.layout_state().clone();
+    let editor_id = workbench.editor.id();
+    let editor_bounds = workbench.editor.bounds();
+    let panel_id = workbench.panel.id();
+    let runtime = Probe {
+        id: WidgetId::new_v4(),
+        bounds: zero_rect(),
+        color: Color32::from_rgb(240, 0, 0),
+        layouts: Rc::new(Cell::new(0)),
+        paints: Rc::new(Cell::new(0)),
+    };
+    let runtime_id = runtime.id();
+    workbench.set_exclusive_body(Some(Box::new(runtime)));
+    assert_eq!(workbench.exclusive_auxiliary_region(), None);
+    assert!(!workbench.set_exclusive_auxiliary_region(Some(WorkbenchRegion::Editor)));
+    assert!(workbench.set_exclusive_auxiliary_region(Some(WorkbenchRegion::Panel)));
+    assert_eq!(workbench.invalidation(), WidgetInvalidation::Layout);
+    for (layout, paint) in &authors {
+        layout.set(0);
+        paint.set(0);
+    }
+    workbench.layout(Vec2::ZERO, size);
+    let runtime_bounds = workbench.exclusive_body.as_ref().unwrap().bounds();
+    let auxiliary_bounds = workbench.region_bounds(WorkbenchRegion::Panel);
+    assert_eq!(auxiliary_bounds.height(), before.panel_size);
+    assert!(runtime_bounds.max.y < auxiliary_bounds.min.y);
+    assert_eq!(runtime_bounds.min.y, workbench.title_bar.bounds().max.y);
+    let mut active = Vec::new();
+    workbench.visit_children(&mut |widget| active.push(widget.id()));
+    assert_eq!(active, [workbench.title_bar.id(), runtime_id, panel_id]);
+    let mut mutable = Vec::new();
+    workbench.visit_children_mut(&mut |widget| mutable.push(widget.id()));
+    assert_eq!(mutable, active);
+    assert_eq!(
+        authors
+            .iter()
+            .map(|counters| counters.0.get())
+            .collect::<Vec<_>>(),
+        [0, 0, 0, 1]
+    );
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    workbench.render(&mut renderer);
+    let mesh = renderer.into_mesh();
+    assert_eq!(
+        authors
+            .iter()
+            .map(|counters| counters.1.get())
+            .collect::<Vec<_>>(),
+        [0, 0, 0, 1]
+    );
+    let runtime_vertex = mesh
+        .vertices
+        .iter()
+        .rposition(|vertex| vertex.color == Color32::from_rgb(240, 0, 0))
+        .unwrap();
+    let title_vertex = mesh
+        .vertices
+        .iter()
+        .rposition(|vertex| vertex.color == Color32::from_rgb(0, 0, 240))
+        .unwrap();
+    assert!(
+        title_vertex > runtime_vertex,
+        "runtime paint cannot cover the title-bar controls"
+    );
+    workbench.set_region_visible(WorkbenchRegion::Panel, false);
+    workbench.layout(Vec2::ZERO, size);
+    active.clear();
+    workbench.visit_children(&mut |widget| active.push(widget.id()));
+    assert_eq!(active, [workbench.title_bar.id(), runtime_id]);
+    assert_eq!(workbench.region_bounds(WorkbenchRegion::Panel).height(), 0.);
+    assert_eq!(
+        workbench.exclusive_body.as_ref().unwrap().bounds().max,
+        size
+    );
+    workbench.set_region_visible(WorkbenchRegion::Panel, true);
+    workbench.layout(Vec2::ZERO, size);
+    assert_eq!(
+        workbench.region_bounds(WorkbenchRegion::Panel),
+        auxiliary_bounds
+    );
+    workbench.set_exclusive_body(None);
+    assert_eq!(workbench.exclusive_auxiliary_region(), None);
+    workbench.layout(Vec2::ZERO, size);
+    assert_eq!(workbench.editor.id(), editor_id);
+    assert_eq!(workbench.editor.bounds(), editor_bounds);
+    assert_eq!(workbench.layout_state(), &before);
+}
+
+#[test]
+fn exclusive_auxiliary_respects_side_and_panel_placement_without_using_maximized_state() {
+    for region in [
+        WorkbenchRegion::Panel,
+        WorkbenchRegion::PrimarySideBar,
+        WorkbenchRegion::SecondarySideBar,
+    ] {
+        for panel in [
+            WorkbenchPanelPosition::Bottom,
+            WorkbenchPanelPosition::Left,
+            WorkbenchPanelPosition::Right,
+        ] {
+            for side in [WorkbenchSide::Left, WorkbenchSide::Right] {
+                let mut workbench = workbench();
+                workbench.set_region_visible(region, true);
+                workbench.set_panel_position(panel);
+                workbench.set_primary_side(side);
+                workbench.set_panel_maximized(true);
+                let size = Vec2::new(1200., 800.);
+                workbench.layout(Vec2::ZERO, size);
+                let before = workbench.layout_state().clone();
+                workbench.set_exclusive_body(Some(Box::new(Label::new("running"))));
+                workbench.set_exclusive_auxiliary_region(Some(region));
+                workbench.layout(Vec2::ZERO, size);
+                assert_eq!(
+                    workbench.title_bar.bounds().height(),
+                    workbench.style.title_bar_height
+                );
+                let run = workbench.exclusive_body.as_ref().unwrap().bounds();
+                let auxiliary = workbench.region_bounds(region);
+                assert!(
+                    run.width() > 0.
+                        && run.height() > 0.
+                        && auxiliary.width() > 0.
+                        && auxiliary.height() > 0.
+                );
+                let placement = match region {
+                    WorkbenchRegion::Panel => panel,
+                    WorkbenchRegion::PrimarySideBar => {
+                        if side == WorkbenchSide::Left {
+                            WorkbenchPanelPosition::Left
+                        } else {
+                            WorkbenchPanelPosition::Right
+                        }
+                    }
+                    _ => {
+                        if side == WorkbenchSide::Left {
+                            WorkbenchPanelPosition::Right
+                        } else {
+                            WorkbenchPanelPosition::Left
+                        }
+                    }
+                };
+                match placement {
+                    WorkbenchPanelPosition::Bottom => assert!(run.max.y < auxiliary.min.y),
+                    WorkbenchPanelPosition::Left => assert!(auxiliary.max.x < run.min.x),
+                    WorkbenchPanelPosition::Right => assert!(run.max.x < auxiliary.min.x),
+                }
+                assert_eq!(workbench.layout_state(), &before);
+                workbench.set_exclusive_body(None);
+                workbench.layout(Vec2::ZERO, size);
+                assert_eq!(workbench.title_bar.bounds().height(), 0.);
+                assert_eq!(workbench.layout_state(), &before);
+            }
+        }
+    }
+}

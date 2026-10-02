@@ -20,6 +20,11 @@ type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 /// Install two references to one UI5 resource through the production Composite
 /// helper, with a shared library code source and per-owner slot bindings.
 fn shared_children_fixture() -> (Arc<PreparedRunInput>, VariableId, ui_editor::UiPublicSlotId) {
+    shared_children_fixture_with_output(false)
+}
+fn shared_children_fixture_with_output(
+    output: bool,
+) -> (Arc<PreparedRunInput>, VariableId, ui_editor::UiPublicSlotId) {
     use blueprint_editor::library_document::{encode_library, library_asset_kind};
     use ui_editor::{
         layout_document::{LayoutDocument, UiLayoutNode},
@@ -98,6 +103,10 @@ fn shared_children_fixture() -> (Arc<PreparedRunInput>, VariableId, ui_editor::U
     edge(&mut definition, g, one, "out", add, "b");
     edge(&mut definition, g, add, "result", set, "value");
     edge(&mut definition, g, entry, "then", set, "exec");
+    if output {
+        output_handler(&mut definition, &mut ids, "ui.mount", "SHARED_UI_READY");
+        output_handler(&mut definition, &mut ids, "ui.unmount", "SHARED_UI_CLOSED");
+    }
     let library = BlueprintLibraryDocument {
         schema_version: 4,
         definition: definition.clone(),
@@ -268,6 +277,145 @@ fn shared_children_fixture() -> (Arc<PreparedRunInput>, VariableId, ui_editor::U
     });
     let prepared = prepare_run(frozen, &blueprint::builtin_operation_specs()).unwrap();
     (Arc::new(prepared), variable, public_slot)
+}
+
+#[test]
+fn formal_shared_ui_output_keeps_host_assets_and_library_source_after_stop() {
+    use crate::output_service::OutputOrigin;
+    use blueprint::RuntimeMessageChannel;
+
+    let (input, _, public_slot) = shared_children_fixture_with_output(true);
+    let library_source = input.programs.values().next().unwrap().owner;
+    let ui = RuntimeUiHost::new(
+        input.clone(),
+        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        eui::Theme::default(),
+    );
+    let mut host = ApplicationRuntimeHost::new(input.clone(), ui).unwrap();
+    let mut run = ApplicationRun::start(input, &mut host).unwrap();
+    let host_assets = run
+        .session()
+        .observe_owners()
+        .into_iter()
+        .filter(|owner| owner.parent == Some(run.root_owner()))
+        .map(|owner| {
+            let resource = run
+                .session()
+                .public_slot(owner.handle, public_slot.into_raw())
+                .unwrap()
+                .resource;
+            (owner.handle, db::AssetId::from_raw(resource.resource))
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(host_assets.len(), 2);
+    assert_ne!(host_assets.values().next(), host_assets.values().nth(1));
+    settle(&mut run, &mut host);
+    assert!(run.observe().diagnostics.is_empty());
+    // Both startup output and cleanup output remain queued until the owners retire.
+    run.stop(&mut host);
+    assert!(run.session().observe_owners().is_empty());
+    assert!(host.owner_metadata().is_empty());
+    assert!(run.observe().diagnostics.is_empty());
+    let outputs = host.take_outputs();
+    assert_eq!(outputs.len(), 4);
+    for (owner, asset) in host_assets {
+        let display_name = run
+            .frozen_input()
+            .assets
+            .values()
+            .find(|frozen| frozen.key.asset == asset)
+            .unwrap()
+            .path
+            .as_str()
+            .rsplit('/')
+            .next()
+            .unwrap();
+        let messages = outputs
+            .iter()
+            .filter(|output| output.message.scope.owner == owner)
+            .collect::<Vec<_>>();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].message.text, "SHARED_UI_READY");
+        assert_eq!(messages[1].message.text, "SHARED_UI_CLOSED");
+        for output in messages {
+            assert_eq!(output.message.channel, RuntimeMessageChannel::Console);
+            assert_eq!(output.origin.origin, OutputOrigin::Ui);
+            assert_eq!(output.origin.asset, Some(asset));
+            assert_eq!(output.origin.display_name, display_name);
+            assert_eq!(output.message.source.owner, library_source);
+            assert_ne!(output.message.source.owner.resource, asset.into_raw());
+        }
+    }
+    assert!(host.take_outputs().is_empty());
+}
+
+#[test]
+fn formal_shared_ui_output_budget_counts_origin_and_rejects_batch_atomically() {
+    use crate::application_runtime_host::RuntimeOutput;
+    use cell_runtime::HostDispatcher;
+
+    let (input, _, _) = shared_children_fixture_with_output(true);
+    let ui = RuntimeUiHost::new(
+        input.clone(),
+        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        eui::Theme::default(),
+    );
+    let mut host = ApplicationRuntimeHost::new(input.clone(), ui).unwrap();
+    let mut run = ApplicationRun::start(input, &mut host).unwrap();
+    settle(&mut run, &mut host);
+    assert!(run.observe().diagnostics.is_empty());
+    let sample = host.take_outputs().into_iter().next().unwrap();
+    assert!(host.messages.is_empty());
+    assert_eq!(host.message_bytes, 0);
+    assert!(
+        host.owner_metadata()
+            .iter()
+            .any(|(owner, _, _)| *owner == sample.scope.owner)
+    );
+
+    let scope = sample.message.scope;
+    let call = sample.message.call.clone();
+    let mut oversized = sample.message.clone();
+    let metadata_bytes = oversized.byte_len() - oversized.text.len();
+    oversized.text = "x".repeat(1024 * 1024 - metadata_bytes);
+    assert_eq!(oversized.byte_len(), 1024 * 1024);
+    oversized.validate().unwrap();
+    // The protocol payload fits; the retained envelope and source name make it
+    // exceed the application queue's budget.
+    assert!(
+        host.publish_messages(&scope, &call, vec![oversized.clone()])
+            .is_err()
+    );
+    assert!(host.messages.is_empty());
+    assert_eq!(host.message_bytes, 0);
+    // A preceding small message must not be retained from a rejected batch.
+    assert!(
+        host.publish_messages(&scope, &call, vec![sample.message.clone(), oversized])
+            .is_err()
+    );
+    assert!(host.messages.is_empty());
+    assert_eq!(host.message_bytes, 0);
+
+    host.publish_messages(&scope, &call, vec![sample.message.clone()])
+        .unwrap();
+    assert_eq!(host.messages.len(), 1);
+    assert_eq!(
+        host.message_bytes,
+        std::mem::size_of::<RuntimeOutput>()
+            + sample.message.byte_len()
+            + sample.origin.display_name.len()
+    );
+    let outputs = host.take_outputs();
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0].message, sample.message);
+    assert_eq!(outputs[0].origin, sample.origin);
+    assert!(host.messages.is_empty());
+    assert_eq!(host.message_bytes, 0);
+    run.stop(&mut host);
 }
 
 #[test]
@@ -664,6 +812,28 @@ fn log_handler(
     );
     edge(def, g, entry, "then", log, "exec");
     edge(def, g, text, "out", log, "value");
+}
+fn output_handler(
+    def: &mut BlueprintDefinition,
+    ids: &mut SequenceIdGenerator,
+    event_name: &str,
+    text: &str,
+) {
+    let (g, entry) = handler(def, ids, &format!("output.{event_name}"), None);
+    def.handlers.last_mut().unwrap().host_event = event_name.into();
+    let print = node(
+        def,
+        ids,
+        g,
+        NodeTemplate::PrintString,
+        NodeProperty::PrintString(PrintStringProperty {
+            text: text.into(),
+            print_to_screen: false,
+            print_to_log: true,
+            ..Default::default()
+        }),
+    );
+    edge(def, g, entry, "then", print, "exec");
 }
 struct Engine {
     doc: PrefabDocument,
@@ -1230,6 +1400,19 @@ pub(super) async fn fixture_with_mutator(
         ),
     >,
 ) -> Fixture {
+    fixture_with_mutator_and_output(mutate, false).await
+}
+async fn fixture_with_mutator_and_output(
+    mutate: Option<
+        fn(
+            &mut SceneDocument,
+            &mut ui_editor::layout_document::LayoutDocument,
+            &mut SequenceIdGenerator,
+            db::AssetId,
+        ),
+    >,
+    output: bool,
+) -> Fixture {
     let mut ids = SequenceIdGenerator::new(77_800_000);
     let project = ids.generate();
     let principal = PrincipalContext::new(ids.generate());
@@ -1240,11 +1423,36 @@ pub(super) async fn fixture_with_mutator(
         ids.generate(),
         ids.generate(),
     );
-    let engine = engine(&mut ids, prefab_id, model_id, clip_id);
+    let mut engine = engine(&mut ids, prefab_id, model_id, clip_id);
     let mut panel = panel(&mut ids, project, prefab_id, &engine);
-    let scene = lesson(
+    let mut scene = lesson(
         &mut ids, project, scene_id, prefab_id, &engine, panel_id, &panel,
     );
+    if output {
+        for (definition, ready, closed, prefix) in [
+            (
+                &mut scene.behavior.as_mut().unwrap().definition,
+                "scene.ready",
+                "scene.closed",
+                "SCENE_OUTPUT",
+            ),
+            (
+                &mut engine.doc.scene.behavior.as_mut().unwrap().definition,
+                "prefab.ready",
+                "prefab.closed",
+                "PREFAB_OUTPUT",
+            ),
+            (
+                &mut panel.doc.behavior.as_mut().unwrap().definition,
+                "ui.mount",
+                "ui.unmount",
+                "UI_OUTPUT",
+            ),
+        ] {
+            output_handler(definition, &mut ids, ready, &format!("{prefix}_READY"));
+            output_handler(definition, &mut ids, closed, &format!("{prefix}_CLOSED"));
+        }
+    }
     let (model, geometry) = tiny_model();
     let model_doc = AssetDocument::new(AssetData::Model(model));
     let clip_doc = AssetDocument::new(AssetData::Animation(AnimationAsset {
@@ -1920,6 +2128,105 @@ fn click(
     }
     settle(run, host);
 }
+#[test]
+fn formal_scene_prefab_and_ui_output_keeps_host_origins_after_stop() {
+    use crate::output_service::OutputOrigin;
+    use blueprint::RuntimeMessageChannel;
+    use cell_runtime::OwnerKind;
+
+    pollster::block_on(async {
+        let fixture = fixture_with_mutator_and_output(None, true).await;
+        let asset_of_kind = |kind: db::AssetKind| {
+            fixture
+                .prepared
+                .frozen
+                .assets
+                .values()
+                .find(|asset| asset.kind == kind)
+                .unwrap()
+                .key
+                .asset
+        };
+        let scene_asset = asset_of_kind(db::AssetKind::Scene);
+        let prefab_asset = asset_of_kind(db::AssetKind::Prefab);
+        let ui_asset = asset_of_kind(db::AssetKind::Custom("ui".into()));
+        let ui = RuntimeUiHost::new(
+            fixture.prepared.clone(),
+            Arc::new(eui::WidgetFactoryRegistry::default()),
+            eui::FontAtlas::default_shared(),
+            eui::UiTextureAtlas::default_shared(),
+            eui::Theme::default(),
+        );
+        let mut host = ApplicationRuntimeHost::new(fixture.prepared.clone(), ui).unwrap();
+        for region in ["left", "right"] {
+            host.set_region_size(region, math::Vec2::new(400., 400.))
+                .unwrap();
+        }
+        let mut run = ApplicationRun::start(fixture.prepared, &mut host).unwrap();
+        settle(&mut run, &mut host);
+        assert!(run.observe().diagnostics.is_empty());
+        let owners = run.session().observe_owners();
+        for (kind, expected) in [
+            (OwnerKind::Scene, 1),
+            (OwnerKind::Prefab, 2),
+            (OwnerKind::Ui, 2),
+        ] {
+            assert_eq!(
+                owners.iter().filter(|owner| owner.kind == kind).count(),
+                expected
+            );
+        }
+        let host_assets = owners
+            .into_iter()
+            .filter_map(|owner| {
+                let expected = match owner.kind {
+                    OwnerKind::Application => return None,
+                    OwnerKind::Scene => (OutputOrigin::Scene, scene_asset, "SCENE_OUTPUT"),
+                    OwnerKind::Prefab => (OutputOrigin::Scene, prefab_asset, "PREFAB_OUTPUT"),
+                    OwnerKind::Ui => (OutputOrigin::Ui, ui_asset, "UI_OUTPUT"),
+                };
+                Some((owner.handle, expected))
+            })
+            .collect::<BTreeMap<_, _>>();
+        // Drain only after closing: static Prefab records and their parent Scene
+        // state have both gone away, including the records that produced cleanup output.
+        run.stop(&mut host);
+        assert!(run.session().observe_owners().is_empty());
+        assert!(host.owner_metadata().is_empty());
+        assert!(run.observe().diagnostics.is_empty());
+        let outputs = host.take_outputs();
+        assert_eq!(outputs.len(), 10);
+        for (owner, (origin, asset, prefix)) in host_assets {
+            let display_name = run
+                .frozen_input()
+                .assets
+                .values()
+                .find(|frozen| frozen.key.asset == asset)
+                .unwrap()
+                .path
+                .as_str()
+                .rsplit('/')
+                .next()
+                .unwrap();
+            let messages = outputs
+                .iter()
+                .filter(|output| output.message.scope.owner == owner)
+                .collect::<Vec<_>>();
+            assert_eq!(messages.len(), 2, "{prefix}");
+            assert_eq!(messages[0].message.text, format!("{prefix}_READY"));
+            assert_eq!(messages[1].message.text, format!("{prefix}_CLOSED"));
+            for output in messages {
+                assert_eq!(output.message.channel, RuntimeMessageChannel::Console);
+                assert_eq!(output.origin.origin, origin);
+                assert_eq!(output.origin.asset, Some(asset));
+                assert_eq!(output.origin.display_name, display_name);
+                assert_eq!(output.message.source.owner.resource, asset.into_raw());
+            }
+        }
+        assert!(host.take_outputs().is_empty());
+    });
+}
+
 #[test]
 fn formal_scene_ready_ui_public_calls_control_two_engine_instances_and_preserve_author_head() {
     pollster::block_on(async {

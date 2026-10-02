@@ -386,6 +386,8 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
                 UiInputKey::ArrowDown => Some(UiKey::ArrowDown),
                 UiInputKey::Home => Some(UiKey::Home),
                 UiInputKey::End => Some(UiKey::End),
+                UiInputKey::PageUp => Some(UiKey::PageUp),
+                UiInputKey::PageDown => Some(UiKey::PageDown),
                 UiInputKey::F2 | UiInputKey::Character(_) => return None,
             };
             if let Some(key) = key {

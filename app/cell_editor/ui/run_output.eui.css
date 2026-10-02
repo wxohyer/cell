@@ -1,5 +1,5 @@
 .run-output-panel { background: token(color.surface); }
 .run-output-status { font-size: 12; color: token(color.text); padding: 0; }
 .run-output-count { font-size: 11; color: token(color.muted); padding: 0; }
-.run-output-clear { min-height: 26; padding: 3 10; font-size: 12; }
-.run-output-text { font-size: 12; padding: 8; background: token(color.field); color: token(color.text); border-color: token(color.border); border-width: 1; corner-radius: 3; }
+.run-output-action { min-height: 24; padding: 3 8; font-size: 12; }
+.run-output-log { row-height: 24; message-font-size: 12; }

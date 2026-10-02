@@ -48,6 +48,7 @@
               <MenuItem key="view.scene-hierarchy" icon-ref="cell/editor/scene-hierarchy" label="场景层级"/>
               <MenuItem key="view.ui-hierarchy" icon-ref="cell/editor/ui-hierarchy" label="UI 层级"/>
               <MenuItem key="view.blueprint-hierarchy" icon-ref="cell/editor/blueprint-hierarchy" label="蓝图层级"/>
+              <MenuItem key="view.output-console" icon-ref="cell/widgets/label" label="输出控制台"/>
             </SubMenu>
             <SubMenu key="menu.help" label="帮助">
               <MenuItem key="help.documentation" icon-ref="cell/status/info" label="Cell 文档"/>

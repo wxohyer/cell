@@ -68,7 +68,6 @@ impl CellEditor {
     fn publish_application_start_failure(&mut self, sequence: u64, error: String) {
         let error = super::automation_runtime::bounded_start_diagnostic(&error);
         self.run_output.fail(&error);
-        self.show_run_output();
         let label = if self.ui_behavior_test_asset().is_some() {
             "界面测试"
         } else {
@@ -300,6 +299,46 @@ impl CellEditor {
                 })
             });
         self.application_run_ui.next_sequence = sequence;
+        let asset = match purpose {
+            RunPurpose::UiTest(asset) | RunPurpose::ScenePreview(asset) => Some(asset),
+            RunPurpose::EventOnce(context) => Some(context.asset),
+            RunPurpose::Project => None,
+        };
+        // This metadata is already authorized and cached by the controller. A graph
+        // can belong to UI/Scene/Prefab even though its code is a Blueprint graph.
+        let document = self
+            .project_controller
+            .document_catalog()
+            .ok()
+            .and_then(|catalog| catalog.into_iter().find(|(id, _, _)| Some(*id) == asset));
+        let source_kind = document.as_ref().map(|(_, _, kind)| *kind).or_else(|| {
+            self.project_controller
+                .active_document()
+                .filter(|(id, _)| Some(*id) == asset)
+                .map(|(_, kind)| kind)
+        });
+        let name = document
+            .map(|(_, name, _)| name)
+            .unwrap_or_else(|| "运行准备".into());
+        let origin = match purpose {
+            RunPurpose::UiTest(_) => crate::output_service::OutputOrigin::Ui,
+            RunPurpose::ScenePreview(_) => crate::output_service::OutputOrigin::Scene,
+            RunPurpose::EventOnce(_) => match source_kind {
+                Some(EditorKind::Ui) => crate::output_service::OutputOrigin::Ui,
+                Some(EditorKind::Scene | EditorKind::Prefab) => {
+                    crate::output_service::OutputOrigin::Scene
+                }
+                Some(EditorKind::Blueprint) => crate::output_service::OutputOrigin::Blueprint,
+                _ => crate::output_service::OutputOrigin::Application,
+            },
+            RunPurpose::Project => crate::output_service::OutputOrigin::Application,
+        };
+        self.run_output
+            .set_preparation_source(crate::output_service::OutputSource {
+                origin,
+                asset,
+                display_name: name,
+            });
         self.application_run_ui.purpose = purpose;
         self.application_run_ui.diagnostic_cursor = 0;
         self.application_run_ui.scene_preview = scene_preview;
@@ -489,7 +528,8 @@ impl CellEditor {
         }
         if let Some(mut live) = self.application_run_ui.shared.borrow_mut().take() {
             live.run.stop(&mut live.host);
-            self.run_output.push_messages(&live.host.take_messages());
+            self.run_output
+                .push_legacy_messages(&live.host.take_outputs());
             append_run_diagnostics(
                 &mut self.run_output,
                 &live.run.observe(),
@@ -1088,6 +1128,8 @@ impl CellEditor {
                 }
             )
         };
+        self.run_output
+            .register_runtime_sources(run_id, &input.frozen);
         self.run_output.begin(run_id, &label);
         *self.application_run_ui.shared.borrow_mut() = Some(LiveApplicationUi {
             run,

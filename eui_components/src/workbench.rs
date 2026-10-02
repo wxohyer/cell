@@ -495,6 +495,8 @@ pub struct Workbench {
     overlay: Option<WidgetRef>,
     modal: Option<WidgetRef>,
     exclusive_body: Option<WidgetRef>,
+    /// Transient runtime attachment; never part of the persisted Dock layout.
+    exclusive_auxiliary_region: Option<WorkbenchRegion>,
     geometry: WorkbenchGeometry,
     splitters: Vec<WorkbenchSplitter>,
     hovered_splitter: Option<SplitterKind>,
@@ -589,6 +591,7 @@ impl Workbench {
             overlay: None,
             modal: None,
             exclusive_body: None,
+            exclusive_auxiliary_region: None,
             geometry: WorkbenchGeometry::default(),
             splitters: Vec::new(),
             hovered_splitter: None,
@@ -616,8 +619,8 @@ impl Workbench {
     }
 
     /// Temporarily owns all space below the title bar without replacing editor state.
-    /// Covered widgets remain discoverable through visit_all_children for authoritative updates,
-    /// but do not participate in layout, paint, input, accessibility or animation traversal.
+    /// Covered widgets remain discoverable through visit_all_children for authoritative updates.
+    /// Only the title, runtime body and explicitly opted-in auxiliary region stay active.
     pub fn set_exclusive_body(&mut self, body: Option<WidgetRef>) -> Option<WidgetRef> {
         self.clear_competing_drag_interactions();
         self.cancel_side_bar_view_interactions();
@@ -632,7 +635,150 @@ impl Workbench {
         {
             activity.cancel_drag();
         }
+        if body.is_none() {
+            self.exclusive_auxiliary_region = None;
+        }
+        self.dirty = true;
+        self.layout_dirty = true;
         std::mem::replace(&mut self.exclusive_body, body)
+    }
+
+    /// Opt one existing auxiliary region into an exclusive runtime. The caller
+    /// selects its intended view; covered editor regions stay outside the active tree.
+    /// Use the ordinary structural UiScene mutation path, since traversal changes.
+    pub fn set_exclusive_auxiliary_region(&mut self, region: Option<WorkbenchRegion>) -> bool {
+        if region.is_some_and(|region| {
+            !matches!(
+                region,
+                WorkbenchRegion::PrimarySideBar
+                    | WorkbenchRegion::SecondarySideBar
+                    | WorkbenchRegion::Panel
+            )
+        }) {
+            return false;
+        }
+        if self.exclusive_auxiliary_region == region {
+            return false;
+        }
+        self.clear_competing_drag_interactions();
+        self.cancel_side_bar_view_interactions();
+        self.exclusive_auxiliary_region = region;
+        self.dirty = true;
+        self.layout_dirty = true;
+        true
+    }
+    pub fn exclusive_auxiliary_region(&self) -> Option<WorkbenchRegion> {
+        self.exclusive_auxiliary_region
+    }
+
+    fn visible_exclusive_auxiliary(&self) -> Option<WorkbenchRegion> {
+        self.exclusive_auxiliary_region
+            .filter(|region| match region {
+                WorkbenchRegion::PrimarySideBar => self.layout_state.primary_side_bar_visible,
+                WorkbenchRegion::SecondarySideBar => self.layout_state.secondary_side_bar_visible,
+                WorkbenchRegion::Panel => self.layout_state.panel_visible,
+                _ => false,
+            })
+    }
+    fn exclusive_auxiliary_widget(&self, region: WorkbenchRegion) -> &dyn Widget {
+        match region {
+            WorkbenchRegion::PrimarySideBar => self.primary_side_bar.as_ref(),
+            WorkbenchRegion::SecondarySideBar => self.secondary_side_bar.as_ref(),
+            WorkbenchRegion::Panel => self.panel.as_ref(),
+            _ => unreachable!("validated auxiliary region"),
+        }
+    }
+    fn exclusive_auxiliary_widget_mut(&mut self, region: WorkbenchRegion) -> &mut dyn Widget {
+        match region {
+            WorkbenchRegion::PrimarySideBar => self.primary_side_bar.as_mut(),
+            WorkbenchRegion::SecondarySideBar => self.secondary_side_bar.as_mut(),
+            WorkbenchRegion::Panel => self.panel.as_mut(),
+            _ => unreachable!("validated auxiliary region"),
+        }
+    }
+
+    fn arrange_exclusive_content(&mut self, content: Rect) -> Rect {
+        let Some(region) = self.visible_exclusive_auxiliary() else {
+            self.geometry.editor = content;
+            return content;
+        };
+        let (position, requested) = match region {
+            WorkbenchRegion::Panel => (
+                self.layout_state.panel_position,
+                self.layout_state
+                    .panel_size
+                    .clamp(self.style.panel_min_size, self.style.panel_max_size),
+            ),
+            WorkbenchRegion::PrimarySideBar => (
+                match self.layout_state.primary_side {
+                    WorkbenchSide::Left => WorkbenchPanelPosition::Left,
+                    WorkbenchSide::Right => WorkbenchPanelPosition::Right,
+                },
+                self.layout_state
+                    .primary_side_bar_size
+                    .clamp(self.style.primary_min_size, self.style.primary_max_size),
+            ),
+            WorkbenchRegion::SecondarySideBar => (
+                match self.layout_state.primary_side.opposite() {
+                    WorkbenchSide::Left => WorkbenchPanelPosition::Left,
+                    WorkbenchSide::Right => WorkbenchPanelPosition::Right,
+                },
+                self.layout_state
+                    .secondary_side_bar_size
+                    .clamp(self.style.secondary_min_size, self.style.secondary_max_size),
+            ),
+            _ => unreachable!("validated auxiliary region"),
+        };
+        let vertical = position == WorkbenchPanelPosition::Bottom;
+        let available = if vertical {
+            content.height()
+        } else {
+            content.width()
+        };
+        let runtime_min = if vertical {
+            self.style.editor_min_height
+        } else {
+            self.style.editor_min_width
+        };
+        let size = requested.min((available - runtime_min - self.style.splitter_size).max(0.));
+        let gap = if size > 0. {
+            self.style.splitter_size.min((available - size).max(0.))
+        } else {
+            0.
+        };
+        let (runtime, auxiliary) = match position {
+            WorkbenchPanelPosition::Bottom => (
+                Rect::from_min_max(
+                    content.min,
+                    Vec2::new(content.max.x, content.max.y - size - gap),
+                ),
+                rect_xywh(content.min.x, content.max.y - size, content.width(), size),
+            ),
+            WorkbenchPanelPosition::Left => (
+                Rect::from_min_max(
+                    Vec2::new(content.min.x + size + gap, content.min.y),
+                    content.max,
+                ),
+                rect_xywh(content.min.x, content.min.y, size, content.height()),
+            ),
+            WorkbenchPanelPosition::Right => (
+                Rect::from_min_max(
+                    content.min,
+                    Vec2::new(content.max.x - size - gap, content.max.y),
+                ),
+                rect_xywh(content.max.x - size, content.min.y, size, content.height()),
+            ),
+        };
+        self.geometry.editor = runtime;
+        match region {
+            WorkbenchRegion::PrimarySideBar => self.geometry.primary_side_bar = auxiliary,
+            WorkbenchRegion::SecondarySideBar => self.geometry.secondary_side_bar = auxiliary,
+            WorkbenchRegion::Panel => self.geometry.panel = auxiliary,
+            _ => unreachable!(),
+        }
+        self.exclusive_auxiliary_widget_mut(region)
+            .layout(auxiliary.min, auxiliary.size());
+        runtime
     }
 
     pub fn has_exclusive_body(&self) -> bool {
@@ -966,6 +1112,12 @@ impl Workbench {
         if let Some(body) = &self.exclusive_body {
             visitor(&self.title_bar);
             visitor(body.as_ref());
+            if let Some(region) = self.visible_exclusive_auxiliary() {
+                let bounds = self.region_bounds(region);
+                if bounds.width() > 0. && bounds.height() > 0. {
+                    visitor(self.exclusive_auxiliary_widget(region));
+                }
+            }
             return;
         }
         self.all_children(visitor);
@@ -993,9 +1145,16 @@ impl Workbench {
     }
 
     fn children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        if let Some(body) = &mut self.exclusive_body {
+        if self.exclusive_body.is_some() {
+            let auxiliary = self.visible_exclusive_auxiliary().filter(|region| {
+                let bounds = self.region_bounds(*region);
+                bounds.width() > 0. && bounds.height() > 0.
+            });
             visitor(&mut self.title_bar);
-            visitor(body.as_mut());
+            visitor(self.exclusive_body.as_mut().unwrap().as_mut());
+            if let Some(region) = auxiliary {
+                visitor(self.exclusive_auxiliary_widget_mut(region));
+            }
             return;
         }
         self.all_children_mut(visitor);
@@ -1052,16 +1211,22 @@ impl Widget for Workbench {
             self.dirty = true;
             self.layout_dirty = true;
         }
-        if let Some(body) = &mut self.exclusive_body {
+        if self.exclusive_body.is_some() {
             // Runtime chrome keeps the title bar even when the covered panel was maximized.
             let title_height = self.style.title_bar_height.min(max_size.y.max(0.));
             self.geometry.title_bar = rect_xywh(origin.x, origin.y, max_size.x, title_height);
             self.title_bar
                 .layout(self.geometry.title_bar.min, self.geometry.title_bar.size());
-            body.layout(
-                origin + Vec2::new(0., title_height),
-                Vec2::new(max_size.x, (max_size.y - title_height).max(0.)),
-            );
+            let title = self.geometry.title_bar;
+            self.geometry = WorkbenchGeometry::default();
+            self.geometry.title_bar = title;
+            let content =
+                Rect::from_min_max(origin + Vec2::new(0., title_height), origin + max_size);
+            let runtime = self.arrange_exclusive_content(content);
+            self.exclusive_body
+                .as_mut()
+                .unwrap()
+                .layout(runtime.min, runtime.size());
             return;
         }
         self.normalize_layout_state();
@@ -1151,8 +1316,20 @@ impl Widget for Workbench {
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
         if let Some(body) = &self.exclusive_body {
-            renderer.render_widget(&self.title_bar);
             renderer.render_widget(body.as_ref());
+            if let Some(region) = self.visible_exclusive_auxiliary() {
+                let bounds = self.region_bounds(region);
+                if bounds.width() > 0. && bounds.height() > 0. {
+                    let color = if region == WorkbenchRegion::Panel {
+                        self.style.panel_background
+                    } else {
+                        self.style.side_bar_background
+                    };
+                    renderer.draw_rect(bounds, Some(color), None);
+                    renderer.render_widget(self.exclusive_auxiliary_widget(region));
+                }
+            }
+            renderer.render_widget(&self.title_bar);
             return;
         }
         for (rect, color) in [(self.geometry.activity_bar, self.style.activity_background)] {

@@ -19,6 +19,8 @@ pub enum UiKey {
     ArrowDown,
     Home,
     End,
+    PageUp,
+    PageDown,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

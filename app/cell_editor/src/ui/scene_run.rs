@@ -406,6 +406,26 @@ impl CellEditor {
             return None;
         }
         for action in &frame.actions {
+            if self.run_output.handle_action(action) {
+                self.run_output.sync(&mut self.declarative);
+                continue;
+            }
+            let command =
+                if action.source == self.ids.title_menu && action.kind == UiActionKind::Activated {
+                    if let UiActionValue::Text(command) = &action.value {
+                        Some(command.as_str())
+                    } else {
+                        None
+                    }
+                } else if action.kind == UiActionKind::Activated {
+                    self.declarative.command_for(action.source)
+                } else {
+                    None
+                };
+            if command == Some("view.output-console") {
+                self.toggle_output_console();
+                continue;
+            }
             self.handle_editor_titlebar_action(action);
             if let Some(id) = self.scene_run.viewport {
                 if let Some(nav) = ImageViewportAction::from_ui(action, id) {

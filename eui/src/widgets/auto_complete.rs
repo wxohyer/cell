@@ -750,7 +750,9 @@ impl Widget for AutoComplete {
                     | UiKey::ArrowLeft
                     | UiKey::ArrowRight
                     | UiKey::Home
-                    | UiKey::End => {}
+                    | UiKey::End
+                    | UiKey::PageUp
+                    | UiKey::PageDown => {}
                 }
             }
             UiEventKind::Pointer(pointer) => {

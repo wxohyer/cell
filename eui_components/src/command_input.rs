@@ -315,7 +315,9 @@ impl Widget for CommandInput {
                 | UiKey::ArrowLeft
                 | UiKey::ArrowRight
                 | UiKey::Home
-                | UiKey::End => {}
+                | UiKey::End
+                | UiKey::PageUp
+                | UiKey::PageDown => {}
             },
             UiEventKind::Pointer(_)
             | UiEventKind::Wheel(_)

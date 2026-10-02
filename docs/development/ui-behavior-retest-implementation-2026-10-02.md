@@ -29,7 +29,7 @@
 | 阶段 | 本轮状态 | 覆盖用例 |
 | --- | --- | --- |
 | P0 当前事实、资料、隔离与决策 | 已完成源码核对；真实新基线复现待记录 | 缺口索引 |
-| P1 结构化输出与 LogView | 实施中 | T09–T13 |
+| P1 结构化输出与 LogView | 阶段编译与回归通过；GUI/协议在 P7 汇总 | T09–T13 |
 | P2 浮窗、遮罩、输入与清理 | 实施中 | T01–T05 |
 | P3 单次上下文与打印路由 | 实施中 | T06–T08、T20–T21 |
 | P4 当前变量面板 | 实施中 | T14–T15 |
@@ -44,3 +44,26 @@ P0 已完成三份需求资料读取、计划正文一致性核对、基线与�
 依赖顺序采用 P1 → P4 → P5 → P6 → P2 → P3 → P7，每阶段独立验证并提交。Native/Web 实际 GUI 与协议采集在 P7 记录。
 
 实施中。每项填写实际命令、版本、结果、原始日志与未执行原因。上一轮记录保留在[持续测试实施记录](ui-behavior-testing-implementation-2026-10-02.md)，不冒充本轮通过。
+
+
+### P1 结构化输出
+
+独立阶段源仅包含 C。按冻结宿主资产记录 UI/Scene/Prefab/Blueprint 来源，代码位置保持
+原 Library 身份；Host 入队时冻结来源，停机后待显示记录仍可定位。同名资源、不同 Run
+及 Owner generation 在行头区分。记录上限 16384 条 / 32 MiB，队列上限 16384 条 /
+16 MiB，单条正文 16 KiB，每帧最多收集 256 条；超限、截断、淘汰与错误丢弃均有计数。
+
+阶段验证：`cargo test --locked -p cell_editor --lib --no-run` 通过；输出相关 17 项、LogView
+17 项、独占正文辅助区 4 项通过。独立源内容与暂存文件逐字节比较一致。
+[编译](evidence/ui-behavior-retest-2026-10-02/p1-build.txt)、
+[输出回归](evidence/ui-behavior-retest-2026-10-02/p1-output.txt)、
+[LogView 回归](evidence/ui-behavior-retest-2026-10-02/p1-logview.txt)、
+[辅助区回归](evidence/ui-behavior-retest-2026-10-02/p1-exclusive.txt)、
+[源码哈希](evidence/ui-behavior-retest-2026-10-02/p1-sources.json)。
+
+10000 条实际绘制范围为首部 0..12、中段 4993..5007、尾部 9988..10000；固定控件 3 个，
+无逐行 Widget。UTF-8 缓存 286670 字节，持续替换后 294000 字节；这些是逻辑负载与缓存
+计数，不作为进程 RSS 或帧率承诺。Native 协议/实际界面证据在 P7 一并记录。
+
+P1/P2 暂由 `push_legacy_messages` 维持旧 UI 试跑 Screen → Output 的已有展示；正式
+Console 接口仍只收 Console。P3 接通独立 Screen 路由后移除这一过渡方法和测试。

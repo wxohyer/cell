@@ -428,6 +428,9 @@ impl RuntimeUiHost {
     pub fn behavior_instance(&self, owner: OwnerHandle) -> Result<Option<InstanceHandle>> {
         Ok(self.record(owner)?.instance)
     }
+    pub(crate) fn owner_asset(&self, owner: OwnerHandle) -> Result<FrozenAssetKey> {
+        Ok(self.record(owner)?.key)
+    }
     pub fn widget_handle(&self, owner: OwnerHandle, node: UiNodeId) -> Result<RuntimeObjectHandle> {
         self.record(owner)?
             .objects

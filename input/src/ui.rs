@@ -39,6 +39,8 @@ pub enum UiInputKey {
     ArrowDown,
     Home,
     End,
+    PageUp,
+    PageDown,
     Character(String),
 }
 
@@ -569,6 +571,8 @@ impl UiInputCollector {
             UiInputKey::ArrowDown => NamedKey::ArrowDown,
             UiInputKey::Home => NamedKey::Home,
             UiInputKey::End => NamedKey::End,
+            UiInputKey::PageUp => NamedKey::PageUp,
+            UiInputKey::PageDown => NamedKey::PageDown,
             UiInputKey::Character(_) => {
                 self.emit(UiInputEventKind::Key {
                     key,
@@ -777,6 +781,8 @@ fn ui_key(key: &Key) -> Option<UiInputKey> {
         Key::Named(NamedKey::ArrowDown) => UiInputKey::ArrowDown,
         Key::Named(NamedKey::Home) => UiInputKey::Home,
         Key::Named(NamedKey::End) => UiInputKey::End,
+        Key::Named(NamedKey::PageUp) => UiInputKey::PageUp,
+        Key::Named(NamedKey::PageDown) => UiInputKey::PageDown,
         Key::Character(value) => UiInputKey::Character(value.to_string()),
         _ => return None,
     })
@@ -785,6 +791,47 @@ fn ui_key(key: &Key) -> Option<UiInputKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_and_injected_paging_keys_share_normalized_identity_and_order() {
+        assert_eq!(
+            ui_key(&Key::Named(NamedKey::PageUp)),
+            Some(UiInputKey::PageUp)
+        );
+        assert_eq!(
+            ui_key(&Key::Named(NamedKey::PageDown)),
+            Some(UiInputKey::PageDown)
+        );
+        let mut collector = UiInputCollector::default();
+        collector.named_key_pressed(NamedKey::PageUp);
+        collector.key_input(UiInputKey::PageDown, true, true);
+        collector.key_input(UiInputKey::PageDown, false, false);
+        let frame = collector.next_frame(None);
+        assert_eq!(
+            frame
+                .events()
+                .iter()
+                .map(|event| event.kind.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                UiInputEventKind::Key {
+                    key: UiInputKey::PageUp,
+                    pressed: true,
+                    repeat: false
+                },
+                UiInputEventKind::Key {
+                    key: UiInputKey::PageDown,
+                    pressed: true,
+                    repeat: true
+                },
+                UiInputEventKind::Key {
+                    key: UiInputKey::PageDown,
+                    pressed: false,
+                    repeat: false
+                },
+            ]
+        );
+    }
 
     #[test]
     fn events_keep_arrival_order_and_event_time_context() {

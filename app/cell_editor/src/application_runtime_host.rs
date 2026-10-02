@@ -4,7 +4,8 @@ use crate::{
     application_run::{
         ApplicationHost, prepare_runtime_instance, prepare_runtime_instance_with_overrides,
     },
-    run_compile::PreparedRunInput,
+    output_service::{OutputOrigin, OutputSource},
+    run_compile::{PreparedRunInput, RunEntryKind},
     run_input::FrozenRunAsset,
     runtime_scene_host::{RuntimeSceneHost, TaskKind},
     runtime_ui_host::{RuntimeUiHost, RuntimeUiPlan},
@@ -17,13 +18,27 @@ use std::{
     sync::Arc,
 };
 
+/// Host identity is captured while the owner is alive; `message.source` remains
+/// the frozen code location, which can belong to a shared Blueprint Library.
+#[derive(Clone, Debug)]
+pub(crate) struct RuntimeOutput {
+    pub message: RuntimeMessage,
+    pub origin: OutputSource,
+}
+impl Deref for RuntimeOutput {
+    type Target = RuntimeMessage;
+    fn deref(&self) -> &Self::Target {
+        &self.message
+    }
+}
+
 pub(crate) struct ApplicationRuntimeHost {
     input: Arc<PreparedRunInput>,
     pub(crate) scene_preview: bool,
     ui: RuntimeUiHost,
     pub(crate) scene_host: RuntimeSceneHost,
     owners: BTreeMap<OwnerHandle, (OwnerKind, Option<OwnerHandle>)>,
-    messages: std::collections::VecDeque<RuntimeMessage>,
+    messages: std::collections::VecDeque<RuntimeOutput>,
     message_bytes: usize,
 }
 impl Deref for ApplicationRuntimeHost {
@@ -58,9 +73,47 @@ impl ApplicationRuntimeHost {
     pub(crate) fn pending_len(&self) -> usize {
         self.ui.pending_len() + self.scene_host.pending_len()
     }
-    pub(crate) fn take_messages(&mut self) -> Vec<RuntimeMessage> {
+    pub(crate) fn take_outputs(&mut self) -> Vec<RuntimeOutput> {
         self.message_bytes = 0;
         self.messages.drain(..).collect()
+    }
+    fn output_source(&self, owner: OwnerHandle) -> Result<OutputSource, String> {
+        let (kind, _) = self.owners.get(&owner).ok_or("运行输出 Owner 已失效")?;
+        let (key, origin) = match kind {
+            OwnerKind::Ui => (
+                self.ui
+                    .owner_asset(owner)
+                    .map_err(|error| error.to_string())?,
+                OutputOrigin::Ui,
+            ),
+            OwnerKind::Scene | OwnerKind::Prefab => (
+                self.scene_host
+                    .owner_asset(owner)
+                    .map_err(|error| error.to_string())?,
+                OutputOrigin::Scene,
+            ),
+            OwnerKind::Application if self.input.entry == RunEntryKind::Blueprint => {
+                (self.input.frozen.root, OutputOrigin::Blueprint)
+            }
+            OwnerKind::Application => return Err("运行输出缺少资源宿主".into()),
+        };
+        let asset = self
+            .input
+            .frozen
+            .assets
+            .get(&key)
+            .ok_or("运行输出宿主不在冻结资源中")?;
+        Ok(OutputSource {
+            origin,
+            asset: Some(key.asset),
+            display_name: asset
+                .path
+                .as_str()
+                .rsplit('/')
+                .next()
+                .unwrap_or(asset.path.as_str())
+                .into(),
+        })
     }
     pub(crate) fn synchronize_gate(
         &mut self,
@@ -619,9 +672,17 @@ impl HostDispatcher for ApplicationRuntimeHost {
         call: &EffectCallId,
         messages: Vec<RuntimeMessage>,
     ) -> Result<(), String> {
+        if messages.is_empty() {
+            return Ok(());
+        }
+        let origin = self.output_source(scope.owner)?;
         let bytes = messages
             .iter()
-            .try_fold(0usize, |n, m| n.checked_add(m.byte_len()))
+            .try_fold(0usize, |n, m| {
+                n.checked_add(m.byte_len())?
+                    .checked_add(std::mem::size_of::<RuntimeOutput>())?
+                    .checked_add(origin.display_name.len())
+            })
             .ok_or("运行消息容量溢出")?;
         if self
             .messages
@@ -639,7 +700,11 @@ impl HostDispatcher for ApplicationRuntimeHost {
             return Err("运行消息超出显示预算或来源不匹配".into());
         }
         self.message_bytes += bytes;
-        self.messages.extend(messages);
+        self.messages
+            .extend(messages.into_iter().map(|message| RuntimeOutput {
+                message,
+                origin: origin.clone(),
+            }));
         Ok(())
     }
     fn task_lifetime(

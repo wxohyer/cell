@@ -237,3 +237,83 @@ fn event_once_reopening_menu_retires_previous_source() {
     assert_eq!(views.take_event_once_requests().len(), 1);
     assert!(views.take_edit_actions().is_empty());
 }
+
+#[test]
+fn widget_reference_node_menu_emits_getters_with_frozen_context_and_no_author_edit() {
+    for operation in [WidgetGetterOperation::Value, WidgetGetterOperation::Text] {
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(
+            blueprint_editor::NodeTemplate::GetBinding,
+            Vec2::new(40., 40.),
+        );
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        let context = test_context();
+        views.sync(Some(graph.clone()), None, "test".into());
+        views.set_edit_context(Some(context), false, false);
+        views.set_widget_reference_capabilities(
+            Some(context),
+            std::collections::BTreeMap::from([(node, (true, true))]),
+        );
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let position = point(&scene, node);
+        let geometry = views.canvas_geometry().unwrap();
+        pointer(
+            &mut scene,
+            position,
+            eui::PointerButton::Secondary,
+            eui::PointerEventKind::Down,
+        );
+        let index = if operation == WidgetGetterOperation::Value {
+            0
+        } else {
+            1
+        };
+        let bounds = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .event_once_menu
+            .item_bounds(index)
+            .unwrap();
+        let position = (bounds.min + bounds.max) * 0.5;
+        pointer(
+            &mut scene,
+            position,
+            eui::PointerButton::Primary,
+            eui::PointerEventKind::Down,
+        );
+        let frame = pointer(
+            &mut scene,
+            position,
+            eui::PointerButton::Primary,
+            eui::PointerEventKind::Up,
+        );
+        for action in frame.actions {
+            views.handle_action(&action);
+        }
+        assert_eq!(
+            views.take_widget_getter_requests(),
+            vec![WidgetGetterRequest {
+                context,
+                node,
+                operation,
+                geometry
+            }]
+        );
+        assert!(views.take_event_once_requests().is_empty());
+        assert!(views.take_edit_actions().is_empty());
+        assert!(Arc::ptr_eq(
+            &graph,
+            views.state.borrow().document.as_ref().unwrap()
+        ));
+    }
+}

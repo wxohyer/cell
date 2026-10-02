@@ -86,6 +86,11 @@ struct State {
     inspector_title_widget: Option<WidgetId>,
     event_once_menu: Option<EventOnceMenuLease>,
     event_once_requests: Vec<EventOnceRequest>,
+    widget_reference_context: Option<BlueprintEditContext>,
+    widget_reference_capabilities: std::collections::BTreeMap<NodeId, (bool, bool)>,
+    widget_reference_labels: std::collections::BTreeMap<NodeId, (String, bool)>,
+    widget_reference_label_context: Option<BlueprintEditContext>,
+    widget_getter_requests: Vec<WidgetGetterRequest>,
 }
 
 /// Read-only execution intent; it never enters the author edit queue.
@@ -94,6 +99,18 @@ pub struct EventOnceRequest {
     pub context: BlueprintEditContext,
     pub node: NodeId,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetGetterOperation {
+    Value,
+    Text,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WidgetGetterRequest {
+    pub context: BlueprintEditContext,
+    pub node: NodeId,
+    pub operation: WidgetGetterOperation,
+    pub geometry: CanvasGeometry,
+}
 
 #[derive(Clone, Copy)]
 struct EventOnceMenuLease {
@@ -101,6 +118,8 @@ struct EventOnceMenuLease {
     geometry: CanvasGeometry,
     menu: WidgetId,
     item: eui::MenuItemId,
+    get_value: Option<eui::MenuItemId>,
+    get_text: Option<eui::MenuItemId>,
 }
 impl EventOnceMenuLease {
     fn valid(self, state: &State) -> bool {
@@ -108,9 +127,12 @@ impl EventOnceMenuLease {
             && !state.busy
             && state.geometry == Some(self.geometry)
             && state.document.as_ref().is_some_and(|document| {
-                document
-                    .node(self.request.node)
-                    .is_some_and(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
+                document.node(self.request.node).is_some_and(|node| {
+                    node.template == blueprint_editor::NodeTemplate::BeginPlay
+                        || (node.template == blueprint_editor::NodeTemplate::GetBinding
+                            && state.widget_reference_context == Some(self.request.context)
+                            && state.widget_reference_capabilities.contains_key(&node.id))
+                })
             })
     }
 }
@@ -1551,6 +1573,48 @@ impl BlueprintViews {
     pub fn take_event_once_requests(&self) -> Vec<EventOnceRequest> {
         std::mem::take(&mut self.state.borrow_mut().event_once_requests)
     }
+    pub fn take_widget_getter_requests(&self) -> Vec<WidgetGetterRequest> {
+        std::mem::take(&mut self.state.borrow_mut().widget_getter_requests)
+    }
+    pub fn has_pending_widget_getter_requests(&self) -> bool {
+        !self.state.borrow().widget_getter_requests.is_empty()
+    }
+    pub fn set_widget_reference_capabilities(
+        &self,
+        context: Option<BlueprintEditContext>,
+        capabilities: std::collections::BTreeMap<NodeId, (bool, bool)>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        if state.widget_reference_context != context
+            || state.widget_reference_capabilities != capabilities
+        {
+            state.event_once_menu = None;
+            state.widget_getter_requests.clear();
+            state.widget_reference_context = context;
+            state.widget_reference_capabilities = capabilities;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+    /// Live names/readiness are a projection; authored titles and binding identities stay intact.
+    pub fn set_widget_reference_labels(
+        &self,
+        context: Option<BlueprintEditContext>,
+        labels: std::collections::BTreeMap<NodeId, (String, bool)>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        let labels = if context.is_some() && state.context.or(state.author_context) == context {
+            labels
+        } else {
+            Default::default()
+        };
+        if state.widget_reference_labels != labels
+            || state.widget_reference_label_context != context
+        {
+            state.widget_reference_labels = labels;
+            state.widget_reference_label_context = context;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
     /// The Host calls this when hiding the logic surface, without altering author state.
     pub fn retire_event_once_menu(&self) {
         let mut state = self.state.borrow_mut();
@@ -1575,8 +1639,36 @@ impl BlueprintViews {
                 let selected = matches!(&action.value,
                     UiActionValue::Selection { key: Some(UiSelectionKey::StableId(id)), .. }
                         if *id == lease.item);
-                if selected && lease.valid(&s) {
+                if selected
+                    && lease.valid(&s)
+                    && s.document.as_ref().is_some_and(|document| {
+                        document.node(lease.request.node).is_some_and(|node| {
+                            node.template == blueprint_editor::NodeTemplate::BeginPlay
+                        })
+                    })
+                {
                     s.event_once_requests.push(lease.request);
+                }
+                if lease.valid(&s) {
+                    let operation = match &action.value {
+                        UiActionValue::Selection {
+                            key: Some(UiSelectionKey::StableId(id)),
+                            ..
+                        } if Some(*id) == lease.get_value => Some(WidgetGetterOperation::Value),
+                        UiActionValue::Selection {
+                            key: Some(UiSelectionKey::StableId(id)),
+                            ..
+                        } if Some(*id) == lease.get_text => Some(WidgetGetterOperation::Text),
+                        _ => None,
+                    };
+                    if let Some(operation) = operation {
+                        s.widget_getter_requests.push(WidgetGetterRequest {
+                            context: lease.request.context,
+                            node: lease.request.node,
+                            operation,
+                            geometry: lease.geometry,
+                        });
+                    }
                 }
                 s.event_once_menu = None;
                 s.epoch = s.epoch.wrapping_add(1);
@@ -2281,9 +2373,48 @@ impl View {
         // Fresh IDs retire delayed actions from a previous opening, even on the same node.
         self.event_once_menu = eui::ContextMenu::themed();
         self.event_once_menu.apply_theme(&self.event_once_theme);
-        let item = self
-            .event_once_menu
-            .add_item(eui::MenuItem::new("触发此事件一次"));
+        let (item, get_value, get_text) = if self
+            .state
+            .borrow()
+            .document
+            .as_ref()
+            .and_then(|document| document.node(node))
+            .is_some_and(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
+        {
+            (
+                self.event_once_menu
+                    .add_item(eui::MenuItem::new("触发此事件一次")),
+                None,
+                None,
+            )
+        } else {
+            let (value, text) = self
+                .state
+                .borrow()
+                .widget_reference_capabilities
+                .get(&node)
+                .copied()
+                .unwrap_or_default();
+            let mut value_item = eui::MenuItem::new("获取值");
+            value_item.enabled = value;
+            let mut text_item = eui::MenuItem::new("获取文本");
+            text_item.enabled = text;
+            if self
+                .state
+                .borrow()
+                .widget_reference_labels
+                .get(&node)
+                .is_some_and(|(_, missing)| *missing)
+            {
+                value_item.label = "获取值（控件未绑定，撤销删除可恢复）".into();
+                text_item.label = "获取文本（控件未绑定，撤销删除可恢复）".into();
+            }
+            (
+                eui::MenuItemId::new_v4(),
+                value.then_some(self.event_once_menu.add_item(value_item)),
+                text.then_some(self.event_once_menu.add_item(text_item)),
+            )
+        };
         let size = self.event_once_menu.preferred_size();
         let origin = Vec2::new(
             position
@@ -2306,6 +2437,8 @@ impl View {
             geometry,
             menu: self.event_once_menu.id(),
             item,
+            get_value,
+            get_text,
         });
         state.epoch = state.epoch.wrapping_add(1);
         self.dirty = true;
@@ -3737,6 +3870,39 @@ impl Widget for View {
                         }
                         self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                     }
+                    if s.widget_reference_label_context.is_some()
+                        && s.widget_reference_label_context == s.context.or(s.author_context)
+                    {
+                        for node in &d.nodes {
+                            if let Some((label, missing)) = s.widget_reference_labels.get(&node.id)
+                            {
+                                let rect = self.node_rect(node, origin, scale);
+                                if !rects_overlap(rect, self.bounds) {
+                                    continue;
+                                }
+                                let display: String = label.chars().take(48).collect();
+                                let label_origin =
+                                    rect.min + Vec2::new(10., node.size.y - 20.) * scale;
+                                let label_width = (node.size.x - 20.).max(0.) * scale;
+                                r.push_clip(Rect::from_min_max(
+                                    label_origin,
+                                    label_origin + Vec2::new(label_width, 16. * scale),
+                                ));
+                                r.draw_text(
+                                    label_origin,
+                                    &display,
+                                    if *missing {
+                                        Color32::from_rgb(235, 145, 125)
+                                    } else {
+                                        Color32::from_rgb(165, 184, 201)
+                                    },
+                                    11. * scale,
+                                    Some(label_width),
+                                );
+                                r.pop_clip();
+                            }
+                        }
+                    }
                     if let Some(Gesture::Wire {
                         node, pin, pointer, ..
                     }) = &self.gesture
@@ -4134,7 +4300,17 @@ impl Widget for View {
                     .iter()
                     .rev()
                     .find(|node| contains(self.node_rect(node, origin, scale), position))
-                    .filter(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
+                    .filter(|node| {
+                        node.template == blueprint_editor::NodeTemplate::BeginPlay
+                            || (node.template == blueprint_editor::NodeTemplate::GetBinding
+                                && self.state.borrow().widget_reference_context
+                                    == self.state.borrow().context
+                                && self
+                                    .state
+                                    .borrow()
+                                    .widget_reference_capabilities
+                                    .contains_key(&node.id))
+                    })
                     .map(|node| node.id);
                 if let Some(node) = node {
                     if self.open_event_once_menu(node, position) {

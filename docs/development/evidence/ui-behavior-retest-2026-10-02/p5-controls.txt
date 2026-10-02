@@ -1,0 +1,9 @@
+
+running 4 tests
+test ui::ui_control_refs::tests::control_reference_rejects_foreign_owner_and_stale_geometry_without_author_mutation ... ok
+test ui::ui_control_refs::tests::control_reference_three_entries_keep_the_original_formal_command_mapping ... ok
+test ui::ui_control_refs::tests::control_reference_three_replacement_entries_are_one_command_and_undo_restores_exact_author ... ok
+test ui::ui_control_refs::tests::deleting_referenced_control_preserves_graph_and_handler_undo_redo_and_saved_reopen ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 672 filtered out; finished in 17.21s
+

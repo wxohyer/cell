@@ -77,11 +77,8 @@ impl CellEditor {
         self.refresh_scene_ui();
         self.refresh_author_ui();
         self.refresh_inspector_binding();
-        self.show_hierarchy(if surface == UiAuthorSurface::Logic {
-            EditorKind::Blueprint
-        } else {
-            EditorKind::Ui
-        });
+        // Keep the current UI author tree available for control references in Logic.
+        self.show_hierarchy(EditorKind::Ui);
         let canvas = if surface == UiAuthorSurface::Logic {
             self.editor_documents
                 .active_blueprint_views()

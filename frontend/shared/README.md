@@ -20,3 +20,6 @@ domain frontends without exposing a platform pointer event or Project controller
 `hierarchy_tree` owns the reusable retained TreeView input/selection/rename/drop
 presentation and only emits identity-bound intents. Domain roots and drop planning
 stay in their three frontends; the Cell Editor Host retains the one command path.
+
+`hierarchy_tree` 的控件引用意图冻结来源资产/作者版本和目标图/画布租约。树内拖动仍使用原
+层级重排；跨区拖放和菜单只输出语义请求，实际身份、授权、坐标和事务由 App / Domain 校验。

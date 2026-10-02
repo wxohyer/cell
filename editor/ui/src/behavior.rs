@@ -229,6 +229,15 @@ pub fn widget_getter_supported(
     }
 }
 
+fn widget_event_payload_type(tag: &str) -> Option<PinType> {
+    match tag {
+        "TextInput" => Some(PinType::String),
+        "Slider" | "InputNumber" | "ProgressBar" => Some(PinType::Number),
+        "Checkbox" | "Switch" => Some(PinType::Boolean),
+        _ => None,
+    }
+}
+
 pub(crate) struct UiBehaviorHost<'a> {
     pub asset: Option<AssetId>,
     pub document: &'a LayoutDocument,
@@ -280,7 +289,16 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
         }
         let target = UiBehaviorTarget::Widget { node };
         self.validate_local(&target)?;
+        // A full Widget Ref does not confer access to a resource instance's private tree.
+        self.local_object_kind(&target)?;
         Ok(target)
+    }
+    fn local_matches_reference(
+        &self,
+        local: &UiBehaviorTarget,
+        reference: &SemanticRef,
+    ) -> Result<bool, ProjectCommandError> {
+        Ok(self.local_from_reference(reference)? == *local)
     }
     fn event_schema(
         &self,
@@ -310,20 +328,46 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
         if action == UiActionKind::Activated {
             return Ok(Vec::new());
         }
-        let data_type = match node.tag.as_str() {
-            "TextInput" => PinType::String,
-            "Slider" | "InputNumber" | "ProgressBar" => PinType::Number,
-            "Checkbox" | "Switch" => PinType::Boolean,
-            _ => {
-                return Err(invalid(
-                    "UI event payload schema is unsupported for this widget",
-                ));
-            }
-        };
+        let data_type = widget_event_payload_type(&node.tag)
+            .ok_or_else(|| invalid("UI event payload schema is unsupported for this widget"))?;
         Ok(vec![EventParameterSpec {
             name: "value".into(),
             data_type,
         }])
+    }
+    fn validate_unbound_event(
+        &self,
+        event: &str,
+        parameters: &[blueprint_definition::PortDeclaration],
+    ) -> Result<(), ProjectCommandError> {
+        // The deleted control no longer has a descriptor. Validate the closed
+        // union of real builtin event shapes, never a free-form event signature.
+        let action = match event {
+            "ui.activate" => UiActionKind::Activated,
+            "ui.value_changed" => UiActionKind::ValueChanged,
+            "ui.submitted" => UiActionKind::Submitted,
+            _ => return Err(invalid("unbound UI host event name is unsupported")),
+        };
+        let valid = WidgetFactoryRegistry::default()
+            .descriptors()
+            .iter()
+            .any(|descriptor| {
+                descriptor.actions.contains(&action)
+                    && if action == UiActionKind::Activated {
+                        parameters.is_empty()
+                    } else {
+                        parameters.len() == 1
+                            && parameters[0].name == "value"
+                            && widget_event_payload_type(&descriptor.tag)
+                                == Some(parameters[0].data_type)
+                    }
+            });
+        if !valid {
+            return Err(invalid(
+                "unbound UI host event has an unsupported name or parameter schema",
+            ));
+        }
+        Ok(())
     }
     fn resource_from_value(
         &self,
@@ -344,7 +388,7 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
     fn validate_local(&self, target: &UiBehaviorTarget) -> Result<(), ProjectCommandError> {
         if !self.document.nodes.contains_key(&target.node()) {
             return Err(invalid(
-                "UI behavior references a deleted or foreign widget; remove or rebind its handler before deleting the target",
+                "UI behavior mapping references a deleted or foreign widget; clear or rebind the mapping",
             ));
         }
         Ok(())

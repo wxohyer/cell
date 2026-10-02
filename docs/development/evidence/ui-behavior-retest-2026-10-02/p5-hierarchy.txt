@@ -1,0 +1,22 @@
+
+running 17 tests
+test hierarchy_tree::tests::blueprint_drag_locates_existing_key_without_reparenting ... ok
+test hierarchy_tree::tests::context_menu_captures_full_selected_group_and_revision ... ok
+test hierarchy_tree::tests::context_menu_shows_paste_only_for_eligible_ui_target ... ok
+test hierarchy_tree::tests::context_switch_and_readonly_cancel_tree_mutation_drag ... ok
+test hierarchy_tree::tests::descendant_cannot_be_drop_target_for_its_ancestor ... ok
+test hierarchy_tree::tests::modifiers_select_full_set_and_blank_click_clears_the_author_tree ... ok
+test hierarchy_tree::tests::multi_selection_sync_preserves_expansion_and_does_not_add_layout_work ... ok
+test hierarchy_tree::tests::readonly_menu_keeps_copy_and_rejects_modifying_actions_for_every_domain ... ok
+test hierarchy_tree::tests::real_tree_selection_and_expansion_survive_same_snapshot_sync ... ok
+test hierarchy_tree::tests::rename_input_is_not_an_author_hierarchy_shortcut_target ... ok
+test hierarchy_tree::tests::rename_uses_current_label_and_submits_the_edited_value ... ok
+test hierarchy_tree::tests::rendered_hierarchies_do_not_relayout_on_unrelated_pointer_motion ... ok
+test hierarchy_tree::tests::scene_duplicate_menu_displays_binding_reason_and_retires_old_document_affordance ... ok
+test hierarchy_tree::tests::secondary_click_opens_context_menu_and_routes_command_to_target_key ... ok
+test hierarchy_tree::tests::tree_drag_emits_exact_placement_with_frozen_context ... ok
+test hierarchy_tree::tests::ui_control_reference_drag_freezes_source_and_canvas_destination_without_tree_mutation ... ok
+test hierarchy_tree::tests::ui_control_reference_menu_has_keyboard_equivalent_and_retires_target_changes ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 8.00s
+

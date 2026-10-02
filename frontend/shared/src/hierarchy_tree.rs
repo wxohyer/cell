@@ -30,6 +30,22 @@ pub struct HierarchyContext {
     pub project_revision: ProjectRevision,
     pub document_revision: u64,
 }
+/// Disposable destination geometry, supplied by the composition root.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HierarchyReferenceTarget {
+    pub context: HierarchyContext,
+    pub widget: WidgetId,
+    pub bounds: Rect,
+    pub origin: Vec2,
+    pub scale: f32,
+    pub lease: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiControlReferenceOperation {
+    Reference,
+    GetValue,
+    GetText,
+}
 pub use crate::hierarchy_intent::HierarchyPlacement;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HierarchyCommand {
@@ -42,6 +58,13 @@ pub enum HierarchyCommand {
 }
 #[derive(Clone, Debug)]
 pub enum HierarchyAction {
+    UiControlReference {
+        context: HierarchyContext,
+        key: String,
+        target: HierarchyReferenceTarget,
+        point: Option<Vec2>,
+        operation: UiControlReferenceOperation,
+    },
     #[allow(dead_code)]
     Select {
         kind: HierarchyKind,
@@ -96,6 +119,13 @@ impl HierarchyViews {
     pub fn new() -> Self {
         Self::default()
     }
+    pub fn has_pending_control_reference_actions(&self) -> bool {
+        self.shared
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, HierarchyAction::UiControlReference { .. }))
+    }
     pub fn register_factories(
         &self,
         registry: &mut WidgetFactoryRegistry,
@@ -127,6 +157,46 @@ impl HierarchyViews {
             .iter()
             .find(|(k, _, _, _)| *k == kind)
             .map(|(_, _, tree, _)| *tree)
+    }
+    /// Author capability projection only; the destination Command checks the same identity.
+    pub fn set_control_reference_target(
+        &self,
+        scene: &mut eui::UiScene,
+        source: Option<HierarchyContext>,
+        target: Option<HierarchyReferenceTarget>,
+        capabilities: BTreeMap<String, (bool, bool)>,
+    ) {
+        let ids: Vec<_> = self
+            .shared
+            .borrow()
+            .views
+            .iter()
+            .filter(|(kind, ..)| *kind == HierarchyKind::Ui)
+            .map(|(_, id, ..)| *id)
+            .collect();
+        for id in ids {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let Some(view) = widget.as_any_mut().downcast_mut::<Hierarchy>() else {
+                    return;
+                };
+                let target = (view.context == source && view.writable)
+                    .then_some(target)
+                    .flatten();
+                let capabilities = if target.is_some() {
+                    capabilities.clone()
+                } else {
+                    BTreeMap::new()
+                };
+                if view.control_reference_target != target
+                    || view.control_reference_capabilities != capabilities
+                {
+                    view.cancel();
+                    view.control_reference_target = target;
+                    view.control_reference_capabilities = capabilities;
+                    view.dirty = true;
+                }
+            });
+        }
     }
     /// Read-only author affordances supplied by the shell for this exact document.
     /// They affect the menu only; Project Command still validates every execution.
@@ -350,6 +420,37 @@ impl HierarchyViews {
             else {
                 return true;
             };
+            let reference = scene
+                .with_widget(root, |w| {
+                    let view = w.as_any().downcast_ref::<Hierarchy>()?;
+                    let context = view.context_menu_context?;
+                    let key = view.context_key.clone()?;
+                    let operation = *view.control_menu_items.get(id)?;
+                    view.context_menu
+                        .items()
+                        .iter()
+                        .find(|item| item.id == *id && item.enabled)?;
+                    (view.context == Some(context)).then_some((
+                        context,
+                        key,
+                        view.control_reference_target?,
+                        operation,
+                    ))
+                })
+                .flatten();
+            if let Some((context, key, target, operation)) = reference {
+                self.shared
+                    .borrow_mut()
+                    .actions
+                    .push(HierarchyAction::UiControlReference {
+                        context,
+                        key,
+                        target,
+                        point: None,
+                        operation,
+                    });
+                return true;
+            }
             let Some(menu_context) = scene
                 .with_widget(root, |w| {
                     let view = w.as_any().downcast_ref::<Hierarchy>()?;
@@ -585,6 +686,7 @@ struct Drag {
     key: String,
     start: Vec2,
     active: bool,
+    reference_target: Option<HierarchyReferenceTarget>,
 }
 #[derive(Clone)]
 struct Target {
@@ -604,6 +706,9 @@ struct Hierarchy {
     shared: Rc<RefCell<Shared>>,
     context_menu: ContextMenu,
     context_menu_items: BTreeMap<MenuItemId, HierarchyCommand>,
+    control_menu_items: BTreeMap<MenuItemId, UiControlReferenceOperation>,
+    control_reference_target: Option<HierarchyReferenceTarget>,
+    control_reference_capabilities: BTreeMap<String, (bool, bool)>,
     context_menu_context: Option<HierarchyContext>,
     context_key: Option<String>,
     context_keys: Vec<String>,
@@ -664,6 +769,9 @@ impl Hierarchy {
             shared,
             context_menu,
             context_menu_items: BTreeMap::new(),
+            control_menu_items: BTreeMap::new(),
+            control_reference_target: None,
+            control_reference_capabilities: BTreeMap::new(),
             context_menu_context: None,
             context_key: None,
             context_keys: Vec::new(),
@@ -795,6 +903,27 @@ impl Hierarchy {
     fn rebuild_context_menu(&mut self, show_paste: bool) {
         self.context_menu.clear_items();
         self.context_menu_items.clear();
+        self.control_menu_items.clear();
+        if self.kind == HierarchyKind::Ui
+            && self.control_reference_target.is_some()
+            && self.context_keys.len() == 1
+            && let Some((value, text)) = self
+                .context_key
+                .as_ref()
+                .and_then(|key| self.control_reference_capabilities.get(key))
+                .copied()
+        {
+            for (label, operation, enabled) in [
+                ("添加到蓝图", UiControlReferenceOperation::Reference, true),
+                ("获取值", UiControlReferenceOperation::GetValue, value),
+                ("获取文本", UiControlReferenceOperation::GetText, text),
+            ] {
+                let mut item = MenuItem::new(label);
+                item.enabled = self.writable && enabled;
+                let id = self.context_menu.add_item(item);
+                self.control_menu_items.insert(id, operation);
+            }
+        }
         for (label, command) in [
             ("剪切", HierarchyCommand::Cut),
             ("复制", HierarchyCommand::Copy),
@@ -979,11 +1108,15 @@ impl Hierarchy {
                         .key_at(self.tree_point(point))
                         .map(str::to_owned)
                     {
+                        let reference_target = self
+                            .control_reference_target
+                            .filter(|_| self.control_reference_capabilities.contains_key(&key));
                         self.drag = Some(Drag {
                             context: self.context.unwrap(),
                             key,
                             start: point,
                             active: false,
+                            reference_target,
                         });
                     }
                 }
@@ -1033,6 +1166,22 @@ impl Hierarchy {
                                     key: drag.key,
                                     point,
                                 });
+                        } else if self.kind == HierarchyKind::Ui
+                            && self.writable
+                            && !contains(self.scroll.viewport_rect(), point)
+                            && let Some(target) = drag
+                                .reference_target
+                                .filter(|target| contains(target.bounds, point))
+                        {
+                            self.shared.borrow_mut().actions.push(
+                                HierarchyAction::UiControlReference {
+                                    context: drag.context,
+                                    key: drag.key,
+                                    target,
+                                    point: Some(point),
+                                    operation: UiControlReferenceOperation::Reference,
+                                },
+                            );
                         } else if self.writable {
                             if let Some(target) = self.target_at(point, &drag.key) {
                                 self.shared
@@ -1887,5 +2036,107 @@ mod tests {
         let p = point(&scene, "child", 0.5);
         let w = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
         assert!(w.target_at(p, "a").is_none());
+    }
+    fn ui_reference_offer(
+        views: &HierarchyViews,
+        scene: &mut eui::UiScene,
+        source: HierarchyContext,
+    ) -> HierarchyReferenceTarget {
+        let target = HierarchyReferenceTarget {
+            context: source,
+            widget: WidgetId::new_v4(),
+            bounds: Rect::from_min_max(Vec2::new(300., 20.), Vec2::new(700., 260.)),
+            origin: Vec2::new(320., 32.),
+            scale: 0.5,
+            lease: 77,
+        };
+        views.set_control_reference_target(
+            scene,
+            Some(source),
+            Some(target),
+            BTreeMap::from([("b".into(), (true, true))]),
+        );
+        target
+    }
+    #[test]
+    fn ui_control_reference_drag_freezes_source_and_canvas_destination_without_tree_mutation() {
+        let (views, mut scene, source) = fixture(HierarchyKind::Ui);
+        let target = ui_reference_offer(&views, &mut scene, source);
+        let start = point(&scene, "b", 0.5);
+        let destination = Vec2::new(410., 90.);
+        pointer(&views, &mut scene, start, true, false);
+        pointer(&views, &mut scene, destination, false, false);
+        pointer(&views, &mut scene, destination, false, true);
+        let actions = views.take_actions();
+        assert!(actions.iter().any(|action| matches!(action,
+            HierarchyAction::UiControlReference { context, key, target: frozen, point: Some(point), operation: UiControlReferenceOperation::Reference }
+                if *context == source && key == "b" && *frozen == target && *point == destination)));
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, HierarchyAction::TreeDrop { .. }))
+        );
+    }
+    #[test]
+    fn ui_control_reference_menu_has_keyboard_equivalent_and_retires_target_changes() {
+        for operation in [
+            UiControlReferenceOperation::Reference,
+            UiControlReferenceOperation::GetValue,
+            UiControlReferenceOperation::GetText,
+        ] {
+            let (views, mut scene, source) = fixture(HierarchyKind::Ui);
+            let target = ui_reference_offer(&views, &mut scene, source);
+            let position = point(&scene, "b", 0.5);
+            let frame = scene.update(
+                Vec2::new(240., 280.),
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position,
+                        pressed: true,
+                        ..Default::default()
+                    }),
+                    secondary_pointer_pressed: true,
+                    ..Default::default()
+                },
+            );
+            for action in frame.actions {
+                views.handle_action(&action, &scene);
+            }
+            let (menu, item) = {
+                let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+                (
+                    view.context_menu.id(),
+                    *view
+                        .control_menu_items
+                        .iter()
+                        .find(|(_, candidate)| **candidate == operation)
+                        .unwrap()
+                        .0,
+                )
+            };
+            let action = UiAction::new(menu, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(eui::UiSelectionKey::StableId(item)),
+                },
+            );
+            assert!(views.handle_action(&action, &scene));
+            assert!(views.take_actions().iter().any(|action| matches!(action, HierarchyAction::UiControlReference { context, key, target: frozen, point: None, operation: actual } if *context == source && key == "b" && *frozen == target && *actual == operation)));
+            let mut next = target;
+            next.lease += 1;
+            views.set_control_reference_target(
+                &mut scene,
+                Some(source),
+                Some(next),
+                BTreeMap::from([("b".into(), (true, true))]),
+            );
+            views.handle_action(&action, &scene);
+            assert!(
+                !views
+                    .take_actions()
+                    .iter()
+                    .any(|action| matches!(action, HierarchyAction::UiControlReference { .. }))
+            );
+        }
     }
 }

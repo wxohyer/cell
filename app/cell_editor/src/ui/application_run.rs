@@ -87,7 +87,10 @@ impl CellEditor {
         }
     }
     pub(super) fn current_live_gate_without_settings(&self) -> AuthorStartGate {
-        if self.project_controller.has_pending_author_operation() {
+        if self.project_controller.has_pending_author_operation()
+            || self.blueprint_views.has_pending_widget_getter_requests()
+            || self.hierarchy_views.has_pending_control_reference_actions()
+        {
             return AuthorStartGate::Pending;
         }
         let scene = self.declarative.runtime().scene();

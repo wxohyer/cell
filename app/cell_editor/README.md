@@ -681,13 +681,27 @@ Scene 的“预览资源”冻结当前 Scene 及依赖，沿用 ApplicationRun 
 ## UI 事件与宿主控件读取
 
 当前默认作者 Adapter 使用 `event_output_authoring()`，写入屏障为 Project epoch 13；
-已有项目仍需正式迁移，打开不会自动升级。UI 逻辑页可搜索当前宿主控件并获取引用，
-或通过一次命令添加当前值／文本读取。读取能力按实际控件和敏感值限制投影。
+已有项目仍需正式迁移，打开不会自动升级。UI 逻辑页保留 UI Hierarchy；拖入控件或使用
+“添加到蓝图／获取值／获取文本”菜单，通过一次正式命令创建完整 Owner/Widget 引用。
+引用节点右键提供相同读取入口，能力按实际控件和敏感值限制投影。旧 UI 宿主表单已在
+三操作等价验证后移除；Scene/Prefab 的局部对象与操作表单继续使用原入口。
 Inspector 事件以添加／跳转按钮呈现；新参数事件直接输出 Value。旧事件通过明确的
 `behavior.event_outputs_enable` 图命令追加输出，兼容已有 EventParameter 节点。
 
 UI即时事件的消息在当前ApplicationRun tick之后分发，事件完成进入闲置时不会等待
 下一次用户输入才显示。定向回归按实际needs_frame推进，校验数值Alert和作者不变。
+
+## 当前蓝图变量
+
+“视图 → 当前蓝图变量”或侧栏“当前蓝图变量”编辑实际资源的实例变量、图局部变量和函数参数。
+草稿与确认、复杂默认值、兼容类型变更和引用保护见[变量作者契约](../../docs/architecture/blueprint-variable-authoring.md)。
+
+## 控件引用与删除恢复
+
+控件引用保存稳定 Binding 与所属 UI 的 Widget 身份，不按名称匹配或访问另一界面的私有控件。
+删除或替换控件的同次 Command 清除对应目标映射，保留 Binding、蓝图节点、Pin、连线及 Handler；
+未绑定作者状态仍可保存，Undo 恢复原身份，运行需先恢复或重绑目标。未增加 schema 字段；
+旧程序可能拒读新的未绑定 Handler 或 Shared 必需本地绑定状态，不能视为完全向后兼容。
 
 
 ## 共享输出控制台
@@ -697,9 +711,3 @@ UI即时事件的消息在当前ApplicationRun tick之后分发，事件完成�
 仍能定位实际 UI/Scene/Prefab 宿主。列表按可见行绘制，队列、记录、单条文本都有上限和
 可观察计数。业务采集不读取 stdout，也不写入 Bridge 协议流。独占运行可显示所选控制台
 辅助区域，其余作者树保持不可交互。阶段与实测数据见[复测记录](../../docs/development/ui-behavior-retest-implementation-2026-10-02.md)。
-
-
-## 当前蓝图变量
-
-“视图 → 当前蓝图变量”或侧栏“当前蓝图变量”编辑实际资源的实例变量、图局部变量和函数参数。
-草稿与确认、复杂默认值、兼容类型变更和引用保护见[变量作者契约](../../docs/architecture/blueprint-variable-authoring.md)。

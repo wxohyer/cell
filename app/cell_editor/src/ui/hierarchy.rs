@@ -153,6 +153,7 @@ impl CellEditor {
                 paste_targets,
             );
         }
+        self.sync_ui_control_reference_tools();
     }
     pub(super) fn process_hierarchy_actions(&mut self) -> bool {
         let actions = self.hierarchy_views.take_actions();
@@ -167,12 +168,24 @@ impl CellEditor {
                 HierarchyAction::LocateCanvas { context, .. } => {
                     (HierarchyKind::Blueprint, *context)
                 }
+                HierarchyAction::UiControlReference { context, .. } => {
+                    (HierarchyKind::Ui, *context)
+                }
             };
             if self.hierarchy_context(kind) != Some(context) {
                 continue;
             }
             self.inspector_owner = InspectorOwner::Editor;
             match action {
+                HierarchyAction::UiControlReference {
+                    context,
+                    key,
+                    target,
+                    point,
+                    operation,
+                } => {
+                    self.apply_ui_control_reference(context, key, target, point, operation);
+                }
                 HierarchyAction::Select { key, .. } => {
                     let outcome = match kind {
                         HierarchyKind::Scene => key

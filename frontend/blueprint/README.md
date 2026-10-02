@@ -143,3 +143,9 @@ Library 声明使用真实 Definition 上下文，图为可选；零图资源仍
 默认值复用 SlotInspector 的受约束值树；子项编辑不提交作品命令，顶层确认才提交一次
 原 variable_set/local_set/interface_set。资源或来源变化退休旧选择及按钮，Busy 保留候选。
 名称、类型与引用风险遵守[变量作者契约](../../docs/architecture/blueprint-variable-authoring.md)。
+
+## 当前 UI 控件引用
+
+App 从当前 UI Hierarchy 提交控件引用意图；引用节点菜单按精确作者/画布租约提供获取值与文本。
+Frontend 只输出请求，不维护作品正文或运行 Widget。控件名和未绑定提示来自宿主只读投影，
+重命名不改变 Binding / Widget 身份。旧 UI 宿主表单已退场，Scene / Prefab 表单保留。

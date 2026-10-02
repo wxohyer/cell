@@ -62,6 +62,8 @@ mod titlebar_tests;
 mod ui_behavior_test;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod ui_behavior_tests;
+#[path = "ui/ui_control_refs.rs"]
+mod ui_control_refs;
 #[path = "ui/ui_logic.rs"]
 mod ui_logic;
 #[path = "ui/ui_resource_author.rs"]
@@ -1217,11 +1219,13 @@ impl CellEditor {
     }
 
     fn show_author_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
-        self.show_hierarchy(if self.author_surface_is_blueprint() {
-            crate::editor_registry::EditorKind::Blueprint
-        } else {
-            kind
-        });
+        self.show_hierarchy(
+            if self.author_surface_is_blueprint() && kind != EditorKind::Ui {
+                crate::editor_registry::EditorKind::Blueprint
+            } else {
+                kind
+            },
+        );
     }
 
     fn show_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
@@ -1485,7 +1489,7 @@ impl CellEditor {
             }
         }
         if opened_ui_logic {
-            self.show_hierarchy(EditorKind::Blueprint);
+            self.show_hierarchy(EditorKind::Ui);
             if let Some(canvas) = self
                 .blueprint_views
                 .canvas_widget_id(self.declarative.runtime().scene())
@@ -4073,6 +4077,7 @@ impl EuiApplication for CellEditor {
             self.apply_blueprint_action(edit);
             changed = true;
         }
+        changed |= self.process_ui_widget_getter_requests();
         changed |= self.process_hierarchy_actions();
         if let Some(result) = self.scene_ui.finish_transform(&mut self.project_controller) {
             self.inspector_owner = InspectorOwner::Editor;

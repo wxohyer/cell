@@ -540,25 +540,6 @@ impl EditorDocuments {
                             controller.select_blueprint_graph_target(graph);
                         }
                     }
-                    let local_snapshot = controller.blueprint_snapshot().filter(|s| {
-                        logic_active && s.project == project && s.asset == record.asset
-                    });
-                    document.sync_local_choices(
-                        ui,
-                        local_snapshot.and_then(|_| controller.blueprint_edit_context()),
-                        local_snapshot
-                            .into_iter()
-                            .flat_map(|s| s.spatial_local_choices.iter())
-                            .map(|c| {
-                                (
-                                    c.label.clone(),
-                                    c.reference.clone(),
-                                    c.readable_value,
-                                    c.readable_text,
-                                )
-                            }),
-                        writable && !busy && logic_active,
-                    );
                     let logic = &document.logic.views;
                     logic.set_applied_receipt(controller.blueprint_applied_receipt());
                     logic.set_edit_context(
@@ -949,21 +930,6 @@ impl EditorDocuments {
                 .surface
                 .get(),
         )
-    }
-    #[cfg(test)]
-    pub(crate) fn ui_local_controls(
-        &self,
-        ui: &DeclarativeUi,
-    ) -> (WidgetId, WidgetId, WidgetId, WidgetId) {
-        match &self
-            .records
-            .get(self.active.as_ref().unwrap())
-            .unwrap()
-            .surface
-        {
-            Surface::Ui(document) => document.local_controls(ui),
-            _ => panic!("UI document required"),
-        }
     }
     #[cfg(test)]
     pub(crate) fn spatial_operation_controls(
@@ -2288,62 +2254,6 @@ impl EditorDocuments {
         let project = self
             .project
             .filter(|p| Some(*p) == controller.current_project_id())?;
-        if let Some(record) = self
-            .active
-            .as_ref()
-            .and_then(|key| self.records.get_mut(key))
-        {
-            if let Surface::Ui(document) = &mut record.surface {
-                if document.local_selection_action(
-                    ui,
-                    action,
-                    controller.scene_write_access() && !controller.has_pending_operation(),
-                ) {
-                    return Some(ProjectControllerOutcome {
-                        status: "已选择宿主控件读取方式".into(),
-                        ..Default::default()
-                    });
-                }
-            }
-        }
-        if let Some((context, name, target, operation)) = self
-            .active
-            .as_ref()
-            .and_then(|key| self.records.get(key))
-            .and_then(|record| match &record.surface {
-                Surface::Ui(document) => document.local_action(ui, action),
-                _ => None,
-            })
-        {
-            if let Some(operation) = operation {
-                use cell_id::IdGeneratorExt;
-                return Some(controller.apply_behavior_author_request(
-                    context,
-                    cell_semantics::SemanticActionRequest {
-                        request_id: cell_id::SystemIdGenerator.generate(),
-                        target: blueprint_editor::graph_semantic_ref(
-                            context.asset.into_raw(),
-                            context.graph,
-                        ),
-                        operation: "behavior.host_node_create".parse().unwrap(),
-                        arguments: std::collections::BTreeMap::from([
-                            (
-                                "behavior.operation".parse().unwrap(),
-                                cell_semantics::SemanticValue::Text(operation.into()),
-                            ),
-                            (
-                                "behavior.target".parse().unwrap(),
-                                cell_semantics::SemanticValue::Reference(Box::new(target)),
-                            ),
-                        ]),
-                        expected_revision: Some(context.document_revision),
-                        dry_run: false,
-                    },
-                    "添加宿主控件读取",
-                ));
-            }
-            return Some(controller.create_spatial_local_reference(context, name, target));
-        }
         if let Some((context, name, target)) = self
             .active
             .as_ref()

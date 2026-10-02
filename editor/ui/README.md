@@ -157,14 +157,14 @@ header，并发布 `behavior.owner` 及共享 `blueprint.*` 节点、属性、�
 绑定，不开放任意宿主事件字符串。
 
 资源绑定使用 Project 的 `ProjectDomainAssetReference`，资源 kind、存在性、权限与
-可选精确 revision 由正式 Project 关系校验处理。删除仍被行为引用的 Widget 返回诊断，
-需要先删除处理器或解除绑定。完整资源复制和包重映射使用整批
+可选精确 revision 由正式 Project 关系校验处理。删除被行为引用的 Widget 时，在同次候选中清除对应 Slot 目标映射，保留 Binding、
+引用节点与 Handler；未绑定状态可保存，运行要求恢复或显式重绑。完整资源复制和包重映射使用整批
 `ProjectDocumentIdentityMap`：同时重新派生 UI 与蓝图身份、映射本地目标及资源，
 内部精确 revision 必须存在对应映射，不能改为最新版本；外部引用保留。
 资源依赖发现返回全部行为资源绑定。
 
 当前外观剪贴板 `LayoutFragment` 不包含行为闭包，因此复制/克隆任何被行为 Slot
-引用的子树会明确拒绝；删除或替换该子树也不能产生悬空绑定。未关联行为的子树仍可
+引用的子树会明确拒绝；删除或替换该子树会清除目标映射并保留待重绑声明，不保存悬空具体目标。未关联行为的子树仍可
 使用现有片段操作。需要保留行为时采用完整资源复制。跨文档子树的行为闭包移植是后续
 能力，不通过丢弃逻辑实现表面成功。
 
@@ -249,3 +249,12 @@ UiInstance 要求明确返回 Unsupported；Self/OwnerValue 与 UiGetResourceIns
 整批 `ProjectDocumentIdentityMap`，公共签名及受控值按真实声明来源重映射，缺少
 内部精确 revision 映射明确拒绝。UI5 字体编辑暂走完整 Adapter，避免旧稀疏缓存
 重新编码新节点格式而丢字段；旧格式仍保留既有稀疏优化。
+
+## 控件引用与未绑定作者状态
+
+完整 `behavior.local_reference_create` 请求校验所属资产与实际 builtin Widget；资源实例 anchor
+不能作为其私有树的 Widget 引用。Widget 删除／内容替换清除实际目标映射，GetBinding、
+BindingId、节点、Pin、连线及合法 Handler 保留，Undo 可恢复原身份。UI 的未绑定 Handler
+按真实注册能力验证事件名及参数形状，Shared 必需本地绑定缺失表示待重绑，已有目标仍严格
+校验身份和种类；执行仍拒绝不完整绑定。数据使用原 Map 和声明，不增加 schema 字段。
+旧程序可能拒绝新产生的未绑定 Handler / Shared 状态，不能视为完全向后兼容。

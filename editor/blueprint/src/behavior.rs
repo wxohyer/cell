@@ -20,11 +20,27 @@ pub trait BehaviorHost<R, L> {
         blueprint::builtin_operation_specs()
     }
     fn local_from_reference(&self, reference: &SemanticRef) -> Result<L, ProjectCommandError>;
+    fn local_matches_reference(
+        &self,
+        _local: &L,
+        _reference: &SemanticRef,
+    ) -> Result<bool, ProjectCommandError> {
+        Err(failure("host local reference equality unavailable"))
+    }
     fn event_schema(
         &self,
         event: &str,
         target: Option<&L>,
     ) -> Result<Vec<EventParameterSpec>, ProjectCommandError>;
+    /// Missing author-local targets stay saveable only when the host validates
+    /// the retained event vocabulary and parameter shape without a live target.
+    fn validate_unbound_event(
+        &self,
+        _event: &str,
+        _parameters: &[PortDeclaration],
+    ) -> Result<(), ProjectCommandError> {
+        Err(failure("event target binding is missing"))
+    }
     fn resource_from_value(&self, value: &SemanticValue) -> Result<R, ProjectCommandError>;
     fn validate_resource(&self, resource: &R) -> Result<(), ProjectCommandError>;
     fn validate_local(&self, target: &L) -> Result<(), ProjectCommandError>;
@@ -132,21 +148,19 @@ pub fn validate_behavior_parts<R, L>(
             .map(|id| host.abstract_local(id))
             .transpose()?
             .flatten();
-        let target = match handler.target {
-            Some(id) => Some(
-                slot.targets
-                    .get(&id)
-                    .or(abstract_target.as_ref())
-                    .ok_or_else(|| failure("event target binding is missing"))?,
-            ),
-            None => None,
-        };
-        let parameters = host.event_schema(&handler.host_event, target)?;
+        let target = handler
+            .target
+            .and_then(|id| slot.targets.get(&id).or(abstract_target.as_ref()));
         let event = definition
             .events
             .iter()
             .find(|event| event.id == handler.event)
             .ok_or_else(|| failure("handler event is missing"))?;
+        if handler.target.is_some() && target.is_none() {
+            host.validate_unbound_event(&handler.host_event, &event.parameters)?;
+            continue;
+        }
+        let parameters = host.event_schema(&handler.host_event, target)?;
         if parameters.len() != event.parameters.len()
             || parameters
                 .iter()
@@ -941,6 +955,20 @@ pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
                     parameter
                 },
                 reference_parameter("behavior.target"),
+                reference_parameter("behavior.binding"),
+                reference_parameter("behavior.source_node"),
+                parameter(
+                    "blueprint.position_x",
+                    SemanticValueKind::Number,
+                    false,
+                    "Finite canvas X; supply together with Y, absolute value <= 1000000",
+                ),
+                parameter(
+                    "blueprint.position_y",
+                    SemanticValueKind::Number,
+                    false,
+                    "Finite canvas Y; supply together with X, absolute value <= 1000000",
+                ),
             ],
         ),
         ("behavior.ensure", "behavior.owner", vec![]),
@@ -1154,7 +1182,7 @@ pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
         if operation == "behavior.binding_create" { parameters.iter_mut().find(|p| p.name.as_str() == "behavior.kind").unwrap().schema.allowed = [SemanticValue::Text("resource".into()), SemanticValue::Text("local_target".into())].into(); }
         cell_project::ProjectDomainOperation {
         target_kinds: [name(kind)].into(), action: SemanticActionDescriptor {
-            operation: name(operation), label: operation.into(), description: Some(if operation == "behavior.event_handler_ensure" { "Exactly one of behavior.host_event Text or behavior.event complete declared Event Reference is required. Host-event targets are validated by actual host capabilities; custom event references forbid behavior.target. Ensures one handler atomically; existing matching handler retains identity.".into() } else if operation == "behavior.interface_create" || operation == "behavior.interface_set" { "Property example: kind=property, variable=<complete VariableRef>, mode=read_write; omit both ports to let the server assign stable value input/output. read_only has one output only. interface_set with an explicit mode completes an existing empty Property in one transaction; explicit ports are never silently rewritten. Query behavior.public_signature (full Project/OwnerAsset/Definition/Export/Port identity) or behavior.public_reason before import. Command/Event/Function shape rules are in behavior.kind description. Function outputs need a matching Return; M6 public ports each <=1. Incomplete interfaces remain saveable, query reports NotReady.".into() } else { "Atomic owner-document behavior edit; frozen author revision required. Host capabilities verified by domain. No implicit migration or runtime writes.".into() }), parameters,
+            operation: name(operation), label: operation.into(), description: Some(if operation == "behavior.host_node_create" { "UI getters optionally reuse behavior.binding (complete current local BindingRef) and behavior.source_node (complete same-graph GetBinding NodeRef; requires binding). A simultaneous behavior.target must identify exactly that binding target. Reuse adds only one query and edge; missing/foreign/private targets are rejected. Optional finite position_x/y must be supplied together. Original target-only and generic host node calls remain supported.".into() } else if operation == "behavior.event_handler_ensure" { "Exactly one of behavior.host_event Text or behavior.event complete declared Event Reference is required. Host-event targets are validated by actual host capabilities; custom event references forbid behavior.target. Ensures one handler atomically; existing matching handler retains identity.".into() } else if operation == "behavior.interface_create" || operation == "behavior.interface_set" { "Property example: kind=property, variable=<complete VariableRef>, mode=read_write; omit both ports to let the server assign stable value input/output. read_only has one output only. interface_set with an explicit mode completes an existing empty Property in one transaction; explicit ports are never silently rewritten. Query behavior.public_signature (full Project/OwnerAsset/Definition/Export/Port identity) or behavior.public_reason before import. Command/Event/Function shape rules are in behavior.kind description. Function outputs need a matching Return; M6 public ports each <=1. Incomplete interfaces remain saveable, query reports NotReady.".into() } else { "Atomic owner-document behavior edit; frozen author revision required. Host capabilities verified by domain. No implicit migration or runtime writes.".into() }), parameters,
             permission: Some(name("project.domain.edit")), risk: ActionRisk::Reversible, reversible: true,
         }
     }}));
@@ -2225,6 +2253,8 @@ fn add_widget_getter<R, L>(
     behavior: &mut EmbeddedBehavior<R, L>,
     graph: GraphId,
     local: L,
+    reuse: Option<(BindingId, NodeId)>,
+    position: Option<[f32; 2]>,
     spec: &blueprint::HostOperationSpec,
     specs: &[blueprint::HostOperationSpec],
 ) -> Result<(), ProjectCommandError> {
@@ -2240,43 +2270,50 @@ fn add_widget_getter<R, L>(
         .iter()
         .map(|n| n.position[1] + n.size[1] + 60.)
         .fold(0_f32, f32::max);
-    let binding = SystemIdGenerator.generate();
-    let target = SystemIdGenerator.generate();
+    let (binding, target) =
+        reuse.unwrap_or_else(|| (SystemIdGenerator.generate(), SystemIdGenerator.generate()));
     let query = SystemIdGenerator.generate();
-    let mut reference = NodeData::new(target, NodeTemplate::GetBinding, [0., y]);
-    reference.title = "获取控件".into();
-    let mut getter = NodeData::new(query, NodeTemplate::HostQuery, [280., y]);
+    let mut getter = NodeData::new(
+        query,
+        NodeTemplate::HostQuery,
+        position.unwrap_or([280., y]),
+    );
     getter.title = if spec.operation == blueprint::HostOperation::UiGetText {
         "获取文本"
     } else {
         "获取值"
     }
     .into();
-    data.nodes.extend([reference, getter]);
-    behavior.definition.bindings.push(BindingDeclaration {
-        id: binding,
-        name: "宿主控件".into(),
-        kind: BindingKind::LocalTarget,
-    });
-    behavior.slot.targets.insert(binding, local);
-    for (id, property) in [
-        (target, NodeProperty::Binding(Some(binding))),
-        (
-            query,
-            NodeProperty::HostCall(HostCallProperty {
-                operation: Some(spec.operation),
-                version: spec.version,
-            }),
-        ),
-    ] {
+    data.nodes.push(getter);
+    if reuse.is_none() {
+        let mut reference = NodeData::new(target, NodeTemplate::GetBinding, [0., y]);
+        reference.title = "获取控件".into();
+        // Preserve the original target-only call's node ordering.
+        data.nodes.insert(data.nodes.len() - 1, reference);
+        behavior.definition.bindings.push(BindingDeclaration {
+            id: binding,
+            name: "宿主控件".into(),
+            kind: BindingKind::LocalTarget,
+        });
+        behavior.slot.targets.insert(binding, local);
         crate::author_signature::configure_node(
             &mut behavior.definition,
             graph,
-            id,
-            property,
+            target,
+            NodeProperty::Binding(Some(binding)),
             specs,
         )?;
     }
+    crate::author_signature::configure_node(
+        &mut behavior.definition,
+        graph,
+        query,
+        NodeProperty::HostCall(HostCallProperty {
+            operation: Some(spec.operation),
+            version: spec.version,
+        }),
+        specs,
+    )?;
     let data = &mut behavior
         .definition
         .graphs
@@ -2299,6 +2336,24 @@ fn add_widget_getter<R, L>(
     };
     data.connections.push(connection);
     Ok(())
+}
+
+fn optional_node_position(
+    request: &SemanticActionRequest,
+) -> Result<Option<[f32; 2]>, ProjectCommandError> {
+    let x = request.arguments.get(&name("blueprint.position_x"));
+    let y = request.arguments.get(&name("blueprint.position_y"));
+    match (x, y) {
+        (None, None) => Ok(None),
+        (Some(SemanticValue::Number(x)), Some(SemanticValue::Number(y)))
+            if x.is_finite() && y.is_finite() && x.abs() <= 1_000_000. && y.abs() <= 1_000_000. =>
+        {
+            Ok(Some([*x as f32, *y as f32]))
+        }
+        _ => Err(failure(
+            "node position requires finite bounded numeric X and Y together",
+        )),
+    }
 }
 
 fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
@@ -2339,6 +2394,90 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 .iter()
                 .find(|spec| spec.operation.identifier() == operation)
                 .ok_or_else(|| failure("host operation is unavailable for this owner"))?;
+            let position = optional_node_position(request)?;
+            let binding_ref = reference_argument(request, "behavior.binding")?;
+            let source_ref = reference_argument(request, "behavior.source_node")?;
+            if source_ref.is_some() && binding_ref.is_none() {
+                return Err(failure("behavior.source_node requires behavior.binding"));
+            }
+            if let Some(binding_ref) = binding_ref {
+                if !matches!(
+                    spec.operation,
+                    blueprint::HostOperation::UiGetValue | blueprint::HostOperation::UiGetText
+                ) || request
+                    .arguments
+                    .contains_key(&name("behavior.transform_component"))
+                {
+                    return Err(failure(
+                        "existing binding reuse requires a UI widget getter",
+                    ));
+                }
+                let binding =
+                    member_id::<BindingId>(binding_ref, document, definition_id, "bindings")?;
+                if !behavior.definition.bindings.iter().any(|declaration| {
+                    declaration.id == binding && declaration.kind == BindingKind::LocalTarget
+                }) {
+                    return Err(failure("widget getter requires an existing local binding"));
+                }
+                let local = behavior.slot.targets.get(&binding).ok_or_else(|| {
+                    failure("widget binding needs rebinding before adding a getter")
+                })?;
+                host.validate_local(local)?;
+                if host.local_object_kind(local)? != ObjectKind::UiWidget {
+                    return Err(failure("widget getter requires an owner-local Widget"));
+                }
+                if let Some(target) = reference_argument(request, "behavior.target")? {
+                    if !host.local_matches_reference(local, target)? {
+                        return Err(failure(
+                            "explicit Widget target differs from the reused binding",
+                        ));
+                    }
+                }
+                host.validate_local_query(local, spec.operation)?;
+                let data = behavior
+                    .definition
+                    .graph(graph)
+                    .ok_or_else(|| failure("graph missing"))?;
+                let source = if let Some(reference) = source_ref {
+                    let (owner, source_graph, node) = crate::parse_node_target(reference)
+                        .ok_or_else(|| failure("complete GetBinding node reference required"))?;
+                    if owner != document
+                        || source_graph
+                            != (GraphTarget::Definition {
+                                definition: definition_id,
+                                graph,
+                            })
+                    {
+                        return Err(failure("foreign getter source graph or owner"));
+                    }
+                    data.nodes.iter().find(|value| value.id == node)
+                } else {
+                    data.nodes.iter().find(|value| {
+                        value.template == NodeTemplate::GetBinding
+                            && value.property == NodeProperty::Binding(Some(binding))
+                    })
+                }
+                .ok_or_else(|| failure("matching GetBinding source node is missing"))?;
+                if source.template != NodeTemplate::GetBinding
+                    || source.property != NodeProperty::Binding(Some(binding))
+                {
+                    return Err(failure(
+                        "getter source is not a GetBinding for this binding",
+                    ));
+                }
+                let source_id = source.id;
+                let local = local.clone();
+                add_widget_getter(
+                    behavior,
+                    graph,
+                    local,
+                    Some((binding, source_id)),
+                    position,
+                    spec,
+                    &specs,
+                )?;
+                return Ok(());
+            }
             if request
                 .arguments
                 .contains_key(&name("behavior.transform_component"))
@@ -2361,6 +2500,11 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 if host.local_object_kind(&local)? != ObjectKind::Entity {
                     return Err(failure("partial transform requires an Entity target"));
                 }
+                if position.is_some() {
+                    return Err(failure(
+                        "partial transform does not accept getter positioning",
+                    ));
+                }
                 add_partial_transform(behavior, graph, local, component, &specs)?;
                 return Ok(());
             }
@@ -2379,7 +2523,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     return Err(failure("widget getter requires an owner-local Widget"));
                 }
                 host.validate_local_query(&local, spec.operation)?;
-                add_widget_getter(behavior, graph, local, spec, &specs)?;
+                add_widget_getter(behavior, graph, local, None, position, spec, &specs)?;
                 return Ok(());
             }
             let template = match spec.kind {
@@ -2400,7 +2544,8 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 .iter()
                 .map(|n| n.position[1] + n.size[1] + 60.)
                 .fold(0_f32, f32::max);
-            data.nodes.push(NodeData::new(id, template, [240., y]));
+            data.nodes
+                .push(NodeData::new(id, template, position.unwrap_or([240., y])));
             crate::author_signature::configure_node(
                 &mut behavior.definition,
                 graph,

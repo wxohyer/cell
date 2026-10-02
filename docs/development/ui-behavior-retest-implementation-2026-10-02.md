@@ -33,7 +33,7 @@
 | P2 浮窗、遮罩、输入与清理 | 实施中 | T01–T05 |
 | P3 单次上下文与打印路由 | 实施中 | T06–T08、T20–T21 |
 | P4 当前变量面板 | 实现与阶段回归通过；原生操作见 P7 | T14–T15 |
-| P5 控件引用与迁移 | 实施中 | T16–T19 |
+| P5 控件引用与迁移 | 实现与阶段回归通过；联合运行与 GUI 见 P7 | T16–T19 |
 | P6 Color 编辑与运行 | 实施中 | T22–T23 |
 | P7 Native/Web、性能与完整回归 | 待执行；编译不替代 GUI | T01–T23 |
 
@@ -77,3 +77,13 @@ Console 接口仍只收 Console。P3 接通独立 Screen 路由后移除这一�
 [应用构建](evidence/ui-behavior-retest-2026-10-02/p4-build.txt)、[领域构建](evidence/ui-behavior-retest-2026-10-02/p4-domain-build.txt)、[表单集成](evidence/ui-behavior-retest-2026-10-02/p4-forms.txt)、[声明表单](evidence/ui-behavior-retest-2026-10-02/p4-members.txt)、[数组草稿](evidence/ui-behavior-retest-2026-10-02/p4-slots.txt)、[变量改型](evidence/ui-behavior-retest-2026-10-02/p4-variable-type.txt)、[会话回归](evidence/ui-behavior-retest-2026-10-02/p4-project-session.txt)、[源码与二进制哈希](evidence/ui-behavior-retest-2026-10-02/p4-sources.json)。
 
 未在本阶段把构建和无窗口回归当作原生手工操作验收；实际界面另在 P7 记录。
+
+
+### P5 当前 UI 控件引用
+
+Hierarchy 拖放/菜单与引用节点右键共用正式 local_reference_create / host_node_create Commands。跨 Owner、过期几何租约和私有 ResourceInstance 锚点拒绝；同一已有绑定复用。删除控件同一事务清映射，保留图/Handler，Undo/Redo 恢复对应状态，保存重开维持未绑定状态。旧 UI 宿主表单在三操作等价回归通过后退休，Scene/Prefab 原入口保留。
+
+独立阶段构建通过；App 控件引用 4 项、UI 行为 23 项、节点菜单 5 项、Hierarchy 17 项通过，共 49 项。首次前端过滤器拼写未命中（0 项）未计入结果，已按实际模块路径重跑 5 项。
+[构建](evidence/ui-behavior-retest-2026-10-02/p5-build.txt)、[引用/重开](evidence/ui-behavior-retest-2026-10-02/p5-controls.txt)、[UI 行为](evidence/ui-behavior-retest-2026-10-02/p5-ui-behavior.txt)、[节点菜单](evidence/ui-behavior-retest-2026-10-02/p5-frontend-menu.txt)、[Hierarchy](evidence/ui-behavior-retest-2026-10-02/p5-hierarchy.txt)、[源码与二进制哈希](evidence/ui-behavior-retest-2026-10-02/p5-sources.json)。
+
+本阶段保留此前说明的旧读者兼容限制；不新增持久字段。单次运行读取控件的联合证据及原生拖放另在 P7 记录。

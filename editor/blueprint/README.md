@@ -244,3 +244,11 @@ App 使用 `event_output_authoring` Adapter；`main_event_authoring` 保留 epoc
 兼容类型变更同时重绑 Get/Set 端口并保留 Pin 和连线；不兼容默认值、已连接端口或
 公共属性类型变更返回 NeedsRebind 影响，不静默删引用。函数参数随签名输入，
 作者默认值不扩展成新参数格式。具体契约见[变量作者说明](../../docs/architecture/blueprint-variable-authoring.md)。
+
+## 宿主控件引用复用
+
+`behavior.local_reference_create` 通过完整宿主引用建立稳定本地 Binding 与 GetBinding 节点。
+`behavior.host_node_create` 的 Widget Getter 可提供完整 `behavior.binding` 与同图 `behavior.source_node`，
+复用原引用，只创建查询及连线；可选的成对 `blueprint.position_x/y` 使用有界作者图坐标。
+未绑定 UI Handler / Shared 本地绑定可以保留为待重绑作者状态，实际目标仍检查完整身份和种类；
+执行准备继续拒绝缺失绑定。旧读者可能拒绝这类未绑定状态，本阶段不增加正文 schema 字段。

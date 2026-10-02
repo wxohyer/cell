@@ -242,16 +242,10 @@ fn sparse_font_and_batch_properties_preserve_entire_behavior_image() {
 }
 
 #[test]
-fn bound_subtrees_cannot_be_deleted_or_copied_through_appearance_fragments() {
-    let (_adapter, _, mut document, label) = fixture();
+fn bound_subtrees_retire_only_target_maps_and_still_reject_appearance_copy() {
+    let (adapter, _, mut document, label) = fixture();
     let before = document.clone();
     let registry = WidgetFactoryRegistry::default();
-    assert!(
-        document
-            .delete_subtrees(vec![label], &registry, LayoutBudget::default())
-            .is_err()
-    );
-    assert_eq!(document, before);
     assert!(
         document
             .copy_fragment(&[label], &registry, LayoutBudget::default())
@@ -271,6 +265,28 @@ fn bound_subtrees_cannot_be_deleted_or_copied_through_appearance_fragments() {
             .is_err()
     );
     assert_eq!(document, before);
+    document
+        .delete_subtrees(vec![label], &registry, LayoutBudget::default())
+        .unwrap();
+    let retained = document.behavior.as_ref().unwrap();
+    let original = before.behavior.as_ref().unwrap();
+    assert!(retained.slot.targets.is_empty());
+    assert_eq!(retained.definition, original.definition);
+    assert_eq!(retained.slot.resources, original.slot.resources);
+    assert_eq!(retained.slot.initial_values, original.slot.initial_values);
+    assert_eq!(
+        adapter
+            .decode_layout(&adapter.encode_layout(&document).unwrap())
+            .unwrap(),
+        document
+    );
+    // Undo installs the original Project reverse candidate, including old IDs.
+    assert_eq!(
+        adapter
+            .decode_layout(&adapter.encode_layout(&before).unwrap())
+            .unwrap(),
+        before
+    );
 }
 
 #[test]
@@ -1450,4 +1466,505 @@ fn protected_widget_getter_recognizes_eui_boolean_aliases() {
             blueprint_definition::HostOperation::UiGetText
         ));
     }
+}
+
+#[test]
+fn getter_reuses_exact_existing_binding_and_source_without_duplicate_reference() {
+    let (adapter, asset, document, widget) = fixture();
+    let definition = &document.behavior.as_ref().unwrap().definition;
+    let graph = blueprint_editor::GraphTarget::Definition {
+        definition: definition.id,
+        graph: definition.graphs[0].id,
+    };
+    let original = adapter
+        .apply_action(
+            asset,
+            &adapter.encode_layout(&document).unwrap(),
+            0,
+            &request(
+                blueprint_editor::graph_semantic_ref(asset.into_raw(), graph),
+                0,
+                "behavior.host_node_create",
+                BTreeMap::from([
+                    (
+                        name("behavior.operation"),
+                        SemanticValue::Text("ui.get_value".into()),
+                    ),
+                    (
+                        name("behavior.target"),
+                        SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(
+                            asset, widget,
+                        ))),
+                    ),
+                ]),
+            ),
+        )
+        .unwrap();
+    let before = adapter.decode_layout(&original.bytes).unwrap();
+    let behavior = before.behavior.as_ref().unwrap();
+    let source = &behavior.definition.graphs[0].data.nodes[0];
+    let NodeProperty::Binding(Some(binding)) = source.property else {
+        panic!("GetBinding required")
+    };
+    let mut args = BTreeMap::from([
+        (
+            name("behavior.operation"),
+            SemanticValue::Text("ui.get_text".into()),
+        ),
+        (
+            name("behavior.binding"),
+            SemanticValue::Reference(Box::new(blueprint_editor::behavior::member_ref(
+                asset.into_raw(),
+                definition.id,
+                "bindings",
+                binding,
+            ))),
+        ),
+        (
+            name("behavior.source_node"),
+            SemanticValue::Reference(Box::new(blueprint_editor::node_semantic_ref(
+                asset.into_raw(),
+                graph,
+                source.id,
+            ))),
+        ),
+        (
+            name("behavior.target"),
+            SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(asset, widget))),
+        ),
+        (name("blueprint.position_x"), SemanticValue::Number(520.)),
+        (name("blueprint.position_y"), SemanticValue::Number(-80.)),
+    ]);
+    let make = |args| {
+        request(
+            blueprint_editor::graph_semantic_ref(asset.into_raw(), graph),
+            1,
+            "behavior.host_node_create",
+            args,
+        )
+    };
+    let result = adapter
+        .apply_action(asset, &original.bytes, 1, &make(args.clone()))
+        .unwrap();
+    let after = adapter.decode_layout(&result.bytes).unwrap();
+    let retained = after.behavior.as_ref().unwrap();
+    assert_eq!(retained.slot, behavior.slot);
+    assert_eq!(retained.definition.bindings, behavior.definition.bindings);
+    let data = &retained.definition.graphs[0].data;
+    assert_eq!(
+        &data.nodes[..2],
+        &behavior.definition.graphs[0].data.nodes[..]
+    );
+    assert_eq!(data.nodes.len(), 3);
+    assert_eq!(data.nodes[2].position, [520., -80.]);
+    assert_eq!(data.connections.len(), 2);
+    assert_eq!(
+        data.connections[0],
+        behavior.definition.graphs[0].data.connections[0]
+    );
+    assert_eq!(data.connections[1].from_node, source.id);
+    assert_eq!(
+        adapter
+            .decode_layout(&adapter.encode_layout(&after).unwrap())
+            .unwrap(),
+        after
+    );
+    let foreign: AssetId = SequenceIdGenerator::new(1_010_000).generate();
+    args.insert(
+        name("behavior.target"),
+        SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(
+            foreign, widget,
+        ))),
+    );
+    assert!(
+        adapter
+            .apply_action(asset, &original.bytes, 1, &make(args.clone()))
+            .is_err()
+    );
+    args.remove(&name("behavior.target"));
+    args.insert(
+        name("behavior.source_node"),
+        SemanticValue::Reference(Box::new(blueprint_editor::node_semantic_ref(
+            asset.into_raw(),
+            graph,
+            behavior.definition.graphs[0].data.nodes[1].id,
+        ))),
+    );
+    assert!(
+        adapter
+            .apply_action(asset, &original.bytes, 1, &make(args.clone()))
+            .is_err()
+    );
+    args.remove(&name("behavior.source_node"));
+    args.remove(&name("blueprint.position_y"));
+    assert!(
+        adapter
+            .apply_action(asset, &original.bytes, 1, &make(args))
+            .is_err()
+    );
+    assert_eq!(adapter.decode_layout(&original.bytes).unwrap(), before);
+}
+
+#[test]
+fn deleting_widget_keeps_parameter_event_and_getter_ids_saveable_but_rejects_invalid_unbound_schema()
+ {
+    let adapter = crate::UiProjectAdapter::event_output_authoring();
+    let asset: AssetId = SequenceIdGenerator::new(1_011_000).generate();
+    let mut document = adapter
+        .decode_layout(&adapter.create_document(asset).unwrap())
+        .unwrap();
+    let registry = WidgetFactoryRegistry::default();
+    let root = document.root;
+    let widget = document
+        .add_node(
+            root,
+            0,
+            UiLayoutNode::new("Slider"),
+            document.default_slot(root, &registry).unwrap(),
+            &registry,
+            LayoutBudget::default(),
+        )
+        .unwrap();
+    let result = adapter
+        .apply_action(
+            asset,
+            &adapter.encode_layout(&document).unwrap(),
+            0,
+            &request(
+                blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+                0,
+                "behavior.event_handler_ensure",
+                BTreeMap::from([
+                    (
+                        name("behavior.host_event"),
+                        SemanticValue::Text("ui.value_changed".into()),
+                    ),
+                    (name("behavior.event_outputs"), SemanticValue::Bool(true)),
+                    (
+                        name("behavior.target"),
+                        SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(
+                            asset, widget,
+                        ))),
+                    ),
+                ]),
+            ),
+        )
+        .unwrap();
+    let with_event = adapter.decode_layout(&result.bytes).unwrap();
+    let definition = with_event
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    let graph = blueprint_editor::GraphTarget::Definition {
+        definition: definition.id,
+        graph: definition.graphs[0].id,
+    };
+    let result = adapter
+        .apply_action(
+            asset,
+            &result.bytes,
+            1,
+            &request(
+                blueprint_editor::graph_semantic_ref(asset.into_raw(), graph),
+                1,
+                "behavior.host_node_create",
+                BTreeMap::from([
+                    (
+                        name("behavior.operation"),
+                        SemanticValue::Text("ui.get_value".into()),
+                    ),
+                    (
+                        name("behavior.target"),
+                        SemanticValue::Reference(Box::new(crate::project_adapter::widget_ref(
+                            asset, widget,
+                        ))),
+                    ),
+                ]),
+            ),
+        )
+        .unwrap();
+    let mut document = adapter.decode_layout(&result.bytes).unwrap();
+    let before = document.clone();
+    document
+        .delete_subtree(widget, &registry, LayoutBudget::default())
+        .unwrap();
+    assert_eq!(
+        document.attachment.as_ref().unwrap().inline_definition(),
+        before.attachment.as_ref().unwrap().inline_definition()
+    );
+    assert!(
+        document
+            .attachment
+            .as_ref()
+            .unwrap()
+            .slot
+            .targets
+            .is_empty()
+    );
+    assert_eq!(
+        adapter
+            .decode_layout(&adapter.encode_layout(&document).unwrap())
+            .unwrap(),
+        document
+    );
+    let unbound = document.clone();
+    // A retained declaration is not permission to invent a new host vocabulary.
+    let definition = document
+        .attachment
+        .as_mut()
+        .unwrap()
+        .source
+        .inline_definition_mut()
+        .unwrap();
+    definition.handlers[0].host_event = "ui.unknown".into();
+    assert!(adapter.encode_layout(&document).is_err());
+    document = unbound.clone();
+    document
+        .attachment
+        .as_mut()
+        .unwrap()
+        .source
+        .inline_definition_mut()
+        .unwrap()
+        .events[0]
+        .parameters[0]
+        .data_type = PinType::Color;
+    assert!(adapter.encode_layout(&document).is_err());
+    document = unbound;
+    let binding = document
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap()
+        .handlers[0]
+        .target
+        .unwrap();
+    document
+        .attachment
+        .as_mut()
+        .unwrap()
+        .slot
+        .targets
+        .insert(binding, UiBehaviorTarget::Widget { node: widget });
+    assert!(adapter.encode_layout(&document).is_err());
+}
+
+#[test]
+fn replacing_content_retires_old_widget_target_without_changing_definition() {
+    let (adapter, _, mut document, widget) = fixture();
+    document.nodes.get_mut(&document.root).unwrap().tag = "ScrollView".into();
+    document.nodes.get_mut(&document.root).unwrap().children[0].slot =
+        crate::layout_document::StoredSlot::Content {};
+    let definition = document.behavior.as_ref().unwrap().definition.clone();
+    let registry = WidgetFactoryRegistry::default();
+    let new_widget = document
+        .replace_content(
+            document.root,
+            UiLayoutNode::new("Label"),
+            None,
+            &registry,
+            LayoutBudget::default(),
+        )
+        .unwrap();
+    assert_ne!(new_widget, widget);
+    assert!(!document.nodes.contains_key(&widget));
+    assert!(document.behavior.as_ref().unwrap().slot.targets.is_empty());
+    assert_eq!(document.behavior.as_ref().unwrap().definition, definition);
+    assert_eq!(
+        adapter
+            .decode_layout(&adapter.encode_layout(&document).unwrap())
+            .unwrap(),
+        document
+    );
+}
+
+#[test]
+fn unbound_submitted_schema_uses_actual_registered_widget_capabilities() {
+    let (_, _, document, _) = fixture();
+    let host = UiBehaviorHost {
+        asset: None,
+        document: &document,
+    };
+    let port = |data_type| {
+        vec![PortDeclaration {
+            id: SequenceIdGenerator::new(1_012_000).generate(),
+            name: "value".into(),
+            data_type,
+        }]
+    };
+    // InputNumber declares Submitted as well as TextInput; preserve both shapes.
+    assert!(
+        host.validate_unbound_event("ui.submitted", &port(PinType::Number))
+            .is_ok()
+    );
+    assert!(
+        host.validate_unbound_event("ui.submitted", &port(PinType::String))
+            .is_ok()
+    );
+    assert!(
+        host.validate_unbound_event("ui.submitted", &port(PinType::Boolean))
+            .is_err()
+    );
+    assert!(
+        host.validate_unbound_event("ui.unknown", &port(PinType::Number))
+            .is_err()
+    );
+    assert!(
+        host.validate_unbound_event("ui.value_changed", &[])
+            .is_err()
+    );
+}
+
+#[test]
+fn shared_required_local_mapping_can_be_unbound_but_existing_targets_stay_strict() {
+    let (_, _, document, widget) = fixture();
+    let host = UiBehaviorHost {
+        asset: None,
+        document: &document,
+    };
+    let behavior = document.behavior.as_ref().unwrap();
+    let binding = *behavior.slot.targets.keys().next().unwrap();
+    let mut attachment = BehaviorAttachment::from_inline(
+        SequenceIdGenerator::new(1_013_000).generate(),
+        behavior.clone(),
+    );
+    attachment.slot.resources.clear();
+    attachment.slot.targets.clear();
+    let requirements = LibraryRequirements {
+        host_kind: LibraryHostKind::Ui,
+        bindings: BTreeMap::from([(
+            binding,
+            BindingRequirement::Local {
+                object_kind: ObjectKind::UiWidget,
+            },
+        )]),
+    };
+    let descriptors = cell_project::ProjectDomainDescriptors::default();
+    let check = |attachment: &BehaviorAttachment<UiBehaviorResource, UiBehaviorTarget>,
+                 requirements| {
+        blueprint_editor::attachment_authoring::validate_attachment_binding_requirements(
+            attachment,
+            requirements,
+            &descriptors,
+            &host,
+            |resource| resource.clone(),
+        )
+    };
+    assert_eq!(
+        check(&attachment, &requirements).unwrap(),
+        cell_project::ProjectDomainRelationCheck::Complete
+    );
+    attachment
+        .slot
+        .targets
+        .insert(binding, UiBehaviorTarget::Widget { node: widget });
+    assert_eq!(
+        check(&attachment, &requirements).unwrap(),
+        cell_project::ProjectDomainRelationCheck::Complete
+    );
+    let wrong_category = LibraryRequirements {
+        host_kind: LibraryHostKind::Ui,
+        bindings: BTreeMap::from([(
+            binding,
+            BindingRequirement::Local {
+                object_kind: ObjectKind::Entity,
+            },
+        )]),
+    };
+    assert!(check(&attachment, &wrong_category).is_err());
+    attachment.slot.targets.insert(
+        binding,
+        UiBehaviorTarget::Widget {
+            node: SequenceIdGenerator::new(1_014_000).generate(),
+        },
+    );
+    assert!(check(&attachment, &requirements).is_err());
+}
+
+#[test]
+fn formal_local_reference_rejects_foreign_and_resource_private_anchor() {
+    let (_, asset, mut document, widget) = fixture();
+    let mut ids = SequenceIdGenerator::new(9_820_000);
+    document.schema_version = 5;
+    document.attachment = Some(BehaviorAttachment::from_inline(
+        ids.generate(),
+        document.behavior.take().unwrap(),
+    ));
+    let definition = document
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    let graph = blueprint_editor::GraphTarget::Definition {
+        definition: definition.id,
+        graph: definition.graphs[0].id,
+    };
+    let mut resource = UiLayoutNode::new(crate::resource_instance::RESOURCE_INSTANCE_TAG);
+    let anchor = resource.id;
+    resource.resource_instance = Some(crate::resource_instance::UiResourceInstance {
+        instance: ids.generate(),
+        resource: cell_project::ProjectDomainAssetReference {
+            asset: ids.generate(),
+            expected_kind: Some(db::AssetKind::Custom("ui".into())),
+            pinned_revision: None,
+        },
+        properties: BTreeMap::new(),
+    });
+    document
+        .add_node(
+            document.root,
+            1,
+            resource,
+            eui::layout::OverlaySlot::default().into(),
+            &WidgetFactoryRegistry::default(),
+            LayoutBudget::default(),
+        )
+        .unwrap();
+    let adapter = crate::UiProjectAdapter::composition_authoring();
+    let bytes = adapter.encode_layout(&document).unwrap();
+    let make = |target| {
+        request(
+            blueprint_editor::graph_semantic_ref(asset.into_raw(), graph),
+            0,
+            "behavior.local_reference_create",
+            BTreeMap::from([
+                (
+                    name("behavior.name"),
+                    SemanticValue::Text("引用控件".into()),
+                ),
+                (
+                    name("behavior.target"),
+                    SemanticValue::Reference(Box::new(target)),
+                ),
+                (name("blueprint.position_x"), SemanticValue::Number(40.)),
+                (name("blueprint.position_y"), SemanticValue::Number(80.)),
+            ]),
+        )
+    };
+    let foreign: AssetId = ids.generate();
+    for target in [
+        crate::project_adapter::widget_ref(foreign, widget),
+        crate::project_adapter::widget_ref(asset, anchor),
+    ] {
+        assert!(
+            adapter
+                .apply_action(asset, &bytes, 0, &make(target))
+                .is_err()
+        );
+        assert_eq!(adapter.decode_layout(&bytes).unwrap(), document);
+    }
+    assert!(
+        adapter
+            .apply_action(
+                asset,
+                &bytes,
+                0,
+                &make(crate::project_adapter::widget_ref(asset, widget))
+            )
+            .is_ok()
+    );
 }

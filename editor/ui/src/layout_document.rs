@@ -617,6 +617,22 @@ impl LayoutDocument {
             Ok(())
         })
     }
+    /// Retire only the mapping into deleted author objects. Declarations, nodes,
+    /// handlers, pins and edges retain identity for rebinding and Project Undo.
+    fn retire_deleted_behavior_targets(&mut self, removed: &std::collections::BTreeSet<UiNodeId>) {
+        if let Some(behavior) = &mut self.behavior {
+            behavior
+                .slot
+                .targets
+                .retain(|_, target| !removed.contains(&target.node()));
+        }
+        if let Some(attachment) = &mut self.attachment {
+            attachment
+                .slot
+                .targets
+                .retain(|_, target| !removed.contains(&target.node()));
+        }
+    }
     /// Delete selected subtrees in one transaction, including overlapping selections.
     pub fn delete_subtrees(
         &mut self,
@@ -639,6 +655,7 @@ impl LayoutDocument {
                     pending.extend(doc.nodes[&id].children.iter().map(|link| link.child));
                 }
             }
+            doc.retire_deleted_behavior_targets(&removed);
             doc.nodes.retain(|id, _| !removed.contains(id));
             for node in doc.nodes.values_mut() {
                 node.children.retain(|link| !removed.contains(&link.child));
@@ -790,6 +807,7 @@ impl LayoutDocument {
                 .iter()
                 .flat_map(|link| doc.subtree_ids(link.child))
                 .collect();
+            doc.retire_deleted_behavior_targets(&removed.iter().copied().collect());
             for id in removed {
                 doc.nodes.remove(&id);
             }
@@ -827,6 +845,7 @@ impl LayoutDocument {
                 .unwrap()
                 .children
                 .retain(|link| link.child != child);
+            doc.retire_deleted_behavior_targets(&removed.iter().copied().collect());
             for id in &removed {
                 doc.nodes.remove(id);
             }

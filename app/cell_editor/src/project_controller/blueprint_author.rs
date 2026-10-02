@@ -238,6 +238,15 @@ impl ProjectController {
         name: String,
         target: cell_semantics::SemanticRef,
     ) -> ProjectControllerOutcome {
+        self.create_spatial_local_reference_at(context, name, target, math::Vec2::new(80., 80.))
+    }
+    pub(crate) fn create_spatial_local_reference_at(
+        &mut self,
+        context: BlueprintEditContext,
+        name: String,
+        target: cell_semantics::SemanticRef,
+        position: math::Vec2,
+    ) -> ProjectControllerOutcome {
         if self.blueprint_edit_context() != Some(context)
             || !matches!(self.active_document(), Some((asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab)) if asset == context.asset)
             || !self.can_modify_project()
@@ -280,11 +289,11 @@ impl ProjectController {
                                     ),
                                     (
                                         blueprint_name("blueprint.position_x"),
-                                        SemanticValue::Number(80.),
+                                        SemanticValue::Number(f64::from(position.x)),
                                     ),
                                     (
                                         blueprint_name("blueprint.position_y"),
-                                        SemanticValue::Number(80.),
+                                        SemanticValue::Number(f64::from(position.y)),
                                     ),
                                 ]),
                                 expected_revision: Some(context.document_revision),

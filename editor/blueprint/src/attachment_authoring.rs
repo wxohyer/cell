@@ -1013,11 +1013,11 @@ pub fn validate_attachment_binding_requirements<R, L>(
     for (id, requirement) in &requirements.bindings {
         match requirement {
             BindingRequirement::Local { object_kind } => {
-                let local = attachment
-                    .slot
-                    .targets
-                    .get(id)
-                    .ok_or_else(|| fail("required local target binding missing"))?;
+                // An author can retain a declaration while its deleted local
+                // target needs rebinding. Runtime preparation remains strict.
+                let Some(local) = attachment.slot.targets.get(id) else {
+                    continue;
+                };
                 host.validate_local(local)?;
                 if host.local_object_kind(local)? != *object_kind {
                     return Err(fail("actual local category differs from Library contract"));

@@ -61,6 +61,7 @@
 
 ## 开发
 
+- [场景参数化 Mesh 与 Curve 实施计划（待评审）](development/scene-parametric-modeling-implementation-plan-2026-10-03.md)
 - [蓝图走查修正实施计划（已批准，实施中，2026-09-30）](development/blueprint-correction-implementation-plan-2026-09-30.md)
 - [蓝图走查修正实施记录](development/blueprint-correction-implementation-progress-2026-09-30.md)
 - [编辑能力与 AI 接入验收（2026-09-28）](development/editor-authoring-ai-access-acceptance-2026-09-28.md)

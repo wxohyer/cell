@@ -10,6 +10,7 @@
 
 当前产品：
 
+- [Cell 场景参数化 Mesh 与 Curve（待评审）](cell-scene-parametric-modeling/README.md)
 - [Cell 场景灯光与相机编辑](cell-scene-lights-camera/README.md)
 - [Cell 项目设置页面](cell-editor-project-settings/README.md)
 

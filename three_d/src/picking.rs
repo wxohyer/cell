@@ -4,7 +4,7 @@
 //! immutable decoded primitive data; callers decide what to do with the returned hit.
 
 use crate::asset::{AssetRef, Bounds};
-use crate::projection::{DrawIdentity, PrimitiveKey, ProjectedEntityId, SceneProjection};
+use crate::projection::{DrawIdentity, GeometrySourceKey, ProjectedEntityId, SceneProjection};
 use math::core::Affine3d;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -200,12 +200,12 @@ fn bvh_capacity(count: usize) -> Result<usize, PickError> {
         .ok_or(PickError::Budget)
 }
 pub trait PickGeometrySource {
-    fn primitive(&self, key: &PrimitiveKey) -> Result<Arc<PickPrimitive>, PickError>;
+    fn primitive(&self, key: &GeometrySourceKey) -> Result<Arc<PickPrimitive>, PickError>;
     /// Sources which decode on demand should enforce this limit before allocating their BVH.
     /// The compatibility default checks already-created immutable geometry.
     fn primitive_with_budget(
         &self,
-        key: &PrimitiveKey,
+        key: &GeometrySourceKey,
         max_bytes: u64,
     ) -> Result<Arc<PickPrimitive>, PickError> {
         let primitive = self.primitive(key)?;
@@ -220,7 +220,7 @@ pub trait PickGeometrySource {
 pub struct PickHit {
     pub draw: DrawIdentity,
     pub entity: ProjectedEntityId,
-    pub primitive: PrimitiveKey,
+    pub primitive: GeometrySourceKey,
     pub triangle_index: u32,
     pub distance: f64,
     pub world_position: [f64; 3],
@@ -286,7 +286,7 @@ pub struct PickStats {
 }
 #[derive(Default)]
 pub struct PickService {
-    cache: BTreeMap<PrimitiveKey, Arc<PickPrimitive>>,
+    cache: BTreeMap<GeometrySourceKey, Arc<PickPrimitive>>,
     scene_index: Option<ScenePickIndex>,
     limits: PickLimits,
     stats: PickStats,
@@ -295,7 +295,7 @@ pub struct PickService {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ScenePickKey {
     draw: DrawIdentity,
-    geometry: PrimitiveKey,
+    geometry: GeometrySourceKey,
     world: [[u64; 3]; 4],
 }
 
@@ -308,7 +308,7 @@ struct ScenePickEntry {
 
 struct ScenePickIndex {
     signature: Vec<ScenePickKey>,
-    topology: Vec<(DrawIdentity, PrimitiveKey)>,
+    topology: Vec<(DrawIdentity, GeometrySourceKey)>,
     entries: Vec<ScenePickEntry>,
     order: Vec<usize>,
     nodes: Vec<PickBvhNode>,
@@ -492,6 +492,7 @@ impl PickService {
                 });
             }
         }
+        hits.extend(pick_world_lines(projection, request, ray)?);
         hits.sort_by(|a, b| {
             a.distance
                 .total_cmp(&b.distance)
@@ -537,7 +538,10 @@ impl PickService {
         let node_capacity = bvh_capacity(visible_count)?;
         let mut index_bytes = byte_sum(&[
             (count, std::mem::size_of::<ScenePickKey>()),
-            (count, std::mem::size_of::<(DrawIdentity, PrimitiveKey)>()),
+            (
+                count,
+                std::mem::size_of::<(DrawIdentity, GeometrySourceKey)>(),
+            ),
             (visible_count, std::mem::size_of::<ScenePickEntry>()),
             (visible_count, std::mem::size_of::<usize>()),
             (node_capacity, std::mem::size_of::<PickBvhNode>()),
@@ -546,7 +550,12 @@ impl PickService {
             let strings = byte_sum(&[
                 (d.id.node.as_str().len(), 2),
                 (d.id.primitive.as_str().len(), 2),
-                (d.geometry.primitive.as_str().len(), 2),
+                (
+                    d.geometry
+                        .model()
+                        .map_or(0, |key| key.primitive.as_str().len()),
+                    2,
+                ),
             ])?;
             index_bytes = index_bytes.checked_add(strings).ok_or(PickError::Budget)?;
         }
@@ -604,7 +613,7 @@ impl PickService {
                 return Ok(());
             }
         }
-        let mut next_cache = BTreeMap::<PrimitiveKey, Arc<PickPrimitive>>::new();
+        let mut next_cache = BTreeMap::<GeometrySourceKey, Arc<PickPrimitive>>::new();
         let mut stats = PickStats {
             scene_index_bytes: index_bytes,
             ..Default::default()
@@ -1024,7 +1033,9 @@ mod tests {
     use super::*;
     use crate::{
         asset::LocalId,
-        projection::{PrimitiveKey, ProjectedComponentId, ResourceVersion, StaticDraw},
+        projection::{
+            GeometrySourceKey, PrimitiveKey, ProjectedComponentId, ResourceVersion, StaticDraw,
+        },
     };
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
@@ -1033,11 +1044,11 @@ mod tests {
     }
 
     struct Source {
-        key: PrimitiveKey,
+        key: GeometrySourceKey,
         primitive: Arc<PickPrimitive>,
     }
     impl PickGeometrySource for Source {
-        fn primitive(&self, key: &PrimitiveKey) -> Result<Arc<PickPrimitive>, PickError> {
+        fn primitive(&self, key: &GeometrySourceKey) -> Result<Arc<PickPrimitive>, PickError> {
             (key == &self.key)
                 .then(|| Arc::clone(&self.primitive))
                 .ok_or(PickError::MissingPrimitive)
@@ -1072,13 +1083,14 @@ mod tests {
             .unwrap(),
         );
         let mut ids = SequenceIdGenerator::new(1);
-        let key = PrimitiveKey {
+        let key: GeometrySourceKey = PrimitiveKey {
             model: ResourceVersion {
                 asset: ids.generate(),
                 revision: ids.generate(),
             },
             primitive: local("tri"),
-        };
+        }
+        .into();
         let source = Source {
             key: key.clone(),
             primitive,
@@ -1119,13 +1131,14 @@ mod tests {
             .unwrap(),
         );
         let mut ids = SequenceIdGenerator::new(10);
-        let key = PrimitiveKey {
+        let key: GeometrySourceKey = PrimitiveKey {
             model: ResourceVersion {
                 asset: ids.generate(),
                 revision: ids.generate(),
             },
             primitive: local("tri"),
-        };
+        }
+        .into();
         let source = Source {
             key: key.clone(),
             primitive,
@@ -1202,13 +1215,14 @@ mod tests {
             .unwrap(),
         );
         let mut ids = SequenceIdGenerator::new(100);
-        let key = PrimitiveKey {
+        let key: GeometrySourceKey = PrimitiveKey {
             model: ResourceVersion {
                 asset: ids.generate(),
                 revision: ids.generate(),
             },
             primitive: local("tri"),
-        };
+        }
+        .into();
         let source = Source {
             key: key.clone(),
             primitive,
@@ -1276,13 +1290,14 @@ mod tests {
     }
     fn cache_fixture() -> (Source, SceneProjection) {
         let mut ids = SequenceIdGenerator::new(901_000);
-        let key = PrimitiveKey {
+        let key: GeometrySourceKey = PrimitiveKey {
             model: ResourceVersion {
                 asset: ids.generate(),
                 revision: ids.generate(),
             },
             primitive: local("triangle"),
-        };
+        }
+        .into();
         let source = Source {
             key: key.clone(),
             primitive: cache_primitive(0.),
@@ -1291,7 +1306,7 @@ mod tests {
             id: DrawIdentity {
                 component: ProjectedComponentId::Author(ids.generate()),
                 node: local("node"),
-                primitive: key.primitive.clone(),
+                primitive: key.model().unwrap().primitive.clone(),
             },
             entity: ProjectedEntityId::Author(ids.generate()),
             geometry: key,
@@ -1321,7 +1336,7 @@ mod tests {
         let mut ids = SequenceIdGenerator::new(902_000);
         let mut weak = Vec::new();
         for _ in 0..16 {
-            source.key.model.revision = ids.generate();
+            source.key.model_mut().unwrap().model.revision = ids.generate();
             source.primitive = cache_primitive(0.);
             projection.draws[0].geometry = source.key.clone();
             weak.push(Arc::downgrade(&source.primitive));
@@ -1348,7 +1363,7 @@ mod tests {
             reads: std::cell::Cell<usize>,
         }
         impl PickGeometrySource for Counting<'_> {
-            fn primitive(&self, key: &PrimitiveKey) -> Result<Arc<PickPrimitive>, PickError> {
+            fn primitive(&self, key: &GeometrySourceKey) -> Result<Arc<PickPrimitive>, PickError> {
                 self.reads.set(self.reads.get() + 1);
                 self.source.primitive(key)
             }
@@ -1385,13 +1400,13 @@ mod tests {
             let old = picker.stats();
             let signature = picker.scene_index.as_ref().unwrap().signature.clone();
             let mut bad = projection.clone();
-            bad.draws[0].geometry.primitive = local("replacement");
+            bad.draws[0].geometry.model_mut().unwrap().primitive = local("replacement");
             let candidate = Source {
                 key: bad.draws[0].geometry.clone(),
                 primitive: cache_primitive(0.),
             };
             let mut missing = bad.draws[0].clone();
-            missing.geometry.primitive = local("missing");
+            missing.geometry.model_mut().unwrap().primitive = local("missing");
             bad.draws.push(missing);
             let error = picker.pick(&bad, &request(50.), &candidate).unwrap_err();
             assert_eq!(
@@ -1485,7 +1500,7 @@ mod tests {
     fn revision_undo_redo_keeps_only_current_geometry() {
         let (a, projection) = cache_fixture();
         let mut other = projection.clone();
-        other.draws[0].geometry.primitive = local("other");
+        other.draws[0].geometry.model_mut().unwrap().primitive = local("other");
         let b = Source {
             key: other.draws[0].geometry.clone(),
             primitive: cache_primitive(2.),
@@ -1506,7 +1521,7 @@ mod tests {
             let signature = picker.scene_index.as_ref().unwrap().signature.clone();
             let mut bad = projection.clone();
             if replace {
-                bad.draws[0].geometry.primitive = local("replacement");
+                bad.draws[0].geometry.model_mut().unwrap().primitive = local("replacement");
             }
             bad.draws[0].world = Affine3d::from_columns([
                 [1e-16, 0., 0.],
@@ -1541,4 +1556,192 @@ mod tests {
             );
         }
     }
+}
+
+/// Clipped world segment endpoints in logical screen pixels and WebGPU depth. This pure
+/// projection is shared by fixed-pixel Line rendering and picking, including near-plane clips.
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectedLineSegment {
+    pub screen: [[f64; 2]; 2],
+    pub depth: [f64; 2],
+    pub reciprocal_w: [f64; 2],
+    pub parameters: [f64; 2],
+}
+/// Rebase the affine translation before adding small local coordinates. This retains the same
+/// large-world precision as the Mesh instance path instead of adding local points to 1e12 first.
+pub fn project_local_line_segment(
+    camera: PickCamera,
+    viewport: [f32; 2],
+    transform: Affine3d,
+    local: [[f64; 3]; 2],
+) -> Option<ProjectedLineSegment> {
+    let translation = transform.columns()[3];
+    let relative = local.map(|point| {
+        let vector = transform.transform_vector(point);
+        std::array::from_fn(|axis| vector[axis] + (translation[axis] - camera.origin[axis]))
+    });
+    project_world_line_segment(
+        PickCamera {
+            origin: [0.; 3],
+            ..camera
+        },
+        viewport,
+        relative,
+    )
+}
+pub fn project_world_line_segment(
+    camera: PickCamera,
+    viewport: [f32; 2],
+    world: [[f64; 3]; 2],
+) -> Option<ProjectedLineSegment> {
+    if viewport.iter().any(|v| !v.is_finite() || *v <= 0.) {
+        return None;
+    }
+    let clip: [[f64; 4]; 2] = world.map(|p| {
+        let v = [
+            p[0] - camera.origin[0],
+            p[1] - camera.origin[1],
+            p[2] - camera.origin[2],
+            1.,
+        ];
+        std::array::from_fn(|r| {
+            (0..4)
+                .map(|c| f64::from(camera.view_projection[c][r]) * v[c])
+                .sum()
+        })
+    });
+    if clip.iter().flatten().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let planes = |v: [f64; 4]| {
+        [
+            v[3] + v[0],
+            v[3] - v[0],
+            v[3] + v[1],
+            v[3] - v[1],
+            v[2],
+            v[3] - v[2],
+            v[3] - 1e-12,
+        ]
+    };
+    let a = planes(clip[0]);
+    let b = planes(clip[1]);
+    let mut lo: f64 = 0.;
+    let mut hi: f64 = 1.;
+    for i in 0..7 {
+        if a[i] < 0. && b[i] < 0. {
+            return None;
+        }
+        if a[i] < 0. {
+            lo = lo.max(a[i] / (a[i] - b[i]));
+        } else if b[i] < 0. {
+            hi = hi.min(a[i] / (a[i] - b[i]));
+        }
+    }
+    if lo > hi {
+        return None;
+    }
+    let endpoints: [[f64; 4]; 2] =
+        [lo, hi].map(|t| std::array::from_fn(|i| clip[0][i] * (1. - t) + clip[1][i] * t));
+    let reciprocal_w = endpoints.map(|p| 1. / p[3]);
+    let screen = endpoints.map(|p| {
+        [
+            (p[0] / p[3] * 0.5 + 0.5) * f64::from(viewport[0]),
+            (0.5 - p[1] / p[3] * 0.5) * f64::from(viewport[1]),
+        ]
+    });
+    let depth = endpoints.map(|p| (p[2] / p[3]).clamp(0., 1.));
+    Some(ProjectedLineSegment {
+        screen,
+        depth,
+        reciprocal_w,
+        parameters: [lo, hi],
+    })
+}
+fn pick_world_lines(
+    projection: &SceneProjection,
+    request: &PickRequest,
+    ray: PickRay,
+) -> Result<Vec<PickHit>, PickError> {
+    let mut hits = Vec::new();
+    let mut segments = 0usize;
+    for draw in &projection.lines {
+        let generated = projection
+            .generated
+            .get(&draw.geometry)
+            .ok_or(PickError::MissingPrimitive)?;
+        let crate::parametric::GeneratedCurve::Line(line) = generated.as_ref() else {
+            return Err(PickError::InvalidGeometry);
+        };
+        if draw.world.determinant() == 0. {
+            continue;
+        }
+        segments = segments
+            .checked_add(
+                line.points()
+                    .len()
+                    .saturating_sub(usize::from(!line.closed())),
+            )
+            .ok_or(PickError::Budget)?;
+        if segments > 262_144 {
+            return Err(PickError::Budget);
+        }
+        for (index, (a, b)) in line
+            .points()
+            .iter()
+            .copied()
+            .zip(line.points().iter().copied().cycle().skip(1))
+            .take(
+                line.points()
+                    .len()
+                    .saturating_sub(usize::from(!line.closed())),
+            )
+            .enumerate()
+        {
+            let local = [a, b];
+            let Some(segment) =
+                project_local_line_segment(request.camera, request.viewport, draw.world, local)
+            else {
+                continue;
+            };
+            let [a, b] = segment.screen;
+            let delta = [b[0] - a[0], b[1] - a[1]];
+            let square = delta[0] * delta[0] + delta[1] * delta[1];
+            if square <= 1e-18 {
+                continue;
+            }
+            let click = request.screen_point.map(f64::from);
+            let u = (((click[0] - a[0]) * delta[0] + (click[1] - a[1]) * delta[1]) / square)
+                .clamp(0., 1.);
+            let closest = [a[0] + delta[0] * u, a[1] + delta[1] * u];
+            let radius = (line.width_pixels() * 0.5 + 3.).max(4.);
+            if (click[0] - closest[0]).powi(2) + (click[1] - closest[1]).powi(2) > radius * radius {
+                continue;
+            }
+            let denom = (1. - u) * segment.reciprocal_w[0] + u * segment.reciprocal_w[1];
+            let t = ((1. - u) * segment.parameters[0] * segment.reciprocal_w[0]
+                + u * segment.parameters[1] * segment.reciprocal_w[1])
+                / denom;
+            let local_position = std::array::from_fn(|i| local[0][i] * (1. - t) + local[1][i] * t);
+            let world_position = draw.world.transform_point(local_position);
+            let distance = dot(sub(world_position, ray.origin), ray.direction);
+            if distance < 0. || !distance.is_finite() {
+                continue;
+            }
+            hits.push(PickHit {
+                draw: draw.id.clone(),
+                entity: draw.entity,
+                primitive: GeometrySourceKey::Generated(draw.geometry.clone()),
+                triangle_index: index as u32,
+                distance,
+                world_position,
+                local_position,
+                barycentric: [1. - t, t, 0.],
+                normal: None,
+                uv: None,
+                material: None,
+            });
+        }
+    }
+    Ok(hits)
 }

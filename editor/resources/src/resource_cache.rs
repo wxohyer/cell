@@ -299,6 +299,27 @@ impl ResourceCache {
         }
     }
 
+    /// A ready immutable generated payload is an optimization after a host has authorized the
+    /// current author parameters; this lookup grants no Catalog/Project permission.
+    pub fn generated_mesh(
+        &self,
+        fingerprint: BlobId,
+    ) -> Option<(u32, cell_3d::parametric::GeneratedMesh)> {
+        let mut state = lock(&self.state);
+        state.tick = state.tick.wrapping_add(1);
+        let tick = state.tick;
+        let entry = state.ready.get_mut(&ResourceCacheKey {
+            class: ResourceCacheClass::Geometry,
+            digest: fingerprint,
+        })?;
+        let ResourceCacheValue::Geometry(value) = &entry.value else {
+            return None;
+        };
+        let generated = value.generated_mesh()?;
+        entry.used = tick;
+        state.stats.cache_hits = state.stats.cache_hits.wrapping_add(1);
+        Some(generated)
+    }
     pub fn stats(&self) -> ResourceCacheStats {
         let state = lock(&self.state);
         let mut stats = state.stats;

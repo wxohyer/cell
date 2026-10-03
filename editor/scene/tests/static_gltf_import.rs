@@ -663,6 +663,7 @@ fn assert_two_instances_project_published_resources(
         AssetData::Material(_)
     ));
     let resources = SceneProjectionResources {
+        generated: Default::default(),
         prefabs: BTreeMap::from([(
             prefab_id,
             Arc::new(Versioned {

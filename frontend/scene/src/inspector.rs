@@ -9,6 +9,9 @@ use scene_editor::SceneResourceSnapshot;
 
 /// The formal type name of one authored component instance.
 pub fn component_name(kind: &SceneComponentKind) -> &str {
+    if let Some(name) = crate::inspector_parametric::component_name(kind) {
+        return name;
+    }
     match kind {
         SceneComponentKind::Transform(_) => "Transform",
         SceneComponentKind::Effect(_) => "Effect",
@@ -26,6 +29,7 @@ pub fn component_name(kind: &SceneComponentKind) -> &str {
         SceneComponentKind::PrefabInstance { .. } => "PrefabInstance",
         SceneComponentKind::Custom { type_name, .. } if !type_name.trim().is_empty() => type_name,
         SceneComponentKind::Custom { .. } => "Custom",
+        _ => unreachable!("parametric component handled above"),
     }
 }
 
@@ -34,6 +38,7 @@ pub fn component_name(kind: &SceneComponentKind) -> &str {
 pub fn component_summary(snapshot: &SceneResourceSnapshot, component: &SceneComponent) -> String {
     let yes_no = |value| if value { "是" } else { "否" };
     match &component.kind {
+        kind if crate::inspector_parametric::is_parametric(kind) => String::new(),
         SceneComponentKind::Transform(_) => String::new(),
         SceneComponentKind::MeshRenderer {
             model,
@@ -235,6 +240,7 @@ pub fn component_summary(snapshot: &SceneResourceSnapshot, component: &SceneComp
         SceneComponentKind::Custom { properties, .. } => {
             format!("自定义属性：{}", properties.len())
         }
+        _ => String::new(),
     }
 }
 

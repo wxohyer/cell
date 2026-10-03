@@ -1,0 +1,75 @@
+   Compiling math v0.1.0 (/Volumes/App/Cell/math)
+   Compiling cell_graphics v0.1.0 (/Volumes/App/Cell/graphics)
+   Compiling cell_icons v0.1.0 (/Volumes/App/Cell/icons)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.40s
+     Running unittests src/lib.rs (target/debug/deps/cell_icons-f59e25eb04bbd0bd)
+
+running 1 test
+test app::tests::desktop_icon_has_color_and_transparency ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/embedded_packages.rs (target/debug/deps/embedded_packages-41c3958db09b559d)
+
+running 3 tests
+test embedded_color_and_bitmap_fixtures_are_valid_packages ... ok
+test browser_icons_use_optical_sources_at_both_device_pixel_ratios ... ok
+test every_approved_icon_has_visible_coverage_at_all_logical_sizes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s
+
+     Running tests/resource_contract.rs (target/debug/deps/resource_contract-bfefd9df8b0d04b9)
+
+running 33 tests
+test malformed_path_or_points_are_rejected_instead_of_publishing_an_empty_icon ... ok
+test duplicate_json_alias_keys_are_not_silently_overwritten ... ok
+test descriptor_size_and_absolute_raster_dimension_limits_are_enforced ... ok
+test icon_count_budget_includes_aliases_from_already_registered_packages ... ok
+test malformed_svg_presentation_values_are_errors_instead_of_backend_fallbacks ... ok
+test duplicate_key_and_duplicate_package_are_atomic_errors ... ok
+test aliases_resolve_chains_and_reject_cycles_or_missing_targets_atomically ... ok
+test identical_source_bytes_share_normalization_and_raster_despite_different_keys_and_paths ... ok
+test intrinsic_non_square_svg_is_contained_without_changing_requested_slot ... ok
+test malformed_png_and_mismatched_expected_viewbox_are_rejected ... ok
+test failed_registration_does_not_publish_earlier_valid_entries ... ok
+test normalization_budget_failure_does_not_publish_a_package ... ok
+test color_mode_is_part_of_raster_identity ... ok
+test mixed_svg_optical_and_png_density_variants_are_rejected_atomically ... ok
+test original_png_resampling_retains_low_alpha_color_and_interpolates_coverage ... ok
+test original_png_without_resampling_preserves_low_alpha_straight_rgb ... ok
+test oversized_raster_request_does_not_evict_a_valid_cached_result ... ok
+test png_symbolic_masks_preserve_alpha_and_reject_visible_multicolor ... ok
+test original_svg_retains_multiple_colors_and_gradient_paints ... ok
+test raster_lru_eviction_is_bounded_and_preserves_the_recent_entry ... ok
+test png_original_preserves_color_and_transparency_without_premultiplied_darkening ... ok
+test raster_dimensions_obey_configured_limit_and_reject_zero_or_overflow ... ok
+test repeated_manifest_paths_share_one_resolver_result_including_variants ... ok
+test manifest_loader_stops_at_single_source_and_total_byte_limits ... ok
+test svg_invalid_xml_viewbox_and_unsupported_features_are_rejected ... ok
+test stale_or_invalid_replacement_keeps_old_revision_alias_and_raster ... ok
+test successful_replacement_changes_content_without_mutating_returned_raster ... ok
+test symbolic_svg_rejects_multiple_colors_and_gradients ... ok
+test symbolic_svg_preserves_stroke_holes_and_alpha_as_white_coverage ... ok
+test supported_svg_inheritance_percent_opacity_and_local_gradient_paints_remain_valid ... ok
+test supported_svg_shapes_and_group_transforms_produce_visible_geometry ... ok
+test manifest_checks_all_structure_before_invoking_source_resolver ... ok
+test manifest_item_and_alias_limits_precede_source_loading ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/vector_sources.rs (target/debug/deps/vector_sources-cf7ec9bbd35f19be)
+
+running 4 tests
+test repeated_and_aliased_vector_reads_share_the_normalized_source ... ok
+test changed_pack_gets_a_new_source_while_old_frames_keep_their_arc ... ok
+test optical_raster_selection_never_changes_the_vector_design_source ... ok
+test png_returns_an_explicit_no_vector_representation_error ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests cell_icons
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

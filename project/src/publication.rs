@@ -281,7 +281,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
-            15,
+            16,
             false,
         )
         .await
@@ -302,7 +302,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         epoch: u32,
         project_manifest: bool,
     ) -> Result<PreparedPublication, ProjectCommitError> {
-        if !(2..=15).contains(&epoch) || expected.is_some_and(|head| epoch < head.schema_version) {
+        if !(2..=16).contains(&epoch) || expected.is_some_and(|head| epoch < head.schema_version) {
             return Err(conflict("unsupported or decreasing publication epoch"));
         }
         if objects.len() > 4096 || objects.values().any(|len| *len > MAX_IMPORTED_OBJECT_BYTES) {
@@ -467,7 +467,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         epoch: u32,
     ) -> Result<PreparedPublication, ProjectCommitError> {
         let epoch = epoch.max(expected.schema_version);
-        if !(3..=15).contains(&epoch) {
+        if !(3..=16).contains(&epoch) {
             return Err(conflict("unsupported format barrier epoch"));
         }
         let ready = if self.has_journal(id).await? {
@@ -809,7 +809,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     fn validate_head(&self, head: &ProjectHead) -> Result<(), ProjectCommitError> {
-        if !(2..=15).contains(&head.schema_version) {
+        if !(2..=16).contains(&head.schema_version) {
             return Err(conflict("unsupported Head schema"));
         }
         Ok(())

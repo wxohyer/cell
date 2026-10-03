@@ -75,7 +75,8 @@ fn fixture() -> Fixture {
                 geometry: PrimitiveKey {
                     model,
                     primitive: local(primitive),
-                },
+                }
+                .into(),
                 world: Affine3d::IDENTITY,
                 material: None,
                 cast_shadows: true,

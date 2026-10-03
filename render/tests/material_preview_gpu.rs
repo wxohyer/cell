@@ -1178,7 +1178,7 @@ async fn shared_primitive_keeps_distinct_node_and_scene_instance_skin_palettes()
                     primitive: draw.geometry.primitive.clone(),
                 },
                 entity: ProjectedEntityId::Author(fixture.ids.generate()),
-                geometry: draw.geometry.clone(),
+                geometry: draw.geometry.clone().into(),
                 world: draw.world,
                 material: draw.material,
                 cast_shadows: false,

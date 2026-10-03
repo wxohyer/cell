@@ -1213,10 +1213,13 @@ fn choices(
     }
     let mut renderers = BTreeSet::new();
     for draw in &snapshot.projection.draws {
-        if !renderers.insert((draw.id.component, draw.geometry.model)) {
+        let Some(key) = draw.geometry.model() else {
+            continue;
+        };
+        if !renderers.insert((draw.id.component, key.model)) {
             continue;
         }
-        let Some(model) = snapshot.resources.models.get(&draw.geometry.model.asset) else {
+        let Some(model) = snapshot.resources.models.get(&key.model.asset) else {
             continue;
         };
         for node in &model.document.nodes {

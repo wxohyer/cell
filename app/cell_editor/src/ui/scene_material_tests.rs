@@ -291,7 +291,7 @@ fn modern_material_inspector_preserves_format_and_edits_inherit_clear_pin_with_h
             .unwrap()
             .scene
             .schema_version,
-        cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+        cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
     );
     assert_eq!(material_controls_enabled(&fixture.app), (true, true, false));
     enable(&mut fixture.app);
@@ -478,7 +478,7 @@ fn material_inspector_blocks_preview_busy_read_only_and_old_recovery_input() {
             .unwrap()
             .scene
             .schema_version,
-        cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+        cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
     );
     assert!(!button_enabled(&fixture.app, "scene-material-enable"));
     let mut queued = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
@@ -494,7 +494,7 @@ fn material_inspector_blocks_preview_busy_read_only_and_old_recovery_input() {
             .unwrap()
             .scene
             .schema_version,
-        cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+        cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
     );
     enable(&mut fixture.app);
 

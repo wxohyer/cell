@@ -129,9 +129,13 @@ impl<'a> CompositeResources<'a> {
             }
         }
         projection.draws.retain(|draw| {
-            if !self.sources.iter().any(|s| {
-                SnapshotSource(s).model(draw.geometry.model).is_some()
-                    && s.resource_is_ready(draw.geometry.model)
+            if !self.sources.iter().any(|s| match &draw.geometry {
+                cell_3d::projection::GeometrySourceKey::Model(key) => {
+                    SnapshotSource(s).model(key.model).is_some() && s.resource_is_ready(key.model)
+                }
+                cell_3d::projection::GeometrySourceKey::Generated(key) => {
+                    s.prepared.generated(key).is_some()
+                }
             }) {
                 return false;
             }
@@ -224,6 +228,14 @@ impl render::three_d::SceneRenderSource for CompositeResources<'_> {
         k: &cell_3d::projection::PrimitiveKey,
     ) -> Option<Arc<cell_3d::asset::VerifiedPrimitive>> {
         self.adapters.iter().find_map(|s| s.decoded_primitive(k))
+    }
+    fn generated_primitive(
+        &self,
+        key: &cell_3d::projection::GeneratedGeometryKey,
+    ) -> Option<Arc<cell_3d::asset::VerifiedPrimitive>> {
+        self.adapters
+            .iter()
+            .find_map(|source| source.generated_primitive(key))
     }
     fn decoded_mips(
         &self,

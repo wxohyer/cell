@@ -586,14 +586,16 @@ fn current_main_scene_shared_cpu_resources() -> Result<()> {
             assert!(Arc::ptr_eq(bytes, &second.blocks[blob]));
         }
         for draw in &first.projection.draws {
-            let model = &first.resources.models[&draw.geometry.model.asset].document;
+            let model = &first.resources.models
+                [&draw.geometry.model().expect("Model draw").model.asset]
+                .document;
             let a = first
                 .prepared
-                .primitive(&draw.geometry, model)
+                .primitive(draw.geometry.model().expect("Model draw"), model)
                 .ok_or("missing prepared primitive")?;
             let b = second
                 .prepared
-                .primitive(&draw.geometry, model)
+                .primitive(draw.geometry.model().expect("Model draw"), model)
                 .ok_or("missing shared primitive")?;
             assert!(Arc::ptr_eq(&a, &b));
         }

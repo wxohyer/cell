@@ -34,6 +34,7 @@ pub struct ScenePreview {
     pub orbit: OrbitCamera,
     observing_camera: Option<cell_3d::document::SceneComponentId>,
     parameter_preview: Option<ParameterPreview>,
+    parametric_preparation: crate::parametric_preparation::ParametricPreparation,
     pub fit_requested: bool,
     pub interaction: crate::scene_interaction::SceneInteraction,
     playback: Option<cell_3d::runtime::PlaybackGroup>,
@@ -66,6 +67,7 @@ enum SceneEvaluationKey {
         sample: cell_3d::runtime::TimeSample,
         looping: bool,
         draft: Option<(SceneEntityId, cell_3d::document::SceneTransform)>,
+        parametric: Option<(SceneComponentId, SceneComponentKind)>,
     },
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,6 +85,42 @@ struct CommitFailureKey {
     upload_limit: u64,
     clip: Option<ResourceVersion>,
     seek_generation: u64,
+    parametric: Option<(SceneComponentId, SceneComponentKind)>,
+}
+fn reusable_commit_rejection(
+    rejection: &mut Option<(CommitFailureKey, String)>,
+    current: &CommitFailureKey,
+) -> Option<String> {
+    if let Some((key, message)) = rejection.as_ref() {
+        if key == current {
+            return Some(message.clone());
+        }
+    }
+    *rejection = None;
+    None
+}
+#[derive(Clone, Copy)]
+struct PresentedFrame {
+    camera: StaticCamera,
+    logical_size: Vec2,
+    focus: [f64; 3],
+}
+impl PresentedFrame {
+    fn map_point(self, viewport: Vec2, point: Vec2) -> Result<Vec2, String> {
+        if !viewport.x.is_finite()
+            || !viewport.y.is_finite()
+            || viewport.x <= 0.
+            || viewport.y <= 0.
+            || !point.x.is_finite()
+            || !point.y.is_finite()
+        {
+            return Err("当前视口不能映射到已呈现帧".into());
+        }
+        Ok(Vec2::new(
+            point.x * self.logical_size.x / viewport.x,
+            point.y * self.logical_size.y / viewport.y,
+        ))
+    }
 }
 struct PendingGpuScene {
     key: GpuPreparationKey,
@@ -108,6 +146,7 @@ struct PreviewGpu {
     accepted_source: Option<Arc<SceneResourceSnapshot>>,
     presented_source: Option<Arc<SceneResourceSnapshot>>,
     presented_projection: SceneProjection,
+    presented_frame: Option<PresentedFrame>,
     accepted_effects: crate::scene_effects::SceneEffectsFrame,
     evaluation: Option<SceneEvaluationKey>,
     prepared_demand: Option<cell_3d::display::ResourceDemand>,
@@ -156,16 +195,18 @@ impl ScenePreview {
             gpu.requested_gpu_key = None;
             gpu.commit_rejection = None;
         }
+        self.parametric_preparation.cancel();
         self.gpu_budget_deferred = false;
         self.gpu_prepare_warning = None;
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         eui_winit::FrameDemand {
-            cpu_preparation_pending: self.gpu.as_ref().is_some_and(|g| {
-                g.renderer.streamed_cpu_preparation_pending()
-                    || g.effects_renderer.cpu_preparation_pending()
-                    || g.gaussian_renderer.cpu_preparation_pending()
-            }),
+            cpu_preparation_pending: self.parametric_preparation.pending()
+                || self.gpu.as_ref().is_some_and(|g| {
+                    g.renderer.streamed_cpu_preparation_pending()
+                        || g.effects_renderer.cpu_preparation_pending()
+                        || g.gaussian_renderer.cpu_preparation_pending()
+                }),
             budget_deferred: self.gpu_budget_deferred
                 || self.gpu.as_ref().is_some_and(|g| {
                     g.effects_renderer.budget_deferred() || g.gaussian_renderer.budget_deferred()
@@ -304,22 +345,19 @@ impl ScenePreview {
         if (accepted.project, accepted.scene_asset) != (snapshot.project, snapshot.scene_asset) {
             return Ok(Default::default());
         }
-        let preview = self.parameter_preview.as_ref().filter(|candidate| {
-            (
-                candidate.project,
-                candidate.asset,
-                candidate.project_revision,
-                candidate.author_revision,
-            ) == (
-                accepted.project,
-                accepted.scene_asset,
-                accepted.project_revision,
-                accepted.author_revision,
-            )
-        });
-        let projection = projected_parameter_candidate(&gpu.presented_projection, preview);
+        let Some(frame) = gpu.presented_frame else {
+            return Ok(Default::default());
+        };
+        let projection = gpu.presented_projection.clone();
         let accepted = accepted.clone();
-        self.pick_projection(&accepted, &projection, viewport, point)
+        let point = frame.map_point(viewport, point)?;
+        self.pick_with_camera(
+            &accepted,
+            &projection,
+            frame.camera,
+            frame.logical_size,
+            point,
+        )
     }
     pub fn pick_helper(
         &self,
@@ -332,16 +370,15 @@ impl ScenePreview {
         let Some(snapshot) = &gpu.presented_source else {
             return Ok(None);
         };
-        let projection = projected_parameter_candidate(
-            &gpu.presented_projection,
-            self.parameter_preview.as_ref(),
-        );
-        let camera = preview_camera(self.observing_camera, self.orbit, &projection, viewport, 0.)?;
+        let Some(frame) = gpu.presented_frame else {
+            return Ok(None);
+        };
+        let point = frame.map_point(viewport, point)?;
         Ok(crate::scene_helpers::ProjectedHelpers::new(
             &snapshot.scene,
-            &projection,
-            camera,
-            viewport,
+            &gpu.presented_projection,
+            frame.camera,
+            frame.logical_size,
         )
         .hit(point))
     }
@@ -352,16 +389,27 @@ impl ScenePreview {
         viewport: Vec2,
         point: Vec2,
     ) -> Result<cell_3d::document::SceneTransform, String> {
-        let projection = self
-            .gpu
-            .as_ref()
-            .map_or_else(SceneProjection::default, |gpu| {
-                projected_parameter_candidate(
-                    &gpu.presented_projection,
-                    self.parameter_preview.as_ref(),
-                )
-            });
-        let camera = preview_camera(self.observing_camera, self.orbit, &projection, viewport, 0.)?;
+        let frozen = self.gpu.as_ref().and_then(|gpu| gpu.presented_frame);
+        let (camera, viewport, point, focus) = if let Some(frame) = frozen {
+            (
+                frame.camera,
+                frame.logical_size,
+                frame.map_point(viewport, point)?,
+                frame.focus,
+            )
+        } else {
+            let projection = self
+                .gpu
+                .as_ref()
+                .map(|gpu| gpu.presented_projection.clone())
+                .unwrap_or_default();
+            (
+                preview_camera(self.observing_camera, self.orbit, &projection, viewport, 0.)?,
+                viewport,
+                point,
+                self.orbit.focus(),
+            )
+        };
         let ray = cell_3d::picking::PickService::ray_for_screen(&cell_3d::picking::PickRequest {
             viewport: [viewport.x, viewport.y],
             screen_point: [point.x, point.y],
@@ -373,7 +421,6 @@ impl ScenePreview {
             max_hits: 1,
         })
         .map_err(|error| error.to_string())?;
-        let focus = self.orbit.focus();
         let distance = (0.0 - ray.origin[1]) / ray.direction[1];
         let translation = if ray.direction[1].abs() > 1e-8
             && distance.is_finite()
@@ -398,6 +445,16 @@ impl ScenePreview {
         point: Vec2,
     ) -> Result<cell_3d::picking::PickResult, String> {
         let camera = preview_camera(self.observing_camera, self.orbit, projection, viewport, 0.)?;
+        self.pick_with_camera(snapshot, projection, camera, viewport, point)
+    }
+    fn pick_with_camera(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        projection: &SceneProjection,
+        camera: StaticCamera,
+        viewport: Vec2,
+        point: Vec2,
+    ) -> Result<cell_3d::picking::PickResult, String> {
         let request = cell_3d::picking::PickRequest {
             viewport: [viewport.x, viewport.y],
             screen_point: [point.x, point.y],
@@ -631,6 +688,39 @@ impl ScenePreview {
         snapshot: Option<&Arc<SceneResourceSnapshot>>,
     ) -> Result<(), String> {
         self.gpu_budget_deferred = false;
+        let gizmo_candidate = self.interaction.visual_component_edit();
+        let parametric = snapshot.and_then(|source| {
+            let preview = self
+                .parameter_preview
+                .as_ref()
+                .filter(|p| {
+                    (p.project, p.asset, p.project_revision, p.author_revision)
+                        == (
+                            source.project,
+                            source.scene_asset,
+                            source.project_revision,
+                            source.author_revision,
+                        )
+                })
+                .map(|p| (p.component, p.kind.clone()));
+            gizmo_candidate.clone().or(preview).filter(|(_, kind)| {
+                cell_3d::parametric::ParametricMesh::from_component(kind).is_some()
+                    || cell_3d::parametric::ParametricCurve::from_component(kind).is_some()
+            })
+        });
+        let transient =
+            if let (Some(source), Some((component, kind))) = (snapshot, parametric.as_ref()) {
+                self.parametric_preparation
+                    .prepare(source, *component, kind)?
+            } else {
+                self.parametric_preparation.cancel();
+                None
+            };
+        if parametric.is_some() && transient.is_none() && self.parametric_preparation.pending() {
+            // The accepted external image, CPU source and picker stay one frozen generation.
+            return Ok(());
+        }
+        let snapshot = transient.as_ref().or(snapshot);
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             return Ok(());
@@ -718,6 +808,7 @@ impl ScenePreview {
                 accepted_source: None,
                 presented_source: None,
                 presented_projection: Default::default(),
+                presented_frame: None,
                 accepted_effects: Default::default(),
                 evaluation: None,
                 prepared_demand: None,
@@ -749,12 +840,10 @@ impl ScenePreview {
             upload_limit: frame.resources.limits().upload_bytes,
             clip: self.playback_clip,
             seek_generation: sample.request_generation,
+            parametric: parametric.clone(),
         };
-        if let Some((rejected, message)) = &gpu.commit_rejection {
-            if *rejected == failure_key {
-                return Err(message.clone());
-            }
-            gpu.commit_rejection = None;
+        if let Some(message) = reusable_commit_rejection(&mut gpu.commit_rejection, &failure_key) {
+            return Err(message);
         }
         let requested = version.map_or(SceneEvaluationKey::Empty, |source| {
             SceneEvaluationKey::Scene {
@@ -763,6 +852,7 @@ impl ScenePreview {
                 sample,
                 looping,
                 draft,
+                parametric: parametric.clone(),
             }
         });
         // Camera/highlight changes still run the view path below, but do not resample a frozen
@@ -1178,8 +1268,13 @@ impl ScenePreview {
             .map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         if result.is_ok() {
-            gpu.presented_projection = gpu.ready_projection.clone();
+            gpu.presented_projection = display_projection;
             gpu.presented_source = gpu.accepted_source.clone();
+            gpu.presented_frame = Some(PresentedFrame {
+                camera,
+                logical_size: size,
+                focus: self.orbit.focus(),
+            });
             self.picker.retain_for_projection(&gpu.presented_projection);
         }
         result
@@ -1264,6 +1359,12 @@ impl SceneRenderSource for SnapshotSource<'_> {
         key: &cell_3d::projection::PrimitiveKey,
     ) -> Option<Arc<VerifiedPrimitive>> {
         self.0.prepared.primitive(key, self.model(key.model)?)
+    }
+    fn generated_primitive(
+        &self,
+        key: &cell_3d::projection::GeneratedGeometryKey,
+    ) -> Option<Arc<VerifiedPrimitive>> {
+        self.0.prepared.generated(key)
     }
     fn decoded_mips(&self, version: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
         self.0.prepared.mips(version, self.texture(version)?)
@@ -1463,11 +1564,13 @@ fn highlight_draws(
     projection
         .draws
         .iter()
-        .filter_map(|d| {
-            if selected.contains(&d.entity) {
-                Some((d.id.clone(), SceneHighlight::Selected))
-            } else if hovered.contains(&d.entity) {
-                Some((d.id.clone(), SceneHighlight::Hovered))
+        .map(|draw| (&draw.id, draw.entity))
+        .chain(projection.lines.iter().map(|line| (&line.id, line.entity)))
+        .filter_map(|(id, entity)| {
+            if selected.contains(&entity) {
+                Some((id.clone(), SceneHighlight::Selected))
+            } else if hovered.contains(&entity) {
+                Some((id.clone(), SceneHighlight::Hovered))
             } else {
                 None
             }

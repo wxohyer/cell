@@ -51,7 +51,7 @@ async fn immutable_models_reuse_prepare_but_changed_owners_revalidate() {
     let ctx = context().await;
     let (source, mut projection, _, _) = fixture(128);
     let mut source = OwnedSource::new(source);
-    let version = projection.draws[0].geometry.model;
+    let version = projection.draws[0].geometry.model().unwrap().model;
     let weak = Arc::downgrade(&source.models[&version]);
     let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
     renderer
@@ -154,7 +154,11 @@ async fn changed_skeleton_context_cannot_reuse_verified_primitive() {
     let ctx = context().await;
     let (mut source, mut projection, _, _) = fixture(1);
     let (model, bytes, _) = skinned_triangle();
-    let key = projection.draws[0].geometry.clone();
+    let key = projection.draws[0]
+        .geometry
+        .model()
+        .expect("skinned fixture uses an imported Model primitive")
+        .clone();
     let decoded = Arc::new(
         model
             .decode_verified_primitive(&key.primitive, 1024 * 1024, |_| Some(bytes.as_slice()))

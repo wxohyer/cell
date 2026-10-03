@@ -49,7 +49,8 @@ impl MeshFixture {
             geometry: PrimitiveKey {
                 model: model_version,
                 primitive: local("unit-cube"),
-            },
+            }
+            .into(),
             world,
             material: Some(AssetRef {
                 asset: material.asset,

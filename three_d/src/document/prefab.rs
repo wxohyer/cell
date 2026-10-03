@@ -53,6 +53,23 @@ impl PrefabDocument {
         prefab.scene.schema_version = super::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
         prefab
     }
+    pub fn new_parametric(asset: AssetId, name: impl Into<String>) -> Self {
+        let mut prefab = Self::new_light_camera(asset, name);
+        prefab.schema_version = super::SCENE_PARAMETRIC_SCHEMA_VERSION;
+        prefab.scene.schema_version = super::SCENE_PARAMETRIC_SCHEMA_VERSION;
+        prefab
+    }
+    pub fn migrate_parametric(&self) -> Result<Option<Self>, PrefabDocumentError> {
+        self.validate()?;
+        let Some(scene) = self.scene.migrate_parametric()? else {
+            return Ok(None);
+        };
+        let mut result = self.clone();
+        result.schema_version = scene.schema_version;
+        result.scene = scene;
+        result.validate()?;
+        Ok(Some(result))
+    }
     pub fn migrate_effects(&self) -> Result<Option<Self>, PrefabDocumentError> {
         self.validate()?;
         let Some(scene) = self.scene.migrate_effects()? else {
@@ -118,16 +135,27 @@ impl PrefabDocument {
     }
 
     pub fn validate(&self) -> Result<(), PrefabDocumentError> {
+        self.validate_inner(true)
+    }
+    /// Author metadata only; consumers must still validate exact derived geometry.
+    pub fn validate_metadata(&self) -> Result<(), PrefabDocumentError> {
+        self.validate_inner(false)
+    }
+    fn validate_inner(&self, verify_geometry: bool) -> Result<(), PrefabDocumentError> {
         if self.format != "cell.prefab"
             || !matches!(
                 self.schema_version,
-                1..=super::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+                1..=super::SCENE_PARAMETRIC_SCHEMA_VERSION
             )
             || self.schema_version != self.scene.schema_version
         {
             return Err(PrefabDocumentError::UnsupportedFormat);
         }
-        self.scene.validate()?;
+        if verify_geometry {
+            self.scene.validate()?;
+        } else {
+            self.scene.validate_metadata()?;
+        }
         if self.scene.main_camera.is_some() {
             return Err(PrefabDocumentError::InvalidMainCamera);
         }

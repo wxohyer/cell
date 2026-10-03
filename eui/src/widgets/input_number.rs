@@ -47,6 +47,7 @@ pub struct InputNumber {
     min: Option<f64>,
     max: Option<f64>,
     step: f64,
+    drag_snap_to_step: bool,
     format: Option<String>,
     prefix: String,
     prefix_color: Option<Color32>,
@@ -103,6 +104,7 @@ impl InputNumber {
             min: None,
             max: None,
             step: 1.0,
+            drag_snap_to_step: false,
             format: None,
             prefix: String::new(),
             prefix_color: None,
@@ -175,6 +177,24 @@ impl InputNumber {
                 self.dirty = true;
             }
         }
+    }
+
+    /// Quantizes only pointer-drag increments to whole multiples of `step`.
+    /// The default remains continuous. Text, setters and normalization retain full precision.
+    pub fn set_drag_snap_to_step(&mut self, snap: bool) {
+        if self.drag_snap_to_step != snap {
+            self.drag_snap_to_step = snap;
+            if self.dragging {
+                self.dragging = false;
+                self.active = None;
+                self.drag_delta = 0.0;
+                self.dirty = true;
+            }
+        }
+    }
+
+    pub fn drag_snap_to_step(&self) -> bool {
+        self.drag_snap_to_step
     }
 
     /// Sets the display format. Supported formats are decimal patterns such as
@@ -552,9 +572,13 @@ impl InputNumber {
         }
         let delta = pointer_x - self.drag_origin_x;
         let step = self.effective_step();
-        let target = self.clamp_value(
-            self.drag_start_value + f64::from(delta / self.style.drag_sensitivity) * step,
-        );
+        let increments = f64::from(delta / self.style.drag_sensitivity);
+        let increments = if self.drag_snap_to_step {
+            increments.round()
+        } else {
+            increments
+        };
+        let target = self.clamp_value(self.drag_start_value + increments * step);
         if (target - self.value).abs() > f64::EPSILON {
             self.value = target;
             self.drag_delta = target - self.drag_start_value;
@@ -1996,5 +2020,119 @@ mod normalization_tests {
         input.set_read_only(false);
         input.set_enabled(false);
         assert!(!input.has_unconfirmed_edit());
+    }
+}
+
+#[cfg(test)]
+mod drag_snap_tests {
+    use super::*;
+    use crate::{UiRuntime, UiScene};
+    use input::{UiInputCollector, UiInputCommand, UiInputKey};
+    const SIZE: Vec2 = Vec2::new(260., 50.);
+    fn fixture(snap: bool, base: f64, step: f64) -> (UiRuntime, WidgetId, UiInputCollector, Vec2) {
+        let mut number = InputNumber::new();
+        number.set_value(base);
+        number.set_step(step);
+        number.set_drag_snap_to_step(snap);
+        let id = number.id();
+        let mut runtime = UiRuntime::new(UiScene::new(number));
+        runtime.update(SIZE);
+        let origin = runtime
+            .scene()
+            .with_widget(id, |w| w.bounds().min + Vec2::new(20., 16.))
+            .unwrap();
+        (runtime, id, UiInputCollector::default(), origin)
+    }
+    fn frame(runtime: &mut UiRuntime, collector: &mut UiInputCollector) -> crate::UiFrame {
+        runtime.update_with_input(SIZE, &collector.next_frame_with_delta(None, 0.))
+    }
+    fn value(runtime: &UiRuntime, id: WidgetId) -> f64 {
+        runtime
+            .scene()
+            .with_widget(id, |w| {
+                w.as_any().downcast_ref::<InputNumber>().unwrap().value()
+            })
+            .unwrap()
+    }
+    fn down(runtime: &mut UiRuntime, collector: &mut UiInputCollector, origin: Vec2) {
+        collector.pointer_moved(origin);
+        collector.primary_pressed();
+        assert!(frame(runtime, collector).actions.is_empty());
+    }
+    #[test]
+    fn real_collector_drag_preserves_default_continuous_values_and_optional_whole_steps() {
+        assert!(!InputNumber::new().drag_snap_to_step());
+        for snap in [false, true] {
+            let (mut runtime, id, mut collector, origin) = fixture(snap, 12., 1.);
+            down(&mut runtime, &mut collector, origin);
+            collector.pointer_moved(origin + Vec2::new(3., 0.));
+            let first = frame(&mut runtime, &mut collector);
+            if snap {
+                assert!(first.actions.is_empty());
+                assert_eq!(value(&runtime, id), 12.);
+            } else {
+                assert_eq!(value(&runtime, id), 12.375);
+                assert!(
+                    first
+                        .actions
+                        .iter()
+                        .any(|a| a.source == id && a.value == UiActionValue::Number(12.375))
+                );
+            }
+            collector.pointer_moved(origin + Vec2::new(5., 0.));
+            let moved = frame(&mut runtime, &mut collector);
+            let expected = if snap { 13. } else { 12.625 };
+            assert_eq!(value(&runtime, id), expected);
+            assert!(moved.actions.iter().any(|a| a.source == id
+                && a.kind == UiActionKind::ValueChanged
+                && a.value == UiActionValue::Number(expected)));
+            collector.primary_released();
+            frame(&mut runtime, &mut collector);
+            assert_eq!(value(&runtime, id), expected);
+        }
+    }
+    #[test]
+    fn snapped_drag_uses_declared_step_and_never_repairs_a_fractional_baseline() {
+        for (base, step, expected) in [(12., 3., 15.), (12.25, 1., 13.25)] {
+            let (mut runtime, id, mut collector, origin) = fixture(true, base, step);
+            down(&mut runtime, &mut collector, origin);
+            collector.pointer_moved(origin + Vec2::new(8., 0.));
+            frame(&mut runtime, &mut collector);
+            assert_eq!(value(&runtime, id), expected);
+        }
+    }
+    #[test]
+    fn snap_option_does_not_round_real_text_confirmation_setters_or_normalization() {
+        let (mut runtime, id, mut collector, _) = fixture(true, 12., 1.);
+        runtime
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<InputNumber>()
+                    .unwrap()
+                    .set_format("#")
+            });
+        runtime.focus_widget(id);
+        runtime.update(SIZE);
+        collector.command(UiInputCommand::SelectAll);
+        collector.insert_text("12.5");
+        frame(&mut runtime, &mut collector);
+        collector.key_input(UiInputKey::Enter, true, false);
+        let confirmed = frame(&mut runtime, &mut collector);
+        assert_eq!(value(&runtime, id), 12.5);
+        assert!(
+            confirmed
+                .actions
+                .iter()
+                .any(|a| a.source == id && a.value == UiActionValue::Number(12.5))
+        );
+        runtime
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |w| {
+                let input = w.as_any_mut().downcast_mut::<InputNumber>().unwrap();
+                assert_eq!(input.normalize_value(2.75), 2.75);
+                input.set_value(3.25);
+                assert_eq!(input.value(), 3.25);
+            });
     }
 }

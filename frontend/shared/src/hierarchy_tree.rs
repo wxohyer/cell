@@ -53,13 +53,10 @@ pub enum UiControlReferenceOperation {
     GetText,
 }
 pub use crate::hierarchy_intent::HierarchyPlacement;
+use crate::scene_create_kind::SceneCreateKind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HierarchyCommand {
-    CreatePointLight,
-    CreateSunLight,
-    CreateSpotLight,
-    CreateAreaLight,
-    CreateCamera,
+    CreateSceneObject(SceneCreateKind),
     Cut,
     Copy,
     Paste,
@@ -914,46 +911,36 @@ impl Hierarchy {
         self.context_menu_items.clear();
         self.control_menu_items.clear();
         if self.kind == HierarchyKind::Scene {
-            let mut children = Vec::new();
-            for (label, icon, command) in [
-                (
-                    "点光源",
-                    "cell/resources/light-point",
-                    HierarchyCommand::CreatePointLight,
-                ),
-                (
-                    "太阳光",
-                    "cell/resources/light-sun",
-                    HierarchyCommand::CreateSunLight,
-                ),
-                (
-                    "聚光灯",
-                    "cell/resources/light-spot",
-                    HierarchyCommand::CreateSpotLight,
-                ),
-                (
-                    "面光源",
-                    "cell/resources/light-area",
-                    HierarchyCommand::CreateAreaLight,
-                ),
-            ] {
-                let mut item = MenuItem::new(label).with_icon_ref(eui::IconRef::from_static(icon));
-                item.enabled = self.writable;
-                self.context_menu_items.insert(item.id, command);
-                children.push(item);
+            for group in SceneCreateKind::GROUPS {
+                let children = group
+                    .kinds
+                    .iter()
+                    .copied()
+                    .map(|kind| {
+                        let mut item = MenuItem::new(kind.menu_label())
+                            .with_icon_ref(eui::IconRef::from_static(kind.icon()));
+                        item.enabled = self.writable;
+                        self.context_menu_items
+                            .insert(item.id, HierarchyCommand::CreateSceneObject(kind));
+                        item
+                    })
+                    .collect::<Vec<_>>();
+                let mut parent = MenuItem::new(group.label)
+                    .with_icon_ref(eui::IconRef::from_static(group.icon))
+                    .with_children(children);
+                parent.enabled = self.writable;
+                self.context_menu.add_item(parent);
             }
-            let mut parent = MenuItem::new("添加光源")
-                .with_icon_ref(eui::IconRef::from_static("cell/resources/light"))
-                .with_children(children);
-            parent.enabled = self.writable;
-            self.context_menu.add_item(parent);
-            let mut camera = MenuItem::new("添加相机")
-                .with_icon_ref(eui::IconRef::from_static("cell/resources/camera"));
+            let mut camera = MenuItem::new(SceneCreateKind::Camera.menu_label())
+                .with_icon_ref(eui::IconRef::from_static(SceneCreateKind::Camera.icon()));
             camera.enabled = self.writable;
-            self.context_menu_items
-                .insert(camera.id, HierarchyCommand::CreateCamera);
+            self.context_menu_items.insert(
+                camera.id,
+                HierarchyCommand::CreateSceneObject(SceneCreateKind::Camera),
+            );
             self.context_menu.add_item(camera);
         }
+
         if self.kind == HierarchyKind::Ui
             && self.control_reference_target.is_some()
             && self.context_keys.len() == 1
@@ -1600,14 +1587,17 @@ mod tests {
     fn scene_hierarchy_submenu_routes_create_to_captured_parent() {
         let (views, mut scene, context) = fixture(HierarchyKind::Scene);
         open_menu(&views, &mut scene, "a");
-        let action = menu_action(&scene, HierarchyCommand::CreateSpotLight);
+        let action = menu_action(
+            &scene,
+            HierarchyCommand::CreateSceneObject(SceneCreateKind::Spot),
+        );
         assert!(views.handle_action(&action, &scene));
         assert!(views.take_actions().iter().any(|action| matches!(
             action,
             HierarchyAction::ContextCommand {
                 context: captured,
                 key,
-                command: HierarchyCommand::CreateSpotLight,
+                command: HierarchyCommand::CreateSceneObject(SceneCreateKind::Spot),
                 ..
             } if *captured == context && key == "a"
         )));
@@ -1630,7 +1620,10 @@ mod tests {
         for action in frame.actions {
             views.handle_action(&action, &scene);
         }
-        let action = menu_action(&scene, HierarchyCommand::CreateCamera);
+        let action = menu_action(
+            &scene,
+            HierarchyCommand::CreateSceneObject(SceneCreateKind::Camera),
+        );
         assert!(views.handle_action(&action, &scene));
         assert!(views.take_actions().iter().any(|action| matches!(
             action,
@@ -1638,7 +1631,7 @@ mod tests {
                 context: captured,
                 key,
                 keys,
-                command: HierarchyCommand::CreateCamera,
+                command: HierarchyCommand::CreateSceneObject(SceneCreateKind::Camera),
                 ..
             } if *captured == context && key.is_empty() && keys.is_empty()
         )));

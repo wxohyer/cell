@@ -249,6 +249,67 @@ async fn capture_with_input(
     gpu.update_image_atlas(ctx, &app.declarative.runtime().scene().image_atlas());
     gpu.upload_mesh(ctx, &output.mesh);
     assert!(gpu.vector_errors().is_empty(), "{:?}", gpu.vector_errors());
+    // Match the host's encode -> one shared upload pump -> tracked submit lifecycle.
+    // A first encode can publish the editor background while its Mesh uploads are pending.
+    let uploads =
+        render::core::upload_scheduler::UploadScheduler::shared(ctx.device_resources()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let mut prepared_frames = 0usize;
+    loop {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Workbench GPU preparation did not settle"
+        );
+        let mut encoder = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("CellEditor visual preparation frame"),
+            });
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        let mut budget =
+            render::core::frame_resources::FrameResourceBudget::new(Default::default());
+        app.encode_gpu_frame(&mut eui_winit::UiGpuFrame {
+            resources: &mut budget,
+            context: ctx,
+            encoder: &mut encoder,
+            pins: &mut pins,
+            images: gpu.external_images_mut(),
+            logical_size: SIZE,
+            physical_size: (WIDTH, HEIGHT),
+            scale_factor: 1.,
+        });
+        uploads.collect_completed();
+        let cap = budget.begin_upload_pump().unwrap();
+        let report = uploads.pump(cap).unwrap();
+        budget
+            .finish_upload_pump(
+                report.staging_bytes,
+                report.payload_bytes,
+                report.blocked.is_some(),
+            )
+            .unwrap();
+        ctx.device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
+        ctx.device()
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(Duration::from_secs(20)),
+            })
+            .unwrap();
+        uploads.collect_completed();
+        prepared_frames += 1;
+        let demand = app.gpu_frame_demand();
+        if prepared_frames >= 2
+            && !demand.cpu_preparation_pending
+            && !demand.budget_deferred
+            && uploads.work_status().queued_jobs == 0
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    eprintln!("Workbench visual preparation frames: {prepared_frames}");
     let extent = wgpu::Extent3d {
         width: WIDTH,
         height: HEIGHT,
@@ -359,6 +420,15 @@ async fn capture_with_input(
         colors.len()
     );
     std::fs::write(format!("{prefix}.rgba"), &rgba).unwrap();
+    image::save_buffer_with_format(
+        format!("{prefix}.png"),
+        &rgba,
+        WIDTH,
+        HEIGHT,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .unwrap();
     let mut ppm = std::io::BufWriter::new(std::fs::File::create(format!("{prefix}.ppm")).unwrap());
     write!(ppm, "P6\n{WIDTH} {HEIGHT}\n255\n").unwrap();
     for pixel in rgba.chunks_exact(4) {
@@ -413,6 +483,112 @@ fn scene_fixture() -> (tempfile::TempDir, CellEditor) {
     settle(&mut app, None);
     app.inspector_owner = InspectorOwner::Editor;
     (temporary, app)
+}
+
+#[test]
+#[ignore = "requires a real GPU; writes isolated parametric Mesh/Curve review artifacts under /tmp"]
+fn capture_scene_parametric_inspectors_gpu() {
+    use scene_editor_frontend::scene_create_menu::{SceneCreateKind, SceneCreateMenu};
+    let evidence = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/development/evidence/scene-parametric-modeling-2026-10-03");
+    std::fs::create_dir_all(&evidence).unwrap();
+    for (kind, name) in [
+        (SceneCreateKind::Cube, "cube"),
+        (SceneCreateKind::Grid, "grid"),
+        (SceneCreateKind::Torus, "torus"),
+        (SceneCreateKind::BezierCurve, "bezier"),
+        (SceneCreateKind::NurbsCircle, "nurbs-circle"),
+    ] {
+        let (_temporary, mut app) = scene_fixture();
+        let (request, label) = scene_create::create_request(kind, None, Default::default());
+        let outcome = app
+            .project_controller
+            .scene_submit_edit(request, label, true);
+        settle(&mut app, Some(outcome));
+        app.handle_scene_command("scene-fit");
+        app.refresh_scene_ui();
+        let frame = app.update(&Default::default(), SIZE);
+        app.process_frame(frame, SIZE);
+        if kind == SceneCreateKind::BezierCurve {
+            let snapshot = app.project_controller.scene_snapshot().unwrap();
+            let entity = app.project_controller.scene_selected_entity().unwrap();
+            let component = snapshot.scene.entities[&entity]
+                .components
+                .iter()
+                .copied()
+                .find(|id| {
+                    matches!(
+                        snapshot.scene.components[id].kind,
+                        cell_3d::document::SceneComponentKind::BezierCurve(_)
+                    )
+                })
+                .unwrap();
+            app.editor_documents
+                .prepare_gizmo_for_test(&app.declarative);
+            app.editor_documents
+                .set_scene_curve_control_mode(component, true);
+            app.refresh_scene_ui();
+        }
+        capture_workbench_page_gpu(
+            &mut app,
+            evidence
+                .join(format!("cell-parametric-{name}-inspector"))
+                .to_str()
+                .unwrap(),
+            "Real Cell Workbench, Project Command-created generated object, component Inspector and Scene geometry.",
+        );
+        if kind == SceneCreateKind::Grid {
+            let ids = app.editor_documents.active_scene_ids().unwrap();
+            let bounds = app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.viewport, |w| w.bounds())
+                .unwrap();
+            let point = bounds.size() * 0.3;
+            let request = eui::UiAction::new(ids.viewport, eui::UiActionKind::ContextRequested)
+                .with_value(eui::UiActionValue::Property {
+                    key: "image-viewport.context".into(),
+                    value: eui::widgets::UiPropertyValue::Vector2([
+                        f64::from(point.x),
+                        f64::from(point.y),
+                    ]),
+                });
+            assert!(app.scene_create_action(&request));
+            for mesh in [true, false] {
+                let row = app
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(ids.create_menu, |widget| {
+                        let menu = widget.as_any().downcast_ref::<SceneCreateMenu>().unwrap();
+                        if mesh {
+                            menu.mesh_row_bounds()
+                        } else {
+                            menu.curve_row_bounds()
+                        }
+                    })
+                    .flatten()
+                    .unwrap();
+                let mut input = input::UiInputCollector::default();
+                input.pointer_moved((row.min + row.max) * 0.5);
+                let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+                app.process_frame(frame, SIZE);
+                capture_workbench_page_gpu(
+                    &mut app,
+                    evidence
+                        .join(if mesh {
+                            "cell-parametric-mesh-menu"
+                        } else {
+                            "cell-parametric-curve-menu"
+                        })
+                        .to_str()
+                        .unwrap(),
+                    "Scene cascading creation menu, shared typed choices and registered Cell icons.",
+                );
+            }
+        }
+    }
 }
 
 #[test]

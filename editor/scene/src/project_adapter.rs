@@ -24,6 +24,7 @@ pub struct SceneProjectAdapter {
     main_events: bool,
     event_outputs: bool,
     light_camera: bool,
+    parametric: bool,
     runtime: bool,
     effects: bool,
     gaussian: bool,
@@ -34,6 +35,13 @@ pub struct SceneProjectAdapter {
 
 impl SceneProjectAdapter {
     /// New Scene documents use the versioned author light/camera component format.
+    /// Explicit Scene/Prefab v9 and project epoch16 authoring.
+    pub fn parametric_authoring() -> Self {
+        let mut adapter = Self::light_camera_authoring();
+        adapter.parametric = true;
+        adapter
+    }
+
     pub fn light_camera_authoring() -> Self {
         let mut adapter = Self::event_output_authoring();
         adapter.light_camera = true;
@@ -209,6 +217,50 @@ impl SceneProjectAdapter {
         for mut component in scene.components.into_values() {
             component.id = component_id(component.id);
             component.entity = entity_id(component.entity);
+            if let Some(mut curve) =
+                cell_3d::parametric::ParametricCurve::from_component(&component.kind)
+            {
+                let point_generator = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
+                // A deterministic destination namespace remaps every independent point and closure alias.
+                let remap: std::collections::BTreeMap<_, _> = curve
+                    .point_ids()
+                    .into_iter()
+                    .map(|id| {
+                        (
+                            id,
+                            point_generator.derive::<cell_3d::parametric::CurvePointId>(format!(
+                                "curvepoint/{id}"
+                            )),
+                        )
+                    })
+                    .collect();
+                match &mut curve {
+                    cell_3d::parametric::ParametricCurve::Bezier(v) => {
+                        if let cell_3d::parametric::BezierShape::Free { points, .. } = &mut v.shape
+                        {
+                            for point in points {
+                                point.id = remap[&point.id];
+                            }
+                        }
+                    }
+                    cell_3d::parametric::ParametricCurve::Nurbs(v) => {
+                        if let cell_3d::parametric::NurbsShape::Free {
+                            points,
+                            control_sequence,
+                            ..
+                        } = &mut v.shape
+                        {
+                            for point in points {
+                                point.id = remap[&point.id];
+                            }
+                            for id in control_sequence {
+                                *id = remap[id];
+                            }
+                        }
+                    }
+                }
+                component.kind = curve.into_component();
+            }
             match &mut component.kind {
                 SceneComponentKind::Effect(effect) => {
                     crate::effect_bindings::remap_resources(effect, assets, identities)?;
@@ -306,6 +358,7 @@ impl SceneProjectAdapter {
                 | SceneComponentKind::SpotLight(_)
                 | SceneComponentKind::AreaLight(_)
                 | SceneComponentKind::Light { .. } => {}
+                _ => {}
             }
             components.insert(component.id, component);
         }
@@ -368,6 +421,7 @@ impl SceneProjectAdapter {
             main_events: false,
             event_outputs: false,
             light_camera: false,
+            parametric: false,
         }
     }
 
@@ -382,6 +436,7 @@ impl SceneProjectAdapter {
             main_events: false,
             event_outputs: false,
             light_camera: false,
+            parametric: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -395,6 +450,7 @@ impl SceneProjectAdapter {
             main_events: false,
             event_outputs: false,
             light_camera: false,
+            parametric: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -408,6 +464,7 @@ impl SceneProjectAdapter {
             main_events: false,
             event_outputs: false,
             light_camera: false,
+            parametric: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -421,6 +478,7 @@ impl SceneProjectAdapter {
             main_events: false,
             event_outputs: false,
             light_camera: false,
+            parametric: false,
         }
     }
 
@@ -711,6 +769,36 @@ impl SceneProjectAdapter {
                                 scene.schema_version >= 4
                                     && node.kind.as_str() == "scene.component.effect"
                             }
+                            "scene.parametric_mesh_create" | "scene.curve_create" => {
+                                scene.schema_version
+                                    >= cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
+                            }
+                            "scene.parametric_mesh_set" => {
+                                scene.schema_version
+                                    >= cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
+                                    && node.kind.as_str().starts_with("scene.component.mesh.")
+                            }
+                            "scene.curve_closed_set" => {
+                                scene.schema_version
+                                    >= cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
+                                    && node.kind.as_str().starts_with("scene.component.curve.")
+                                    && node.properties.get(&name("scene.curve_mode")).is_some_and(
+                                        |p| p.value == SemanticValue::Text("free".into()),
+                                    )
+                            }
+                            "scene.curve_set" => {
+                                scene.schema_version
+                                    >= cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
+                                    && node.kind.as_str().starts_with("scene.component.curve.")
+                            }
+                            "scene.curve_make_editable" => {
+                                scene.schema_version
+                                    >= cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
+                                    && node.kind.as_str().starts_with("scene.component.curve.")
+                                    && node.properties.get(&name("scene.curve_mode")).is_some_and(
+                                        |p| p.value == SemanticValue::Text("circle".into()),
+                                    )
+                            }
                             "scene.light_create" => scene.schema_version >= 3,
                             "scene.area_light_create" | "scene.camera_create" => {
                                 scene.schema_version
@@ -759,20 +847,26 @@ impl SceneProjectAdapter {
                                     >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
                                     && node.kind.as_str() == "scene.component.camera")
                             }
-                            "scene.asset_reference_set" => matches!(
-                                node.kind.as_str(),
-                                "scene.component.mesh_renderer"
-                                    | "scene.component.skinned_mesh_renderer"
-                                    | "scene.component.animator"
-                                    | "scene.component.gaussian_renderer"
-                            ),
-                            "scene.material_binding_set" => {
-                                scene.schema_version >= 2
-                                    && matches!(
+                            "scene.asset_reference_set" => {
+                                node.kind.as_str().starts_with("scene.component.mesh.")
+                                    || node.kind.as_str().starts_with("scene.component.curve.")
+                                    || matches!(
                                         node.kind.as_str(),
                                         "scene.component.mesh_renderer"
-                                            | "scene.component.prefab_instance"
+                                            | "scene.component.skinned_mesh_renderer"
+                                            | "scene.component.animator"
+                                            | "scene.component.gaussian_renderer"
                                     )
+                            }
+                            "scene.material_binding_set" => {
+                                scene.schema_version >= 2
+                                    && (node.kind.as_str().starts_with("scene.component.mesh.")
+                                        || node.kind.as_str().starts_with("scene.component.curve.")
+                                        || matches!(
+                                            node.kind.as_str(),
+                                            "scene.component.mesh_renderer"
+                                                | "scene.component.prefab_instance"
+                                        ))
                             }
                             _ => true,
                         }
@@ -791,6 +885,9 @@ impl SceneProjectAdapter {
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
+        if self.parametric {
+            return 16;
+        }
         if self.light_camera {
             return 15;
         }
@@ -868,6 +965,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                 .unwrap_or(11)
                 .max(11),
             cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION => 15,
+            cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION => 16,
             _ => unreachable!("validated schema"),
         })
     }
@@ -877,7 +975,9 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         let before = self.decode(bytes)?;
-        let Some(after) = (if self.reuse {
+        let Some(after) = (if self.parametric {
+            before.migrate_parametric()
+        } else if self.reuse {
             before.migrate_reuse(crate::behavior::migration_slot(asset, &before))
         } else if self.behavior {
             before.migrate_behavior()
@@ -1083,6 +1183,9 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         }
         if self.light_camera {
             scene.schema_version = cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
+        }
+        if self.parametric {
+            scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
         }
         self.encode(&scene)
     }
@@ -1389,6 +1492,14 @@ fn apply_request(
             }
         }
 
+        "scene.parametric_mesh_create"
+        | "scene.parametric_mesh_set"
+        | "scene.curve_create"
+        | "scene.curve_set"
+        | "scene.curve_make_editable"
+        | "scene.curve_closed_set" => {
+            crate::parametric_editing::apply(scene, request, &mut ids)?;
+        }
         "scene.light_create" => {
             if scene.schema_version < 3 {
                 return Err(invalid(
@@ -1948,7 +2059,7 @@ fn camera_from_request(
     Ok(value)
 }
 
-fn initial_transform_from_request(
+pub(crate) fn initial_transform_from_request(
     request: &SemanticActionRequest,
 ) -> Result<Option<SceneTransform>, ProjectCommandError> {
     let Some(_) = request.arguments.get(&name("scene.initial_transform")) else {
@@ -2162,6 +2273,9 @@ fn component_node(asset: AssetId, component: &SceneComponent) -> SemanticNode {
 fn component_properties(
     kind: &SceneComponentKind,
 ) -> (SemanticName, BTreeMap<SemanticName, SemanticProperty>) {
+    if let Some(value) = crate::parametric_editing::properties(kind) {
+        return value;
+    }
     match kind {
         SceneComponentKind::PointLight(light) => (
             name("scene.component.point_light"),
@@ -2355,10 +2469,13 @@ fn component_properties(
                 ),
             ]),
         ),
+        _ => unreachable!("parametric component handled above"),
     }
 }
 
-fn target_parent(reference: &SemanticRef) -> Result<Option<SceneEntityId>, ProjectCommandError> {
+pub(crate) fn target_parent(
+    reference: &SemanticRef,
+) -> Result<Option<SceneEntityId>, ProjectCommandError> {
     if reference_path(reference)? == "scene/root" {
         Ok(None)
     } else {
@@ -2407,7 +2524,9 @@ fn target_entity(reference: &SemanticRef) -> Result<SceneEntityId, ProjectComman
         .map_err(|_| invalid("invalid SceneEntityId"))
 }
 
-fn target_component(reference: &SemanticRef) -> Result<SceneComponentId, ProjectCommandError> {
+pub(crate) fn target_component(
+    reference: &SemanticRef,
+) -> Result<SceneComponentId, ProjectCommandError> {
     reference_path(reference)?
         .rsplit_once("/component/")
         .ok_or_else(|| invalid("target is not a Scene component"))?
@@ -2494,7 +2613,7 @@ fn argument_entities(
         .collect()
 }
 
-fn argument_text<'a>(
+pub(crate) fn argument_text<'a>(
     request: &'a SemanticActionRequest,
     key: &str,
 ) -> Result<&'a str, ProjectCommandError> {
@@ -2595,6 +2714,9 @@ fn semantic_value(value: &SceneValue) -> SemanticValue {
 }
 
 fn component_label(kind: &SceneComponentKind) -> &'static str {
+    if let Some(label) = crate::parametric_editing::label(kind) {
+        return label;
+    }
     match kind {
         SceneComponentKind::Effect(_) => "Effect",
         SceneComponentKind::Transform(_) => "Transform",
@@ -2611,6 +2733,7 @@ fn component_label(kind: &SceneComponentKind) -> &'static str {
         SceneComponentKind::PunctualLight { .. } => "Physical Light",
         SceneComponentKind::PrefabInstance { .. } => "Prefab Instance",
         SceneComponentKind::Custom { .. } => "Custom",
+        _ => unreachable!("parametric component handled above"),
     }
 }
 

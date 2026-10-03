@@ -800,7 +800,11 @@ impl SceneResourceSnapshot {
                 })
     }
     pub fn draw_resources_are_ready(&self, draw: &StaticDraw) -> bool {
-        if !self.resource_is_ready(draw.geometry.model) {
+        if draw
+            .geometry
+            .model()
+            .is_some_and(|key| !self.resource_is_ready(key.model))
+        {
             return false;
         }
         let Some(reference) = draw.material else {

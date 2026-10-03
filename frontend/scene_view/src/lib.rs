@@ -10,3 +10,7 @@ pub mod scene_interaction;
 pub mod scene_preview;
 
 pub mod runtime_overrides;
+
+pub mod parametric_gizmo;
+
+mod parametric_preparation;

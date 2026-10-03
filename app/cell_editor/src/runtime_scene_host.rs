@@ -2062,6 +2062,17 @@ fn append_prefab_projection(
     source: &cell_3d::projection::SceneProjection,
     instance: PrefabInstanceId,
 ) -> Result<()> {
+    let mut candidate = output.clone();
+    append_prefab_projection_candidate(&mut candidate, source, instance)?;
+    *output = candidate;
+    Ok(())
+}
+
+fn append_prefab_projection_candidate(
+    output: &mut cell_3d::projection::SceneProjection,
+    source: &cell_3d::projection::SceneProjection,
+    instance: PrefabInstanceId,
+) -> Result<()> {
     use cell_3d::projection::*;
     if output.lights.len()
         + output.area_lights.len()
@@ -2094,6 +2105,22 @@ fn append_prefab_projection(
         draw.id.component = component(draw.id.component)?;
         draw.entity = entity(draw.entity)?;
         output.draws.push(draw);
+    }
+    for line in &source.lines {
+        let mut line = line.clone();
+        line.id.component = component(line.id.component)?;
+        line.entity = entity(line.entity)?;
+        output.lines.push(line);
+    }
+    for (key, value) in &source.generated {
+        if output
+            .generated
+            .get(key)
+            .is_some_and(|existing| existing.as_ref() != value.as_ref())
+        {
+            return Err(RuntimeSceneHostError::InvalidValue);
+        }
+        output.generated.insert(key.clone(), value.clone());
     }
     for cloud in &source.gaussians {
         let mut cloud = cloud.clone();
@@ -2164,6 +2191,34 @@ fn append_prefab_projection(
     if output.entities.len() > limits.max_expanded_entities
         || output.draws.len() > limits.max_draws
         || output.model_nodes > limits.max_model_nodes
+    {
+        return Err(RuntimeSceneHostError::Budget);
+    }
+    let generated_components = output
+        .draws
+        .iter()
+        .filter(|draw| matches!(draw.geometry, GeometrySourceKey::Generated(_)))
+        .count()
+        .checked_add(output.lines.len())
+        .ok_or(RuntimeSceneHostError::Budget)?;
+    let generated_bytes = output.generated.values().try_fold(0u64, |sum, geometry| {
+        sum.checked_add(geometry.resident_bytes())
+            .ok_or(RuntimeSceneHostError::Budget)
+    })?;
+    let line_segments = output.lines.iter().try_fold(0usize, |sum, line| {
+        let Some(cell_3d::parametric::GeneratedCurve::Line(data)) =
+            output.generated.get(&line.geometry).map(AsRef::as_ref)
+        else {
+            return Err(RuntimeSceneHostError::InvalidValue);
+        };
+        sum.checked_add(
+            data.points()
+                .len()
+                .saturating_sub(usize::from(!data.closed())),
+        )
+        .ok_or(RuntimeSceneHostError::Budget)
+    })?;
+    if generated_components > 256 || generated_bytes > 128 * 1024 * 1024 || line_segments > 262_144
     {
         return Err(RuntimeSceneHostError::Budget);
     }
@@ -2303,6 +2358,7 @@ impl SourceAllocationBudget {
             source.resources.prefabs.len(),
             source.resources.models.len(),
             source.resources.gaussians.len(),
+            source.projection.generated.len(),
             source.effects.len(),
             source.effect_models.len(),
             source.materials.len(),
@@ -2330,6 +2386,7 @@ impl SourceAllocationBudget {
         )?;
         self.vector(&source.projection.entities)?;
         self.vector(&source.projection.draws)?;
+        self.vector(&source.projection.lines)?;
         self.vector(&source.projection.gaussians)?;
         self.vector(&source.projection.lights)?;
         for entity in &source.projection.entities {
@@ -2340,6 +2397,12 @@ impl SourceAllocationBudget {
         for draw in &source.projection.draws {
             if let Some(palette) = &draw.skin_palette {
                 self.vector(palette)?;
+            }
+        }
+        for (key, geometry) in &source.projection.generated {
+            self.allocation(Arc::as_ptr(geometry) as usize, geometry.resident_bytes())?;
+            if let Some(sealed) = source.prepared.generated(key) {
+                self.allocation(Arc::as_ptr(&sealed) as usize, sealed.retained_bytes())?;
             }
         }
         for bytes in source.blocks.values() {

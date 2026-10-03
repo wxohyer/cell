@@ -19,3 +19,6 @@ pub use r#loop::Loop;
 pub use polygon2d::Polygon2d;
 pub use polygon3d::Polygon3d;
 pub use traits::{Curve, CurvePoint, CurveVector};
+
+mod rational_f64;
+pub use rational_f64::*;

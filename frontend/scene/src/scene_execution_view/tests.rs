@@ -1572,7 +1572,7 @@ fn composite_render_resources_keep_exact_layer_versions_and_reject_floating_ambi
     );
     let mut projection = root.projection.clone();
     let mut overlay = projection.draws[0].clone();
-    overlay.geometry.model = next;
+    overlay.geometry.model_mut().unwrap().model = next;
     projection.draws.push(overlay);
     resources.retain_ready_draws(&mut projection).unwrap();
     assert_eq!(projection.draws.len(), root.projection.draws.len() + 1);

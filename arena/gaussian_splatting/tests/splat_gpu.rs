@@ -544,7 +544,8 @@ fn red_mesh() -> (MeshSource, SceneProjection) {
             geometry: PrimitiveKey {
                 model: model_version,
                 primitive: local("primitive"),
-            },
+            }
+            .into(),
             world: Affine3d::from_scale_rotation_translation(
                 [1.0; 3],
                 [0.0, 0.0, 0.0, 1.0],

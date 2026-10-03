@@ -124,6 +124,16 @@ impl Geometry {
         self
     }
 
+    /// Full affine author basis for local parameter handles, including signed scale.
+    pub(crate) fn author_world(&self) -> Affine3d {
+        self.parent
+            * Affine3d::from_scale_rotation_translation(
+                self.original.scale,
+                self.original.rotation,
+                self.original.translation,
+            )
+    }
+
     /// The presented geometry follows the draft; the solver retains its frozen author basis.
     pub(crate) fn with_transform(&self, transform: SceneTransform) -> Result<Self, String> {
         transform.validate().map_err(|e| e.to_string())?;
@@ -714,20 +724,23 @@ fn author_relative_draws(
                 );
             relative_entities.insert(id, relative);
         }
-        if let std::collections::btree_map::Entry::Vacant(entry) = models.entry(draw.geometry.model)
-        {
-            let model = snapshot
-                .resources
-                .models
-                .get(&draw.geometry.model.asset)
-                .filter(|model| model.version == draw.geometry.model)
-                .ok_or("预览 draw 缺少冻结的 Model")?;
-            entry.insert(model_node_transforms(&model.document)?);
-        }
-        let model_local = models[&draw.geometry.model]
-            .get(&draw.id.node)
-            .ok_or("预览 draw 缺少 Model 节点")?;
-        let relative = relative_entities[&draw.entity] * *model_local;
+        let model_local = if let Some(key) = draw.geometry.model() {
+            if let std::collections::btree_map::Entry::Vacant(entry) = models.entry(key.model) {
+                let model = snapshot
+                    .resources
+                    .models
+                    .get(&key.model.asset)
+                    .filter(|model| model.version == key.model)
+                    .ok_or("预览 draw 缺少冻结的 Model")?;
+                entry.insert(model_node_transforms(&model.document)?);
+            }
+            *models[&key.model]
+                .get(&draw.id.node)
+                .ok_or("预览 draw 缺少 Model 节点")?
+        } else {
+            Affine3d::IDENTITY
+        };
+        let relative = relative_entities[&draw.entity] * model_local;
         if !relative.is_finite() {
             return Err("预览作者相对变换超出有限范围".into());
         }
@@ -1697,7 +1710,8 @@ mod tests {
                         revision: ids.generate(),
                     },
                     primitive: LocalId::new("mesh").unwrap(),
-                },
+                }
+                .into(),
                 world,
                 material: None,
                 cast_shadows: true,
@@ -1767,9 +1781,9 @@ mod tests {
         };
         let draw = &snapshot.projection.draws[draw];
         snapshot.resources.models.insert(
-            draw.geometry.model.asset,
+            draw.geometry.model().unwrap().model.asset,
             Arc::new(Versioned {
-                version: draw.geometry.model,
+                version: draw.geometry.model().unwrap().model,
                 document: ModelAsset {
                     lighting: None,
                     skinning: None,
@@ -2121,7 +2135,8 @@ mod tests {
                     revision: ids.generate(),
                 },
                 primitive: LocalId::new("mesh").unwrap(),
-            },
+            }
+            .into(),
             world,
             material: None,
             cast_shadows: true,
@@ -2203,7 +2218,8 @@ mod tests {
                     revision: ids.generate(),
                 },
                 primitive: LocalId::new("mesh").unwrap(),
-            },
+            }
+            .into(),
             world,
             material: None,
             cast_shadows: true,
@@ -2378,7 +2394,8 @@ mod tests {
                 geometry: PrimitiveKey {
                     model,
                     primitive: LocalId::new("mesh").unwrap(),
-                },
+                }
+                .into(),
                 world: world_root * relative,
                 material: None,
                 cast_shadows: true,

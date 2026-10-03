@@ -1,0 +1,257 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling scene_editor v0.1.0 (/Volumes/App/Cell/editor/scene)
+   Compiling editor_ui_shared v0.1.0 (/Volumes/App/Cell/frontend/shared)
+   Compiling scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.41s
+     Running unittests src/lib.rs (target/debug/deps/editor_resources-176fff15ab238eec)
+
+running 20 tests
+test resource_cache::tests::gaussian_producer_cannot_exceed_declared_point_capacity ... ok
+test resource_cache::tests::escaped_verified_geometry_payload_keeps_its_cache_entry_charged ... ok
+test resource_cache::tests::decoded_mips_and_escaped_child_mips_remain_charged_separately_from_raw ... ok
+test resource_cache::tests::concurrent_consumers_prepare_once_and_share_one_charged_allocation ... ok
+test resource_cache::tests::cancelled_leader_finishes_original_producer_for_interested_followers ... ok
+test prepared_resources::generated_tests::generated_cpu_cache_reuses_payload_and_recovers_only_generator_origin ... ok
+test resource_cache::tests::cancellation_during_synchronous_prepare_does_not_publish_an_unwanted_value ... ok
+test resource_cache::tests::gaussian_decode_is_shared_only_for_the_same_proven_source_and_format ... ok
+test resource_cache::tests::cancelled_follower_cannot_cancel_an_interested_leader ... ok
+test resource_cache::tests::forced_leader_drop_wakes_followers_to_retry_without_stranded_reservation ... ok
+test resource_cache::tests::last_cancel_rolls_back_after_producer_exit_and_does_not_cache_failure ... ok
+test resource_cache::tests::oversized_raw_result_is_rejected_before_hashing ... ok
+test resource_cache::tests::overflowing_reservation_is_rejected_before_allocating_or_changing_the_ledger ... ok
+test resource_cache::tests::producer_cannot_attach_a_proof_from_another_allocation ... ok
+test resource_cache::tests::producer_error_reaches_existing_waiters_but_a_later_call_can_retry ... ok
+test resource_cache::tests::rejected_admission_preserves_cache_and_lru_never_evicts_live_values ... ok
+test resource_cache::tests::tiny_non_splat_gaussian_fits_a_small_decoded_budget ... ok
+test resource_cache::tests::sealed_raw_proof_keeps_cache_bytes_charged_without_a_raw_consumer ... ok
+test resource_cache::tests::simultaneous_reservations_and_waiters_obey_the_same_limits ... ok
+test resource_cache::tests::wrong_identity_class_and_oversized_outputs_rollback_and_remain_retryable ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/deps/editor_ui_shared-827e103120abb35b)
+
+running 28 tests
+test color_editor::tests::invalid_channels_keep_previous_preview_and_do_not_become_valid_candidates ... ok
+test color_editor::tests::opaque_and_transparent_boundaries_use_the_same_normalized_contract ... ok
+test color_editor::tests::float4_open_and_numeric_edit_preserve_precision_and_alpha ... ok
+test color_editor::tests::css_keeps_tokens_until_edit_and_uses_existing_byte_alpha_encoding ... ok
+test field_rows::tests::failed_new_template_preserves_existing_rows ... ok
+test hierarchy_tree::tests::descendant_cannot_be_drop_target_for_its_ancestor ... ok
+test hierarchy_tree::tests::multi_selection_sync_preserves_expansion_and_does_not_add_layout_work ... ok
+test field_rows::tests::reordered_and_removed_rows_keep_edit_state_and_reject_stale_actions ... ok
+test hierarchy_tree::tests::blueprint_drag_locates_existing_key_without_reparenting ... ok
+test hierarchy_tree::tests::rename_input_is_not_an_author_hierarchy_shortcut_target ... ok
+test hierarchy_tree::tests::real_tree_selection_and_expansion_survive_same_snapshot_sync ... ok
+test hierarchy_tree::tests::context_menu_captures_full_selected_group_and_revision ... ok
+test hierarchy_tree::tests::rename_uses_current_label_and_submits_the_edited_value ... ok
+test hierarchy_tree::tests::context_switch_and_readonly_cancel_tree_mutation_drag ... ok
+test hierarchy_tree::tests::context_menu_shows_paste_only_for_eligible_ui_target ... ok
+test hierarchy_tree::tests::rendered_hierarchies_do_not_relayout_on_unrelated_pointer_motion ... ok
+test tests::dynamic_template_keeps_command_after_root_is_mounted ... ok
+test tests::same_value_binding_keeps_text_cursor_in_mounted_template ... ok
+test tests::two_mounted_instances_keep_local_ids_commands_and_theme ... ok
+test hierarchy_tree::tests::ui_control_reference_drag_freezes_source_and_canvas_destination_without_tree_mutation ... ok
+test hierarchy_tree::tests::scene_hierarchy_blank_context_creates_at_root_without_a_stale_parent ... ok
+test hierarchy_tree::tests::secondary_click_opens_context_menu_and_routes_command_to_target_key ... ok
+test hierarchy_tree::tests::scene_hierarchy_submenu_routes_create_to_captured_parent ... ok
+test hierarchy_tree::tests::scene_duplicate_menu_displays_binding_reason_and_retires_old_document_affordance ... ok
+test hierarchy_tree::tests::readonly_menu_keeps_copy_and_rejects_modifying_actions_for_every_domain ... ok
+test hierarchy_tree::tests::tree_drag_emits_exact_placement_with_frozen_context ... ok
+test hierarchy_tree::tests::modifiers_select_full_set_and_blank_click_clears_the_author_tree ... ok
+test hierarchy_tree::tests::ui_control_reference_menu_has_keyboard_equivalent_and_retires_target_changes ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.28s
+
+     Running unittests src/lib.rs (target/debug/deps/scene_editor-40423fe6436469d8)
+
+running 38 tests
+test behavior_binding_tests::deletion_or_subtree_copy_cannot_silently_drop_owner_bindings ... ok
+test attachment::tests::extraction_derives_entity_and_animator_contract_from_actual_local_objects ... ok
+test behavior_binding_tests::scene_fragment_cannot_inject_owner_attachment ... ok
+test behavior_copy_tests::selected_texture_pin_is_mapped_inside_material_descriptors ... ok
+test behavior_binding_tests::codec_transform_and_resource_copy_keep_one_definition_and_rewrite_local_targets ... ok
+test behavior_copy_tests::exact_copy_maps_two_pins_of_one_material_without_floating_or_changing_sources ... ok
+test behavior_binding_tests::attached_inline_and_shared_bound_subtrees_reject_copy_without_changing_format_or_identity ... ok
+test fragment::tests::deleting_an_incoming_entity_reference_rejects_atomically_and_multi_root_delete_is_complete ... ok
+test behavior_binding_tests::package_document_retains_behavior_and_maps_declared_resource_and_local_bindings ... ok
+test fragment::tests::complete_duplicate_keeps_subtree_components_bindings_and_allocates_all_identities ... ok
+test fragment::tests::legacy_prefab_overrides_remap_internal_entity_values_without_losing_other_fields ... ok
+test fragment::tests::malformed_fragment_budget_topology_and_identity_fail_before_any_mutation ... ok
+test fragment::tests::immutable_copy_survives_source_deletion_and_cross_scene_paste_has_fresh_roots ... ok
+test behavior_binding_tests::host_namespace_or_payload_mismatch_cannot_be_saved ... ok
+test glb_import::profile_tests::glb_with_clips_selects_animation_profile ... ok
+test prefab::tests::document_error_mapping_preserves_project_error_codes ... ok
+test fragment::tests::gaussian_component_survives_duplicate_and_cross_scene_fragment_paste ... ok
+test fragment::tests::cross_scene_external_references_schema_and_invalid_fragment_reject_without_partial_insert ... ok
+test project_adapter::asset_slots::tests::scene_query_slot_allowlist_and_owner_identity_share_the_setter ... ok
+test project_adapter::contract_tests::effect_instantiate_creates_one_entity_with_transform_and_complete_binding ... ok
+test project_adapter::contract_tests::gaussian_reference_remaps_during_scene_duplicate ... ok
+test project_adapter::contract_tests::inconsistent_parent_and_component_links_fail_without_mutation ... ok
+test project_adapter::contract_tests::author_json_reencodes_compact_without_semantic_or_identity_changes ... ok
+test behavior_binding_tests::prefab_keeps_embedded_blueprint_namespace_but_translates_host_paths ... ok
+test project_adapter::contract_tests::gaussian_instantiate_is_one_reversible_semantic_change_and_roundtrips ... ok
+test resource_adapter::discovery::tests::metadata_is_stable_asset_scoped_and_contains_no_keyframe_payload ... ok
+test project_adapter::contract_tests::legacy_prefab_placement_adds_imported_animator_in_the_same_transaction ... ok
+test resource_adapter::discovery::tests::invalid_nonempty_invariants_and_descriptor_budget_fail_before_projection ... ok
+test scene_read_port::tests::exact_pin_and_private_current_coexist_without_order_substitution ... ok
+test resource_snapshot::projection_task::tests::frozen_large_projection_yields_and_cooperates_with_read_cancellation ... ok
+test scene_read_port::tests::unsaved_author_root_and_prefab_keep_private_view_and_source_without_claiming_publication ... ok
+test scene_read_port::tests::malformed_provenance_stale_rev_revoked_permissions_and_corrupt_bytes_are_rejected ... ok
+test project_adapter::contract_tests::targets_bind_document_and_full_component_owner_path ... ok
+test prefab::tests::author_json_reencodes_compact_prefab_without_semantic_or_identity_changes ... ok
+test project_adapter::contract_tests::order_material_and_colliding_custom_names_are_observable ... ok
+test behavior_binding_tests::event_inventory_is_owner_specific_and_no_entity_events_are_claimed ... ok
+test fragment::tests::complete_clone_and_paste_are_available_through_windowless_domain_actions ... ok
+test fragment::tests::paste_author_budget_counts_formatted_output_before_mutating_the_document ... ok
+
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.62s
+
+     Running unittests src/lib.rs (target/debug/deps/scene_editor_frontend-a1bdd449337cd5b4)
+
+running 61 tests
+test hierarchy_intent::tests::same_parent_and_nested_drops_use_post_removal_indices ... ok
+test hierarchy::tests::hierarchy_uses_component_identity_for_light_and_camera_icons ... ok
+test inspector::tests::fallback_fields_are_local_and_formal_names_distinguish_light_types ... ok
+test hierarchy::tests::hierarchy_uses_parametric_family_identity_and_distinguishes_circle_modes ... ok
+test hierarchy::tests::roots_preserve_author_order_and_child_identity ... ok
+test inspector::tests::sibling_mesh_components_keep_their_own_references_fields_and_readiness ... ok
+test inspector_components::tests::scene_inspector_shell_builds_with_its_declared_component_mount ... ok
+test inspector_material::tests::action_freezes_exact_slot_and_rejects_stale_author_version ... ok
+test inspector_material::tests::legacy_upgrade_remains_available_without_a_dynamic_material_row ... ok
+test inspector_material::tests::presentation_change_invalidates_same_frame_material_action ... ok
+test inspector_material::tests::short_revision_labels_distinguish_adjacent_ids_with_same_prefix ... ok
+test inspector_material::tests::slot_keys_reject_old_generation_and_pin_toggles_preserve_asset ... ok
+test inspector_parameters::tests::color_picker_conversion_uses_srgb_at_the_ui_boundary ... ok
+test inspector_parametric::tests::all_twelve_presets_project_specific_fields_and_bounded_estimates ... ok
+test effect_binding_view::tests::two_dialog_shells_have_disjoint_controls_and_dynamic_slots ... ok
+test inspector_parametric::tests::degree_change_preserves_control_points_and_rebuilds_knots_via_domain_solver ... ok
+test inspector_parametric::tests::declared_parametric_form_builds_every_stable_parameter_control ... ok
+test inspector_parametric::tests::integer_fields_do_not_round_and_invalid_combinations_leave_candidate_unchanged ... ok
+test inspector_parametric::tests::maximum_grid_draft_uses_metadata_estimate_and_never_allocates_geometry ... ok
+test inspector_parametric::tests::one_hundred_pure_updates_do_not_modify_the_author_component ... ok
+test inspector_parametric::tests::point_identity_and_handle_master_side_are_explicit ... ok
+test inspector_parametric::tests::statistics_read_exact_existing_projection_without_generating_geometry ... ok
+test inspector_transform::tests::author_surface_cancel_and_hidden_inspector_keep_the_dispatched_transform ... ok
+test inspector_transform::tests::position_and_scale_leave_rotation_untouched_and_reset_restores_exact_quaternion ... ok
+test inspector_transform::tests::submitted_transform_survives_payload_progress_until_authoritative_read ... ok
+test scene_display::tests::controls_emit_semantic_intents_and_collapse_without_hiding_state ... ok
+test scene_display::tests::intents_are_independent_view_requests_and_keep_scene_lights_explicit ... ok
+test scene_display::tests::status_reports_actual_shadow_outcome_and_no_speculative_feature ... ok
+test scene_document_view::tests::each_scene_document_owns_distinct_tool_ids ... ok
+test inspector_components::tests::selecting_one_components_slot_retires_only_its_old_binding_controls ... ok
+test scene_execution::tests::authority_revalidation_stops_changed_source_and_cancels_running_reads ... ok
+test scene_execution::tests::changed_preparation_baseline_fails_and_releases_leases ... ok
+test scene_execution::tests::confirmed_dirty_source_is_frozen_and_pause_preserves_mechanical_and_effect_frame ... ok
+test scene_document_view::tests::mounted_scene_documents_route_only_their_own_commands ... ok
+test inspector_components::tests::parametric_fields_keep_identity_across_revision_and_independent_component_instances ... ok
+test scene_execution::tests::dropping_session_cancels_pending_preparation_and_low_quality_cannot_start_runtime ... ok
+test scene_execution::tests::controller_is_reported_and_invalid_delta_preserves_last_frame ... ok
+test inspector_components::tests::readonly_curve_control_mode_button_is_view_only_and_follows_host_state ... ok
+test scene_execution::tests::explicit_exact_selection_overrides_author_order_without_rewriting_it ... ok
+test scene_execution::tests::empty_scene_runs_and_stop_releases_source_for_twenty_cycles ... ok
+test scene_execution::tests::paused_progressive_resources_reveal_current_fx_without_advancing_or_replacing_authority ... ok
+test scene_execution::tests::stop_and_drop_cancel_remaining_reads_after_initial_runtime_frame_is_ready ... ok
+test scene_execution::tests::preview_autoplay_is_runtime_only_and_authored_policy_holds_false_animators ... ok
+test scene_execution::tests::separate_animators_keep_independent_authored_clips_and_speeds ... ok
+test scene_execution::tests::progressive_foreign_baseline_or_residency_loss_preserves_live_session ... ok
+test scene_execution::tests::stop_cancels_only_its_read_and_late_results_cannot_replace_a_new_run ... ok
+test scene_execution::tests::unrelated_project_revision_can_continue_but_changed_dependency_stops ... ok
+test scene_execution_view::tests::retina_targets_respect_hdr_depth_and_dimension_budgets ... ok
+test scene_execution_view::tests::missing_lights_get_explicit_preview_defaults_but_authored_lights_are_preserved ... ok
+test scene_execution_view::tests::runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run ... ignored, requires actual GPU; isolated runtime view, pause/camera/resize and submission pins
+test scene_execution_view::tests::runtime_camera_uses_explicit_author_component_and_rejects_missing_main ... ok
+test scene_execution_view::tests::composite_render_resources_keep_exact_layer_versions_and_reject_floating_ambiguity ... ok
+test scene_tools::tests::declared_tool_order_does_not_change_semantic_selection_or_command_identity ... ok
+test inspector_components::tests::sibling_renderers_have_distinct_identity_and_component_scoped_slot_options ... ok
+test inspector_components::tests::delayed_action_cannot_follow_selection_to_another_entity_component ... ok
+test inspector_components::tests::control_point_selection_retires_previous_field_lease_and_freezes_full_point_identity ... ok
+test scene_tools::tests::disabled_scene_tool_has_label_tooltip_and_does_not_start_camera_drag ... ok
+test inspector_components::tests::readonly_revision_and_theme_refresh_preserve_groups_inputs_and_fold_state ... ok
+test inspector_components::tests::cancel_parametric_invalid_candidate_restores_author_value_and_clears_field_error ... ok
+test inspector_parametric::tests::every_parametric_number_has_real_visible_hit_testable_layout ... ok
+test scene_execution_view::tests::readonly_render_epoch_updates_paused_projection_without_advancing_the_producer ... ok
+
+test result: ok. 60 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 16.43s
+
+     Running unittests src/lib.rs (target/debug/deps/scene_view-03341284a7204043)
+
+running 72 tests
+test parametric_gizmo::tests::bezier_anchor_moves_offsets_together_and_mirrored_tangent_uses_domain_solver ... ok
+test parametric_gizmo::tests::stale_control_point_identity_is_rejected_even_for_an_equal_position ... ok
+test parametric_gizmo::tests::all_eight_meshes_expose_size_handles_and_preserve_non_size_parameters ... ok
+test parametric_gizmo::tests::hundred_updates_only_change_candidate_confirm_yields_once_and_cancel_yields_nothing ... ok
+test parametric_gizmo::tests::nurbs_edit_preserves_ids_weights_knots_and_shared_closed_endpoint ... ok
+test scene_camera::tests::identity_camera_uses_authored_fov_and_orthographic_height ... ok
+test scene_camera::tests::author_camera_ignores_entity_scale_but_preserves_roll_and_world_position ... ok
+test parametric_gizmo::tests::degenerate_transforms_and_invalid_dimensions_fail_without_replacing_draft ... ok
+test parametric_gizmo::tests::zero_bezier_tangents_remain_selectable_separately_from_anchor ... ok
+test parametric_gizmo::tests::projected_drag_respects_negative_nonuniform_affine_scale ... ok
+test parametric_gizmo::tests::object_mode_hides_free_curve_control_handles_but_preserves_mesh_and_circle_sizes ... ok
+test parametric_preparation::tests::latest_request_cancels_large_native_generation_and_keeps_release_value ... ok
+test scene_effects::tests::paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts ... ignored, requires actual GPU; paused ScenePreview evaluation and view redraw regression
+test parametric_preparation::tests::small_candidate_is_temporary_and_does_not_change_author_revision ... ok
+test scene_effects::tests::accepting_a_new_scene_releases_picker_without_hover_or_encode ... ok
+test scene_effects::tests::effects_only_scene_has_fit_bounds_and_a_current_frame ... ok
+test scene_effects::tests::model_node_anchor_applies_import_scale_exactly_once ... ok
+test scene_effects::tests::inactive_animator_without_renderer_cannot_break_active_scene ... ok
+test scene_effects::tests::draft_moves_mechanical_draws_and_effects_together_without_author_write ... ok
+test scene_effects::tests::authored_animator_speed_sets_shared_group_duration ... ok
+test runtime_overrides::effect_fit_tests::runtime_samples_current_effect_frame_without_editor_whole_cycle_fit ... ok
+test scene_effects::tests::repeated_frame_assembly_and_render_inputs_do_not_advance_time ... ok
+test scene_effects::tests::residency_refresh_binds_new_fx_resources_without_resampling_frozen_frames ... ok
+test runtime_overrides::effect_fit_tests::presentation_wait_holds_only_effect_animator_without_catchup_or_cross_instance_state ... ok
+test scene_effects::tests::runtime_reflected_scaled_rotated_trs_moves_draw_and_fx_anchor_in_same_frame ... ok
+test scene_effects::tests::runtime_invalid_candidates_preserve_epoch_time_pose_and_fx ... ok
+test scene_effects::tests::runtime_inactive_to_active_rebuilds_model_fx_bounds_and_retains_source ... ok
+test scene_effects::tests::runtime_paused_transform_and_resource_refresh_do_not_reset_phase ... ok
+test scene_effects::tests::runtime_activating_invalid_inactive_animator_fails_without_mutating_any_frame ... ok
+test scene_effects::tests::runtime_scene_clock_once_effect_does_not_repeat_at_its_duration ... ok
+test scene_effects::tests::unmapped_clip_skips_only_effect_and_keeps_mechanics_running ... ok
+test scene_gizmo::tests::hover_is_wider_than_line_and_plane_square_wins ... ok
+test scene_gizmo::tests::axis_scale_uses_frozen_local_axis_and_keeps_other_channels_and_signs ... ok
+test scene_gizmo::tests::invalid_and_ill_conditioned_inputs_never_produce_nan_mesh_or_transform ... ok
+test scene_gizmo::tests::negative_nonuniform_parent_and_rotated_child_use_exact_inverse_vector ... ok
+test scene_gizmo::tests::perspective_and_orthographic_round_trip_drag_to_known_world_displacement ... ok
+test scene_gizmo::tests::orthographic_axes_are_90_logical_pixels_at_different_viewport_sizes ... ok
+test scene_gizmo::tests::plane_drag_preserves_unselected_axis_and_near_parallel_constraints_reject ... ok
+test scene_gizmo::tests::large_world_origin_drag_remains_small_and_preview_moves_only_expanded_subtree ... ok
+test scene_gizmo::tests::full_trs_overrides_match_direct_composition_and_noop_keeps_all_matrix_bits ... ok
+test scene_gizmo::tests::accepted_quaternion_tolerance_uses_actual_matrix_inverse_for_preview_and_rings ... ok
+test scene_gizmo::tests::prefab_placement_root_is_an_editable_author_entity ... ok
+test scene_gizmo::tests::large_origin_rotation_scale_preserve_tiny_author_prefab_and_model_offsets ... ok
+test scene_gizmo::tests::rotation_radius_rejection_scales_with_parent_not_absolute_author_units ... ok
+test scene_gizmo::tests::rotate_projection_rejection_and_mode_filter_do_not_mutate_drag ... ok
+test scene_helpers::tests::helper_projection_and_hit_are_bounded ... ok
+test scene_gizmo::tests::rotation_rings_solve_in_author_local_space_under_reflection_and_shear ... ok
+test scene_effects::tests::runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx ... ok
+test scene_effects::tests::runtime_two_animators_pause_resume_speed_seek_and_effects_share_each_phase ... ok
+test scene_gizmo::tests::rotation_unwraps_multiple_turns_and_full_turn_restores_quaternion_sign ... ok
+test scene_gizmo::tests::uniform_scale_preserves_ratios_with_tiny_values_and_has_finite_bounds ... ok
+test scene_interaction::tests::cancel_unconfirmed_draft_preserves_submitted_completion_and_visual_value ... ok
+test scene_effects::tests::runtime_standalone_prefab_fx_requires_real_root_domain_and_keeps_local_author_targets ... ok
+test scene_interaction::tests::cancelled_pointer_deltas_stay_blocked_but_later_keyboard_activation_is_allowed ... ok
+test scene_helpers::tests::light_without_mesh_renders_a_glyph_and_picks_its_author_entity ... ok
+test scene_interaction::tests::curve_control_mode_is_disposable_and_escape_cancels_before_leaving_mode ... ok
+test scene_preview::parameter_tests::generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_camera ... ignored, requires actual GPU; generated ScenePreview streamed pixels and frozen presented camera
+test scene_interaction::tests::curve_control_mode_close_owner_change_and_author_revision_change_retire_without_commit ... ok
+test scene_interaction::tests::readonly_curve_controls_show_and_select_but_never_begin_a_candidate_or_commit ... ok
+test scene_interaction::tests::parameter_cancel_and_revision_change_retire_draft_without_commit ... ok
+test scene_preview::tests::malformed_prefab_parent_chain_cannot_select_an_unrelated_author ... ok
+test scene_preview::parameter_tests::failed_gpu_candidate_does_not_poison_another_size_or_surface_on_same_author_revision ... ok
+test scene_preview::parameter_tests::unpublished_component_candidate_changes_only_matching_preview_projection ... ok
+test scene_preview::tests::hover_probe_leaves_and_cancels_without_latching_stale_pointer_positions ... ok
+test scene_preview::display_preference_tests::display_changes_preserve_clock_and_other_scene_view_preferences ... ok
+test scene_preview::tests::hover_probe_is_suppressed_through_primary_and_secondary_gestures ... ok
+test scene_preview::tests::prefab_highlight_includes_whole_selected_subtree_without_shared_model_leakage ... ok
+test scene_interaction::tests::readonly_curve_view_missing_selection_or_author_version_retires_mode_without_history ... ok
+test scene_interaction::tests::parameter_viewport_updates_frozen_candidate_and_delivers_one_versioned_commit ... ok
+test scene_preview::tests::selected_outline_wins_hover_overlap_and_other_instance_keeps_hover_style ... ok
+test scene_gizmo::tests::universal_arbitration_keeps_every_handle_reachable_and_center_wins ... ok
+test scene_gizmo::tests::all_tools_emit_finite_premultiplied_meshes_with_bounded_vertex_counts ... ok
+
+test result: ok. 70 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.04s
+

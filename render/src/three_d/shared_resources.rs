@@ -3,7 +3,7 @@ use super::{StaticRenderError, scene::Geometry};
 use crate::core::{resource_budget::*, shared_gpu_pool::*};
 use cell_3d::{
     asset::{LocalId, ModelAsset, TextureAsset},
-    projection::{PrimitiveKey, ResourceVersion},
+    projection::{GeometrySourceKey, ResourceVersion},
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -27,6 +27,18 @@ pub(super) fn geometry_key(
         digest: *model.primitive_fingerprint(primitive)?.as_bytes(),
         representation: rep,
     })
+}
+pub(super) fn generated_geometry_key(
+    key: &cell_3d::projection::GeneratedGeometryKey,
+) -> PhysicalKey {
+    let mut rep = representation(b"cell.generated.v1");
+    rep[16..20].copy_from_slice(&key.generator_version.to_le_bytes());
+    rep[20..24].copy_from_slice(&(super::scene::vertex_bytes() as u32).to_le_bytes());
+    rep[24..28].copy_from_slice(&(super::scene::skin_vertex_bytes() as u32).to_le_bytes());
+    PhysicalKey {
+        digest: *key.fingerprint.as_bytes(),
+        representation: rep,
+    }
 }
 pub(super) fn texture_key(texture: &TextureAsset) -> Result<PhysicalKey, StaticRenderError> {
     // Canonical RGBA8, complete mips, 2D, sRGB + linear views, texture binding + upload.
@@ -251,7 +263,7 @@ pub(super) fn take_reservation(
     }
 }
 
-pub(super) type GeometryKeys = BTreeMap<PrimitiveKey, PhysicalKey>;
+pub(super) type GeometryKeys = BTreeMap<GeometrySourceKey, PhysicalKey>;
 
 /// Cumulative CPU preparation work, separate from uploaded bytes and GPU frame timings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

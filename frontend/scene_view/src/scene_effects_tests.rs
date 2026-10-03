@@ -968,10 +968,14 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
         .draws
         .iter()
         .map(|draw| {
-            let model = &changed.resources.models[&draw.geometry.model.asset].document;
+            let model =
+                &changed.resources.models[&draw.geometry.model().unwrap().model.asset].document;
             (
-                draw.geometry.clone(),
-                changed.prepared.primitive(&draw.geometry, model).unwrap(),
+                draw.geometry.model().unwrap().clone(),
+                changed
+                    .prepared
+                    .primitive(draw.geometry.model().unwrap(), model)
+                    .unwrap(),
             )
         })
         .collect();

@@ -9,6 +9,14 @@ Scene/Prefab 正式 JSON 作者编码使用两空格缩进，字段与数组顺�
 一次创建 Entity、Transform 和具体 Point/Directional/Spot 组件，`scene.area_light_create`
 与 `scene.camera_create` 采用相同的单事务边界。灯光/相机参数整体替换、显式主相机引用
 和实体启用均经过同一 Project Command。旧无单位 `Light` 在 v8 被拒绝。
+`parametric_authoring()` 显式为新作品启用 Scene/Prefab v9 和 Project Head epoch16。
+八个独立 Mesh 参数组件及 Bézier/NURBS 的 Circle/Free 模式经
+`scene.parametric_mesh_create/set`、`scene.curve_create/set/make_editable/closed_set`
+提交；创建一次产生 Entity、Transform 和组件，连续编辑只在确认后替换完整合法参数。
+普通曲线参数替换保留点 ID；模板转换和 NURBS 解除闭合由命令分配身份，Undo 恢复原身份。
+复制及资源包重映射独立点与闭合别名。`surface` 为无 Model 资产的稳定单材质槽，
+复用正式 `material_binding_set`（`scene.model` 缺省，`scene.slot=surface`）及材质引用授权。
+已有作品不自动改格式；v8 可显式迁移到 v9，更早版本需先完成灯光单位/格式转换。
 权威文档、稳定 ID、层级、组件、Transform 与纯校验由
 [`cell_3d::document`](../../three_d/README.md) 提供；调用方直接依赖新内核，本包不重导出旧路径。
 `SceneProjectAdapter` 将 Scene 接入 ProjectSession。

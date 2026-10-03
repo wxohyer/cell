@@ -411,7 +411,7 @@ async fn generate(
                 if old_fx.len() != 65
                     || old_fx.iter().any(|node| node.mesh.is_some())
                     || snapshot.projection.draws.iter().any(|draw| {
-                        draw.geometry.model == model.version
+                        draw.geometry.model().expect("Model draw").model == model.version
                             && old_fx.iter().any(|node| node.id == draw.id.node)
                     })
                 {

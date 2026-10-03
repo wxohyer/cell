@@ -14,6 +14,10 @@ use db::AssetId;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SceneMaterialTarget {
+    Generated {
+        entity: SceneEntityId,
+        component: SceneComponentId,
+    },
     Renderer {
         entity: SceneEntityId,
         component: SceneComponentId,
@@ -55,12 +59,16 @@ impl SceneMaterialValue {
 impl SceneMaterialTarget {
     pub fn entity(&self) -> SceneEntityId {
         match self {
-            Self::Renderer { entity, .. } | Self::Prefab { entity, .. } => *entity,
+            Self::Generated { entity, .. }
+            | Self::Renderer { entity, .. }
+            | Self::Prefab { entity, .. } => *entity,
         }
     }
     pub fn component(&self) -> SceneComponentId {
         match self {
-            Self::Renderer { component, .. } | Self::Prefab { component, .. } => *component,
+            Self::Generated { component, .. }
+            | Self::Renderer { component, .. }
+            | Self::Prefab { component, .. } => *component,
         }
     }
     /// Opaque transient UI identity, not a persisted schema or a display label.
@@ -71,8 +79,38 @@ impl SceneMaterialTarget {
         &self,
         value: SceneMaterialValue,
     ) -> BTreeMap<SemanticName, SemanticValue> {
+        if matches!(self, Self::Generated { .. }) {
+            let mut args = BTreeMap::from([
+                (name("scene.slot"), SemanticValue::Text("surface".into())),
+                (
+                    name("scene.binding_mode"),
+                    SemanticValue::Text(
+                        match value {
+                            SceneMaterialValue::Material(_) => "material",
+                            SceneMaterialValue::None => "none",
+                            SceneMaterialValue::Inherit => "inherit",
+                        }
+                        .into(),
+                    ),
+                ),
+            ]);
+            if let SceneMaterialValue::Material(material) = value {
+                args.insert(
+                    name("scene.material"),
+                    SemanticValue::Text(material.asset.to_string()),
+                );
+                if let Some(rev) = material.revision {
+                    args.insert(
+                        name("scene.material_revision"),
+                        SemanticValue::Text(rev.to_string()),
+                    );
+                }
+            }
+            return args;
+        }
         let (model, slot) = match self {
             Self::Renderer { model, slot, .. } | Self::Prefab { model, slot, .. } => (model, slot),
+            Self::Generated { .. } => unreachable!(),
         };
         let mut args = BTreeMap::from([
             (name("scene.model"), SemanticValue::Text(model.to_string())),
@@ -142,6 +180,23 @@ pub(crate) fn apply(
         .get_mut(&target.component())
         .filter(|component| component.entity == target.entity())
         .ok_or_else(|| invalid("material binding component owner does not match"))?;
+    if matches!(target, SceneMaterialTarget::Generated { .. }) {
+        let Some(old) = crate::parametric_editing::surface(&component.kind) else {
+            return Err(invalid("target is not a generated surface"));
+        };
+        let material = match value {
+            SceneMaterialValue::Material(value) => Some(value),
+            _ => None,
+        };
+        if old.material == material {
+            return Ok(false);
+        }
+        crate::parametric_editing::map_surface(&mut component.kind, |surface| {
+            surface.material = material;
+            Ok(())
+        })?;
+        return Ok(true);
+    }
     match (target, &mut component.kind) {
         (
             SceneMaterialTarget::Renderer { model, slot, .. },
@@ -232,6 +287,56 @@ pub(crate) fn apply_request(
         .components
         .get(&component)
         .ok_or_else(|| invalid("material binding component is absent"))?;
+    if crate::parametric_editing::surface(&owner.kind).is_some() {
+        if required(request, "scene.slot")? != "surface"
+            || [
+                "scene.model",
+                "scene.prefab",
+                "scene.definition_entity",
+                "scene.definition_component",
+            ]
+            .iter()
+            .any(|key| request.arguments.contains_key(&name(key)))
+        {
+            return Err(invalid(
+                "generated surface target must use surface without Model or Definition identities",
+            ));
+        }
+        let target = SceneMaterialTarget::Generated {
+            entity: owner.entity,
+            component,
+        };
+        let value = match required(request, "scene.binding_mode")? {
+            "inherit" | "none" => {
+                if request.arguments.contains_key(&name("scene.material"))
+                    || request
+                        .arguments
+                        .contains_key(&name("scene.material_revision"))
+                {
+                    return Err(invalid("default surface cannot carry material"));
+                }
+                SceneMaterialValue::None
+            }
+            "material" => SceneMaterialValue::Material(AssetRef {
+                asset: required(request, "scene.material")?
+                    .parse()
+                    .map_err(|_| invalid("invalid Material AssetId"))?,
+                revision: request
+                    .arguments
+                    .get(&name("scene.material_revision"))
+                    .map(|v| match v {
+                        SemanticValue::Text(v) => {
+                            v.parse().map_err(|_| invalid("invalid Material revision"))
+                        }
+                        _ => Err(invalid("Material revision must be text")),
+                    })
+                    .transpose()?,
+            }),
+            _ => return Err(invalid("invalid generated material binding mode")),
+        };
+        apply(scene, &target, value)?;
+        return Ok(());
+    }
     let model = required(request, "scene.model")?
         .parse()
         .map_err(|_| invalid("invalid Model AssetId"))?;

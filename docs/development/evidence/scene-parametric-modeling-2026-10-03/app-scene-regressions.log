@@ -1,0 +1,114 @@
+    Blocking waiting for file lock on package cache
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+   Compiling editor_resources v0.1.0 (/Volumes/App/Cell/editor/resources)
+   Compiling cell_3d_tools v0.1.0 (/Volumes/App/Cell/three_d_tools)
+   Compiling scene_editor v0.1.0 (/Volumes/App/Cell/editor/scene)
+   Compiling eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
+   Compiling scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/blueprint)
+   Compiling asset_preview v0.1.0 (/Volumes/App/Cell/frontend/asset_preview)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 37.57s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-1930085a7ee74ce4)
+
+running 73 tests
+test ui::scene_tests::effect_bindings::capture_effect_binding_dialog_gpu ... ignored, renders actual Effect binding dialog through Metal to /tmp
+test ui::scene_tests::all_nine_transform_inputs_have_usable_arranged_geometry ... ok
+test ui::scene_tests::display_panel_hide_repaints_cached_mesh_and_recover_preserves_author_revision ... ok
+test ui::scene_tests::actual_secondary_click_opens_scene_menu_and_camera_row_creates_once ... ok
+test ui::scene_tests::dragging_coalesces_values_and_only_release_creates_one_undo_step ... ok
+test ui::scene_tests::effect_bindings::effect_modal_is_global_and_real_scene_creation_and_open_do_not_panic ... ok
+test ui::scene_tests::display_secondary_panel_drag_commits_once_across_ordered_and_split_input_frames ... ok
+test ui::scene_tests::effect_bindings::choosing_current_effect_clock_keeps_dynamic_and_fixed_edit_widgets ... ok
+test ui::scene_tests::escape_and_selection_changes_discard_the_rest_of_a_coordinate_gesture ... ok
+test ui::scene_tests::effect_bindings::effect_binding_numbers_and_checkbox_are_draft_and_cancel_is_zero_commands ... ok
+test ui::scene_tests::effect_bindings::effect_binding_confirm_is_one_transaction_and_saved_binding_reopens_exactly ... ok
+test ui::scene_tests::full_trs_inspector_commits_mixed_fields_once_and_preserves_unedited_quaternion ... ok
+test ui::scene_tests::effect_bindings::effect_resource_drop_creates_playable_scene_instance_in_one_command ... ok
+test ui::scene_tests::independent_scene_hierarchy_survives_switching_to_ui_document ... ok
+test ui::scene_tests::effect_bindings::effect_binding_stale_selection_and_changed_permissions_reject_confirmation ... ok
+test ui::scene_tests::gaussian_resource_drop_is_one_scene_transaction_and_loads_projection ... ok
+test ui::scene_tests::light_parameter_drag_confirms_once_and_escape_blocks_held_reentry ... ok
+test ui::scene_tests::effect_bindings::effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mapping ... ok
+test ui::scene_tests::linked_scale_and_transform_reset_use_one_transaction_and_undo ... ok
+test ui::scene_tests::inspector_light_value_and_main_camera_survive_save_close_reopen ... ok
+
+thread 'ui::scene_tests::material::material_inspector_blocks_preview_busy_read_only_and_old_recovery_input' panicked at app/cell_editor/src/ui/scene_material_tests.rs:473:5:
+assertion `left == right` failed
+  left: 9
+ right: 8
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test ui::scene_tests::material::material_inspector_blocks_preview_busy_read_only_and_old_recovery_input ... FAILED
+test ui::scene_tests::material::material_inspector_real_down_keys_and_enter_publish_highlighted_material ... ok
+test ui::scene_tests::material::material_inspector_real_pointer_selects_popup_option_and_publishes_one_edit ... ok
+
+thread 'ui::scene_tests::material::modern_material_inspector_preserves_format_and_edits_inherit_clear_pin_with_history' panicked at app/cell_editor/src/ui/scene_material_tests.rs:286:5:
+assertion `left == right` failed
+  left: 9
+ right: 8
+test ui::scene_tests::material::modern_material_inspector_preserves_format_and_edits_inherit_clear_pin_with_history ... FAILED
+test ui::scene_tests::material::prefab_inspector_summary_belongs_to_the_prefab_component ... ok
+test ui::scene_tests::material::material_summary_row_keeps_identity_across_revision_and_theme_but_retires_on_slot_change ... ok
+test ui::scene_tests::material::material_inspector_rejects_invalidated_pointer_release_then_accepts_fresh_keyboard ... ok
+test ui::scene_tests::material::material_inspector_rejects_old_entity_slot_and_option_keys_and_retains_second_slot ... ok
+test ui::scene_tests::parametric::parametric_curve_conversion_and_view_mode_are_distinct_transactions ... ok
+test ui::scene_tests::preview_failure_cancels_captured_input_but_keeps_project_recovery_available ... ok
+test ui::scene_tests::parametric::parametric_inspector_hundred_updates_confirm_once_and_invalid_release_keeps_author ... ok
+test ui::scene_tests::released_pose_survives_viewport_resize_but_cannot_leak_to_another_selection ... ok
+test ui::scene_tests::same_frame_selection_cannot_retarget_an_older_coordinate_commit ... ok
+test ui::scene_tests::same_frame_axes_commit_together_and_undo_as_one_edit ... ok
+test ui::scene_tests::released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff ... ok
+test ui::scene_tests::scene_basic_duplicate_activation_restore_rejects_changed_selection_and_focus_cycle ... ok
+test ui::scene_tests::parametric::parametric_dimension_gizmo_updates_draft_and_confirms_one_command ... ok
+test ui::scene_tests::parametric::parametric_menu_all_twelve_create_one_transaction_and_reopen_without_models ... ok
+test ui::scene_tests::scene_basic_duplicate_keyboard_uses_real_input_config_and_one_transaction ... ok
+test ui::scene_tests::scene_basic_duplicate_bound_targets_are_disabled_with_reason_without_history ... ok
+test ui::scene_tests::scene_context_menu_focus_loss_retires_old_create_action ... ok
+test ui::scene_tests::scene_context_menu_creates_one_typed_light_and_rejects_replayed_action ... ok
+test ui::scene_tests::scene_basic_duplicate_native_menu_restores_activation_and_one_history_then_reopens ... ok
+test ui::scene_tests::scene_camera_inspector_views_and_sets_explicit_main_camera ... ok
+test ui::scene_tests::scene_entity_active_checkbox_is_one_reversible_project_command ... ok
+test ui::scene_tests::scene_light_inspector_submits_one_typed_parameter_command ... ok
+test ui::scene_tests::scene_outline_selection_is_read_only_and_hover_respects_tool_regions ... ok
+test ui::scene_tests::scene_right_drag_needs_shift_to_pan_and_neither_drag_opens_menu ... ok
+test ui::scene_tests::scene_read_only_display_controls_stay_enabled_and_do_not_mutate_author_state ... ok
+test ui::scene_tests::scene_stability::invalid_transform_is_rejected_without_a_submitted_ghost ... ok
+test ui::scene_tests::scene_stability::payload_batches_do_not_toggle_transform_or_create_controls ... ok
+test ui::scene_tests::scene_stability::ordinary_submission_keeps_number_through_apply_and_snapshot_read ... ok
+test ui::scene_tests::scene_stability::second_edit_cannot_replace_the_queued_confirmed_request ... ok
+test ui::scene_tests::scene_stability::selection_change_rejects_queued_edit_without_retargeting ... ok
+test ui::scene_tests::scene_stability::unchanged_transform_does_not_dispatch_or_drop_focus ... ok
+test ui::scene_tests::scene_stability::submitted_number_and_viewport_do_not_revert_while_payload_drains ... ok
+test ui::scene_tests::submitted_pose_ignores_unrelated_warnings_but_honors_terminal_edit_retirement ... ok
+test ui::scene_tests::viewport_empty_drag_keeps_rotating_across_rendered_camera_changes ... ok
+test ui::scene_tests::viewport_gizmo_actual_toolbar_click_routes_tool_without_viewport_press ... ok
+test ui::scene_tests::viewport_gizmo_click_without_motion_has_no_history_and_readonly_has_no_owner ... ok
+test ui::scene_tests::viewport_gizmo_preview_failure_disables_tools_and_recovery_preserves_selection ... ok
+test ui::scene_tests::viewport_gizmo_draft_is_transient_and_release_commits_once_without_camera_motion ... ok
+test ui::scene_tests::viewport_gizmo_readonly_buttons_and_stale_gestures_cannot_write ... ok
+test ui::scene_tests::viewport_gizmo_scale_release_commits_once_and_undo_restores_exact_trs ... ok
+test ui::scene_tests::visual_payload_revision_installs_through_both_scene_document_sync_paths ... ok
+test ui::scene_tests::rotation_and_scale_queued_input_cannot_retarget_on_selection_or_cancel ... ok
+test ui::scene_tests::viewport_gizmo_cancel_and_owner_changes_reject_late_release ... ok
+test ui::scene_tests::viewport_gizmo_rotate_release_commits_once_and_undo_restores_exact_trs ... ok
+test ui::scene_tests::viewport_gizmo_tools_stay_with_each_document_and_switch_cancels_old_draft ... ok
+test ui::scene_tests::viewport_gizmo_universal_release_commits_once_and_undo_restores_exact_trs ... ok
+test ui::scene_tests::viewport_gizmo_tool_switch_cancels_draft_and_old_release_cannot_edit has been running for over 60 seconds
+test ui::scene_tests::viewport_gizmo_universal_rotate_release_commits_once_and_undo_restores_exact_trs has been running for over 60 seconds
+test ui::scene_tests::viewport_gizmo_universal_scale_release_commits_once_and_undo_restores_exact_trs has been running for over 60 seconds
+test ui::scene_tests::viewport_gizmo_universal_rotate_release_commits_once_and_undo_restores_exact_trs ... ok
+test ui::scene_tests::viewport_gizmo_universal_scale_release_commits_once_and_undo_restores_exact_trs ... ok
+test ui::scene_tests::viewport_gizmo_tool_switch_cancels_draft_and_old_release_cannot_edit ... ok
+
+failures:
+
+failures:
+    ui::scene_tests::material::material_inspector_blocks_preview_busy_read_only_and_old_recovery_input
+    ui::scene_tests::material::modern_material_inspector_preserves_format_and_edits_inherit_clear_pin_with_history
+
+test result: FAILED. 70 passed; 2 failed; 1 ignored; 0 measured; 633 filtered out; finished in 162.78s
+
+error: test failed, to rerun pass `-p cell_editor --lib`

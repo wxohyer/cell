@@ -6,11 +6,11 @@
 已有 Scene/Prefab v1 的 JSON、ID 前缀和 Prefab 根派生规则保持不变。
 显式采用的[稳定材质绑定 v2](docs/material-bindings-v2.md)提供完整目标身份、纯校验与无损迁移；
 默认仍为 v1，持久升级由 Project epoch 5 屏障保护，静态投影解析稳定绑定，正式编辑入口由 scene_editor / Cell Editor 提供。
-新建项目的 Scene/Prefab 作者 Adapter 现在生成 v8 正文：Point、Directional/Sun、Spot、Area
+显式选择 v9 的 Scene/Prefab 作者 Adapter 启用参数化 Mesh/Curve；v8 正文提供：Point、Directional/Sun、Spot、Area
 分别为独立组件，Camera 含完整光学参数与可空的 Scene 主相机组件身份。纯校验检查颜色、
 强度、角度、范围、相机裁剪、正交高度、面积尺寸、唯一 Transform 和主相机归属。
 `SceneDocument::new` 仍供显式旧格式工具与测试使用；普通打开不会替旧正文改格式。
-新格式由 Project Head epoch 15 保护。含 Spot 的 Model 使用 v4，v2/v3 不能声明
+v8 格式由 Project Head epoch 15 保护，v9 由 epoch 16 保护。含 Spot 的 Model 使用 v4，v2/v3 不能声明
 这一能力；glTF 导入与 Spot GPU 照明共用同一类型化参数。
 `PrefabImportDraft` 只在候选图中以真实 Model binding 生成规范 Prefab，不持久化导入局部 key。
 
@@ -97,3 +97,29 @@ seconds. Pause retains phase, finite nonnegative speed changes only future time,
 and zero speed is legal. Seek rejects values outside `[0,D]`, samples D exactly,
 and the next positive looping advance wraps. Play/Stop reset cycle count; changing
 loop mode retains phase. These runtime values are never serialized as author data.
+
+## 参数化 Mesh 与 Curve v9
+
+`parametric` 保存显式生成器版本及八类独立 Mesh 组件：Plane、Cube、Circle 圆面、UV Sphere、
+Cylinder、Cone、Torus、Grid。公共 `ParametricMesh` 在命令、Inspector 和生成器之间表达完整候选，
+`SceneComponentKind` 保留每类独立组件。一个稳定 `surface` 保存可空的材质引用及阴影设置；
+没有隐藏 Model 资产或派生顶点持久 ID。生成器以 Y-up 米制、CCW 三角形和 UV 接缝构造完整
+法线/切线，检查分配预算及转换成 f32 后的有限值和退化三角形。
+
+`ParametricCurve` 的 Bézier / NURBS 两个家族分别拥有互斥的 Circle / Free 作者模式。
+Free 使用稳定 `CurvePointId`，控制点复制必须重映射身份及 NURBS 首尾引用。Bézier 圆是四段
+三次近似；NURBS 圆是四段有理二次精确圆，折线采样仍有误差。显式 `make_editable` 保留
+输出、采样和表面；NURBS 闭合首尾引用同一点，解除闭合分配新末端身份。手柄模式、次数及
+闭合求解器由领域共享，GUI 历史不决定无窗口命令结果。
+
+曲线输出为正常深度的世界空间 Line，或最小扭转标架生成的 Tube；Line 的像素宽度/线性颜色
+属于正式输出，编辑控制笼另属前端。Tube 检查重复采样、反向折返和零切线并返回明确诊断。
+派生结果 `GeneratedMesh` / `GeneratedLine` 只能由验证生成器创建，Mesh 与 renderer 验证结果共享不可变 Arc 流；其几何指纹排除 Transform、
+材质/阴影与持久点身份，缓存可清除并从作者正文重建。生成器提供每个大循环的协作取消检查；Host 负责异步调度和 Web 分片。
+
+`SceneDocument::new_parametric` / `PrefabDocument::new_parametric` 显式创建 v9。
+旧格式不自动迁移；`migrate_parametric` 要求已完成 v8 灯光单位转换。文档完整纯校验执行组件及
+场景派生预算，并拒绝跨组件重复点身份；`validate_metadata` 只证明作者字段及分配预算，
+投影必须另外取得精确派生几何证明，不能用 metadata 校验冒充渲染或发布校验。Project Command、epoch 屏障、完整 Diff 和保存
+仍由 scene_editor / ProjectSession 执行。具体范围见
+[参数规格](../design/products/cell-scene-parametric-modeling/parameter-spec.md)。

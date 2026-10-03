@@ -231,21 +231,7 @@ impl CellEditor {
                 } => {
                     use crate::hierarchy_views::HierarchyCommand as H;
                     let create = match command {
-                        H::CreatePointLight => {
-                            Some(scene_editor_frontend::scene_create_menu::SceneCreateKind::Point)
-                        }
-                        H::CreateSunLight => {
-                            Some(scene_editor_frontend::scene_create_menu::SceneCreateKind::Sun)
-                        }
-                        H::CreateSpotLight => {
-                            Some(scene_editor_frontend::scene_create_menu::SceneCreateKind::Spot)
-                        }
-                        H::CreateAreaLight => {
-                            Some(scene_editor_frontend::scene_create_menu::SceneCreateKind::Area)
-                        }
-                        H::CreateCamera => {
-                            Some(scene_editor_frontend::scene_create_menu::SceneCreateKind::Camera)
-                        }
+                        H::CreateSceneObject(create) => Some(create),
                         _ => None,
                     };
                     if kind == HierarchyKind::Scene
@@ -269,6 +255,7 @@ impl CellEditor {
                             parent,
                             cell_3d::document::SceneTransform::default(),
                         );
+                        self.inspector_owner = InspectorOwner::Editor;
                         let outcome = self
                             .project_controller
                             .scene_submit_edit(request, label, true);

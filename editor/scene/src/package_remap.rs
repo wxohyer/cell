@@ -61,6 +61,12 @@ pub(crate) fn scene_exact_resources(
         }
     }
     for component in scene.components.values_mut() {
+        crate::parametric_editing::map_surface(&mut component.kind, |surface| {
+            if let Some(value) = &mut surface.material {
+                remap(value)?;
+            }
+            Ok(())
+        })?;
         use cell_3d::document::SceneComponentKind as C;
         match &mut component.kind {
             C::MeshRenderer {

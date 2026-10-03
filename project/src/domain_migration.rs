@@ -126,7 +126,7 @@ struct Intent {
 }
 impl Intent {
     fn validate_schema(&self) -> Result<(), ProjectCommitError> {
-        if !matches!(self.schema, 1..=13)
+        if !matches!(self.schema, 1..=14)
             || (self.schema < 12 && self.manifest_before.is_some())
             || (self.schema == 1 && !self.relation_objects.is_empty())
             || (self.schema < 3 && (self.target_epoch.is_some() || self.head.schema_version > 4))
@@ -145,6 +145,8 @@ impl Intent {
                 && (self.target_epoch != Some(13) || self.head.schema_version > 13))
             || (self.schema == 12
                 && (self.target_epoch != Some(14) || self.head.schema_version > 14))
+            || (self.schema == 14
+                && (self.target_epoch != Some(16) || self.head.schema_version > 16))
             || (self.schema == 13
                 && (self.target_epoch != Some(15) || self.head.schema_version > 15))
         {
@@ -541,7 +543,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     )
     .await?;
     target_epoch = target_epoch.max(relations.minimum_epoch);
-    if !(3..=15).contains(&target_epoch) {
+    if !(3..=16).contains(&target_epoch) {
         return Err(invalid("unsupported migration target epoch"));
     }
     verify_existing_relations(storage, state, &relations.objects).await?;
@@ -668,7 +670,9 @@ pub(crate) async fn install<S: AsyncStorage>(
     let intent = Intent {
         // Older recovery code ignores unknown fields. A distinct intent schema is
         // necessary before publishing a barrier, not only in the final Head format.
-        schema: if plan.target_epoch >= 15 {
+        schema: if plan.target_epoch >= 16 {
+            14
+        } else if plan.target_epoch >= 15 {
             13
         } else if plan.target_epoch >= 14 {
             12
@@ -1187,5 +1191,57 @@ mod tests {
                 assert!(!pending(reopened.storage()).await.unwrap());
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod parametric_epoch_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    #[test]
+    fn epoch16_requires_its_own_strict_recovery_intent() {
+        let mut ids = SequenceIdGenerator::new(86_001);
+        let blob = BlobId::for_bytes(b"parametric epoch barrier");
+        let mut intent = Intent {
+            schema: 14,
+            id: ids.generate(),
+            head: publication::ProjectHead {
+                schema_version: 15,
+                generation: 1,
+                commit_id: ids.generate(),
+                parent_hash: None,
+                catalog_hash: blob,
+                session_hash: blob,
+            },
+            before: blob,
+            after: blob,
+            history: blob,
+            objects: vec![],
+            backups: vec![],
+            entries: vec![],
+            checkpoint: ids.generate(),
+            complete: false,
+            relation_objects: BTreeMap::new(),
+            target_epoch: Some(16),
+            manifest_before: None,
+        };
+        assert!(intent.validate_schema().is_ok());
+        intent.schema = 13;
+        assert!(
+            intent.validate_schema().is_err(),
+            "epoch15 recovery format cannot publish epoch16"
+        );
+        intent.schema = 14;
+        intent.target_epoch = Some(15);
+        assert!(
+            intent.validate_schema().is_err(),
+            "epoch16 intent cannot downgrade its declared target"
+        );
+        intent.target_epoch = Some(16);
+        intent.head.schema_version = 17;
+        assert!(
+            intent.validate_schema().is_err(),
+            "future Head cannot be replayed by this writer"
+        );
     }
 }

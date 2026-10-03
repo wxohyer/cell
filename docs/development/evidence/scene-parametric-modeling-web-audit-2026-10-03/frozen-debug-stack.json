@@ -1,0 +1,35 @@
+{
+  "artifact": "/Volumes/App/Cell/app/cell_editor/dist/cell_editor-dbfc9df40620a0f9_bg.wasm",
+  "bytes": 185700074,
+  "sha256": "055641eef2ead3218bc9470d3b8706265e53200c032e2b75dec67bd0acca76c9",
+  "stack_pointer_global_0": 1048576,
+  "memory_initial_pages": 261,
+  "function_import_count": 907,
+  "frames": [
+    {
+      "function_index": 1578,
+      "name": "eui_winit::HostState<U>::new_with_app::async_poll",
+      "prologue_offset": "0xea302d",
+      "frame_bytes": 718880,
+      "first_85_instruction_bytes": "2300210341a0f02b2104200320046b210520052400200520013602dcef2b200520023602e0ef2b20012d0099a40421060240024002400240024002400240024002400240024002400240024020060e050102000304"
+    },
+    {
+      "function_index": 7586,
+      "name": "eui_winit::web::WebHost<U>::resumed::async_poll",
+      "prologue_offset": "0x2b2f54a",
+      "frame_bytes": 333600,
+      "first_85_instruction_bytes": "2300210241a0ae142103200220036b21042004240020042000360290ae1420042001360294ae1420002d00d0b50421050240024002400240024002400240024020050e0401020003010b000b2004200136028cae14"
+    },
+    {
+      "function_index": 25894,
+      "name": "eui_winit::HostState<U>::new::async_poll",
+      "prologue_offset": "0x47f7a7b",
+      "frame_bytes": 292928,
+      "first_85_instruction_bytes": "2300210341c0f0112104200320046b21052005240020052001360288f0112005200236028cf01120012d00a4b50421060240024002400240024002400240024020060e0401020003010b000b20052002360284f011"
+    }
+  ],
+  "sum_of_three_nested_frames": 1345408,
+  "minimum_deficit_bytes": 296832,
+  "first_browser_trap_offset": "0xea3046",
+  "first_trap_instruction_bytes": "3602dcef2b"
+}

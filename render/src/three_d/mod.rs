@@ -11,6 +11,7 @@ mod auxiliary;
 mod environment;
 mod gizmo;
 mod lighting;
+mod lines;
 mod orbit;
 mod outline;
 mod policy;
@@ -86,6 +87,12 @@ pub trait SceneRenderSource {
     fn decoded_primitive(
         &self,
         _key: &cell_3d::projection::PrimitiveKey,
+    ) -> Option<std::sync::Arc<cell_3d::asset::VerifiedPrimitive>> {
+        None
+    }
+    fn generated_primitive(
+        &self,
+        _key: &cell_3d::projection::GeneratedGeometryKey,
     ) -> Option<std::sync::Arc<cell_3d::asset::VerifiedPrimitive>> {
         None
     }

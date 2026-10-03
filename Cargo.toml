@@ -173,3 +173,11 @@ opt-level = 3
 # Large imported textures are resized for Project Browser previews on a background task.
 [profile.dev.package.image]
 opt-level = 3
+
+# Parameter changes regenerate bounded geometry while the editor remains interactive.
+# Keep checked f64 generation and curve evaluation responsive in native/Web dev runs.
+[profile.dev.package.cell_3d]
+opt-level = 3
+
+[profile.dev.package.math]
+opt-level = 3

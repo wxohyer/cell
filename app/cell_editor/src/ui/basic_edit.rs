@@ -966,11 +966,7 @@ impl CellEditor {
             H::Duplicate => CellEditorCommand::Duplicate,
             H::Delete => CellEditorCommand::Delete,
             H::Rename => CellEditorCommand::Rename,
-            H::CreatePointLight
-            | H::CreateSunLight
-            | H::CreateSpotLight
-            | H::CreateAreaLight
-            | H::CreateCamera => return,
+            H::CreateSceneObject(_) => return,
         };
         if command == CellEditorCommand::Duplicate && kind == HierarchyKind::Scene {
             let entities = target

@@ -87,3 +87,7 @@ TextInput 增加可配置状态样式：`background-disabled`、`background-read
 `ProgressBar::normalize_value(f32)` 与各自 setter 使用同一约束算法，且不修改 Widget。
 运行投影可以先保存归一化结果再更新控件；数值有限性仍由调用协议校验，不能依赖 clamp
 接受无穷或 NaN。InputNumber 只应用 bounds，不将显示 step 当作赋值时的量化步长。
+
+数值控件可选 `drag-snap-to-step="true"`，对应 `InputNumber::set_drag_snap_to_step`。
+默认 `false` 保留连续拖动；启用后将起点之外的拖动增量吸附到整倍 `step`，不舍入
+已有起点、文本确认、绑定赋值或 `normalize_value`。整数领域仍须拒绝小数文本。

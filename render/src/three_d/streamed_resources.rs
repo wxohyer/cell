@@ -381,12 +381,14 @@ impl StaticSceneRenderer {
         source: &dyn SceneRenderSource,
     ) -> Result<StreamedResourceStatus, StreamedResourceError> {
         let lights = super::area_lighting::render_lights(projection)?;
-        let prepared = self.prepare_update(
+        let mut prepared = self.prepare_update(
             projection.draws.iter().map(RenderDraw::from),
             &lights,
             source,
             true,
         )?;
+        prepared.lines = super::super::lines::collect(projection)?;
+        prepared.stats.line_segments = prepared.lines.iter().map(|line| line.segment_count()).sum();
         self.begin_streamed_prepared(prepared)
     }
     /// Updates animation/pose while retaining matching in-progress CPU packs and GPU transfers.
@@ -854,6 +856,7 @@ impl StaticSceneRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cell_3d::projection::PrimitiveKey;
     use cell_3d::projection::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     use db::{AssetId, BlobId};
@@ -1136,7 +1139,7 @@ mod tests {
                     primitive: local("primitive"),
                 },
                 entity: ProjectedEntityId::Author(ids.generate()),
-                geometry: key,
+                geometry: key.into(),
                 world: world([1.; 3], [0., 0., 0.5]),
                 material: Some(reference(mat)),
                 cast_shadows: false,
@@ -1157,7 +1160,7 @@ mod tests {
     #[test]
     fn packing_is_byte_bounded_and_shared_without_a_finish_copy() {
         let (source, projection, bytes, _) = fixture(17);
-        let key = &projection.draws[0].geometry;
+        let key = projection.draws[0].geometry.model().unwrap();
         let decoded = source.decoded_primitive(key).unwrap();
         let physical = geometry_key(source.model(key.model).unwrap(), &key.primitive).unwrap();
         let pool = PackPool::new(bytes);

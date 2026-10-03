@@ -3889,6 +3889,422 @@
         }
       ],
       "license": "Cell-owned"
+    },
+    {
+      "name": "resources/curve-bezier-circle",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "curve"
+      ],
+      "description": "Curve Bezier Circle",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/curve-bezier-circle.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/curve-bezier-circle.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/curve-bezier",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "curve"
+      ],
+      "description": "Curve Bezier",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/curve-bezier.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/curve-bezier.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/curve-nurbs-circle",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "curve"
+      ],
+      "description": "Curve Nurbs Circle",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/curve-nurbs-circle.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/curve-nurbs-circle.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/curve-nurbs",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "curve"
+      ],
+      "description": "Curve Nurbs",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/curve-nurbs.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/curve-nurbs.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/mesh-box",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "mesh"
+      ],
+      "description": "Mesh Box",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/mesh-box.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/mesh-box.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/mesh-cone",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "mesh"
+      ],
+      "description": "Mesh Cone",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/mesh-cone.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/mesh-cone.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/mesh-cylinder",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "mesh"
+      ],
+      "description": "Mesh Cylinder",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/mesh-cylinder.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/mesh-cylinder.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/mesh-disk",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "mesh"
+      ],
+      "description": "Mesh Disk",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/mesh-disk.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/mesh-disk.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/mesh-grid",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "mesh"
+      ],
+      "description": "Mesh Grid",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/mesh-grid.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/mesh-grid.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/mesh-parametric",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "mesh"
+      ],
+      "description": "Mesh Parametric",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/mesh-parametric.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/mesh-parametric.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/mesh-plane",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "mesh"
+      ],
+      "description": "Mesh Plane",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/mesh-plane.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/mesh-plane.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/mesh-torus",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "mesh"
+      ],
+      "description": "Mesh Torus",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/mesh-torus.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/mesh-torus.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/mesh-uv-sphere",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "parametric",
+        "mesh"
+      ],
+      "description": "Mesh Uv Sphere",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/mesh-uv-sphere.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/mesh-uv-sphere.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
     }
   ]
 }

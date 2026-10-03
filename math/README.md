@@ -38,3 +38,9 @@ cargo clippy -p math --all-targets -- -D warnings
 旧 3D Mesh/Material/Texture 容器与 OBJ/glTF I/O 已退役；新的三维资源属于 cell_3d 设计范围，
 进度见[三维实施记录](../docs/development/three-d-implementation-progress.md)。
 本包不依赖 UI、GPU、图标资源或应用。
+
+`geometry::curve` 还提供有界 f64 三次 Bézier 和有理 B-spline 求值：
+`cubic_bezier_f64`、`validate_rational_bspline_f64`、`rational_bspline_f64`。
+节点、次数、控制点、权重和参数域校验返回错误而非 assert；迭代 de Boor 在齐次坐标中计算，
+支持严格正权重及重复内部节点，不将无权 B-spline 冒充 NURBS。领域层在分配前继续实施
+采样与工作量预算。该数学接口不持有作者点身份或编辑器状态。

@@ -1,6 +1,7 @@
 //! One retained declarative section per author component instance.
 use crate::inspector_material::*;
 use crate::inspector_parameters::{ParameterControls, ParameterIntent};
+use crate::inspector_parametric::ParametricControls;
 use cell_3d::document::{SceneComponentId, SceneComponentKind, SceneEntityId};
 use db::{AssetId, ProjectId};
 use editor_ui_shared::{
@@ -29,6 +30,7 @@ struct ComponentView {
     supports_material: bool,
     summary_version: Option<(cell_project::ProjectRevision, u64, u64)>,
     parameters: ParameterControls,
+    parametric: ParametricControls,
     parameter_version: Option<(cell_project::ProjectRevision, u64)>,
     parameter_kind: SceneComponentKind,
     parameter_frame: Option<(cell_project::ProjectRevision, u64, SceneComponentKind)>,
@@ -94,8 +96,59 @@ impl ComponentInspectors {
             "scene-material-state" => Some(view.ids.state),
             "scene-material-select" => view.bindings.control_ids().map(|ids| ids.0),
             "scene-material-pin" => view.bindings.control_ids().map(|ids| ids.1),
-            _ => view.parameters.control_id(name),
+            _ => view
+                .parameters
+                .control_id(name)
+                .or_else(|| view.parametric.control_id(name)),
         }
+    }
+    pub fn sync_parametric_preview(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        component: SceneComponentId,
+        kind: &SceneComponentKind,
+    ) {
+        if let Some(view) = self
+            .order
+            .iter()
+            .find(|key| key.targets[0].3 == component)
+            .and_then(|key| self.views.get_mut(key))
+        {
+            view.parametric.sync_preview(ui, kind);
+        }
+    }
+    pub fn set_curve_control_mode(&mut self, component: SceneComponentId, enabled: bool) {
+        for (key, view) in &mut self.views {
+            if enabled || key.targets[0].3 == component {
+                view.parametric
+                    .set_curve_control_mode(enabled && key.targets[0].3 == component);
+            }
+        }
+    }
+    pub fn select_curve_control_point(
+        &mut self,
+        component: SceneComponentId,
+        point: cell_3d::parametric::CurvePointId,
+    ) {
+        if let Some(view) = self
+            .order
+            .iter()
+            .find(|key| key.targets[0].3 == component)
+            .and_then(|key| self.views.get_mut(key))
+        {
+            view.parametric.select_point(point);
+        }
+    }
+    pub fn selected_curve_control_point(
+        &self,
+    ) -> Option<(SceneComponentId, cell_3d::parametric::CurvePointId)> {
+        self.order.iter().find_map(|key| {
+            self.views.get(key).and_then(|view| {
+                view.parametric
+                    .selected_point()
+                    .map(|point| (key.targets[0].3, point))
+            })
+        })
     }
     pub fn label_ids(&self) -> Option<(WidgetId, WidgetId)> {
         self.primary()?.bindings.label_ids()
@@ -185,13 +238,16 @@ impl ComponentInspectors {
                         ids: MaterialWidgetIds::new(output)?,
                         bindings: MaterialBindingRows::new(output)?,
                         material: MaterialEditState::default(),
-                        supports_material: matches!(
+                        supports_material: crate::inspector_parametric::supports_surface(
+                            &component.kind,
+                        ) || matches!(
                             component.kind,
                             SceneComponentKind::MeshRenderer { .. }
                                 | SceneComponentKind::PrefabInstance { .. }
                         ),
                         summary_version: None,
                         parameters: ParameterControls::new(output)?,
+                        parametric: ParametricControls::new(output)?,
                         parameter_version: None,
                         parameter_kind: component.kind.clone(),
                         parameter_frame: None,
@@ -199,29 +255,33 @@ impl ComponentInspectors {
                 );
             }
             let view = self.views.get_mut(&key).unwrap();
-            view.supports_material = matches!(
-                component.kind,
-                SceneComponentKind::MeshRenderer { .. } | SceneComponentKind::PrefabInstance { .. }
-            );
+            view.supports_material = crate::inspector_parametric::supports_surface(&component.kind)
+                || matches!(
+                    component.kind,
+                    SceneComponentKind::MeshRenderer { .. }
+                        | SceneComponentKind::PrefabInstance { .. }
+                );
             let name = crate::inspector::component_name(&component.kind);
-            let icon = match component.kind {
-                SceneComponentKind::PointLight(_) => {
-                    Some(IconRef::from_static("cell/resources/light-point"))
-                }
-                SceneComponentKind::DirectionalLight(_) => {
-                    Some(IconRef::from_static("cell/resources/light-sun"))
-                }
-                SceneComponentKind::SpotLight(_) => {
-                    Some(IconRef::from_static("cell/resources/light-spot"))
-                }
-                SceneComponentKind::AreaLight(_) => {
-                    Some(IconRef::from_static("cell/resources/light-area"))
-                }
-                SceneComponentKind::Camera { .. } => {
-                    Some(IconRef::from_static("cell/resources/camera"))
-                }
-                _ => None,
-            };
+            let icon = crate::inspector_parametric::component_icon(&component.kind)
+                .map(IconRef::from_static)
+                .or_else(|| match component.kind {
+                    SceneComponentKind::PointLight(_) => {
+                        Some(IconRef::from_static("cell/resources/light-point"))
+                    }
+                    SceneComponentKind::DirectionalLight(_) => {
+                        Some(IconRef::from_static("cell/resources/light-sun"))
+                    }
+                    SceneComponentKind::SpotLight(_) => {
+                        Some(IconRef::from_static("cell/resources/light-spot"))
+                    }
+                    SceneComponentKind::AreaLight(_) => {
+                        Some(IconRef::from_static("cell/resources/light-area"))
+                    }
+                    SceneComponentKind::Camera { .. } => {
+                        Some(IconRef::from_static("cell/resources/camera"))
+                    }
+                    _ => None,
+                });
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(view.collapse, |widget| {
@@ -254,14 +314,15 @@ impl ComponentInspectors {
             }
             view.parameter_version = Some((snapshot.project_revision, snapshot.author_revision));
             view.parameter_kind = component.kind.clone();
-            let editable = matches!(
-                component.kind,
-                SceneComponentKind::PointLight(_)
-                    | SceneComponentKind::DirectionalLight(_)
-                    | SceneComponentKind::SpotLight(_)
-                    | SceneComponentKind::AreaLight(_)
-                    | SceneComponentKind::Camera { .. }
-            );
+            let editable = crate::inspector_parametric::is_parametric(&component.kind)
+                || matches!(
+                    component.kind,
+                    SceneComponentKind::PointLight(_)
+                        | SceneComponentKind::DirectionalLight(_)
+                        | SceneComponentKind::SpotLight(_)
+                        | SceneComponentKind::AreaLight(_)
+                        | SceneComponentKind::Camera { .. }
+                );
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(view.summary_visible, |widget| {
@@ -282,6 +343,14 @@ impl ComponentInspectors {
                 snapshot.scene.main_camera == Some(component.id),
                 pointer_down || status.author_pending,
             );
+            view.parametric.sync(
+                ui,
+                &component.kind,
+                status.writable && !status.preview_blocked && !status.author_pending,
+                pointer_down || status.author_pending,
+            );
+            view.parametric
+                .sync_projection_statistics(ui, &component.kind, &snapshot.projection);
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(view.material_visible, |widget| {
@@ -337,10 +406,26 @@ impl ComponentInspectors {
             )
         })
     }
-    pub fn parameter_action(&self, action: &UiAction) -> Option<ParameterAction> {
+    pub fn parameter_action(&mut self, action: &UiAction) -> Option<ParameterAction> {
         self.order.iter().find_map(|key| {
-            let view = self.views.get(key)?;
-            let intent = view.parameters.action(action)?;
+            let view = self.views.get_mut(key)?;
+            let intent = view.parameters.action(action).or_else(|| {
+                if let Some(enabled) = view.parametric.edit_controls_action(action) {
+                    Some(ParameterIntent::EditCurveControls(enabled))
+                } else if let Some(point) = view.parametric.point_selection(action) {
+                    Some(ParameterIntent::SelectCurveControlPoint(point))
+                } else if view.parametric.is_make_editable(action) {
+                    Some(ParameterIntent::MakeCurveEditable)
+                } else {
+                    view.parametric.action(action).map(|intent| match intent {
+                        crate::inspector_parametric::ParametricIntent::Toggle(
+                            crate::inspector_parametric::GeometryToggle::Closed,
+                            closed,
+                        ) => ParameterIntent::SetCurveClosed(closed),
+                        _ => ParameterIntent::Parametric(intent),
+                    })
+                }
+            })?;
             let (revision, author_revision, kind) = view.parameter_frame.as_ref()?;
             let (project, asset, entity, component) = key.targets[0];
             Some(ParameterAction {
@@ -361,6 +446,7 @@ impl ComponentInspectors {
         cancelled: bool,
     ) {
         for view in self.views.values_mut() {
+            view.parametric.begin_frame();
             view.parameter_frame = view
                 .parameter_version
                 .map(|(revision, author)| (revision, author, view.parameter_kind.clone()));
@@ -381,12 +467,14 @@ impl ComponentInspectors {
     pub fn cancel_parameter_edits(&self, ui: &mut DeclarativeUi) {
         for view in self.views.values() {
             view.parameters.cancel_author_drafts(ui);
+            view.parametric.cancel_author_drafts(ui);
         }
     }
     pub fn has_unconfirmed_parameter_edit(&self, scene: &eui::UiScene) -> bool {
-        self.views
-            .values()
-            .any(|view| view.parameters.has_unconfirmed_author_draft(scene))
+        self.views.values().any(|view| {
+            view.parameters.has_unconfirmed_author_draft(scene)
+                || view.parametric.has_unconfirmed_author_draft(scene)
+        })
     }
 }
 

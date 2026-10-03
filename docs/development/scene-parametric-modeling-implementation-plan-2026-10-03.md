@@ -1,12 +1,15 @@
 # 场景参数化 Mesh 与 Curve 实施计划
 
-状态：用户已要求开始编码，按P1–P6实施中。日期：2026-10-03。源码审计基线：`main@82169efb`。
+状态：P1–P5核心已实施，P6自动/GPU/原生主要操作及Web基本闭环已验证；范围与限制见实施证据。日期：2026-10-03至2026-10-04。源码审计基线：`main@82169efb`。
 本方案对应 [设计总览与视觉稿](../../design/products/cell-scene-parametric-modeling/README.md)
 及 [参数规格](../../design/products/cell-scene-parametric-modeling/parameter-spec.md)。
 
 目标是在当前 Scene/Prefab 添加菜单中增加 8 类 Mesh、4 个曲线预设，创建后长期保留参数，
 在 Inspector 与场景中编辑，支持真实渲染、选择、Undo/Redo 和保存重开。
 用户已审阅设计与实施计划并要求开始编码；视觉图和图标快照仍是设计产物，实际验收另记录。
+
+已实施状态与[测试、实际操作、性能和七张工作区截图](evidence/scene-parametric-modeling-2026-10-03/README.md)
+统一记录。下文阶段和预算是原确认方案；实际API与已验证限制以上述证据及当前源码为准。
 
 ## 1. 范围与建议决策
 

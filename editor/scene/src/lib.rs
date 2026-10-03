@@ -75,3 +75,5 @@ mod behavior_copy_tests;
 
 #[cfg(test)]
 mod behavior_binding_tests;
+
+mod parametric_editing;

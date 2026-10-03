@@ -7,7 +7,8 @@
 1. 一个实际组件实例对应一个 Collapse。标题使用组件名称，例如 Transform、MeshRenderer、
    SkinnedMeshRenderer、GaussianRenderer、Animator、Camera、PointLight、DirectionalLight、
    SpotLight、AreaLight、PunctualLight、Light、
-   Effect、PrefabInstance；Custom 使用其声明的类型名。
+   PlaneMesh、CubeMesh、CircleMesh、UvSphereMesh、CylinderMesh、ConeMesh、TorusMesh、GridMesh、
+   BezierCurve、NurbsCurve、Effect、PrefabInstance；Custom 使用其声明的类型名。
 2. 同类型的多个组件分别成组，不按名称合并。组件不存在时不显示空组；未选中对象时
    只显示选择提示。对象名称属于实体信息，放在组件组之前。
 3. 组件自身的字段、提示、校验状态、局部菜单均放在该组内。位置、旋转、缩放及其
@@ -16,6 +17,7 @@
 4. PrefabInstance 的实例材质覆盖属于该实例组件，不能伪装为 Scene 中新增的渲染组件。
    Model、Prefab 定义内部的投影信息不得变成另一份可编辑的场景正文。
 5. 已实现的专用编辑器继续使用原能力；五种灯光/相机组件在本组编辑类型化参数，
+   参数化 Mesh/Curve 也在各自组件内编辑尺寸、细分、输出、表面及当前控制点；
    其余没有专用编辑器的组件展示只读概况。将来接入的新字段也必须进入所属组件组。
 
 ## 布局与身份
@@ -49,3 +51,24 @@ ProjectSession，不新增保存、历史、Revision 或领域写入路径。
 - 切换目标后旧控件事件失效，隐藏/只读/缺少权限不扩大写入能力；
 - 修改、Undo/Redo、保存关闭重开仍通过同一作品命令；
 - 原生实际应用绘制和交互；共享改动增加 wasm 编译，Web 实体交互单独报告。
+
+## 参数化 Mesh 与 Curve
+
+参数控件按组件完整身份挂载。数值字段声明非零首选宽度并采用横向拉伸 Slot；
+布局回归检查实际 bounds、命中和归一化指针焦点，不能仅断言控件保存的 value。
+作者版本变化保留控件和折叠状态；数值非法时保留文本，
+领域纯校验拒绝完整候选。细分整数不能由前端自动舍入，法线及端盖只出现于支持的形体。
+派生统计从已接受投影的正式几何生成结果读取，包括 UV 接缝或硬边复制后的实际顶点数；
+尚未生成时显示轻量“预计”及“待几何生成”，临时候选标注“预览”。每次数值更新只做
+结构与预算校验，不在 UI 同步生成大几何；最终生成校验仍由正式命令和预览管线执行。
+
+“编辑控制点”按钮切换视口控制手柄的独立视图模式，状态由 SceneInteraction 回显；
+圆转为自由曲线后仍为对象模式，需显式进入。只读组件可查看该模式，拖动和参数仍受权限约束。
+控制点选择是视图状态，可在只读组件内检查各点；数值动作携带冻结帧的持久点 ID。
+切点退役旧输入租约，不能把迟到的旧点输入重定向到新点。Bezier 手柄模式请求明确 Right
+主侧，编辑左右手柄时主侧明确对应所编辑的边；模式约束由领域纯求解器执行。NURBS 次数
+变更通过同一纯求解器重建节点并保留点位置及权重。圆转为自由曲线、端点闭合变化由独立
+Project Command 分配点身份，不在 Widget 内生成作者 ID。
+
+参数化 Mesh 与 Tube 使用正式 Generated 材质目标和一个稳定 surface 槽；Line 仅显示作者
+线性颜色和像素宽度，材质控件隐藏。默认表面无需隐藏资产。

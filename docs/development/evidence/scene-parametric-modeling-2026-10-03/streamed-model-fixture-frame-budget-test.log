@@ -1,0 +1,9 @@
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.86s
+     Running tests/streamed_static_gpu.rs (target/debug/deps/streamed_static_gpu-dc73b336305baa7c)
+
+running 1 test
+test streamed_material_and_skin_commits_obey_shared_frame_and_device_budget_native ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 3.69s
+

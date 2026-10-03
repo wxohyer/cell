@@ -886,6 +886,9 @@ impl CellEditor {
         if outcome.discard_submitted_edit {
             self.scene_ui.reject_submitted_transform();
             self.editor_documents.discard_submitted_edits();
+            if self.scene_parameter_draft.is_none() {
+                self.editor_documents.set_scene_parameter_preview(None);
+            }
             self.blueprint_views.reject_submitted_move();
         }
         if outcome.model_changed {
@@ -1492,6 +1495,33 @@ impl CellEditor {
             &self.project_controller,
             self.preview_error.is_some(),
         );
+        if let Some((component, point)) = self.editor_documents.scene_curve_control_point() {
+            self.scene_ui.select_curve_control_point(component, point);
+        }
+        let curve_mode = self.editor_documents.scene_curve_control_mode();
+        if let Some(snapshot) = self.project_controller.scene_snapshot() {
+            let curves = snapshot
+                .scene
+                .components
+                .values()
+                .filter(|component| {
+                    cell_3d::parametric::ParametricCurve::from_component(&component.kind).is_some()
+                })
+                .map(|component| component.id)
+                .collect::<Vec<_>>();
+            for component in curves {
+                self.scene_ui
+                    .set_curve_control_mode(component, curve_mode == Some(component));
+            }
+        }
+        if let Some((component, kind)) = self.editor_documents.scene_visual_component() {
+            self.scene_ui
+                .sync_parametric_preview(&mut self.declarative, component, &kind);
+        } else if let Some(draft) = &self.scene_parameter_draft {
+            let (component, kind) = draft.inspector_preview();
+            self.scene_ui
+                .sync_parametric_preview(&mut self.declarative, component, kind);
+        }
         if let Some(draft) = self.editor_documents.scene_visual_transform() {
             self.scene_ui
                 .show_viewport_draft(&mut self.declarative, draft);
@@ -3346,7 +3376,11 @@ impl EuiApplication for CellEditor {
             self.cancel_scene_create();
             self.cancel_ui_resource_author_draft();
             self.blueprint_palette.cancel();
-            self.editor_documents.cancel_scene_gestures();
+            if input.cancel_requested() && self.scene_parameter_draft.is_none() {
+                self.editor_documents.escape_scene_curve_controls();
+            } else {
+                self.editor_documents.cancel_scene_gestures();
+            }
             self.hierarchy_views
                 .cancel(self.declarative.runtime_mut().scene_mut());
         }
@@ -4014,6 +4048,13 @@ impl EuiApplication for CellEditor {
                 action,
                 self.preview_error.is_some(),
             ) {
+                if self.editor_documents.scene_interaction_active()
+                    && self.scene_parameter_draft.is_some()
+                {
+                    self.scene_parameter_draft = None;
+                    self.editor_documents.set_scene_parameter_preview(None);
+                    self.scene_ui.cancel_author_drafts(&mut self.declarative);
+                }
                 if outcome == ProjectControllerOutcome::default() {
                     self.refresh_scene_ui();
                 } else {

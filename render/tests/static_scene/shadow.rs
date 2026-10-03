@@ -287,7 +287,7 @@ async fn shadow_mask_skin_and_two_views_keep_independent_results() {
     let mv = version(&mut f.ids);
     f.source.models.insert(mv, model);
     f.source.blocks.insert(BlobId::for_bytes(&bytes), bytes);
-    f.projection.draws[1].geometry.model = mv;
+    f.projection.draws[1].geometry.model_mut().unwrap().model = mv;
     f.projection.draws[1].material = f.projection.draws[0].material;
     let identity = [
         [1., 0., 0., 0.],

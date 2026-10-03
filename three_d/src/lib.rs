@@ -4,6 +4,7 @@ pub mod animation;
 pub mod document;
 pub mod gaussian;
 pub mod mechanical;
+pub mod parametric;
 pub mod skinning;
 
 pub mod asset;

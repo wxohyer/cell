@@ -85,6 +85,15 @@ pub struct SceneDocumentView {
 
 impl SceneDocumentView {
     pub fn new_with_theme(theme: &Theme) -> (WidgetRef, Self) {
+        let mut preview = ScenePreview::default();
+        let mut display = cell_3d::display::DisplayRequest::preset(
+            cell_3d::display::DisplayPreset::EditPreview,
+            cell_3d::display::ViewPurpose::SceneEdit,
+        );
+        display.lighting = cell_3d::display::LightingSource::StudioLights;
+        preview
+            .set_display_request(display)
+            .expect("default Scene studio preview must be valid");
         let SceneViewParts {
             root,
             image,
@@ -104,7 +113,7 @@ impl SceneDocumentView {
                 document_template,
                 toolbar_template,
                 toolbar,
-                preview: ScenePreview::default(),
+                preview,
                 display_controls,
                 snapshot: None,
             },

@@ -358,7 +358,12 @@ async fn browser_import_instances_shared_model_history_and_readonly_reopen() {
         edited.projection.draws[1].geometry
     );
     assert_eq!(
-        edited.projection.draws[0].geometry.model.asset,
+        edited.projection.draws[0]
+            .geometry
+            .model()
+            .expect("fixture uses an imported Model primitive")
+            .model
+            .asset,
         second_models[0]
     );
     let origins: Vec<_> = edited

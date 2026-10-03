@@ -1,0 +1,108 @@
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.21s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-1930085a7ee74ce4)
+
+running 1 test
+Workbench visual preparation frames: 2
+Real Cell Workbench, Project Command-created generated object, component Inspector and Scene geometry.
+RGBA8 sRGB, tightly packed, top-to-bottom rows.
+width=1600
+height=1000
+row_bytes=6400
+scale_factor=1
+external_images=1
+external_bytes=2483616
+distinct_rgb_colors=8475
+adapter=AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+GPU validation: passed
+
+Artifacts: /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-cube-inspector.rgba and /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-cube-inspector.ppm
+Workbench visual preparation frames: 2
+Real Cell Workbench, Project Command-created generated object, component Inspector and Scene geometry.
+RGBA8 sRGB, tightly packed, top-to-bottom rows.
+width=1600
+height=1000
+row_bytes=6400
+scale_factor=1
+external_images=1
+external_bytes=2483616
+distinct_rgb_colors=8496
+adapter=AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+GPU validation: passed
+
+Artifacts: /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-grid-inspector.rgba and /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-grid-inspector.ppm
+Workbench visual preparation frames: 2
+Scene cascading creation menu, shared typed choices and registered Cell icons.
+RGBA8 sRGB, tightly packed, top-to-bottom rows.
+width=1600
+height=1000
+row_bytes=6400
+scale_factor=1
+external_images=1
+external_bytes=2483616
+distinct_rgb_colors=7785
+adapter=AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+GPU validation: passed
+
+Artifacts: /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-mesh-menu.rgba and /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-mesh-menu.ppm
+Workbench visual preparation frames: 2
+Scene cascading creation menu, shared typed choices and registered Cell icons.
+RGBA8 sRGB, tightly packed, top-to-bottom rows.
+width=1600
+height=1000
+row_bytes=6400
+scale_factor=1
+external_images=1
+external_bytes=2483616
+distinct_rgb_colors=7812
+adapter=AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+GPU validation: passed
+
+Artifacts: /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-curve-menu.rgba and /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-curve-menu.ppm
+Workbench visual preparation frames: 2
+Real Cell Workbench, Project Command-created generated object, component Inspector and Scene geometry.
+RGBA8 sRGB, tightly packed, top-to-bottom rows.
+width=1600
+height=1000
+row_bytes=6400
+scale_factor=1
+external_images=1
+external_bytes=2483616
+distinct_rgb_colors=11362
+adapter=AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+GPU validation: passed
+
+Artifacts: /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-torus-inspector.rgba and /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-torus-inspector.ppm
+Workbench visual preparation frames: 2
+Real Cell Workbench, Project Command-created generated object, component Inspector and Scene geometry.
+RGBA8 sRGB, tightly packed, top-to-bottom rows.
+width=1600
+height=1000
+row_bytes=6400
+scale_factor=1
+external_images=1
+external_bytes=2483616
+distinct_rgb_colors=7119
+adapter=AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+GPU validation: passed
+
+Artifacts: /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-bezier-inspector.rgba and /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-bezier-inspector.ppm
+Workbench visual preparation frames: 2
+Real Cell Workbench, Project Command-created generated object, component Inspector and Scene geometry.
+RGBA8 sRGB, tightly packed, top-to-bottom rows.
+width=1600
+height=1000
+row_bytes=6400
+scale_factor=1
+external_images=1
+external_bytes=2483616
+distinct_rgb_colors=7083
+adapter=AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+GPU validation: passed
+
+Artifacts: /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-nurbs-circle-inspector.rgba and /Volumes/App/Cell/app/cell_editor/../../docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-nurbs-circle-inspector.ppm
+test ui::visual_regression::capture_scene_parametric_inspectors_gpu ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 707 filtered out; finished in 25.30s
+

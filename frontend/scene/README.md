@@ -33,7 +33,16 @@ mounts stable declarative groups and an independent material-slot presentation p
 renderer/Prefab component; resource snapshots and catalog choices remain shared.
 Point, Sun, Spot, Area and Camera expose typed parameters in their owning group;
 each parameter action is checked against the selected component and author revision
-before the Host submits one Project Command. Invalid numeric candidates remain in
+before the Host submits one Project Command. Parametric Plane, Cube, Circle, UV Sphere,
+Cylinder, Cone, Torus, Grid and Bézier/NURBS components expose their shape, subdivision,
+output and surface parameters in the same retained component groups. Curve point selection
+is disposable view state keyed by persistent point ID; its local position, Bézier offsets/mode
+and NURBS weight/degree edits use explicit pure domain solvers. Circle conversion and
+endpoint closure are discrete Project Commands because they allocate persistent point IDs.
+Generated surfaces reuse the formal material selector through a single `surface` target,
+without fabricating a Model asset. Statistics read actual generated vertices, triangles or line segments from the accepted
+projection; candidates and unavailable geometry show a bounded estimate labelled as preview
+or pending generation. Candidate validation does not synchronously regenerate large geometry. Invalid numeric candidates remain in
 the field and do not mutate the document. Transform keeps its dedicated Draft;
 absent components never produce empty panels.
 The Scene Inspector's declarative Transform and material layout lives in

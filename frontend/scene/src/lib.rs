@@ -13,6 +13,7 @@ pub mod inspector;
 pub mod inspector_components;
 pub mod inspector_material;
 pub mod inspector_parameters;
+pub mod inspector_parametric;
 pub mod inspector_transform;
 pub mod inspector_widgets;
 pub mod scene_create_menu;
@@ -22,7 +23,9 @@ pub mod scene_execution;
 pub mod scene_execution_view;
 pub mod scene_tools;
 pub mod scene_ui;
-pub use scene_view::{scene_effects, scene_gizmo, scene_interaction, scene_preview};
+pub use scene_view::{
+    parametric_gizmo, scene_effects, scene_gizmo, scene_interaction, scene_preview,
+};
 
 /// Declarative Scene Inspector contribution mounted into the shared Workbench.
 pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");

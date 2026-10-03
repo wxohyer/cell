@@ -372,10 +372,10 @@ impl SceneResourceSnapshot {
         };
         let mut renderers = BTreeMap::new();
         for draw in &projection.draws {
-            if belongs(draw.entity) {
+            if belongs(draw.entity) && draw.geometry.model().is_some() {
                 renderers
                     .entry(draw.id.component)
-                    .or_insert((draw.entity, draw.geometry.model));
+                    .or_insert((draw.entity, draw.geometry.model().unwrap().model));
             }
         }
         if renderers.len() != 1 {

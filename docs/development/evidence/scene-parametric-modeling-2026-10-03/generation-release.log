@@ -1,0 +1,82 @@
+   Compiling libc v0.2.189
+   Compiling serde_core v1.0.229
+   Compiling cfg-if v1.0.4
+   Compiling serde v1.0.229
+   Compiling getrandom v0.4.3
+   Compiling thiserror v2.0.20
+   Compiling shlex v2.0.1
+   Compiling generic-array v0.14.7
+   Compiling find-msvc-tools v0.1.12
+   Compiling syn v3.0.5
+   Compiling syn v2.0.119
+   Compiling typenum v1.20.1
+   Compiling sha1_smol v1.0.1
+   Compiling cc v1.4.5
+   Compiling num-traits v0.2.19
+   Compiling rustix v1.1.4
+   Compiling getrandom v0.3.4
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.151
+   Compiling errno v0.3.14
+   Compiling core-foundation-sys v0.8.7
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling digest v0.10.7
+   Compiling iana-time-zone v0.1.65
+   Compiling cpufeatures v0.2.17
+   Compiling itoa v1.0.18
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling sha2-asm v0.6.4
+   Compiling memchr v2.8.3
+   Compiling same-file v1.0.6
+   Compiling base64 v0.21.7
+   Compiling web-time v1.1.0
+   Compiling walkdir v2.5.0
+   Compiling hex v0.4.3
+   Compiling math v0.1.0 (/Volumes/App/Cell/math)
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.20
+   Compiling sha2 v0.10.9
+   Compiling darling_core v0.23.0
+   Compiling cell_storage v0.1.0 (/Volumes/App/Cell/storage)
+   Compiling darling_macro v0.23.0
+   Compiling darling v0.23.0
+   Compiling uuid v1.26.0
+   Compiling bitflags v2.13.1
+   Compiling serde_with_macros v3.22.0
+   Compiling cell_id v0.1.0 (/Volumes/App/Cell/id)
+   Compiling ron v0.8.1
+   Compiling chrono v0.4.45
+   Compiling serde_with v3.22.0
+   Compiling cell_permission v0.1.0 (/Volumes/App/Cell/permission)
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/Cell/blueprint_definition)
+   Compiling tempfile v3.27.0
+   Compiling cell_core v0.1.0 (/Volumes/App/Cell/core)
+   Compiling db v0.1.0 (/Volumes/App/Cell/db)
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Finished `release` profile [optimized] target(s) in 1m 31s
+     Running unittests src/lib.rs (target/release/deps/cell_3d-42c77a707f8752bc)
+
+running 1 test
+PARAMETRIC_CPU,type,iterations,p50_ms,p95_ms,resident_bytes
+PARAMETRIC_CPU,Plane,40,0.0037,0.0061,520
+PARAMETRIC_CPU,Cube,40,0.0050,0.0094,1728
+PARAMETRIC_CPU,Circle,40,0.0067,0.0093,2800
+PARAMETRIC_CPU,UvSphere,40,0.0846,0.0881,46160
+PARAMETRIC_CPU,Cylinder,40,0.0173,0.0206,10224
+PARAMETRIC_CPU,Cone,40,0.0130,0.0152,6320
+PARAMETRIC_CPU,Torus,40,0.1020,0.1313,61776
+PARAMETRIC_CPU,Grid,40,0.0079,0.0263,8624
+PARAMETRIC_CPU,BezierCurve-Line,40,0.0066,0.0165,744
+PARAMETRIC_CPU,BezierCurve-Tube,40,0.0212,0.0366,17040
+PARAMETRIC_CPU,BezierCircle-Line,40,0.0032,0.0132,1704
+PARAMETRIC_CPU,BezierCircle-Tube,40,0.0431,0.0848,47696
+PARAMETRIC_CPU,NurbsCurve-Line,40,0.0081,0.0318,744
+PARAMETRIC_CPU,NurbsCurve-Tube,40,0.0322,0.0593,17040
+PARAMETRIC_CPU,NurbsCircle-Line,40,0.0036,0.0063,1704
+PARAMETRIC_CPU,NurbsCircle-Tube,40,0.0595,0.0906,47696
+test parametric::tests::default_generation_latency_sample ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 77 filtered out; finished in 0.02s
+

@@ -307,7 +307,7 @@ mod tests {
                 panic!("demo draws must come from the two Prefab instances");
             };
             assert!(instances.contains(&instance));
-            assert_eq!(draw.geometry.model, model);
+            assert_eq!(draw.geometry.model().expect("Model draw").model, model);
             let material = draw.material.expect("each cube half has a material");
             assert!(materials.contains(&material.asset));
             per_instance

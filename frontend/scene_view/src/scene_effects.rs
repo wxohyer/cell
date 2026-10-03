@@ -641,6 +641,11 @@ fn apply_draft(
             e.world = delta * e.world;
         }
     }
+    for line in &mut projection.lines {
+        if affected.contains(&line.entity) {
+            line.world = delta * line.world;
+        }
+    }
     for d in &mut projection.draws {
         if affected.contains(&d.entity) {
             d.world = delta * d.world;

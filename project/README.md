@@ -213,7 +213,8 @@ Deserialize 或 Clone。准备不写盘，应用保留备份并归档旧历史�
 组合根可通过 `configure_domain_adapter` 更新缓存本地 Session 的正式领域配置。
 这是可信 Host 注册端口，未对作者 Command 开放；它只使 prepared 失效，不改作者正文、
 已发布 Revision 或历史。远程不支持时明确拒绝，不由客户端替代服务端规则。
-当前 Head 读取支持 2–15；内嵌行为要求至少 8，项目设置镜像要求 14，Scene/Prefab v8 要求 15。
+当前 Head 读取支持 2–16；内嵌行为要求至少 8，项目设置镜像要求 14，Scene/Prefab v8 要求 15，参数化 Mesh/Curve v9 要求 16。
+新建项目 settings 发布使用 epoch16，显式领域迁移使用独立 intent schema14，旧 writer 不得重开或恢复发布新正文。
 Desktop/Web 的新建项目直接初始化到 15；已存在的旧项目仍保持显式迁移，不因打开或
 查看设置而升级。旧格式兼容、升级屏障和 Manifest 双向适配见[项目设置协议](docs/project-settings.md)。
 

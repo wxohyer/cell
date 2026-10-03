@@ -31,6 +31,11 @@ fn material_reference(value: AssetRef) -> Reference {
 pub(crate) fn references(scene: &SceneDocument) -> Vec<Reference> {
     let mut refs = Vec::new();
     for component in scene.components.values() {
+        if let Some(surface) = crate::parametric_editing::surface(&component.kind) {
+            if let Some(value) = surface.material {
+                refs.push(material_reference(value));
+            }
+        }
         match &component.kind {
             C::MeshRenderer {
                 material_bindings, ..
@@ -141,6 +146,9 @@ pub(crate) fn validate(
     let mut definitions = BTreeMap::<AssetId, PrefabDocument>::new();
     let mut materials = BTreeSet::new();
     for component in scene.components.values() {
+        if let Some(surface) = crate::parametric_editing::surface(&component.kind) {
+            validate_material(surface.material, descriptors, &mut missing, &mut materials)?;
+        }
         match &component.kind {
             C::MeshRenderer {
                 material_bindings, ..
@@ -248,6 +256,9 @@ pub(crate) fn remap(
     identities: Option<&BTreeMap<AssetId, cell_project::ImportAssetIdentity>>,
 ) -> Result<(), ProjectCommandError> {
     for component in scene.components.values_mut() {
+        crate::parametric_editing::map_surface(&mut component.kind, |surface| {
+            remap_material(&mut surface.material, assets, identities)
+        })?;
         match &mut component.kind {
             C::MeshRenderer {
                 material_bindings, ..
@@ -289,6 +300,9 @@ pub(crate) fn identity_map(scene: &SceneDocument) -> BTreeMap<String, String> {
         .chain(scene.components.keys().map(ToString::to_string))
         .collect();
     for component in scene.components.values() {
+        if let Some(curve) = cell_3d::parametric::ParametricCurve::from_component(&component.kind) {
+            identities.extend(curve.point_ids().into_iter().map(|id| id.to_string()));
+        }
         if let C::PrefabInstance { instance, .. } = component.kind {
             identities.push(instance.to_string());
         }

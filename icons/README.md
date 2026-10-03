@@ -9,7 +9,7 @@
 EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调提供。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 118 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 135 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -70,6 +70,12 @@ Grid 用不等分格线，UniformGrid 用等分格线；ScrollView 以独立滚�
 未知扩展控件保留各入口原有后备图标。
 
 ## EUI 接入
+
+场景参数化建模的 Plane、Cube、Circle、UV Sphere、Cylinder、Cone、Torus、Grid、Bezier/NURBS
+曲线与圆及网格类别共13个独立图标位于 `cell/resources/mesh-*` 与 `cell/resources/curve-*`。
+每个提供24px默认源及16px简化源；Curve类别复用Bezier曲线引用。菜单、层级和Inspector
+共享正式引用，来源为[本轮Cell-owned设计](../design/products/cell-scene-parametric-modeling/icons/README.md)。
+图标注册不等于相应编辑能力已经通过平台验收。
 
 将注册表交给 `eui::IconResourceContext::shared`，通过 `UiScene::set_icon_resources`
 或 `DeclarativeUiResources::with_icons` 装配。详细示例见 [EUI 注册图标](../eui/README.md#注册图标)。

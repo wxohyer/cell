@@ -10,7 +10,7 @@ use bytemuck::{Pod, Zeroable};
 use cell_3d::{
     asset::*,
     projection::{
-        DrawIdentity, ModelProjection, PrimitiveKey, ProjectedModelPrimitive, SceneProjection,
+        DrawIdentity, GeometrySourceKey, ModelProjection, ProjectedModelPrimitive, SceneProjection,
         StaticDraw,
     },
 };
@@ -31,6 +31,7 @@ pub struct StaticSceneStats {
     /// Monotonic successful update sequence, local to this renderer.
     pub update_generation: u64,
     pub draws: usize,
+    pub line_segments: usize,
     pub geometries: usize,
     pub materials: usize,
     pub textures: usize,
@@ -83,7 +84,7 @@ pub(super) struct SkinPalette {
 }
 const SKIN_PALETTE_BYTES: u64 = std::mem::size_of::<SkinPaletteUniform>() as u64;
 type PaletteValues = Arc<[[[f32; 4]; 4]]>;
-type PaletteKey = (ResourceVersion, LocalId, u64);
+type PaletteKey = (GeometrySourceKey, LocalId, u64);
 type PaletteCache = BTreeMap<PaletteKey, Vec<(PaletteValues, Arc<SkinPalette>)>>;
 fn palette_allocation_key() -> PhysicalKey {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -108,7 +109,7 @@ fn palette_key(draw: &RenderDraw, values: &PaletteValues) -> PaletteKey {
         // Equality considers -0 equal to +0; use the same normalization in the accelerator.
         (if *value == 0. { 0 } else { value.to_bits() }).hash(&mut hash);
     }
-    (draw.geometry.model, draw.node.clone(), hash.finish())
+    (draw.geometry.clone(), draw.node.clone(), hash.finish())
 }
 
 #[repr(C)]
@@ -209,6 +210,22 @@ pub(super) struct Material {
     allocation: ResourceLease,
 }
 
+/// Transient material source identity. Builtins never allocate a Catalog asset/version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum MaterialSourceKey {
+    Asset(ResourceVersion),
+    ModelDefault,
+    BuiltinGeneratedNeutral,
+}
+impl MaterialSourceKey {
+    fn version(self) -> Option<ResourceVersion> {
+        match self {
+            Self::Asset(version) => Some(version),
+            _ => None,
+        }
+    }
+}
+
 /// Internal draw data shared by Scene and standalone Model projections. Only
 /// real Scene draws carry an editor identity; previews never manufacture one.
 #[derive(Clone)]
@@ -217,7 +234,7 @@ pub(super) struct RenderDraw {
     pub receive_shadows: bool,
     pub scene_id: Option<DrawIdentity>,
     pub node: LocalId,
-    pub geometry: PrimitiveKey,
+    pub geometry: GeometrySourceKey,
     pub world: math::core::Affine3d,
     pub material: Option<AssetRef>,
     pub skin_palette: Option<Arc<[[[f32; 4]; 4]]>>,
@@ -246,7 +263,7 @@ impl From<&ProjectedModelPrimitive> for RenderDraw {
             cast_shadows: true,
             receive_shadows: true,
             node: draw.node.clone(),
-            geometry: draw.geometry.clone(),
+            geometry: draw.geometry.clone().into(),
             world: draw.world,
             material: draw.material,
             skin_palette: draw
@@ -283,10 +300,11 @@ pub struct StaticSceneRenderer {
     pub(super) builtins: Arc<SharedGpuResource<Builtins>>,
     pub(super) identity_skin: Arc<SkinPalette>,
     skin_palettes: PaletteCache,
-    pub(super) geometries: BTreeMap<PrimitiveKey, Arc<SharedGpuResource<Geometry>>>,
-    pub(super) materials: BTreeMap<Option<ResourceVersion>, Arc<Material>>,
+    pub(super) geometries: BTreeMap<GeometrySourceKey, Arc<SharedGpuResource<Geometry>>>,
+    pub(super) materials: BTreeMap<MaterialSourceKey, Arc<Material>>,
     textures: BTreeMap<ResourceVersion, Arc<SharedGpuResource<Texture>>>,
-    pub(super) draws: Vec<(RenderDraw, Option<ResourceVersion>, Arc<SkinPalette>)>,
+    pub(super) draws: Vec<(RenderDraw, MaterialSourceKey, Arc<SkinPalette>)>,
+    pub(super) lines: Vec<super::lines::RenderLine>,
     stats: StaticSceneStats,
     diagnostics: Vec<PreviewDiagnostic>,
     streamed: Option<streamed_resources::PendingUpdate>,
@@ -315,15 +333,16 @@ impl Drop for StaticSceneRenderer {
 struct PreparedUpdate {
     model_owners: BTreeMap<ResourceVersion, SourceModelOwner>,
     stats: StaticSceneStats,
-    draws: Vec<(RenderDraw, Option<ResourceVersion>)>,
-    geometry_keys: BTreeSet<PrimitiveKey>,
-    material_keys: BTreeSet<Option<ResourceVersion>>,
+    draws: Vec<(RenderDraw, MaterialSourceKey)>,
+    lines: Vec<super::lines::RenderLine>,
+    geometry_keys: BTreeSet<GeometrySourceKey>,
+    material_keys: BTreeSet<MaterialSourceKey>,
     texture_keys: BTreeSet<ResourceVersion>,
     physical_geometry: GeometryKeys,
-    candidate_geometry: BTreeMap<PrimitiveKey, Arc<SharedGpuResource<Geometry>>>,
-    new_geometry: BTreeMap<PrimitiveKey, (Arc<VerifiedPrimitive>, [f64; 3], u64)>,
-    new_materials: BTreeMap<Option<ResourceVersion>, CpuMaterial>,
-    physical_materials: BTreeMap<Option<ResourceVersion>, PhysicalKey>,
+    candidate_geometry: BTreeMap<GeometrySourceKey, Arc<SharedGpuResource<Geometry>>>,
+    new_geometry: BTreeMap<GeometrySourceKey, (Arc<VerifiedPrimitive>, [f64; 3], u64)>,
+    new_materials: BTreeMap<MaterialSourceKey, CpuMaterial>,
+    physical_materials: BTreeMap<MaterialSourceKey, PhysicalKey>,
     physical_textures: BTreeMap<ResourceVersion, PhysicalKey>,
     candidate_textures: BTreeMap<ResourceVersion, Arc<SharedGpuResource<Texture>>>,
     new_textures: BTreeMap<ResourceVersion, Arc<VerifiedTextureMips>>,
@@ -471,6 +490,7 @@ impl StaticSceneRenderer {
             materials: BTreeMap::new(),
             textures: BTreeMap::new(),
             draws: Vec::new(),
+            lines: Vec::new(),
             stats: StaticSceneStats::default(),
             diagnostics: Vec::new(),
             streamed: None,
@@ -539,11 +559,16 @@ impl StaticSceneRenderer {
         source: &dyn SceneRenderSource,
     ) -> Result<(), StaticRenderError> {
         let lights = super::area_lighting::render_lights(projection)?;
-        self.update_draws(
+        let mut prepared = self.prepare_update(
             projection.draws.iter().map(RenderDraw::from),
             &lights,
             source,
-        )
+            false,
+        )?;
+        prepared.lines = super::lines::collect(projection)?;
+        prepared.stats.line_segments = prepared.lines.iter().map(|line| line.segment_count()).sum();
+        self.cancel_streamed_update();
+        self.commit_update(prepared)
     }
 
     /// Update a standalone Model projection without an author Scene, entity or
@@ -650,6 +675,13 @@ impl StaticSceneRenderer {
                 .as_ref()
                 .map(|r| resolve(source, r))
                 .transpose()?;
+            let material = match material {
+                Some(version) => MaterialSourceKey::Asset(version),
+                None if matches!(draw.geometry, GeometrySourceKey::Generated(_)) => {
+                    MaterialSourceKey::BuiltinGeneratedNeutral
+                }
+                None => MaterialSourceKey::ModelDefault,
+            };
             geometry_keys.insert(draw.geometry.clone());
             material_keys.insert(material);
             // A zero-scale Model node is hidden at this pose. Keep its resources authorized and
@@ -696,19 +728,47 @@ impl StaticSceneRenderer {
         let mut checked_models = BTreeMap::new();
         let mut model_owners = BTreeMap::new();
         let mut checked_model_versions = BTreeSet::new();
-        let mut live_models: BTreeSet<_> = geometry_keys.iter().map(|key| key.model).collect();
-        live_models.extend(self.draws.iter().map(|(draw, _, _)| draw.geometry.model));
+        let mut live_models: BTreeSet<_> = geometry_keys
+            .iter()
+            .filter_map(|key| key.model().map(|key| key.model))
+            .collect();
+        live_models.extend(
+            self.draws
+                .iter()
+                .filter_map(|(draw, _, _)| draw.geometry.model().map(|key| key.model)),
+        );
         if let Some(pending) = self
             .streamed
             .as_ref()
             .and_then(|pending| pending.prepared.as_ref())
         {
-            live_models.extend(pending.geometry_keys.iter().map(|key| key.model));
+            live_models.extend(
+                pending
+                    .geometry_keys
+                    .iter()
+                    .filter_map(|key| key.model().map(|key| key.model)),
+            );
         }
         self.retain_preparation_models(&live_models);
 
         let mut decode_bytes = 0;
-        for key in &geometry_keys {
+        for source_key in &geometry_keys {
+            if let GeometrySourceKey::Generated(key) = source_key {
+                self.prepare_generated_geometry(
+                    key,
+                    source_key,
+                    source,
+                    &mut physical_geometry,
+                    &mut candidate_geometry,
+                    &mut counted_geometry,
+                    &mut new_geometry,
+                    &mut cpu_geometry,
+                    &mut decode_bytes,
+                    &mut stats,
+                )?;
+                continue;
+            }
+            let key = source_key.model().expect("Model source branch");
             // Cache residency is not proof that the current authorized snapshot still contains
             // the resource. Require its presence even when no decoding/upload is needed.
             let model = source
@@ -728,20 +788,20 @@ impl StaticSceneRenderer {
                 model,
                 &key.primitive,
             )?;
-            physical_geometry.insert(key.clone(), physical);
+            physical_geometry.insert(source_key.clone(), physical);
             let cached = self
                 .geometries
-                .get(key)
+                .get(source_key)
                 .filter(|old| old.key() == physical)
                 .cloned()
                 .or_else(|| self.geometry_pool.peek(physical));
             let bytes = if let Some(old) = cached {
                 validate_joint_context(model, old.max_joint_index)?;
-                candidate_geometry.insert(key.clone(), old.clone());
+                candidate_geometry.insert(source_key.clone(), old.clone());
 
                 if self
                     .geometries
-                    .get(key)
+                    .get(source_key)
                     .is_some_and(|old| old.key() == physical)
                 {
                     stats.geometry_cache_hits += 1;
@@ -766,9 +826,9 @@ impl StaticSceneRenderer {
                             .get(&key.model)
                             .zip(pending.model_owners.get(&key.model))
                             .is_some_and(|(a, b)| a.same_allocation(b))
-                            && pending.physical_geometry.get(key) == Some(&physical)
+                            && pending.physical_geometry.get(source_key) == Some(&physical)
                     })
-                    .and_then(|pending| pending.new_geometry.get(key))
+                    .and_then(|pending| pending.new_geometry.get(source_key))
                     .map(|value| value.0.clone());
                 let reused_pending = pending_decoded.is_some();
                 let (decoded, cpu_hit) = if let Some(prepared) = cpu_geometry.get(&physical) {
@@ -843,7 +903,7 @@ impl StaticSceneRenderer {
                 if !center.iter().all(|v| v.is_finite()) {
                     return Err(StaticRenderError::NonFinite);
                 }
-                new_geometry.insert(key.clone(), (decoded, center, bytes));
+                new_geometry.insert(source_key.clone(), (decoded, center, bytes));
                 bytes
             };
             if bytes > self.device.limits().max_buffer_size {
@@ -865,13 +925,19 @@ impl StaticSceneRenderer {
             // A fixed material revision may contain a floating texture reference. Resolve it in
             // every new host snapshot before deciding whether its GPU binding can be reused.
             let document = key
+                .version()
                 .map(|v| {
                     source
                         .material(v)
                         .ok_or(StaticRenderError::Missing("material"))
                 })
                 .transpose()?;
-            let cpu = CpuMaterial::new(*key, document, source)?;
+            let mut cpu = CpuMaterial::new(key.version(), document, source)?;
+            if *key == MaterialSourceKey::BuiltinGeneratedNeutral {
+                cpu.uniform.color = [0.5, 0.5, 0.5, 1.];
+                cpu.uniform.factors = [0., 0.6, 1., 1.];
+                cpu.uniform.emission = [0., 0., 0., 1.];
+            }
             if let Some(texture) = cpu.texture {
                 texture_keys.insert(texture);
             }
@@ -1024,6 +1090,7 @@ impl StaticSceneRenderer {
             model_owners,
             stats,
             draws,
+            lines: Vec::new(),
             geometry_keys,
             material_keys,
             texture_keys,
@@ -1045,6 +1112,7 @@ impl StaticSceneRenderer {
             model_owners: _,
             mut stats,
             draws,
+            lines,
             geometry_keys,
             material_keys,
             texture_keys,
@@ -1381,6 +1449,7 @@ impl StaticSceneRenderer {
         self.draws = draws;
         self.skin_palettes = palette_cache;
         self.lights = lights.to_vec();
+        self.lines = lines;
         stats.update_generation = self.stats.update_generation.wrapping_add(1);
         self.stats = stats;
         self.prepared_demand = demand;
@@ -2089,5 +2158,141 @@ mod sampler_tests {
         assert_ne!(repeat.0, clamp.0);
         assert_ne!(repeat.0, mirrored.0);
         assert_ne!(clamp.0, mirrored.0);
+    }
+}
+
+impl StaticSceneRenderer {
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_generated_geometry(
+        &self,
+        key: &cell_3d::projection::GeneratedGeometryKey,
+        source_key: &GeometrySourceKey,
+        source: &dyn SceneRenderSource,
+        physical_geometry: &mut GeometryKeys,
+        candidate_geometry: &mut BTreeMap<GeometrySourceKey, Arc<SharedGpuResource<Geometry>>>,
+        counted_geometry: &mut BTreeSet<PhysicalKey>,
+        new_geometry: &mut BTreeMap<GeometrySourceKey, (Arc<VerifiedPrimitive>, [f64; 3], u64)>,
+        cpu_geometry: &mut BTreeMap<PhysicalKey, Arc<VerifiedPrimitive>>,
+        decode_bytes: &mut u64,
+        stats: &mut StaticSceneStats,
+    ) -> Result<(), StaticRenderError> {
+        if key.generator_version != cell_3d::parametric::PARAMETRIC_GENERATOR_VERSION {
+            return Err(StaticRenderError::Unsupported(
+                "parametric generator version",
+            ));
+        }
+        // Presence in the newly authorized frozen source is required even on a GPU cache hit.
+        let decoded = source
+            .generated_primitive(key)
+            .ok_or(StaticRenderError::Missing("generated primitive"))?;
+        if decoded.fingerprint() != key.fingerprint {
+            return Err(StaticRenderError::Missing("generated fingerprint"));
+        }
+        if decoded.generated_mesh().is_none_or(|(version, mesh)| {
+            version != key.generator_version || mesh.fingerprint() != key.fingerprint
+        }) {
+            return Err(StaticRenderError::Missing("generated primitive proof"));
+        }
+        let physical = generated_geometry_key(key);
+        physical_geometry.insert(source_key.clone(), physical);
+        let cached = self
+            .geometries
+            .get(source_key)
+            .filter(|g| g.key() == physical)
+            .cloned()
+            .or_else(|| self.geometry_pool.peek(physical));
+        let bytes = if let Some(old) = cached {
+            if self.geometries.contains_key(source_key) {
+                stats.geometry_cache_hits += 1;
+            }
+            candidate_geometry.insert(source_key.clone(), old.clone());
+            old.bytes
+        } else {
+            if cpu_geometry.insert(physical, decoded.clone()).is_none() {
+                add_bytes(
+                    decode_bytes,
+                    decoded.retained_bytes(),
+                    self.limits.max_decode_bytes,
+                    "CPU generated resources",
+                )?;
+            }
+            let bytes = (decoded.positions.len() as u64)
+                .checked_mul(
+                    (std::mem::size_of::<Vertex>() + std::mem::size_of::<SkinVertex>()) as u64,
+                )
+                .and_then(|v| v.checked_add(decoded.indices.len() as u64 * 4))
+                .ok_or(StaticRenderError::Budget("generated geometry bytes"))?;
+            let mut min = [f64::INFINITY; 3];
+            let mut max = [f64::NEG_INFINITY; 3];
+            for p in &decoded.positions {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(f64::from(p[axis]));
+                    max[axis] = max[axis].max(f64::from(p[axis]));
+                }
+            }
+            let center = std::array::from_fn(|i| min[i] * 0.5 + max[i] * 0.5);
+            new_geometry.insert(source_key.clone(), (decoded, center, bytes));
+            stats.geometry_cpu_cache_hits += 1;
+            bytes
+        };
+        if bytes > self.device.limits().max_buffer_size {
+            return Err(StaticRenderError::Budget("device generated buffer"));
+        }
+        if counted_geometry.insert(physical) {
+            add_bytes(
+                &mut stats.geometry_bytes,
+                bytes,
+                self.limits.max_geometry_bytes,
+                "geometry bytes",
+            )?;
+        }
+        // Generated geometry is a sub-budget of the existing frame/resource domain.
+        let generated_bytes: u64 = candidate_geometry
+            .iter()
+            .filter(|(key, _)| matches!(key, GeometrySourceKey::Generated(_)))
+            .map(|(_, v)| v.bytes)
+            .sum::<u64>()
+            + new_geometry
+                .iter()
+                .filter(|(key, _)| matches!(key, GeometrySourceKey::Generated(_)))
+                .map(|(_, v)| v.2)
+                .sum::<u64>();
+        if generated_bytes > 128 * 1024 * 1024 {
+            return Err(StaticRenderError::Budget("generated GPU residency"));
+        }
+        let candidate_bytes = new_geometry
+            .iter()
+            .filter(|(key, _)| matches!(key, GeometrySourceKey::Generated(_)))
+            .map(|(_, value)| value.2)
+            .sum::<u64>();
+        if candidate_bytes > 64 * 1024 * 1024 {
+            return Err(StaticRenderError::Budget(
+                "generated candidate GPU residency",
+            ));
+        }
+        let current_keys: BTreeSet<_> = candidate_geometry
+            .values()
+            .map(|value| value.key())
+            .chain(
+                new_geometry
+                    .keys()
+                    .filter_map(|key| physical_geometry.get(key).copied()),
+            )
+            .collect();
+        let previous_extra = self
+            .geometries
+            .iter()
+            .filter(|(key, value)| {
+                matches!(key, GeometrySourceKey::Generated(_))
+                    && !current_keys.contains(&value.key())
+            })
+            .map(|(_, value)| value.bytes)
+            .sum::<u64>();
+        if generated_bytes + previous_extra > 128 * 1024 * 1024 {
+            return Err(StaticRenderError::Budget(
+                "generated replacement GPU residency",
+            ));
+        }
+        Ok(())
     }
 }

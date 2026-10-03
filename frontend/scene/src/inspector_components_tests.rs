@@ -524,3 +524,183 @@ fn scene_inspector_shell_builds_with_its_declared_component_mount() {
         "material UI belongs to component instances"
     );
 }
+#[test]
+fn parametric_fields_keep_identity_across_revision_and_independent_component_instances() {
+    let mut f = fixture(true);
+    f.snapshot.scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
+    for component in f.components {
+        f.snapshot
+            .scene
+            .components
+            .get_mut(&component)
+            .unwrap()
+            .kind = cell_3d::parametric::ParametricMeshKind::Plane
+            .default_mesh()
+            .into_component();
+    }
+    sync(&mut f);
+    let first = control(&f, f.components[0], "scene-geometry-length");
+    let second = control(&f, f.components[1], "scene-geometry-length");
+    assert_ne!(first, second);
+    f.groups.begin_frame(false, false, false, false, false);
+    let action =
+        UiAction::new(first, UiActionKind::ValueChanged).with_value(UiActionValue::Number(3.));
+    let intent = f.groups.parameter_action(&action).unwrap();
+    assert_eq!(intent.component, f.components[0]);
+    assert_eq!(intent.version.2, f.snapshot.project_revision);
+    f.snapshot.project_revision = ProjectRevision::new(2);
+    f.snapshot.author_revision = 2;
+    sync(&mut f);
+    assert_eq!(first, control(&f, f.components[0], "scene-geometry-length"));
+    assert_eq!(
+        second,
+        control(&f, f.components[1], "scene-geometry-length")
+    );
+}
+
+#[test]
+fn control_point_selection_retires_previous_field_lease_and_freezes_full_point_identity() {
+    let mut f = fixture(true);
+    let mut ids = cell_id::SystemIdGenerator;
+    let curve = cell_3d::parametric::CurvePreset::BezierCurve.default_curve(&mut ids);
+    let points = curve.point_ids();
+    f.snapshot.scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
+    f.snapshot
+        .scene
+        .components
+        .get_mut(&f.components[0])
+        .unwrap()
+        .kind = curve.into_component();
+    sync(&mut f);
+    f.groups.begin_frame(false, false, false, false, false);
+    let number = control(&f, f.components[0], "scene-geometry-point-x");
+    let picker = control(&f, f.components[0], "scene-geometry-point");
+    let edit =
+        UiAction::new(number, UiActionKind::ValueChanged).with_value(UiActionValue::Number(2.));
+    assert!(
+        matches!(f.groups.parameter_action(&edit).unwrap().intent,ParameterIntent::Parametric(crate::inspector_parametric::ParametricIntent::Number{point:Some(point),..}) if point==points[0])
+    );
+    let change = selection(picker, points[1].to_string());
+    assert_eq!(
+        f.groups.parameter_action(&change).unwrap().intent,
+        ParameterIntent::SelectCurveControlPoint(points[1])
+    );
+    assert!(
+        f.groups.parameter_action(&edit).is_none(),
+        "late old-point input must not redirect to the new point"
+    );
+    sync(&mut f);
+    f.groups.begin_frame(false, false, false, false, false);
+    assert!(
+        matches!(f.groups.parameter_action(&edit).unwrap().intent,ParameterIntent::Parametric(crate::inspector_parametric::ParametricIntent::Number{point:Some(point),..}) if point==points[1])
+    );
+}
+
+#[test]
+fn cancel_parametric_invalid_candidate_restores_author_value_and_clears_field_error() {
+    let mut f = fixture(true);
+    f.snapshot.scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
+    f.snapshot
+        .scene
+        .components
+        .get_mut(&f.components[0])
+        .unwrap()
+        .kind = cell_3d::parametric::ParametricMeshKind::Plane
+        .default_mesh()
+        .into_component();
+    sync(&mut f);
+    let input = control(&f, f.components[0], "scene-geometry-length");
+    f.ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(input, |w| {
+            let number = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
+            number.set_value(-1.);
+            number.set_error("尺寸无效");
+        });
+    f.groups.cancel_parameter_edits(&mut f.ui);
+    sync(&mut f);
+    f.ui.runtime()
+        .scene()
+        .with_widget(input, |w| {
+            let number = w.as_any().downcast_ref::<eui::InputNumber>().unwrap();
+            assert_eq!(number.value(), 2.);
+            assert!(number.error().is_none());
+        })
+        .unwrap();
+}
+
+#[test]
+fn readonly_curve_control_mode_button_is_view_only_and_follows_host_state() {
+    let mut f = fixture(false);
+    let mut ids = cell_id::SystemIdGenerator;
+    f.snapshot.scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
+    for component in f.components {
+        f.snapshot
+            .scene
+            .components
+            .get_mut(&component)
+            .unwrap()
+            .kind = cell_3d::parametric::CurvePreset::BezierCurve
+            .default_curve(&mut ids)
+            .into_component();
+    }
+    let author = f.snapshot.scene.clone();
+    sync(&mut f);
+    f.groups.begin_frame(false, false, false, false, false);
+    let buttons = f
+        .components
+        .map(|component| control(&f, component, "scene-geometry-edit-controls"));
+    let number = control(&f, f.components[0], "scene-geometry-point-x");
+    f.ui.runtime()
+        .scene()
+        .with_widget(number, |w| {
+            assert!(
+                !w.as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .is_enabled()
+            )
+        })
+        .unwrap();
+    f.ui.runtime()
+        .scene()
+        .with_widget(buttons[0], |w| {
+            let button = w.as_any().downcast_ref::<eui::Button>().unwrap();
+            assert!(button.is_enabled());
+            assert_eq!(button.label(), "编辑控制点");
+        })
+        .unwrap();
+    let action = UiAction::new(buttons[0], UiActionKind::Activated);
+    assert_eq!(
+        f.groups.parameter_action(&action).unwrap().intent,
+        ParameterIntent::EditCurveControls(true)
+    );
+    f.groups.set_curve_control_mode(f.components[0], true);
+    sync(&mut f);
+    f.groups.begin_frame(false, false, false, false, false);
+    assert_eq!(
+        f.groups.parameter_action(&action).unwrap().intent,
+        ParameterIntent::EditCurveControls(false)
+    );
+    f.groups.set_curve_control_mode(f.components[1], true);
+    sync(&mut f);
+    f.ui.runtime()
+        .scene()
+        .with_widget(buttons[0], |w| {
+            assert_eq!(
+                w.as_any().downcast_ref::<eui::Button>().unwrap().label(),
+                "编辑控制点"
+            )
+        })
+        .unwrap();
+    f.ui.runtime()
+        .scene()
+        .with_widget(buttons[1], |w| {
+            assert_eq!(
+                w.as_any().downcast_ref::<eui::Button>().unwrap().label(),
+                "完成控制点编辑"
+            )
+        })
+        .unwrap();
+    assert_eq!(f.snapshot.scene, author);
+}

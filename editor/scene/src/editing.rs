@@ -63,6 +63,33 @@ pub enum SceneEditRequest {
         component: cell_3d::document::SceneComponentId,
         effect: cell_3d::document::EffectComponent,
     },
+    CreateParametricMesh {
+        parent: Option<SceneEntityId>,
+        name: String,
+        mesh: cell_3d::parametric::ParametricMesh,
+        transform: SceneTransform,
+    },
+    SetParametricMesh {
+        component: SceneComponentId,
+        mesh: cell_3d::parametric::ParametricMesh,
+    },
+    CreateCurve {
+        parent: Option<SceneEntityId>,
+        name: String,
+        curve: cell_3d::parametric::ParametricCurve,
+        transform: SceneTransform,
+    },
+    SetCurve {
+        component: SceneComponentId,
+        curve: cell_3d::parametric::ParametricCurve,
+    },
+    MakeCurveEditable {
+        component: SceneComponentId,
+    },
+    SetCurveClosed {
+        component: SceneComponentId,
+        closed: bool,
+    },
     CreateLight {
         parent: Option<SceneEntityId>,
         name: String,
@@ -329,19 +356,47 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             "Scene edits require a writable project session",
         ));
     }
+    let catalog = port.current_catalog()?;
+    let is_prefab = match catalog.assets.get(&target.scene).map(|asset| &asset.kind) {
+        Some(db::AssetKind::Scene) => false,
+        Some(db::AssetKind::Prefab) => true,
+        _ => {
+            return Err(error(
+                Code::InvalidTarget,
+                "author target is not Scene or Prefab",
+            ));
+        }
+    };
+    if is_prefab && matches!(&request, SceneEditRequest::SetMainCamera { .. }) {
+        return Err(error(
+            Code::InvalidRequest,
+            "Prefab definitions do not own a Scene main Camera",
+        ));
+    }
     let mut read_bytes = 0;
     let author = read_author(
         port,
         target,
         target.scene,
-        "cell.scene",
+        if is_prefab {
+            "cell.prefab"
+        } else {
+            "cell.scene"
+        },
         &context,
         &mut read_bytes,
     )
     .await?;
-    let scene = SceneProjectAdapter::new()
-        .decode(&author.document.bytes)
-        .map_err(adapter_error)?;
+    let scene = if is_prefab {
+        PrefabProjectAdapter::new()
+            .decode(&author.document.bytes)
+            .map_err(adapter_error)?
+            .scene
+    } else {
+        SceneProjectAdapter::new()
+            .decode(&author.document.bytes)
+            .map_err(adapter_error)?
+    };
     check_target(port, target)?;
     check_context(&context, read_bytes)?;
 
@@ -359,9 +414,16 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             &request,
             ids,
         )? {
-            Some(command) => prepare_command(port, target, command, label, &context, read_bytes)
-                .await
-                .map(Some),
+            Some(mut command) => {
+                if is_prefab {
+                    if let ProjectCommand::ApplySemanticAction { request, .. } = &mut command {
+                        crate::prefab::scene_request_to_prefab(request).map_err(adapter_error)?;
+                    }
+                }
+                prepare_command(port, target, command, label, &context, read_bytes)
+                    .await
+                    .map(Some)
+            }
             None => Ok(None),
         };
     }
@@ -456,6 +518,158 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                             .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
                     ),
                 )]),
+            )
+        }
+        SceneEditRequest::CreateParametricMesh {
+            parent,
+            name,
+            mesh,
+            transform,
+        } => {
+            mesh.validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            transform
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            (
+                parent_reference(target.scene, &scene, parent)?,
+                "scene.parametric_mesh_create",
+                BTreeMap::from([
+                    (semantic_name("scene.name"), SemanticValue::Text(name)),
+                    (
+                        semantic_name("scene.parametric_mesh"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&mesh)
+                                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                        ),
+                    ),
+                    (
+                        semantic_name("scene.initial_transform"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&transform)
+                                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                        ),
+                    ),
+                ]),
+            )
+        }
+        SceneEditRequest::CreateCurve {
+            parent,
+            name,
+            curve,
+            transform,
+        } => {
+            curve
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            transform
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            (
+                parent_reference(target.scene, &scene, parent)?,
+                "scene.curve_create",
+                BTreeMap::from([
+                    (semantic_name("scene.name"), SemanticValue::Text(name)),
+                    (
+                        semantic_name("scene.curve"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&curve)
+                                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                        ),
+                    ),
+                    (
+                        semantic_name("scene.initial_transform"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&transform)
+                                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                        ),
+                    ),
+                ]),
+            )
+        }
+        SceneEditRequest::SetParametricMesh { component, mesh } => {
+            mesh.validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            let owner = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing Mesh component"))?;
+            let current = cell_3d::parametric::ParametricMesh::from_component(&owner.kind)
+                .ok_or_else(|| error(Code::InvalidTarget, "target is not a parametric Mesh"))?;
+            if current.kind() != mesh.kind() {
+                return Err(error(
+                    Code::InvalidTarget,
+                    "Mesh type must match its component",
+                ));
+            }
+            if current == mesh {
+                return Ok(None);
+            }
+            (
+                component_ref(target.scene, owner.entity, component),
+                "scene.parametric_mesh_set",
+                BTreeMap::from([(
+                    semantic_name("scene.parametric_mesh"),
+                    SemanticValue::Text(
+                        serde_json::to_string(&mesh)
+                            .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                    ),
+                )]),
+            )
+        }
+        SceneEditRequest::SetCurve { component, curve } => {
+            curve
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            let owner = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing Curve component"))?;
+            let current = cell_3d::parametric::ParametricCurve::from_component(&owner.kind)
+                .ok_or_else(|| error(Code::InvalidTarget, "target is not a Curve"))?;
+            crate::parametric_editing::validate_curve_replacement(&current, &curve)
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            if current == curve {
+                return Ok(None);
+            }
+            (
+                component_ref(target.scene, owner.entity, component),
+                "scene.curve_set",
+                BTreeMap::from([(
+                    semantic_name("scene.curve"),
+                    SemanticValue::Text(
+                        serde_json::to_string(&curve)
+                            .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                    ),
+                )]),
+            )
+        }
+        SceneEditRequest::SetCurveClosed { component, closed } => {
+            let owner = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing Curve component"))?;
+            let current = cell_3d::parametric::ParametricCurve::from_component(&owner.kind)
+                .ok_or_else(|| error(Code::InvalidTarget, "target is not a Curve"))?;
+            if current.is_closed() == closed {
+                return Ok(None);
+            }
+            (
+                component_ref(target.scene, owner.entity, component),
+                "scene.curve_closed_set",
+                BTreeMap::from([(semantic_name("scene.closed"), SemanticValue::Bool(closed))]),
+            )
+        }
+        SceneEditRequest::MakeCurveEditable { component } => {
+            let owner = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing Curve component"))?;
+            let current = cell_3d::parametric::ParametricCurve::from_component(&owner.kind)
+                .ok_or_else(|| error(Code::InvalidTarget, "target is not a Curve"))?;
+            if !crate::parametric_editing::is_circle(&current) {
+                return Ok(None);
+            }
+            (
+                component_ref(target.scene, owner.entity, component),
+                "scene.curve_make_editable",
+                BTreeMap::new(),
             )
         }
         SceneEditRequest::CreateLight {
@@ -955,7 +1169,7 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             .map(Some);
         }
     };
-    let command = ProjectCommand::ApplySemanticAction {
+    let mut command = ProjectCommand::ApplySemanticAction {
         asset: target.scene,
         request: SemanticActionRequest {
             request_id: ids.generate::<SemanticRequestId>(),
@@ -966,6 +1180,11 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             dry_run: false,
         },
     };
+    if is_prefab {
+        if let ProjectCommand::ApplySemanticAction { request, .. } = &mut command {
+            crate::prefab::scene_request_to_prefab(request).map_err(adapter_error)?;
+        }
+    }
     prepare_command(port, target, command, label, &context, read_bytes)
         .await
         .map(Some)
@@ -1002,9 +1221,16 @@ pub fn created_scene_entities(result: &ProjectCommandResult, scene: AssetId) -> 
             let SemanticChange::NodeAdded { node } = change else {
                 return None;
             };
-            if node.kind.as_str() != "scene.entity" {
+            if !matches!(node.kind.as_str(), "scene.entity" | "prefab.entity") {
                 return None;
             }
+            let node = if node.kind.as_str() == "prefab.entity" {
+                let mut node = node.clone();
+                crate::prefab::normalize_prefab_entity_node(&mut node).ok()?;
+                node
+            } else {
+                node.clone()
+            };
             let SemanticIdentity::DocumentPath { document, path } = &node.reference.identity else {
                 return None;
             };

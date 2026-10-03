@@ -1,0 +1,7 @@
+{
+  "artifact": "app/cell_editor/dist/cell_editor-3c51f6e8c40a126_bg.wasm",
+  "sha256": "6b7f8ff648dc2c48d523271b0baae6c9f5f95c18f6f319663beb01f2f6371b94",
+  "bytes": 182581265,
+  "stack_pointer_global_0": 8388608,
+  "wasm_stack_bytes": 8388608
+}

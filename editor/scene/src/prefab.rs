@@ -30,6 +30,7 @@ pub struct PrefabProjectAdapter {
     main_events: bool,
     event_outputs: bool,
     light_camera: bool,
+    parametric: bool,
     runtime: bool,
     effects: bool,
     gaussian: bool,
@@ -38,6 +39,13 @@ pub struct PrefabProjectAdapter {
     reuse: bool,
 }
 impl PrefabProjectAdapter {
+    /// Explicit Scene/Prefab v9 and project epoch16 authoring.
+    pub fn parametric_authoring() -> Self {
+        let mut adapter = Self::light_camera_authoring();
+        adapter.parametric = true;
+        adapter
+    }
+
     pub fn light_camera_authoring() -> Self {
         let mut adapter = Self::event_output_authoring();
         adapter.light_camera = true;
@@ -82,6 +90,7 @@ impl PrefabProjectAdapter {
             main_events: false,
             event_outputs: false,
             light_camera: false,
+            parametric: false,
         }
     }
 
@@ -96,6 +105,7 @@ impl PrefabProjectAdapter {
             main_events: false,
             event_outputs: false,
             light_camera: false,
+            parametric: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -109,6 +119,7 @@ impl PrefabProjectAdapter {
             main_events: false,
             event_outputs: false,
             light_camera: false,
+            parametric: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -122,6 +133,7 @@ impl PrefabProjectAdapter {
             main_events: false,
             event_outputs: false,
             light_camera: false,
+            parametric: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -135,6 +147,7 @@ impl PrefabProjectAdapter {
             main_events: false,
             event_outputs: false,
             light_camera: false,
+            parametric: false,
         }
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -201,6 +214,8 @@ impl PrefabProjectAdapter {
                                 | "scene.light_create"
                                 | "scene.area_light_create"
                                 | "scene.camera_create"
+                                | "scene.parametric_mesh_create"
+                                | "scene.curve_create"
                                 | "scene.camera_main_set"
                                 | "scene.entities_delete"
                                 | "scene.entities_clone"
@@ -234,6 +249,9 @@ impl PrefabProjectAdapter {
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
+        if self.parametric {
+            return 16;
+        }
         if self.light_camera {
             return 15;
         }
@@ -312,6 +330,7 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
                 .unwrap_or(11)
                 .max(11),
             cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION => 15,
+            cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION => 16,
             _ => unreachable!("validated schema"),
         })
     }
@@ -321,7 +340,9 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         let before = self.decode(bytes)?;
-        let Some(after) = (if self.reuse {
+        let Some(after) = (if self.parametric {
+            before.migrate_parametric()
+        } else if self.reuse {
             before.migrate_reuse(crate::behavior::migration_slot(asset, &before.scene))
         } else if self.behavior {
             before.migrate_behavior()
@@ -564,6 +585,10 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
             prefab.schema_version = cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
             prefab.scene.schema_version = cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
         }
+        if self.parametric {
+            prefab.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
+            prefab.scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
+        }
         self.encode(&prefab)
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
@@ -805,6 +830,31 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         prefab.root = prefab.scene.roots[0];
         self.encode(&prefab)
     }
+}
+pub(crate) fn normalize_prefab_entity_node(
+    node: &mut SemanticNode,
+) -> Result<(), ProjectCommandError> {
+    node.kind = translate_name(&node.kind, "prefab", "scene");
+    translate_ref(&mut node.reference, "prefab", "scene")?;
+    for relation in &mut node.relations {
+        translate_ref(&mut relation.source, "prefab", "scene")?;
+        translate_ref(&mut relation.target, "prefab", "scene")?;
+    }
+    Ok(())
+}
+pub(crate) fn scene_request_to_prefab(
+    request: &mut SemanticActionRequest,
+) -> Result<(), ProjectCommandError> {
+    request.operation = translate_name(&request.operation, "scene", "prefab");
+    translate_ref(&mut request.target, "scene", "prefab")?;
+    request.arguments = std::mem::take(&mut request.arguments)
+        .into_iter()
+        .map(|(key, mut value)| {
+            translate_value(&mut value, "scene", "prefab")?;
+            Ok((translate_name(&key, "scene", "prefab"), value))
+        })
+        .collect::<Result<_, ProjectCommandError>>()?;
+    Ok(())
 }
 fn translate_name(name: &SemanticName, from: &str, to: &str) -> SemanticName {
     name.as_str()

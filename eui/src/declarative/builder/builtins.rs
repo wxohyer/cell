@@ -1466,6 +1466,9 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<InputNumber, DeclarativeError> {
         let mut input = InputNumber::new();
+        if let Some(snap) = bool_attribute(element, "drag-snap-to-step")? {
+            input.set_drag_snap_to_step(snap);
+        }
         input.set_bounds(
             number(element, style, "min")?.map(f64::from),
             number(element, style, "max")?.map(f64::from),
@@ -2777,6 +2780,25 @@ mod author_parameter_tests {
         assert!(build("<TextInput read-only=\"true\" readonly=\"false\"/>").is_err());
         assert!(build("<InputNumber read-only=\"true\" readonly=\"false\"/>").is_err());
         assert!(build("<TextInput password=\"maybe\"/>").is_err());
+    }
+
+    #[test]
+    fn input_number_drag_snap_is_explicit_optional_and_boolean() {
+        for (attribute, expected) in [
+            ("", false),
+            ("drag-snap-to-step=\"false\"", false),
+            ("drag-snap-to-step=\"true\"", true),
+        ] {
+            let mut output = build(&format!(
+                "<InputNumber {attribute} step=\"1\" value=\"12.5\"/>"
+            ))
+            .unwrap();
+            let root = output.take_root();
+            let input = root.as_any().downcast_ref::<InputNumber>().unwrap();
+            assert_eq!(input.drag_snap_to_step(), expected);
+            assert_eq!(input.value(), 12.5);
+        }
+        assert!(build("<InputNumber drag-snap-to-step=\"maybe\"/>").is_err());
     }
 
     #[test]

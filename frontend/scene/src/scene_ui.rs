@@ -255,8 +255,38 @@ impl SceneUi {
         gate.cancelled = self.cancelled;
         self.components.action(action, gate)
     }
-    pub fn parameter_action(
+    pub fn sync_parametric_preview(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        component: cell_3d::document::SceneComponentId,
+        kind: &cell_3d::document::SceneComponentKind,
+    ) {
+        self.components.sync_parametric_preview(ui, component, kind);
+    }
+    pub fn set_curve_control_mode(
+        &mut self,
+        component: cell_3d::document::SceneComponentId,
+        enabled: bool,
+    ) {
+        self.components.set_curve_control_mode(component, enabled);
+    }
+    pub fn select_curve_control_point(
+        &mut self,
+        component: cell_3d::document::SceneComponentId,
+        point: cell_3d::parametric::CurvePointId,
+    ) {
+        self.components.select_curve_control_point(component, point);
+    }
+    pub fn selected_curve_control_point(
         &self,
+    ) -> Option<(
+        cell_3d::document::SceneComponentId,
+        cell_3d::parametric::CurvePointId,
+    )> {
+        self.components.selected_curve_control_point()
+    }
+    pub fn parameter_action(
+        &mut self,
         action: &UiAction,
     ) -> Option<crate::inspector_components::ParameterAction> {
         self.components.parameter_action(action)

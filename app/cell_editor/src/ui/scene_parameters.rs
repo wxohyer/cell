@@ -21,9 +21,13 @@ pub(super) struct Draft {
     component: SceneComponentId,
     original: SceneComponentKind,
     candidate: SceneComponentKind,
+    invalid_controls: std::collections::BTreeSet<WidgetId>,
 }
 
 impl Draft {
+    pub(super) fn inspector_preview(&self) -> (SceneComponentId, &SceneComponentKind) {
+        (self.component, &self.candidate)
+    }
     fn from_action(action: &ParameterAction) -> Self {
         Self {
             version: action.version,
@@ -31,6 +35,7 @@ impl Draft {
             component: action.component,
             original: action.kind.clone(),
             candidate: action.kind.clone(),
+            invalid_controls: Default::default(),
         }
     }
     fn matches(&self, action: &ParameterAction) -> bool {
@@ -108,6 +113,71 @@ impl CellEditor {
             }
             return true;
         }
+        if let ParameterIntent::SelectCurveControlPoint(point) = action.intent {
+            let valid = self
+                .project_controller
+                .scene_snapshot()
+                .is_some_and(|snapshot| {
+                    (
+                        snapshot.project,
+                        snapshot.scene_asset,
+                        snapshot.project_revision,
+                        snapshot.author_revision,
+                    ) == action.version
+                        && snapshot
+                            .scene
+                            .components
+                            .get(&action.component)
+                            .is_some_and(|component| {
+                                component.entity == action.entity && component.kind == action.kind
+                            })
+                })
+                && self.project_controller.scene_selected_entity() == Some(action.entity)
+                && cell_3d::parametric::ParametricCurve::from_component(&action.kind)
+                    .is_some_and(|curve| curve.point_ids().contains(&point));
+            if valid {
+                self.scene_parameter_draft = None;
+                self.editor_documents.set_scene_parameter_preview(None);
+                self.editor_documents
+                    .select_scene_curve_control_point(Some((action.component, point)));
+            }
+            return true;
+        }
+        if let ParameterIntent::EditCurveControls(enabled) = action.intent {
+            let valid = self
+                .project_controller
+                .scene_snapshot()
+                .is_some_and(|snapshot| {
+                    (
+                        snapshot.project,
+                        snapshot.scene_asset,
+                        snapshot.project_revision,
+                        snapshot.author_revision,
+                    ) == action.version
+                        && snapshot
+                            .scene
+                            .components
+                            .get(&action.component)
+                            .is_some_and(|component| {
+                                component.entity == action.entity && component.kind == action.kind
+                            })
+                })
+                && self.project_controller.scene_selected_entity() == Some(action.entity)
+                && cell_3d::parametric::ParametricCurve::from_component(&action.kind)
+                    .is_some_and(|curve| !curve.point_ids().is_empty());
+            if valid {
+                self.scene_parameter_draft = None;
+                self.editor_documents.set_scene_parameter_preview(None);
+                self.editor_documents
+                    .set_scene_curve_control_mode(action.component, enabled);
+                if enabled {
+                    self.editor_documents.select_scene_curve_control_point(
+                        self.scene_ui.selected_curve_control_point(),
+                    );
+                }
+            }
+            return true;
+        }
         if !self.scene_parameter_target_valid(&action) {
             self.scene_parameter_draft = None;
             self.editor_documents.set_scene_parameter_preview(None);
@@ -127,6 +197,31 @@ impl CellEditor {
             self.apply_project_outcome(outcome);
             return true;
         }
+        let discrete = match action.intent {
+            ParameterIntent::MakeCurveEditable => Some((
+                SceneEditRequest::MakeCurveEditable {
+                    component: action.component,
+                },
+                "曲线转为可编辑控制点",
+            )),
+            ParameterIntent::SetCurveClosed(closed) => Some((
+                SceneEditRequest::SetCurveClosed {
+                    component: action.component,
+                    closed,
+                },
+                "修改曲线闭合",
+            )),
+            _ => None,
+        };
+        if let Some((request, label)) = discrete {
+            self.scene_parameter_draft = None;
+            self.editor_documents.set_scene_parameter_preview(None);
+            let outcome = self
+                .project_controller
+                .scene_submit_edit(request, label, false);
+            self.apply_project_outcome(outcome);
+            return true;
+        }
         let mut draft = match self.scene_parameter_draft.take() {
             Some(draft) if draft.matches(&action) => draft,
             Some(_) if self.scene_ui.parameter_pointer_down() => {
@@ -142,6 +237,7 @@ impl CellEditor {
         let mut candidate = draft.candidate.clone();
         match apply_intent(&mut candidate, action.intent) {
             Ok(()) => {
+                draft.invalid_controls.remove(&ui_action.source);
                 self.declarative
                     .runtime_mut()
                     .scene_mut()
@@ -157,7 +253,10 @@ impl CellEditor {
                 self.scene_parameter_draft = Some(draft);
             }
             Err(error) => {
-                self.editor_documents.set_scene_parameter_preview(None);
+                draft.invalid_controls.insert(ui_action.source);
+                self.editor_documents.set_scene_parameter_preview(
+                    (draft.original != draft.candidate).then(|| draft.preview()),
+                );
                 self.declarative
                     .runtime_mut()
                     .scene_mut()
@@ -168,6 +267,7 @@ impl CellEditor {
                         }
                     });
                 self.apply_project_outcome(crate::scene_ui::status(error));
+                self.scene_parameter_draft = Some(draft);
             }
         }
         true
@@ -222,6 +322,10 @@ impl CellEditor {
         let Some(draft) = self.scene_parameter_draft.take() else {
             return false;
         };
+        if !draft.invalid_controls.is_empty() {
+            self.scene_parameter_draft = Some(draft);
+            return false;
+        }
         if draft.original == draft.candidate {
             self.editor_documents.set_scene_parameter_preview(None);
             return false;
@@ -254,6 +358,11 @@ impl CellEditor {
 
 fn apply_intent(kind: &mut SceneComponentKind, intent: ParameterIntent) -> Result<(), String> {
     match intent {
+        ParameterIntent::Parametric(intent) => {
+            return scene_editor_frontend::inspector_parametric::apply_parametric_intent(
+                kind, intent,
+            );
+        }
         ParameterIntent::Color(value) => match kind {
             SceneComponentKind::PointLight(light) => light.color_linear = value,
             SceneComponentKind::DirectionalLight(light) => light.color_linear = value,
@@ -360,6 +469,11 @@ fn apply_intent(kind: &mut SceneComponentKind, intent: ParameterIntent) -> Resul
         },
         ParameterIntent::SetMainCamera => return Err("主相机操作不属于参数草稿".into()),
         ParameterIntent::ViewCamera => return Err("观察相机操作不属于参数草稿".into()),
+        ParameterIntent::MakeCurveEditable | ParameterIntent::SetCurveClosed(_) => {
+            return Err("曲线结构操作不属于参数草稿".into());
+        }
+        ParameterIntent::SelectCurveControlPoint(_) => return Err("控制点选择属于视图状态".into()),
+        ParameterIntent::EditCurveControls(_) => return Err("控制点编辑模式属于视图状态".into()),
     }
     match kind {
         SceneComponentKind::PointLight(light) => light.validate().map_err(|e| e.to_string()),
@@ -378,6 +492,18 @@ fn request_for(
     component: SceneComponentId,
     kind: SceneComponentKind,
 ) -> Option<(SceneEditRequest, &'static str)> {
+    if let Some(mesh) = cell_3d::parametric::ParametricMesh::from_component(&kind) {
+        return Some((
+            SceneEditRequest::SetParametricMesh { component, mesh },
+            "修改参数化网格",
+        ));
+    }
+    if let Some(curve) = cell_3d::parametric::ParametricCurve::from_component(&kind) {
+        return Some((
+            SceneEditRequest::SetCurve { component, curve },
+            "修改曲线参数",
+        ));
+    }
     match kind {
         SceneComponentKind::PointLight(light) => Some((
             SceneEditRequest::SetLight {

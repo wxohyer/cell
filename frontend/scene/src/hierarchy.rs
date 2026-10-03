@@ -46,6 +46,9 @@ fn entity_icon(document: &SceneDocument, entity: &SceneEntity) -> (&'static str,
         .filter(|component| !matches!(component.kind, SceneComponentKind::Transform(_)))
         .collect::<Vec<_>>();
     if components.len() == 1 {
+        if let Some(icon) = crate::inspector_parametric::component_icon(&components[0].kind) {
+            return (icon, None);
+        }
         return match &components[0].kind {
             SceneComponentKind::PointLight(_) => ("cell/resources/light-point", None),
             SceneComponentKind::DirectionalLight(_) => ("cell/resources/light-sun", None),
@@ -57,13 +60,20 @@ fn entity_icon(document: &SceneDocument, entity: &SceneEntity) -> (&'static str,
     }
     let types = components
         .iter()
-        .filter_map(|component| match component.kind {
-            SceneComponentKind::PointLight(_) => Some("Point"),
-            SceneComponentKind::DirectionalLight(_) => Some("Sun"),
-            SceneComponentKind::SpotLight(_) => Some("Spot"),
-            SceneComponentKind::AreaLight(_) => Some("Area"),
-            SceneComponentKind::Camera { .. } => Some("Camera"),
-            _ => None,
+        .filter_map(|component| {
+            if let Some(kind) = crate::inspector_parametric::component_create_kind(&component.kind)
+            {
+                Some(kind.name())
+            } else {
+                match component.kind {
+                    SceneComponentKind::PointLight(_) => Some("Point"),
+                    SceneComponentKind::DirectionalLight(_) => Some("Sun"),
+                    SceneComponentKind::SpotLight(_) => Some("Spot"),
+                    SceneComponentKind::AreaLight(_) => Some("Area"),
+                    SceneComponentKind::Camera { .. } => Some("Camera"),
+                    _ => None,
+                }
+            }
         })
         .collect::<Vec<_>>();
     let tooltip = (!types.is_empty()).then(|| format!("组件：{}", types.join("、")));
@@ -123,5 +133,34 @@ mod tests {
         let (icon, tooltip) = entity_icon(&document, &document.entities[&entity]);
         assert_eq!(icon, "cell/resources/component");
         assert!(tooltip.unwrap().contains("Camera"));
+    }
+    #[test]
+    fn hierarchy_uses_parametric_family_identity_and_distinguishes_circle_modes() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let mut document = SceneDocument::new_parametric("icons");
+        for mesh in cell_3d::parametric::ParametricMeshKind::ALL {
+            let entity = document
+                .create_entity(&mut ids, None, "same display name")
+                .unwrap();
+            let kind = mesh.default_mesh().into_component();
+            let expected = crate::inspector_parametric::component_icon(&kind).unwrap();
+            document.add_component(&mut ids, entity, kind).unwrap();
+            assert_eq!(
+                entity_icon(&document, &document.entities[&entity]).0,
+                expected
+            );
+        }
+        for curve in cell_3d::parametric::CurvePreset::ALL {
+            let entity = document
+                .create_entity(&mut ids, None, "same display name")
+                .unwrap();
+            let kind = curve.default_curve(&mut ids).into_component();
+            let expected = crate::inspector_parametric::component_icon(&kind).unwrap();
+            document.add_component(&mut ids, entity, kind).unwrap();
+            assert_eq!(
+                entity_icon(&document, &document.entities[&entity]).0,
+                expected
+            );
+        }
     }
 }

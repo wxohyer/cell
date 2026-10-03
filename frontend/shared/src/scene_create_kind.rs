@@ -1,0 +1,163 @@
+//! Device-independent Scene creation choices shared by viewport and hierarchy menus.
+//! The application maps a choice to a domain command; this module owns no author data.
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum SceneCreateKind {
+    Plane,
+    Cube,
+    Circle,
+    UvSphere,
+    Cylinder,
+    Cone,
+    Torus,
+    Grid,
+    BezierCurve,
+    BezierCircle,
+    NurbsCurve,
+    NurbsCircle,
+    Point,
+    Sun,
+    Spot,
+    Area,
+    Camera,
+}
+
+pub struct SceneCreateGroup {
+    pub label: &'static str,
+    pub icon: &'static str,
+    pub kinds: &'static [SceneCreateKind],
+}
+
+impl SceneCreateKind {
+    pub const MESH: [Self; 8] = [
+        Self::Plane,
+        Self::Cube,
+        Self::Circle,
+        Self::UvSphere,
+        Self::Cylinder,
+        Self::Cone,
+        Self::Torus,
+        Self::Grid,
+    ];
+    pub const CURVE: [Self; 4] = [
+        Self::BezierCurve,
+        Self::BezierCircle,
+        Self::NurbsCurve,
+        Self::NurbsCircle,
+    ];
+    pub const LIGHT: [Self; 4] = [Self::Point, Self::Sun, Self::Spot, Self::Area];
+    pub const ALL: [Self; 17] = [
+        Self::Plane,
+        Self::Cube,
+        Self::Circle,
+        Self::UvSphere,
+        Self::Cylinder,
+        Self::Cone,
+        Self::Torus,
+        Self::Grid,
+        Self::BezierCurve,
+        Self::BezierCircle,
+        Self::NurbsCurve,
+        Self::NurbsCircle,
+        Self::Point,
+        Self::Sun,
+        Self::Spot,
+        Self::Area,
+        Self::Camera,
+    ];
+    pub const GROUPS: [SceneCreateGroup; 3] = [
+        SceneCreateGroup {
+            label: "添加网格 Mesh",
+            icon: "cell/resources/mesh-parametric",
+            kinds: &Self::MESH,
+        },
+        SceneCreateGroup {
+            label: "添加曲线 Curve",
+            icon: "cell/resources/curve-bezier",
+            kinds: &Self::CURVE,
+        },
+        SceneCreateGroup {
+            label: "添加光源",
+            icon: "cell/resources/light",
+            kinds: &Self::LIGHT,
+        },
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Plane => "平面",
+            Self::Cube => "方盒",
+            Self::Circle => "圆面",
+            Self::UvSphere => "UV 球",
+            Self::Cylinder => "圆柱",
+            Self::Cone => "圆锥",
+            Self::Torus => "圆环",
+            Self::Grid => "网格",
+            Self::BezierCurve => "贝塞尔曲线",
+            Self::BezierCircle => "贝塞尔圆",
+            Self::NurbsCurve => "NURBS 曲线",
+            Self::NurbsCircle => "NURBS 圆",
+            Self::Point => "点光源",
+            Self::Sun => "太阳光",
+            Self::Spot => "聚光灯",
+            Self::Area => "面光源",
+            Self::Camera => "相机",
+        }
+    }
+    pub const fn menu_label(self) -> &'static str {
+        match self {
+            Self::Plane => "平面 Plane",
+            Self::Cube => "方盒 Cube",
+            Self::Circle => "圆面 Circle",
+            Self::UvSphere => "UV 球 UV Sphere",
+            Self::Cylinder => "圆柱 Cylinder",
+            Self::Cone => "圆锥 Cone",
+            Self::Torus => "圆环 Torus",
+            Self::Grid => "网格 Grid",
+            Self::Camera => "添加相机",
+            _ => self.name(),
+        }
+    }
+    pub const fn command_label(self) -> &'static str {
+        match self {
+            Self::Plane => "创建平面",
+            Self::Cube => "创建方盒",
+            Self::Circle => "创建圆面",
+            Self::UvSphere => "创建 UV 球",
+            Self::Cylinder => "创建圆柱",
+            Self::Cone => "创建圆锥",
+            Self::Torus => "创建圆环",
+            Self::Grid => "创建网格",
+            Self::BezierCurve => "创建贝塞尔曲线",
+            Self::BezierCircle => "创建贝塞尔圆",
+            Self::NurbsCurve => "创建 NURBS 曲线",
+            Self::NurbsCircle => "创建 NURBS 圆",
+            Self::Point => "创建点光源",
+            Self::Sun => "创建太阳光",
+            Self::Spot => "创建聚光灯",
+            Self::Area => "创建面光源",
+            Self::Camera => "创建相机",
+        }
+    }
+    pub const fn icon(self) -> &'static str {
+        match self {
+            Self::Plane => "cell/resources/mesh-plane",
+            Self::Cube => "cell/resources/mesh-box",
+            Self::Circle => "cell/resources/mesh-disk",
+            Self::UvSphere => "cell/resources/mesh-uv-sphere",
+            Self::Cylinder => "cell/resources/mesh-cylinder",
+            Self::Cone => "cell/resources/mesh-cone",
+            Self::Torus => "cell/resources/mesh-torus",
+            Self::Grid => "cell/resources/mesh-grid",
+            Self::BezierCurve => "cell/resources/curve-bezier",
+            Self::BezierCircle => "cell/resources/curve-bezier-circle",
+            Self::NurbsCurve => "cell/resources/curve-nurbs",
+            Self::NurbsCircle => "cell/resources/curve-nurbs-circle",
+            Self::Point => "cell/resources/light-point",
+            Self::Sun => "cell/resources/light-sun",
+            Self::Spot => "cell/resources/light-spot",
+            Self::Area => "cell/resources/light-area",
+            Self::Camera => "cell/resources/camera",
+        }
+    }
+}

@@ -89,6 +89,85 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 )],
             ),
             op(
+                "scene.parametric_mesh_create",
+                parent,
+                "Create Entity, Transform and one versioned parametric Mesh in Scene v9; Y-up meters, X length/Z width/Y height. Full combination budgets apply.",
+                vec![
+                    p("scene.name", Some(Text), true, "Name"),
+                    p(
+                        "scene.parametric_mesh",
+                        Some(Text),
+                        true,
+                        "Complete ParametricMesh JSON; max 64 KiB; finite dimensions and integer subdivision budget",
+                    ),
+                    p(
+                        "scene.initial_transform",
+                        Some(Text),
+                        true,
+                        "Complete SceneTransform JSON",
+                    ),
+                ],
+            ),
+            op(
+                "scene.parametric_mesh_set",
+                component,
+                "Replace complete same-type Mesh parameters/surface atomically; exact component owner identity and revision required.",
+                vec![p(
+                    "scene.parametric_mesh",
+                    Some(Text),
+                    true,
+                    "Complete ParametricMesh JSON; max 64 KiB; unchanged component type",
+                )],
+            ),
+            op(
+                "scene.curve_create",
+                parent,
+                "Create Entity, Transform and Bezier/NURBS Free/Circle author component in Scene v9.",
+                vec![
+                    p("scene.name", Some(Text), true, "Name"),
+                    p(
+                        "scene.curve",
+                        Some(Text),
+                        true,
+                        "Complete Curve JSON; max 256 KiB; max 256 control points, 16384 sampled segments",
+                    ),
+                    p(
+                        "scene.initial_transform",
+                        Some(Text),
+                        true,
+                        "Complete SceneTransform JSON",
+                    ),
+                ],
+            ),
+            op(
+                "scene.curve_set",
+                component,
+                "Replace complete same-family curve parameters/output; ordinary edits preserve exact control point identities.",
+                vec![p(
+                    "scene.curve",
+                    Some(Text),
+                    true,
+                    "Complete Curve JSON; max 256 KiB; finite local meters, positive weights and validated knots",
+                )],
+            ),
+            op(
+                "scene.curve_closed_set",
+                component,
+                "Change Free curve endpoint closure atomically; NURBS unclosure allocates a fresh end ID preserving geometry.",
+                vec![p(
+                    "scene.closed",
+                    Some(Bool),
+                    true,
+                    "Endpoint closure; Circle templates require explicit make-editable",
+                )],
+            ),
+            op(
+                "scene.curve_make_editable",
+                component,
+                "Convert Circle to Free with fresh stable independent point IDs; preserve sampling, output, material and current shape; one undoable transaction.",
+                vec![],
+            ),
+            op(
                 "scene.light_create",
                 parent,
                 "Create one entity, Transform and physical light in one Scene transaction.",
@@ -377,7 +456,12 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                         true,
                         "inherit, none or material",
                     ),
-                    p("scene.model", Some(Text), true, "Target Model AssetId"),
+                    p(
+                        "scene.model",
+                        Some(Text),
+                        false,
+                        "Target Model AssetId for Renderer; absent for generated surface",
+                    ),
                     p(
                         "scene.slot",
                         Some(Text),

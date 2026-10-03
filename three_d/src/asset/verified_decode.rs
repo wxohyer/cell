@@ -8,6 +8,7 @@ use std::{ops::Deref, sync::Arc};
 pub struct VerifiedPrimitive {
     fingerprint: BlobId,
     decoded: Arc<DecodedPrimitive>,
+    generated: Option<(u32, Bounds)>,
 }
 impl Deref for VerifiedPrimitive {
     type Target = DecodedPrimitive;
@@ -20,7 +21,65 @@ impl VerifiedPrimitive {
         Self {
             fingerprint,
             decoded: Arc::new(decoded),
+            generated: None,
         }
+    }
+    /// Seal an immutable result from the pure parametric generator. No Catalog identity,
+    /// descriptor, or temporary Model is created; the generator version/parameters address it.
+    pub fn from_generated(mesh: &crate::parametric::GeneratedMesh) -> AssetResult<Self> {
+        Self::from_generated_with_cancel(mesh, &|| false)
+    }
+    pub fn from_generated_with_cancel(
+        mesh: &crate::parametric::GeneratedMesh,
+        cancelled: &dyn Fn() -> bool,
+    ) -> AssetResult<Self> {
+        if cancelled() {
+            return Err(AssetError::Invalid("generated preparation cancelled"));
+        }
+        let decoded = mesh.decoded();
+        let n = decoded.positions.len();
+        // GeneratedMesh fields are private; its only constructors have already checked every
+        // finite stream, index, triangle, normal and tangent. Repeating that bounded generator
+        // proof here would remesh/scan a large object on the UI thread for every cache adoption.
+        if n == 0
+            || decoded.indices.is_empty()
+            || decoded.indices.len() % 3 != 0
+            || decoded.normals.as_ref().is_none_or(|v| v.len() != n)
+            || decoded.tangents.as_ref().is_none_or(|v| v.len() != n)
+            || decoded.texcoords.len() != 1
+            || decoded.texcoords[0].len() != n
+            || decoded.joints.is_some()
+            || decoded.weights.is_some()
+        {
+            return Err(AssetError::Invalid("generated primitive streams"));
+        }
+        if n > crate::parametric::MAX_GENERATED_VERTICES
+            || decoded.indices.len() / 3 > crate::parametric::MAX_GENERATED_TRIANGLES
+            || mesh.resident_bytes() > crate::parametric::MAX_GENERATED_BYTES
+        {
+            return Err(AssetError::Budget);
+        }
+        Ok(Self {
+            fingerprint: mesh.fingerprint(),
+            decoded: mesh.decoded_arc(),
+            generated: Some((
+                crate::parametric::PARAMETRIC_GENERATOR_VERSION,
+                mesh.bounds(),
+            )),
+        })
+    }
+    /// Recover only a generator-origin immutable payload from the shared CPU cache. A Model
+    /// decoder result has no generator proof even if a caller supplies the same lookup digest.
+    pub fn generated_mesh(&self) -> Option<(u32, crate::parametric::GeneratedMesh)> {
+        let (version, bounds) = self.generated?;
+        Some((
+            version,
+            crate::parametric::GeneratedMesh::from_verified_parts(
+                self.decoded.clone(),
+                bounds,
+                self.fingerprint,
+            ),
+        ))
     }
     pub fn decoded_arc(&self) -> Arc<DecodedPrimitive> {
         self.decoded.clone()
@@ -185,5 +244,24 @@ impl TextureAsset {
             fingerprint: self.mip_fingerprint()?,
             decoded: decoded.into_iter().map(Arc::new).collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod generated_origin_tests {
+    use super::*;
+    #[test]
+    fn a_model_decoder_seal_cannot_be_used_as_generated_origin_proof() {
+        let mesh = crate::parametric::generate_mesh(
+            &crate::parametric::ParametricMeshKind::Cube.default_mesh(),
+        )
+        .unwrap();
+        let canonical = VerifiedPrimitive::from_checked(mesh.fingerprint(), mesh.decoded().clone());
+        assert!(canonical.generated_mesh().is_none());
+        let generated = VerifiedPrimitive::from_generated(&mesh).unwrap();
+        let (version, recovered) = generated.generated_mesh().unwrap();
+        assert_eq!(version, crate::parametric::PARAMETRIC_GENERATOR_VERSION);
+        assert_eq!(recovered.fingerprint(), mesh.fingerprint());
+        assert!(Arc::ptr_eq(&recovered.decoded_arc(), &mesh.decoded_arc()));
     }
 }

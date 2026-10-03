@@ -77,7 +77,7 @@ where
                     catalog_hash: BlobId,
                 }
                 let head: Head = serde_json::from_slice(&head_bytes)?;
-                if !(2..=15).contains(&head.schema_version) {
+                if !(2..=16).contains(&head.schema_version) {
                     return Err(ResourceError::InconsistentCatalog(
                         "unsupported managed project Head".into(),
                     ));

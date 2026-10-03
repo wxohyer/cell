@@ -699,6 +699,9 @@ fn repeated_material_and_none_are_noops_but_absent_inherit_is_invalid() {
                 | SceneMaterialTarget::Prefab { slot, .. } => {
                     *slot = LocalId::new("slot:missing").unwrap()
                 }
+                SceneMaterialTarget::Generated { .. } => {
+                    unreachable!("fixture uses imported Model slots")
+                }
             }
             assert_eq!(
                 f.prepare(SceneEditRequest::SetMaterialBinding {
@@ -931,7 +934,8 @@ fn inspector_rows_preserve_three_states_and_pins_and_match_the_same_snapshot_dra
                 assert_eq!(&row.target, target);
                 assert_eq!(row.value, expected_value);
                 let projected = match target {
-                    SceneMaterialTarget::Renderer { component, .. } => {
+                    SceneMaterialTarget::Renderer { component, .. }
+                    | SceneMaterialTarget::Generated { component, .. } => {
                         ProjectedComponentId::Author(*component)
                     }
                     SceneMaterialTarget::Prefab {

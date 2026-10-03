@@ -1,0 +1,30 @@
+Observed through Chrome browser tool, 2026-10-03T12:40:07.850Z.
+URL: http://127.0.0.1:18103/
+Existing frozen debug artifact: cell_editor-dbfc9df40620a0f9_bg.wasm.
+
+Visible stage: INITIALIZING GRAPHICS · SELECTING BROWSER GPU BACKEND…
+Visible error: Cell Editor Web initialization failed / RuntimeError: memory access out of bounds.
+
+First console error (not the later RefCell symptom):
+RuntimeError: memory access out of bounds
+ at eui_winit::HostState<U>::new_with_app::{{closure}}::h821eae40f37f710b (wasm-function[1578]:0xea3046)
+ at eui_winit::HostState<U>::new::{{closure}}::h8d4fc9282b7a58ee (wasm-function[25894]:0x47f7d54)
+ at <eui_winit::web::WebHost<U> as winit::application::ApplicationHandler>::resumed::{{closure}}::h35425bc1e97539c0 (wasm-function[7586]:0x2b2f744)
+ at js_sys::futures::task::singlethread::Inner::is_ready::hd14bf515a539394f (wasm-function[125734]:0x72133ad)
+ at js_sys::futures::task::singlethread::Task::run::{{closure}}::h54d9d0221a3b9b81 (wasm-function[216379]:0x7e242fb)
+ at wasm_bindgen::convert::closures::_::invoke::{{closure}}::h58ab348965fe93bf (wasm-function[205047]:0x7d33475)
+ at core::ops::function::FnOnce::call_once::ha3d178eb949ef235 (wasm-function[201638]:0x7ce830d)
+ at <core::panic::unwind_safe::AssertUnwindSafe<F> as core::ops::function::FnOnce<()>>::call_once::hfa7960943bc50a09 (wasm-function[223404]:0x7eaedf5)
+ at wasm_bindgen::__rt::maybe_catch_unwind::h90bf65d84333b5f4 (wasm-function[223400]:0x7eaecaf)
+ at wasm_bindgen::convert::closures::_::invoke::h63afb272f1a2d0e9 (wasm-function[101994]:0x6c971c6)
+
+Second console error:
+RuntimeError: memory access out of bounds
+ at core::cell::RefCell<T>::try_borrow_mut::hd24ee35893c28a96 (wasm-function[123241]:0x718f78d)
+ at __externref_table_alloc (wasm-function[116433]:0x7011833)
+ at wasm_bindgen::convert::closures::_::invoke::h96bf705df87547b5 externref shim (wasm-function[306571]:0x833281f)
+ at wasm_bindgen::convert::closures::_::invoke::h96bf705df87547b5 externref shim multivalue shim (wasm-function[297566]:0x82e91ea)
+ at wasm_bindgen__convert__closures_____invoke__h96bf705df87547b5 (cell_editor-dbfc9df40620a0f9.js:3451:22)
+ at real (cell_editor-dbfc9df40620a0f9.js:3764:20)
+
+Later callbacks from ResizeObserver and IntersectionObserver repeated RefCell / externref errors.

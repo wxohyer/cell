@@ -1,0 +1,13 @@
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
+   Compiling eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+   Compiling scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.28s
+     Running unittests src/lib.rs (target/debug/deps/scene_view-03341284a7204043)
+
+running 1 test
+Generated ScenePreview GPU AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+test scene_preview::parameter_tests::generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_camera ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 71 filtered out; finished in 4.48s
+

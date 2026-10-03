@@ -5,21 +5,15 @@ use eui::{
 };
 use math::{Rect, Vec2};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SceneCreateKind {
-    Point,
-    Sun,
-    Spot,
-    Area,
-    Camera,
-}
+pub use editor_ui_shared::scene_create_kind::SceneCreateKind;
+use std::collections::BTreeMap;
 
 pub struct SceneCreateMenu {
     id: WidgetId,
     bounds: Rect,
     available: Rect,
     menu: ContextMenu,
-    items: [MenuItemId; 5],
+    items: BTreeMap<SceneCreateKind, MenuItemId>,
     anchor: Vec2,
     dirty: bool,
 }
@@ -27,22 +21,28 @@ pub struct SceneCreateMenu {
 impl SceneCreateMenu {
     pub fn new() -> Self {
         let mut menu = ContextMenu::themed();
-        let point = MenuItem::new("点光源")
-            .with_icon_ref(IconRef::from_static("cell/resources/light-point"));
-        let sun =
-            MenuItem::new("太阳光").with_icon_ref(IconRef::from_static("cell/resources/light-sun"));
-        let spot = MenuItem::new("聚光灯")
-            .with_icon_ref(IconRef::from_static("cell/resources/light-spot"));
-        let area = MenuItem::new("面光源")
-            .with_icon_ref(IconRef::from_static("cell/resources/light-area"));
-        let camera =
-            MenuItem::new("添加相机").with_icon_ref(IconRef::from_static("cell/resources/camera"));
-        let ids = [point.id, sun.id, spot.id, area.id, camera.id];
-        menu.add_item(
-            MenuItem::new("添加光源")
-                .with_icon_ref(IconRef::from_static("cell/resources/light"))
-                .with_children([point, sun, spot, area]),
-        );
+        let mut ids = BTreeMap::new();
+        for group in SceneCreateKind::GROUPS {
+            let children = group
+                .kinds
+                .iter()
+                .copied()
+                .map(|kind| {
+                    let item = MenuItem::new(kind.menu_label())
+                        .with_icon_ref(IconRef::from_static(kind.icon()));
+                    ids.insert(kind, item.id);
+                    item
+                })
+                .collect::<Vec<_>>();
+            menu.add_item(
+                MenuItem::new(group.label)
+                    .with_icon_ref(IconRef::from_static(group.icon))
+                    .with_children(children),
+            );
+        }
+        let camera = MenuItem::new(SceneCreateKind::Camera.menu_label())
+            .with_icon_ref(IconRef::from_static(SceneCreateKind::Camera.icon()));
+        ids.insert(SceneCreateKind::Camera, camera.id);
         menu.add_item(camera);
         menu.set_visible(false);
         Self {
@@ -61,19 +61,19 @@ impl SceneCreateMenu {
     }
 
     pub fn item_id(&self, kind: SceneCreateKind) -> MenuItemId {
-        self.items[match kind {
-            SceneCreateKind::Point => 0,
-            SceneCreateKind::Sun => 1,
-            SceneCreateKind::Spot => 2,
-            SceneCreateKind::Area => 3,
-            SceneCreateKind::Camera => 4,
-        }]
+        self.items[&kind]
     }
     pub fn camera_row_bounds(&self) -> Option<Rect> {
+        self.menu.item_bounds(3)
+    }
+    pub fn mesh_row_bounds(&self) -> Option<Rect> {
+        self.menu.item_bounds(0)
+    }
+    pub fn curve_row_bounds(&self) -> Option<Rect> {
         self.menu.item_bounds(1)
     }
     pub fn light_row_bounds(&self) -> Option<Rect> {
-        self.menu.item_bounds(0)
+        self.menu.item_bounds(2)
     }
 
     pub fn open(&mut self, position: Vec2, available: Rect, writable: bool) {
@@ -108,14 +108,7 @@ impl SceneCreateMenu {
         };
         self.items
             .iter()
-            .position(|item| *item == *id)
-            .map(|index| match index {
-                0 => SceneCreateKind::Point,
-                1 => SceneCreateKind::Sun,
-                2 => SceneCreateKind::Spot,
-                3 => SceneCreateKind::Area,
-                _ => SceneCreateKind::Camera,
-            })
+            .find_map(|(kind, item)| (*item == *id).then_some(*kind))
     }
 
     pub fn is_dismissal(&self, action: &UiAction) -> bool {

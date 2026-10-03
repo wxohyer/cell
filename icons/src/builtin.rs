@@ -95,12 +95,27 @@ pub mod resources {
     pub const BLUEPRINT_SCENE: IconRef = IconRef::from_static("cell/resources/blueprint-scene");
     pub const CAMERA: IconRef = IconRef::from_static("cell/resources/camera");
     pub const COMPONENT: IconRef = IconRef::from_static("cell/resources/component");
+    pub const CURVE_BEZIER: IconRef = IconRef::from_static("cell/resources/curve-bezier");
+    pub const CURVE_BEZIER_CIRCLE: IconRef =
+        IconRef::from_static("cell/resources/curve-bezier-circle");
+    pub const CURVE_NURBS: IconRef = IconRef::from_static("cell/resources/curve-nurbs");
+    pub const CURVE_NURBS_CIRCLE: IconRef =
+        IconRef::from_static("cell/resources/curve-nurbs-circle");
     pub const LIGHT: IconRef = IconRef::from_static("cell/resources/light");
     pub const LIGHT_AREA: IconRef = IconRef::from_static("cell/resources/light-area");
     pub const LIGHT_POINT: IconRef = IconRef::from_static("cell/resources/light-point");
     pub const LIGHT_SPOT: IconRef = IconRef::from_static("cell/resources/light-spot");
     pub const LIGHT_SUN: IconRef = IconRef::from_static("cell/resources/light-sun");
     pub const MATERIAL: IconRef = IconRef::from_static("cell/resources/material");
+    pub const MESH_BOX: IconRef = IconRef::from_static("cell/resources/mesh-box");
+    pub const MESH_CONE: IconRef = IconRef::from_static("cell/resources/mesh-cone");
+    pub const MESH_CYLINDER: IconRef = IconRef::from_static("cell/resources/mesh-cylinder");
+    pub const MESH_DISK: IconRef = IconRef::from_static("cell/resources/mesh-disk");
+    pub const MESH_GRID: IconRef = IconRef::from_static("cell/resources/mesh-grid");
+    pub const MESH_PARAMETRIC: IconRef = IconRef::from_static("cell/resources/mesh-parametric");
+    pub const MESH_PLANE: IconRef = IconRef::from_static("cell/resources/mesh-plane");
+    pub const MESH_TORUS: IconRef = IconRef::from_static("cell/resources/mesh-torus");
+    pub const MESH_UV_SPHERE: IconRef = IconRef::from_static("cell/resources/mesh-uv-sphere");
     pub const MODEL: IconRef = IconRef::from_static("cell/resources/model");
     pub const PREFAB: IconRef = IconRef::from_static("cell/resources/prefab");
     pub const PROJECT_BOOK: IconRef = IconRef::from_static("cell/resources/project-book");
@@ -725,6 +740,22 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/component.svg" => {
                 include_bytes!("../packs/cell/assets/resources/component.svg")
             }
+            // sha256: 9b3abafa07c03cc7bd5ae0480f64df6e44194e2faf3ef01c9049e4614ec2f8e6
+            "assets/resources/curve-bezier-circle.svg" => {
+                include_bytes!("../packs/cell/assets/resources/curve-bezier-circle.svg")
+            }
+            // sha256: 8ebf277aaec7f5b18511477ec9e220d668ab382c774ee0157fecc4b4a78e75ab
+            "assets/resources/curve-bezier.svg" => {
+                include_bytes!("../packs/cell/assets/resources/curve-bezier.svg")
+            }
+            // sha256: 3f228972b5f48cec7ed5b60d85d746bc4ecb89fa29fa6d39672e4c64a1101a15
+            "assets/resources/curve-nurbs-circle.svg" => {
+                include_bytes!("../packs/cell/assets/resources/curve-nurbs-circle.svg")
+            }
+            // sha256: 8966934e9f1c792fee87b58e23093b73a23b47d0fe9202a8b5ad33790ca5bdc2
+            "assets/resources/curve-nurbs.svg" => {
+                include_bytes!("../packs/cell/assets/resources/curve-nurbs.svg")
+            }
             // sha256: 3ac35ae3eb58c12ae7365edbb1e66781ee54eede5986353cc7282c2309a2067c
             "assets/resources/light-area.svg" => {
                 include_bytes!("../packs/cell/assets/resources/light-area.svg")
@@ -748,6 +779,42 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: dfd97bf6cb1c5a3bceaf955aa2ba505bb1400266be733a1da94d384da0ab88f1
             "assets/resources/material.svg" => {
                 include_bytes!("../packs/cell/assets/resources/material.svg")
+            }
+            // sha256: 0cd4627ba087ef39df212349e5310b12b6deb7b4567b83d9c635fd4b102958f9
+            "assets/resources/mesh-box.svg" => {
+                include_bytes!("../packs/cell/assets/resources/mesh-box.svg")
+            }
+            // sha256: 8bcbaae36b9f8d62433755a1d951a57ac2e9dfe7881a0f1ebd7606a46dce3007
+            "assets/resources/mesh-cone.svg" => {
+                include_bytes!("../packs/cell/assets/resources/mesh-cone.svg")
+            }
+            // sha256: 40c94c8d835296a0729aa1c09dfb7dd89272650b9dd5b28b7ad2f47fdce23515
+            "assets/resources/mesh-cylinder.svg" => {
+                include_bytes!("../packs/cell/assets/resources/mesh-cylinder.svg")
+            }
+            // sha256: dad66c70a5cb889f740a9441f4ff5357461e5e2d58971feaf474aa222c16d7b1
+            "assets/resources/mesh-disk.svg" => {
+                include_bytes!("../packs/cell/assets/resources/mesh-disk.svg")
+            }
+            // sha256: 1b950e556c8c59244b7956a82937f86cc3080ce2c915be22d6d9b660f42a96f2
+            "assets/resources/mesh-grid.svg" => {
+                include_bytes!("../packs/cell/assets/resources/mesh-grid.svg")
+            }
+            // sha256: 3b9e98b3bd3645a01572aa7c935a1b421935e80ec90e3aa0c607cc24fb932fb9
+            "assets/resources/mesh-parametric.svg" => {
+                include_bytes!("../packs/cell/assets/resources/mesh-parametric.svg")
+            }
+            // sha256: f83612bb95cb05253b4a50d0bf74ecc46c9c8f4936ef403f756dcc75a8672ac9
+            "assets/resources/mesh-plane.svg" => {
+                include_bytes!("../packs/cell/assets/resources/mesh-plane.svg")
+            }
+            // sha256: 357f192040bf150fdfb375e1021df50ba4a62d23585fc491effa09885ac9ad5b
+            "assets/resources/mesh-torus.svg" => {
+                include_bytes!("../packs/cell/assets/resources/mesh-torus.svg")
+            }
+            // sha256: 95ae41550c2860667bbd6730641e2aa7ca07581d53aa8f2a569bf908a84c8c11
+            "assets/resources/mesh-uv-sphere.svg" => {
+                include_bytes!("../packs/cell/assets/resources/mesh-uv-sphere.svg")
             }
             // sha256: c0961435eb28d388c0c68dc465e68cf8292b05ee72600c1a33a90df909faee19
             "assets/resources/model.svg" => {
@@ -825,6 +892,22 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/variants/16/component.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/component.svg")
             }
+            // sha256: 29f0392d0f1916ac31cd24d1249dbfc8e1858927eb4839fb53ce51cd2f9ce4c9
+            "assets/resources/variants/16/curve-bezier-circle.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/curve-bezier-circle.svg")
+            }
+            // sha256: f87415c140fbe3aad6d74f07293ec24d27fe02ef49609e3e286a18c68679e874
+            "assets/resources/variants/16/curve-bezier.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/curve-bezier.svg")
+            }
+            // sha256: 266cb7ce0ba2467a563dbdfbf66d56606254fd06450cfdc48e0505f359364cc6
+            "assets/resources/variants/16/curve-nurbs-circle.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/curve-nurbs-circle.svg")
+            }
+            // sha256: 042c759a0474dcc5195dfb4ccfea13299aaab2ca01074bd6168bb8400bbb8515
+            "assets/resources/variants/16/curve-nurbs.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/curve-nurbs.svg")
+            }
             // sha256: bf2df58dc832bd4655bd23972f8b6110e2bddc6e4aec13a8404c8486e5e17cbb
             "assets/resources/variants/16/light-area.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/light-area.svg")
@@ -848,6 +931,42 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 7be9840bac3e68410a1e40a97e22bb08cfc93f1a800c18b3f864a2f55f2e447e
             "assets/resources/variants/16/material.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/material.svg")
+            }
+            // sha256: c0df4dae8721a57c15e886ce79cbbe88c459611702840188d5afa4a1848160a6
+            "assets/resources/variants/16/mesh-box.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/mesh-box.svg")
+            }
+            // sha256: 69115defb14e75225d28e6bfcf69d85fdea83a94539b4e9e00224417057ea422
+            "assets/resources/variants/16/mesh-cone.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/mesh-cone.svg")
+            }
+            // sha256: 311dfc82d2a4272829b75ee297cea3c530ea758e582d8f0490adf230b70a58e2
+            "assets/resources/variants/16/mesh-cylinder.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/mesh-cylinder.svg")
+            }
+            // sha256: 59b5c184852487ff31b36e45c73323d3aa38dfac6bb2e18a5d62f2031559a419
+            "assets/resources/variants/16/mesh-disk.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/mesh-disk.svg")
+            }
+            // sha256: d152c424cb407a49596fcfff9d7d77386f874957dc8c11ea56898cce10423fc7
+            "assets/resources/variants/16/mesh-grid.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/mesh-grid.svg")
+            }
+            // sha256: 9cfc7dac47ce8e09c2811998f5229d8da3b519e8a9d45778781690f0e2546afe
+            "assets/resources/variants/16/mesh-parametric.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/mesh-parametric.svg")
+            }
+            // sha256: c66a59e920bd691caa2f084669471fb7c3bc7c5ce110af532a12e4d72e397a0b
+            "assets/resources/variants/16/mesh-plane.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/mesh-plane.svg")
+            }
+            // sha256: e6f876104fa6b8684f5fb32b8098e9972cd35c0fab8a2c32b8bb999cb337c098
+            "assets/resources/variants/16/mesh-torus.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/mesh-torus.svg")
+            }
+            // sha256: 7c8e9e5c9281cbee4129d353abe6e4f4bbf419475c444ef4857a9683b4c038f6
+            "assets/resources/variants/16/mesh-uv-sphere.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/mesh-uv-sphere.svg")
             }
             // sha256: 8db75cfcac481b8c51cf2a3606c5ec8bafd7d8e714a28f31d99d786aacf43053
             "assets/resources/variants/16/model.svg" => {

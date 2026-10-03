@@ -1613,6 +1613,91 @@ impl EditorDocuments {
             None
         }
     }
+    pub fn scene_visual_component(
+        &self,
+    ) -> Option<(
+        cell_3d::document::SceneComponentId,
+        cell_3d::document::SceneComponentKind,
+    )> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
+            preview.interaction.visual_component_edit()
+        } else {
+            None
+        }
+    }
+    pub fn scene_curve_control_point(
+        &self,
+    ) -> Option<(
+        cell_3d::document::SceneComponentId,
+        cell_3d::parametric::CurvePointId,
+    )> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
+            preview.interaction.selected_curve_control_point()
+        } else {
+            None
+        }
+    }
+    pub fn scene_curve_control_mode(&self) -> Option<cell_3d::document::SceneComponentId> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
+            preview.interaction.curve_control_mode()
+        } else {
+            None
+        }
+    }
+    pub fn set_scene_curve_control_mode(
+        &mut self,
+        component: cell_3d::document::SceneComponentId,
+        enabled: bool,
+    ) {
+        if let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        {
+            if let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface {
+                preview
+                    .interaction
+                    .set_curve_control_mode(component, enabled);
+            }
+        }
+    }
+    pub fn escape_scene_curve_controls(&mut self) {
+        if let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        {
+            if let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface {
+                preview.interaction.escape_curve_controls();
+                preview.orbit.cancel_pan_inertia();
+            }
+        }
+    }
+    pub fn select_scene_curve_control_point(
+        &mut self,
+        selected: Option<(
+            cell_3d::document::SceneComponentId,
+            cell_3d::parametric::CurvePointId,
+        )>,
+    ) {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return;
+        };
+        if let (Surface::Scene(SceneDocumentView { preview, .. }), Some((component, point))) =
+            (&mut record.surface, selected)
+        {
+            preview
+                .interaction
+                .select_curve_control_point(component, point);
+        }
+    }
     pub fn discard_submitted_edits(&mut self) {
         for record in self.records.values_mut() {
             if let Some(spatial) = &record.spatial {
@@ -1673,6 +1758,10 @@ impl EditorDocuments {
                     None
                 };
                 preview.interaction.configure_frame(owner, busy);
+                preview.interaction.configure_readonly_curve_view(
+                    current.filter(|_| !blocked && !controller.scene_write_access() && !busy),
+                    controller.scene_selected_entity(),
+                );
                 let bounds = ui
                     .runtime()
                     .scene()
@@ -1709,7 +1798,43 @@ impl EditorDocuments {
                             }
                             outcome
                         }
-                        Ok(_) => ProjectControllerOutcome::default(),
+                        Ok(_) => {
+                            if let Some((lease, component, kind)) =
+                                preview.interaction.take_parameter_commit()
+                            {
+                                if preview.interaction.owner != Some(lease) {
+                                    preview.interaction.reject_submission();
+                                    return Some(crate::scene_ui::status(
+                                        "参数手柄目标已变化，修改未提交",
+                                    ));
+                                }
+                                let request = if let Some(mesh) =
+                                    cell_3d::parametric::ParametricMesh::from_component(&kind)
+                                {
+                                    scene_editor::SceneEditRequest::SetParametricMesh {
+                                        component,
+                                        mesh,
+                                    }
+                                } else if let Some(curve) =
+                                    cell_3d::parametric::ParametricCurve::from_component(&kind)
+                                {
+                                    scene_editor::SceneEditRequest::SetCurve { component, curve }
+                                } else {
+                                    preview.interaction.reject_submission();
+                                    return Some(crate::scene_ui::status("此组件没有参数手柄"));
+                                };
+                                let outcome =
+                                    controller.scene_submit_edit(request, "修改几何参数", false);
+                                if outcome.error_code.is_some()
+                                    || !controller.has_pending_operation()
+                                {
+                                    preview.interaction.reject_submission();
+                                }
+                                outcome
+                            } else {
+                                ProjectControllerOutcome::default()
+                            }
+                        }
                         Err(error) => crate::scene_ui::status(error),
                     });
                 }
@@ -1744,6 +1869,22 @@ impl EditorDocuments {
             .interaction
             .test_axis_point()
             .expect("visible X handle")
+    }
+    #[cfg(test)]
+    pub(crate) fn prepare_parameter_handle_for_test(
+        &mut self,
+        ui: &DeclarativeUi,
+        handle: scene_editor_frontend::parametric_gizmo::ParameterHandle,
+    ) -> Vec2 {
+        self.prepare_gizmo_for_test(ui);
+        let record = self.records.get(self.active.as_ref().unwrap()).unwrap();
+        let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface else {
+            panic!("Scene");
+        };
+        preview
+            .interaction
+            .test_parameter_handle_point(handle)
+            .expect("visible parameter handle")
     }
     #[cfg(test)]
     pub(crate) fn prepare_gizmo_handle_for_test(

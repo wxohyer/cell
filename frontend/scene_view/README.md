@@ -60,3 +60,17 @@ old targets cannot be reactivated. Frozen author components and `local_to_entity
 remain unchanged.
 
 GUI Host 可为显式 Animator 时钟的特效启用首次呈现门控：仅相关 Animator 在首个完整机械/特效 GPU 帧提交前保留相位，Scene 时钟及无关动画继续。提交就绪后按之后的 elapsed 推进，不补跳等待时间；无窗口 Host 默认不启用。停止/Owner 退役释放该运行状态，不写作者正文。
+
+## 参数化作者预览
+
+Mesh/Curve 参数候选通过 `ParametricPreparation` 构造临时的不可变 Scene 快照，
+保持作者、Project revision 与历史不变。Native 的大候选只运行一个可取消后台 worker；
+更新请求合并到最后值，旧代次结果被丢弃。小候选在预估计算预算内立即准备。
+视图用 `gpu_frame_demand().cpu_preparation_pending` 继续轮询；GPU 提交成功后才同时更新
+呈现几何、源快照与 picker，等待期间保留上次图像。隐藏视图取消未完成准备。
+浏览器的本轮单批准备上限为65536渲染顶点、131072三角形、4096采样线段及6MiB派生数据；超限提供明确诊断，
+当前实现不把未计算的大候选显示为成功预览。
+
+Line 使用世界定位、近裁剪和固定逻辑像素宽度，正常深度测试，编辑与运行共用 renderer；
+其屏幕距离 picker 与渲染共用裁剪投影，闭合缝也参与拾取。选择高亮只改变编辑颜色。
+Tube 和八种 Mesh 进入正式 PBR 几何缓存；源身份明确区分 Model 与 Generated。

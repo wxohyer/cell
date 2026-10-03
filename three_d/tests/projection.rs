@@ -154,6 +154,7 @@ impl PrefabFixture {
                 }),
             )]),
             gaussians: BTreeMap::new(),
+            generated: BTreeMap::new(),
         };
         Self {
             scene,
@@ -712,11 +713,14 @@ fn one_thousand_model_instances_share_one_primitive_and_stable_draw_identity() {
             .len(),
         1000
     );
-    assert!(projection.draws.iter().all(|draw| draw.geometry
-        == PrimitiveKey {
-            model: f.model,
-            primitive: local("primitive:surface")
-        }));
+    assert!(projection.draws.iter().all(|draw| {
+        draw.geometry
+            == PrimitiveKey {
+                model: f.model,
+                primitive: local("primitive:surface"),
+            }
+            .into()
+    }));
     assert!(
         projection
             .draws

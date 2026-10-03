@@ -1,0 +1,412 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 32s
+     Running unittests src/lib.rs (target/debug/deps/cell_3d-c56116e25469292f)
+
+running 83 tests
+test animation::tests::step_linear_and_cubic_channels_sample_at_shared_clip_time ... ok
+test animation::tests::linear_rotation_uses_spherical_speed_and_equivalent_hemispheres ... ok
+test animation::tests::playback_loop_once_seek_pause_and_step_are_instance_local ... ok
+test animation::tests::step_and_cubic_rotation_preserve_authored_interpolation ... ok
+test document::behavior_format_tests::future_scene_format_cannot_be_rewritten_by_this_writer ... ok
+test asset::validated::blob_proof_tests::proof_retains_original_allocation_and_cannot_follow_make_mut ... ok
+test asset::validated::blob_proof_tests::proof_rejects_wrong_digest_and_cannot_match_a_replacement_allocation ... ok
+test document::behavior_format_tests::prefab_behavior_upgrade_has_one_owner_and_matching_inner_version ... ok
+test animation::tests::engine_intake_compression_sign_change_remains_continuous_without_rewriting_keys ... ok
+test asset::validated::blob_proof_tests::same_content_proof_does_not_skip_new_descriptor_typed_bounds ... ok
+test document::scene::tests::invalid_cycles_and_non_normalized_rotations_are_rejected ... ok
+test document::scene::tests::spot_angles_area_size_and_camera_clipping_reject_invalid_author_data ... ok
+test document::behavior_format_tests::behavior_upgrade_preserves_author_hierarchy_and_previous_schema_chain ... ok
+test document::scene::tests::hierarchy_components_and_prefab_ids_are_stable ... ok
+test document::scene::tests::gaussian_instances_require_v5_and_migrate_without_changing_existing_identity ... ok
+test effects::tests::cusp_between_path_lut_samples_is_rejected ... ok
+test effects::tests::emitter_transform_and_anchor_are_both_applied ... ok
+test effects::tests::fractional_rate_birth_and_death_are_half_open ... ok
+test document::scene::tests::versioned_light_and_camera_roundtrip_and_main_camera_lifecycle ... ok
+test effects::tests::invalid_ranges_refs_paths_and_budget_rejected ... ok
+test effects::tests::flipbook_uses_age_not_global_time_and_validates_padding ... ok
+test effects::tests::candidate_roundtrip_and_committed_alias_gate ... ok
+test document::behavior_format_tests::reuse_upgrade_has_explicit_slot_and_old_six_save_stays_byte_stable ... ok
+test document::behavior_format_tests::reuse_codec_rejects_cross_version_fields_even_when_null_and_shared_has_no_body ... ok
+test effects::tests::parser_rejects_unknown_duplicate_and_nested_fields ... ok
+test effects::tests::random_test_vector_stable ... ok
+test effects::tests::once_rejects_truncated_lifetime_and_does_not_wrap_negative ... ok
+test effects::tests::periodic_boundary_has_canonical_smoke_tail ... ok
+test gaussian::tests::affine_instance_bakes_center_and_full_covariance ... ok
+test gaussian::tests::covariance_rotates_anisotropy_and_bounds_include_three_sigma ... ok
+test effects::tests::surface_phase_scale_and_uv_time_are_evaluated ... ok
+test gaussian::tests::sh_is_view_dependent_and_invalid_values_fail ... ok
+test effects::tests::schema_is_versioned_and_strict ... ok
+test mechanical::tests::four_strokes_share_one_720_degree_clock_and_keep_the_rod_constraint ... ok
+test gaussian::tests::fingerprint_tracks_validated_content_and_sh_degree ... ok
+test mechanical::tests::teaching_time_loops_without_author_state_and_rejects_invalid_inputs ... ok
+test effects::tests::stable_resource_bind_reference_discovery_and_copy ... ok
+test parametric::tests::asymmetric_dimensions_preserve_axes_including_large_aspect_ratios ... ok
+test parametric::tests::cancellation_retires_partial_generation_before_final_result ... ok
+test parametric::tests::closure_endpoints_unweld_without_geometry_change ... ok
+test parametric::tests::closure_requires_geometrically_distinct_bezier_anchors ... ok
+test parametric::tests::default_generation_latency_sample ... ignored, manual CPU latency sample
+test parametric::tests::maximal_grid_generation_latency_sample ... ignored, manual maximal grid CPU latency sample
+test parametric::tests::duplicate_cross_component_point_ids_rejected ... ok
+test parametric::tests::material_trs_and_persistent_ids_do_not_affect_geometry_fingerprint ... ok
+test parametric::tests::metadata_validation_is_not_a_derived_geometry_proof ... ok
+test parametric::tests::all_mesh_defaults_have_expected_topology_and_ccw ... ok
+test parametric::tests::nurbs_circle_exact_bezier_circle_approximates ... ok
+test parametric::tests::nurbs_weight_changes_geometry_and_illegal_knots_are_rejected ... ok
+test effects::tests::maximal_single_burst_is_accepted_and_bounded ... ok
+test parametric::tests::same_degree_does_not_rebuild_circle_knots_and_negative_zero_is_canonical ... ok
+test parametric::tests::tube_diagnoses_zero_tangents_instead_of_emitting_nan ... ok
+test parametric::tests::mirrored_aligned_handle_solver_has_no_implicit_state ... ok
+test picking::tests::failed_replacement_preserves_previous_cache_and_index ... ok
+test picking::tests::geometry_budget_includes_triangle_bvh_before_construction ... ok
+test picking::tests::invalid_refit_preserves_all_previous_bounds ... ok
+test picking::tests::nearest_hit_sorts_overlapping_objects_and_respects_backface ... ok
+test picking::tests::primitive_bvh_splits_large_triangle_sets ... ok
+test parametric::tests::allocation_estimates_cover_the_final_shared_storage ... ok
+test parametric::tests::editable_circle_retains_exact_shape_and_identity ... ok
+test picking::tests::retaining_empty_projection_releases_cache_without_pick ... ok
+test picking::tests::replacement_revisions_release_obsolete_primitives ... ok
+test picking::tests::screen_ray_and_nearest_triangle_are_stable ... ok
+test picking::tests::revision_undo_redo_keeps_only_current_geometry ... ok
+test picking::tests::scene_bvh_splits_large_draw_sets_before_triangle_tests ... ok
+test picking::tests::shared_primitive_is_charged_once_per_projection ... ok
+test picking::tests::uninvertible_candidate_and_refit_fail_before_retiring_previous_geometry ... ok
+test picking::tests::zero_scale_draws_are_hidden_and_can_reappear ... ok
+test runtime::animation_state::tests::pause_resume_and_speed_integrate_future_elapsed_only ... ok
+test runtime::animation_state::tests::endpoint_loop_and_seek_do_not_silently_clamp_or_jump ... ok
+test runtime::animation_state::tests::same_clip_play_restarts_and_failed_switch_retains_configuration ... ok
+test runtime::tests::non_integer_clip_holds_last_frame_until_elapsed_end ... ok
+test runtime::tests::pause_preserves_fraction_and_step_is_strict ... ok
+test runtime::tests::second_cycle_uses_local_step_grid ... ok
+test runtime::tests::repeated_grid_steps_do_not_stick_due_to_float_roundoff ... ok
+test runtime::tests::stalls_advance_full_time ... ok
+test skinning::tests::cpu_skinning_blends_four_influences_and_rejects_invalid_weights ... ok
+test skinning::tests::skeleton_keeps_joint_order_and_rejects_cycles_or_mismatched_inverse_bind ... ok
+test parametric::tests::tube_normals_and_caps_are_valid_for_all_defaults ... ok
+test effects::tests::maximal_continuous_rate_is_bounded_at_death_boundary ... ok
+test parametric::tests::schemas_roundtrip_all_presets_and_reject_old_writer ... ok
+test effects::tests::random_access_is_independent_of_frame_history ... ok
+test parametric::tests::invalid_products_and_float_collapse_rejected ... ok
+
+test result: ok. 81 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/asset_contract.rs (target/debug/deps/asset_contract-b5fb2caf3f09e465)
+
+running 14 tests
+test material_usage_and_model_ranges_are_explicit ... ok
+test model_nodes_can_be_hidden_by_zero_scale_without_relaxing_scene_author_transforms ... ok
+test manifest_requires_exact_roles_lengths_and_digests ... ok
+test texture_mip_coverage_dimensions_and_budget_are_checked ... ok
+test stable_identity_survives_reordering_and_rejects_missing_or_reused_ids ... ok
+test all_spans_on_shared_role_are_validated_without_loading_a_whole_mesh ... ok
+test indexed_blob_validation_checks_other_primitives_sharing_the_role ... ok
+test typed_bindings_remap_only_known_assets_and_preserve_external_pins ... ok
+test validated_document_retains_manifest_digest_and_typed_content_checks ... ok
+test typed_layout_rejects_overflow_alignment_and_bad_indices ... ok
+test resource_import_drafts_read_compact_and_emit_stable_pretty_json ... ok
+test canonical_v1_fixtures_roundtrip_and_validate_real_blocks ... ok
+test unknown_semantics_are_rejected_at_every_nested_boundary ... ok
+test animation_descriptors_can_exceed_one_mib_but_other_assets_keep_their_limit ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/decode.rs (target/debug/deps/decode-38247bc8c5f2d5a8)
+
+running 11 tests
+test texture_single_mip_rejects_missing_wrong_length_and_digest_without_other_mip_reads ... ok
+test texture_mips_decode_every_chunk_once_with_exact_rgba_order_and_cumulative_budget ... ok
+test texture_single_mip_budget_level_and_metadata_are_checked_before_reads ... ok
+test texture_single_mip_reads_only_its_roles_once_and_matches_all_mip_decode ... ok
+test texture_bad_bytes_and_invalid_mip_or_chunk_layout_reject_without_partial_results ... ok
+test primitive_budget_and_unknown_identity_reject_before_any_block_is_requested ... ok
+test primitive_decode_preserves_split_order_offsets_little_endian_and_all_attributes ... ok
+test missing_truncated_oversized_and_digest_mismatched_blocks_cannot_decode ... ok
+test canonical_minimal_fixture_decodes_without_inventing_optional_attributes ... ok
+test validated_batch_preserves_output_budget_identity_and_digest_checks ... ok
+test valid_digests_do_not_bypass_index_finite_bounds_or_attribute_validation ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/document_contract.rs (target/debug/deps/document_contract-d207a76ed62d243e)
+
+running 3 tests
+test prefab_errors_remain_pure_and_distinguish_invalid_from_unsupported ... ok
+test prefab_v1_bytes_and_derived_identity_are_preserved ... ok
+test scene_v1_bytes_and_identity_are_preserved ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/import_record.rs (target/debug/deps/import_record-038b3ff462d25d8d)
+
+running 16 tests
+test snapshot_fingerprint_is_order_independent_and_rejects_duplicate_paths ... ok
+test selected_scene_must_exist_in_the_exact_snapshot_sidecar ... ok
+test resolution_rejects_missing_unused_and_unpinned_candidate_bindings ... ok
+test one_asset_cannot_mix_baseline_revisions_across_local_mappings ... ok
+test source_files_and_outcomes_must_use_the_recipe_sidecar_namespace_and_identities ... ok
+test derived_sources_do_not_inflate_inputs_but_all_retained_bytes_obey_output_statistics ... ok
+test chunk_spans_block_manifests_and_payload_digests_are_verified ... ok
+test a_retained_file_cannot_borrow_another_valid_sidecar_identity ... ok
+test source_snapshot_and_dependency_manifests_cannot_disagree ... ok
+test v2_generated_prefab_outcome_cannot_claim_lossy_fidelity ... ok
+test v2_root_targets_must_be_distinct_assets_and_have_pinned_baselines ... ok
+test maximum_source_path_and_its_file_locator_survive_record_encoding ... ok
+test v2_requires_the_selected_scene_model_and_generated_prefab_outcomes ... ok
+test wire_records_reject_unknown_fields_schemas_and_oversized_descriptors ... ok
+test draft_and_record_round_trip_preserve_the_non_default_scene_and_pinned_baseline ... ok
+test v2_records_pin_distinct_model_and_generated_prefab_without_changing_v1_records ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/material_binding_projection.rs (target/debug/deps/material_binding_projection-f67bb2162c2cd114)
+
+running 7 tests
+test direct_renderer_override_none_and_inheritance_are_component_local_and_share_geometry ... ok
+test slot_primitive_and_binding_order_do_not_change_resolved_materials_or_draw_identity ... ok
+test definition_and_single_instance_bindings_follow_full_identity_and_precedence ... ok
+test direct_binding_target_is_checked_for_inactive_and_drawless_renderers ... ok
+test removing_an_instance_record_restores_definition_while_explicit_none_masks_it ... ok
+test definition_renderer_target_is_validated_even_without_an_instance_override_or_draws ... ok
+test prefab_binding_rejects_missing_or_foreign_members_before_inactive_or_drawless_filtering ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/material_bindings.rs (target/debug/deps/material_bindings-264c85e7e6720aa7)
+
+running 10 tests
+test foreign_model_or_definition_is_rejected_even_for_explicit_none ... ok
+test duplicate_targets_are_rejected_independently_of_material_value ... ok
+test prefab_versions_must_match_and_migration_preserves_all_definition_ids ... ok
+test prefab_with_positional_materials_cannot_be_guessed_into_v2 ... ok
+test v2_rejects_legacy_mesh_skinned_and_prefab_values_without_mutating_v1 ... ok
+test empty_scene_migration_changes_only_version_and_repeating_is_noop ... ok
+test definition_component_identity_keeps_equal_slot_names_distinct ... ok
+test v1_defaults_and_fixed_bytes_stay_unchanged_and_empty_fields_are_omitted ... ok
+test v1_rejects_each_new_binding_field_even_when_the_value_is_explicit_none ... ok
+test material_inheritance_explicit_none_floating_and_pin_survive_json_roundtrip ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/model_projection.rs (target/debug/deps/model_projection-2082134786ef3e6f)
+
+running 7 tests
+test standalone_geometry_free_hierarchy_has_no_bounds_or_draws ... ok
+test standalone_hierarchy_preserves_shear_negative_scale_and_all_bounds_corners ... ok
+test standalone_node_draw_and_depth_limits_are_inclusive_and_independent_of_scene_limits ... ok
+test standalone_invalid_models_and_overflowed_worlds_never_produce_a_projection ... ok
+test standalone_skinned_model_keeps_mesh_local_rest_palette_and_source_bytes ... ok
+test standalone_identity_and_material_pins_survive_reordering_without_changing_source ... ok
+test standalone_cancellation_preserves_input_and_allows_a_complete_retry ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/parametric_projection.rs (target/debug/deps/parametric_projection-f78a27d7863104a4)
+
+running 3 tests
+test lines_pick_in_screen_pixels_and_circle_closure_is_visible_and_not_synthetic_model ... ok
+test transform_and_surface_reuse_immutable_generator_results_and_inactivity_removes_outputs ... ok
+test twelve_presets_project_without_any_model_resource_and_clear_cache_rebuilds ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/physical_lights.rs (target/debug/deps/physical_lights-38613cd91348b1e5)
+
+running 12 tests
+test physical_values_reject_non_finite_negative_and_invalid_color_or_range ... ok
+test serialized_physical_units_cannot_be_silently_swapped_or_ignored ... ok
+test model_light_ids_share_the_model_namespace_and_bindings_require_exact_members ... ok
+test model_light_budget_is_checked_without_truncating_the_source_definitions ... ok
+test runtime_upgrade_cannot_guess_legacy_materials_or_repair_mismatched_prefab_versions ... ok
+test fixed_v1_model_and_legacy_light_keep_their_schema_and_identities ... ok
+test spot_publishes_as_model_v4_and_old_model_versions_reject_it ... ok
+test model_v2_roundtrip_and_array_reordering_preserve_light_identity ... ok
+test punctual_components_require_scene_v3_and_keep_validation_on_reopen ... ok
+test runtime_scene_upgrade_preserves_legacy_units_ids_and_v2_bindings ... ok
+test runtime_prefab_upgrade_preserves_definition_identity_and_legacy_light_values ... ok
+test v1_cannot_smuggle_lighting_and_v2_cannot_omit_its_extension ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/prefab_import.rs (target/debug/deps/prefab_import-e0bbb352e5b99129)
+
+running 6 tests
+test model_binding_requires_exactly_one_unpinned_nonself_target ... ok
+test codec_rejects_malformed_unknown_and_oversized_input_with_distinct_errors ... ok
+test names_are_bounded_by_utf8_bytes_and_reject_blank_or_control_characters ... ok
+test generated_identities_depend_on_prefab_namespace_and_survive_name_or_model_changes ... ok
+test animated_v2_resolves_ordered_clip_bindings_to_root_animator ... ok
+test draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/projection.rs (target/debug/deps/projection-806aa392fa4c0814)
+
+running 22 tests
+test effect_anchor_samples_non_mesh_ancestors_without_frame_history ... ok
+test finite_local_transforms_and_bounds_cannot_publish_overflowed_world_values ... ok
+test inactive_renderers_still_bound_distinct_model_caches_and_count_shared_expansion ... ok
+test model_depth_includes_already_cached_parents_regardless_of_array_order ... ok
+test missing_mismatched_and_nested_resources_are_never_silently_skipped ... ok
+test cancellation_before_and_during_projection_preserves_author_input_and_allows_retry ... ok
+test legacy_material_lists_skinned_renderers_and_prefab_overrides_are_explicit_errors ... ok
+test invalid_stable_slots_never_silently_render_as_inherited_materials ... ok
+test document_expansion_draw_and_name_budgets_have_inclusive_boundaries ... ok
+test model_material_slots_resolve_by_local_id_and_preserve_exact_resource_pins ... ok
+test node_animation_overlay_rebuilds_model_worlds_without_mutating_author_projection ... ok
+test runtime_transform_and_active_apply_to_gaussians_punctual_lights_and_geometry_together ... ok
+test prefab_definition_root_transform_does_not_move_authored_children_of_placement ... ok
+test runtime_prefab_local_transform_active_and_target_validation_are_instance_scoped ... ok
+test runtime_empty_overrides_equal_static_and_parent_active_filters_whole_subtree ... ok
+test scene_hierarchy_preserves_shear_and_transformed_bounds ... ok
+test scene_and_model_preview_agree_through_engine_rotation_sign_boundary ... ok
+test prefab_expansion_has_stable_derived_ids_and_never_copies_author_entities ... ok
+test targeted_effect_clock_never_animates_a_second_instance_of_the_same_model ... ok
+test zero_scale_rest_node_can_be_revealed_by_scene_animation ... ok
+test prefab_markers_require_exact_pairs_root_mapping_and_unique_instance_identity ... ok
+test one_thousand_model_instances_share_one_primitive_and_stable_draw_identity ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/provenance.rs (target/debug/deps/provenance-498e5cb73a5395ec)
+
+running 13 tests
+test count_and_utf8_text_budgets_include_repeated_metadata ... ok
+test declared_and_actual_import_budgets_cannot_override_the_trusted_ceiling ... ok
+test dependency_byte_totals_use_checked_arithmetic_without_allocating_payloads ... ok
+test duplicate_sources_and_targets_cannot_alias_across_versions ... ok
+test source_identity_requires_an_explicit_persistent_or_sidecar_contract ... ok
+test source_map_v1_bytes_and_persistent_identities_round_trip ... ok
+test import_report_reads_compact_and_emits_stable_pretty_json ... ok
+test non_exact_reports_preserve_explicit_losses_warnings_and_required_actions ... ok
+test public_codec_bounds_untrusted_records_before_parsing ... ok
+test retained_source_can_have_no_converted_target_without_claiming_an_output_asset ... ok
+test report_uniqueness_and_statistics_are_checked_against_records ... ok
+test unsupported_schemas_and_unknown_fields_are_never_silently_dropped ... ok
+test pretty_source_map_bytes_keep_the_original_descriptor_budget ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/validated_decode_bench.rs (target/debug/deps/validated_decode_bench-3cf0ff7a7ade72db)
+
+running 1 test
+test real_model_checked_batch_cpu_timings ... ignored, requires CELL_BENCH_MODEL and CELL_BENCH_OBJECTS paths to an existing local model
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/math-11dc6e3f68b700e8)
+
+running 86 tests
+test algorithm::boolean2d::geometry::tests::disjoint_collinear_segments_do_not_intersect ... ok
+test algorithm::boolean2d::geometry::tests::collinear_segments_report_their_overlap_midpoint ... ok
+test algorithm::discrete::tests::sample_bezier_returns_requested_steps ... ok
+test algorithm::boolean2d::tests::union_of_disjoint_polygons_keeps_both ... ok
+test algorithm::boolean2d::tests::offset_square_outwards ... ok
+test algorithm::discrete::tests::sample_polyline_generates_points ... ok
+test algorithm::distance::tests::point_segment_distance_2d ... ok
+test algorithm::distance::tests::point_plane_distance ... ok
+test algorithm::distance::tests::segment_to_segment_distance_handles_both_degenerate ... ok
+test algorithm::distance::tests::segment_to_segment_distance_handles_degenerate_b ... ok
+test algorithm::distance::tests::segment_to_segment_distance_handles_degenerate_a ... ok
+test algorithm::distance::tests::segment_to_segment_distance_handles_skew ... ok
+test algorithm::intersect::tests::ray_plane_hits_forward_direction ... ok
+test algorithm::intersect::tests::segment_segment_intersection_detects_crossing ... ok
+test color::color32::tests::argb_roundtrip_and_conversions ... ok
+test color::color32::tests::color_macros_work_in_tests ... ok
+test color::color32::tests::parse_hex_literal_rejects_invalid_values ... ok
+test color::color32::tests::parse_hex_literal_variants ... ok
+test color::color32::tests::rgba_roundtrip ... ok
+test color::color32::tests::with_alpha_updates_alpha_channel ... ok
+test color::hsva::tests::additive_roundtrip ... ok
+test color::hsva::tests::hsva_roundtrip ... ok
+test color::hsva_gamma::tests::gamma_conversions_are_inverse ... ok
+test color::rgba::tests::additive_color_preserved ... ok
+test color::rgba::tests::roundtrip_between_color32_and_rgba ... ok
+test core::affine3d::tests::camera_relative_conversion_preserves_small_offsets_at_large_origins ... ok
+test core::affine3d::tests::hierarchy_composition_preserves_shear_and_order ... ok
+test core::affine3d::tests::reflection_and_nonfinite_gpu_projection_are_explicit ... ok
+test core::affine3d::tests::scale_rotation_translation_have_column_major_order ... ok
+test core::box2d::tests::aabb_from_points_computes_bounds ... ok
+test core::box2d::tests::contains_point_checks_range ... ok
+test core::box3d::tests::aabb_from_points_computes_bounds ... ok
+test core::inertia::tests::invalid_time_does_not_poison_the_velocity ... ok
+test core::inertia::tests::release_has_a_soft_frame_rate_independent_tail ... ok
+test core::mat3::tests::mat3_identity_mul_vec ... ok
+test core::mat3::tests::mat3_inverse_returns_identity ... ok
+test core::mat3::tests::mat3_pretty_string_matches_expected_layout ... ok
+test core::mat4::tests::inverse_distinguishes_small_pivots_singular_and_unrepresentable_results ... ok
+test core::mat4::tests::mat4_compose_decompose_roundtrip ... ok
+test core::mat4::tests::mat4_identity_transforms_point ... ok
+test core::mat4::tests::mat4_inverse_and_transform_trait ... ok
+test core::mat4::tests::mat4_inverse_rejects_non_finite_input ... ok
+test core::mat4::tests::mat4_look_at_rh_matches_reference ... ok
+test core::mat4::tests::mat4_look_to_rh_maps_camera_basis ... ok
+test core::mat4::tests::mat4_pretty_string_matches_expected_layout ... ok
+test core::mat4::tests::orthographic_depth_and_large_inverse_roundtrip ... ok
+test core::mat4::tests::perspective_rh_maps_depth_to_0_to_1_range ... ok
+test core::quaternion::tests::quat_axis_angle_rotation ... ok
+test core::quaternion::tests::quat_transform_trait_rotates_vector ... ok
+test core::quaternion::tests::quat_slerp_midpoint_is_between_inputs ... ok
+test core::quaternion::tests::quat_yaw_pitch_roll_matches_axis_angle ... ok
+test core::quaternion::tests::xyz_mixed_angles_match_composition_and_roundtrip_in_both_precisions ... ok
+test core::util::tests::degrees_and_radians_roundtrip ... ok
+test core::util::tests::ping_pong_stays_within_range ... ok
+test core::util::tests::smoothstep_matches_reference ... ok
+test core::vec2::tests::vec2_arithmetic ... ok
+test core::vec3::tests::vec3_cross_matches_expected ... ok
+test geometry::curve::bezier::tests::bezier_3d_support ... ok
+test geometry::curve::bezier::tests::bezier_tangent_is_derivative ... ok
+test geometry::curve::bezier::tests::bezier_point_matches_midpoint ... ok
+test geometry::curve::bspline::tests::bspline_derivative_matches_forward_difference ... ok
+test geometry::curve::bspline::tests::bspline_linear_matches_lerp ... ok
+test geometry::curve::catmull_rom::tests::catmull_rom_passes_through_middle_points ... ok
+test geometry::curve::catmull_rom::tests::catmull_rom_handles_coincident_control_points ... ok
+test geometry::curve::line2::tests::line2_direction_matches_known_result ... ok
+test geometry::curve::catmull_rom::tests::catmull_rom_tangent_matches_finite_difference ... ok
+test geometry::curve::line2::tests::line2_distance_to_point_matches_known_projection ... ok
+test geometry::curve::line2::tests::line2_length_matches_known_result ... ok
+test geometry::curve::line3::tests::line3_direction_matches_known_result ... ok
+test geometry::curve::line3::tests::line3_distance_to_point_matches_known_projection ... ok
+test geometry::curve::line3::tests::line3_length_matches_known_result ... ok
+test geometry::curve::polygon2d::tests::area_and_perimeter_of_square ... ok
+test geometry::curve::polygon2d::tests::bounding_box_matches_vertices ... ok
+test geometry::curve::polygon3d::tests::bounding_box_exists ... ok
+test geometry::curve::polygon3d::tests::triangle_area_matches_cross_product ... ok
+test geometry::curve::r#loop::tests::loop_closes_automatically ... ok
+test geometry::curve::rational_f64::tests::degree_three_weight_one_matches_bezier ... ok
+test geometry::curve::rational_f64::tests::invalid_knots_are_error_not_panic ... ok
+test geometry::curve::rational_f64::tests::weighted_quarter_circle_is_exact ... ok
+test path::tests::open_path_preserves_points ... ok
+test shape2d::corner_radii::tests::corner_radii_normalization_limits_pairs ... ok
+test path::tests::quadratic_path_contour_closed ... ok
+test shape2d::rounded_rect::tests::rounded_rect_path_handles_mixed_radii ... ok
+test shape2d::rect::tests::rect_construction ... ok
+test path::tests::invalid_numbers_and_command_budgets_fail_without_subdivision ... ok
+test path::tests::output_budget_is_shared_across_curves_and_contours ... ok
+
+test result: ok. 86 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/public_api.rs (target/debug/deps/public_api-1105544d9784504e)
+
+running 1 test
+test quaternion_composition_uses_the_mul_operator ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests cell_3d
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests math
+
+running 6 tests
+test math/src/color/color32.rs - color::color32::Color32::from_argb (line 38) ... ok
+test math/src/color/color32.rs - color::color32::Color32::from_hex_str (line 73) ... ok
+test math/src/color/macros.rs - color::macros::color_rgb (line 5) ... ok
+test math/src/color/macros.rs - color::macros::color_hex (line 53) ... ok
+test math/src/color/macros.rs - color::macros::color_rgba (line 30) ... ok
+test math/src/color/color32.rs - color::color32::Color32::from_hex_literal (line 94) ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

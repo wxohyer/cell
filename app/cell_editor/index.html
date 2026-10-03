@@ -12,6 +12,14 @@
     <link rel="apple-touch-icon" sizes="180x180" href="app-icons/apple-touch-icon.png" />
   <script>
     function showCellEditorStartupError(reason) {
+      const message = String(reason);
+      // Browser layout diagnostics defer a resize notification to a later frame.
+      // They do not mean WebAssembly or the graphics backend failed to start.
+      if (message === "ResizeObserver loop completed with undelivered notifications." ||
+          message === "ResizeObserver loop limit exceeded") {
+        console.warn(message);
+        return;
+      }
       document.body?.removeAttribute("data-eui-ready");
       if (document.getElementById("workbench-startup-error")) return;
       const splash = document.getElementById("workbench-startup-status");
@@ -23,7 +31,7 @@
       const panel = document.createElement("pre");
       panel.id = "workbench-startup-error";
       panel.className = "ce-splash-error";
-      panel.textContent = "Cell Editor Web initialization failed\n\n" + String(reason);
+      panel.textContent = "Cell Editor Web initialization failed\n\n" + message;
       document.body.appendChild(panel);
     }
     window.addEventListener("error", event => showCellEditorStartupError(event.error || event.message));

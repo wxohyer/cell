@@ -33,6 +33,25 @@ impl SceneResourceSnapshot {
             .values()
             .filter(|c| c.entity == entity)
         {
+            if let Some(surface) = crate::parametric_editing::surface(&component.kind) {
+                if rows.len() >= max_slots {
+                    return Err(error(Code::BudgetExceeded, "material slot budget exceeded"));
+                }
+                rows.push(SceneMaterialSlot {
+                    target: SceneMaterialTarget::Generated {
+                        entity,
+                        component: component.id,
+                    },
+                    label: format!(
+                        "{} · surface",
+                        crate::parametric_editing::label(&component.kind).unwrap()
+                    ),
+                    binding: resolve_material_inheritance(surface.material, None, None),
+                    value: surface
+                        .material
+                        .map_or(SceneMaterialValue::None, SceneMaterialValue::Material),
+                });
+            }
             match &component.kind {
                 SceneComponentKind::MeshRenderer {
                     model,

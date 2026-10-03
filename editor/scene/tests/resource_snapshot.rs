@@ -924,14 +924,17 @@ fn display_demand_adds_only_missing_texture_and_keeps_verified_geometry() {
         );
         let primitive = before.projection.draws[0].geometry.clone();
         let model = &before.resources.models[&f.model].document;
-        let geometry = before.prepared.primitive(&primitive, model).unwrap();
+        let geometry = before
+            .prepared
+            .primitive(primitive.model().expect("imported Model draw"), model)
+            .unwrap();
         assert!(plan.request_demand(ResourceDemand::FULL).unwrap());
         assert!(Arc::ptr_eq(
             &geometry,
             &plan
                 .snapshot()
                 .prepared
-                .primitive(&primitive, model)
+                .primitive(primitive.model().expect("imported Model draw"), model)
                 .unwrap()
         ));
         let mut objects = 0;
@@ -959,7 +962,7 @@ fn display_demand_adds_only_missing_texture_and_keeps_verified_geometry() {
             &plan
                 .snapshot()
                 .prepared
-                .primitive(&primitive, model)
+                .primitive(primitive.model().expect("imported Model draw"), model)
                 .unwrap()
         ));
         assert!(Arc::ptr_eq(

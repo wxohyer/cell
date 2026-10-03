@@ -169,6 +169,7 @@ impl CellEditor {
             return true;
         }
         let (request, label) = create_request(kind, None, lease.transform);
+        self.inspector_owner = InspectorOwner::Editor;
         let outcome = self
             .project_controller
             .scene_submit_edit(request, label, true);
@@ -182,6 +183,47 @@ pub(super) fn create_request(
     parent: Option<cell_3d::document::SceneEntityId>,
     transform: SceneTransform,
 ) -> (SceneEditRequest, &'static str) {
+    use cell_3d::parametric::{CurvePreset, ParametricMeshKind};
+    let mesh = match kind {
+        SceneCreateKind::Plane => Some(ParametricMeshKind::Plane),
+        SceneCreateKind::Cube => Some(ParametricMeshKind::Cube),
+        SceneCreateKind::Circle => Some(ParametricMeshKind::Circle),
+        SceneCreateKind::UvSphere => Some(ParametricMeshKind::UvSphere),
+        SceneCreateKind::Cylinder => Some(ParametricMeshKind::Cylinder),
+        SceneCreateKind::Cone => Some(ParametricMeshKind::Cone),
+        SceneCreateKind::Torus => Some(ParametricMeshKind::Torus),
+        SceneCreateKind::Grid => Some(ParametricMeshKind::Grid),
+        _ => None,
+    };
+    if let Some(mesh) = mesh {
+        return (
+            SceneEditRequest::CreateParametricMesh {
+                parent,
+                name: kind.name().into(),
+                mesh: mesh.default_mesh(),
+                transform,
+            },
+            kind.command_label(),
+        );
+    }
+    let curve = match kind {
+        SceneCreateKind::BezierCurve => Some(CurvePreset::BezierCurve),
+        SceneCreateKind::BezierCircle => Some(CurvePreset::BezierCircle),
+        SceneCreateKind::NurbsCurve => Some(CurvePreset::NurbsCurve),
+        SceneCreateKind::NurbsCircle => Some(CurvePreset::NurbsCircle),
+        _ => None,
+    };
+    if let Some(curve) = curve {
+        return (
+            SceneEditRequest::CreateCurve {
+                parent,
+                name: kind.name().into(),
+                curve: curve.default_curve(&mut cell_id::SystemIdGenerator),
+                transform,
+            },
+            kind.command_label(),
+        );
+    }
     let color_linear = [1.0, 1.0, 1.0];
     match kind {
         SceneCreateKind::Point => (
@@ -247,5 +289,6 @@ pub(super) fn create_request(
             },
             "创建相机",
         ),
+        _ => unreachable!("parametric creation choices were handled above"),
     }
 }

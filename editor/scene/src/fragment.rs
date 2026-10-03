@@ -292,6 +292,12 @@ fn insert<G: IdGenerator>(
         let mut component = old.clone();
         component.id = components[&old.id];
         component.entity = entities[&old.entity];
+        if let Some(mut curve) =
+            cell_3d::parametric::ParametricCurve::from_component(&component.kind)
+        {
+            curve.remap_point_ids(ids);
+            component.kind = curve.into_component();
+        }
         match &mut component.kind {
             SceneComponentKind::Effect(effect) => {
                 let mut failure = None;

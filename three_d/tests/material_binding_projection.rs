@@ -318,7 +318,7 @@ fn direct_renderer_override_none_and_inheritance_are_component_local_and_share_g
         projection
             .draws
             .iter()
-            .all(|draw| draw.geometry.model == f.model)
+            .all(|draw| draw.geometry.model().unwrap().model == f.model)
     );
     assert_eq!(f.scene, before);
     assert_eq!(f.resources.models[&f.model.asset].document, model_before);

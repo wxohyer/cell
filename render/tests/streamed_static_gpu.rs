@@ -512,7 +512,7 @@ fn fixture(copies: usize) -> (Source, SceneProjection, u64, u64) {
                 primitive: local("primitive"),
             },
             entity: ProjectedEntityId::Author(ids.generate()),
-            geometry: key,
+            geometry: key.into(),
             world: world([1.; 3], [0., 0., 0.5]),
             material: Some(reference(mat)),
             cast_shadows: false,
@@ -728,7 +728,11 @@ async fn streamed_material_and_skin_commits_obey_shared_frame_and_device_budget(
     complete(&ctx).await;
     let (mut source, mut projection, _, _) = fixture(1);
     let (model, bytes, _) = skinned_triangle();
-    let key = projection.draws[0].geometry.clone();
+    let key = projection.draws[0]
+        .geometry
+        .model()
+        .expect("skinned fixture uses an imported Model primitive")
+        .clone();
     let decoded = Arc::new(
         model
             .decode_verified_primitive(&key.primitive, 1024 * 1024, |_| Some(bytes.as_slice()))

@@ -1,7 +1,10 @@
 //! Unpublished, per-viewport transform gesture. ProjectSession remains the only author.
+use crate::parametric_gizmo::{
+    ParameterDraft, ParameterDrag, ParameterGeometry, ParameterHandle, ParameterIntent,
+};
 use crate::scene_gizmo::{Geometry, Handle, Tool, TransformDrag};
 use cell_3d::{
-    document::{SceneEntityId, SceneTransform},
+    document::{SceneComponentId, SceneComponentKind, SceneEntityId, SceneTransform},
     projection::DrawIdentity,
 };
 use eui_components::ImageViewportGestureAction;
@@ -36,6 +39,13 @@ struct Presented {
     bounds: Rect,
     scale: f32,
     camera: StaticCamera,
+    parameter: Option<(SceneComponentId, ParameterGeometry)>,
+}
+struct ReadonlyCurveView {
+    lease: Lease,
+    snapshot: Arc<SceneResourceSnapshot>,
+    component: SceneComponentId,
+    geometry: Option<ParameterGeometry>,
 }
 struct Drag {
     solver: TransformDrag,
@@ -48,7 +58,16 @@ pub struct SceneInteraction {
     tool: Tool,
     unavailable: Option<String>,
     presented: Option<Presented>,
+    /// Observation lease only; this must never populate `owner` or an author Draft.
+    readonly_curve_view: Option<ReadonlyCurveView>,
     drag: Option<Drag>,
+    parameter_drag: Option<ParameterDrag>,
+    parameter_draft: ParameterDraft,
+    parameter_hover: Option<ParameterHandle>,
+    selected_control_point: Option<cell_3d::parametric::CurvePointId>,
+    curve_control_mode: Option<SceneComponentId>,
+    parameter_submitted: Option<(Lease, SceneComponentId, SceneComponentKind)>,
+    parameter_commit_pending: bool,
     /// Released input awaiting its authoritative snapshot, never an author document.
     submitted: Option<(Lease, SceneTransform)>,
     busy: bool,
@@ -86,6 +105,9 @@ impl SceneInteraction {
             self.presented = None;
             self.owner = owner;
             self.unavailable = None;
+            self.selected_control_point = None;
+            self.curve_control_mode = None;
+            self.readonly_curve_view = None;
         }
     }
     pub fn configure_frame(&mut self, owner: Option<Lease>, busy: bool) {
@@ -93,9 +115,59 @@ impl SceneInteraction {
         self.busy = busy;
         // Scene busy includes the follow-up snapshot query. Rejected/no-op work
         // can finish without changing its revision and must not leave a ghost.
-        if !busy && self.submitted.is_some() {
+        if !busy && self.has_submission() {
             self.cancel();
         }
+    }
+    /// Read-authorized observation target, separate from the write-authorized Gizmo owner.
+    /// Call after configure_frame; passing None retires its point selection and view mode.
+    pub fn configure_readonly_curve_view(
+        &mut self,
+        snapshot: Option<&SceneResourceSnapshot>,
+        selected: Option<SceneEntityId>,
+    ) {
+        let candidate = if self.owner.is_none() {
+            snapshot.zip(selected).and_then(|(snapshot, entity)| {
+                let node = snapshot.scene.entities.get(&entity)?;
+                let component = node
+                    .components
+                    .iter()
+                    .filter_map(|id| snapshot.scene.components.get(id))
+                    .find(|component| {
+                        component.entity == entity
+                            && matches!(
+                                &component.kind,
+                                SceneComponentKind::BezierCurve(_)
+                                    | SceneComponentKind::NurbsCurve(_)
+                            )
+                    })?;
+                Some((Lease::new(snapshot, entity), component.id, snapshot))
+            })
+        } else {
+            None
+        };
+        let current = self
+            .readonly_curve_view
+            .as_ref()
+            .map(|view| (view.lease, view.component));
+        if current
+            == candidate
+                .as_ref()
+                .map(|(lease, component, _)| (*lease, *component))
+        {
+            return;
+        }
+        // A changed readonly source invalidates only the disposable view lease.
+        self.cancel_active();
+        self.curve_control_mode = None;
+        self.selected_control_point = None;
+        self.readonly_curve_view =
+            candidate.map(|(lease, component, snapshot)| ReadonlyCurveView {
+                lease,
+                component,
+                snapshot: Arc::new(snapshot.clone()),
+                geometry: None,
+            });
     }
     /// Inspector and Gizmo share the same disposable, unconfirmed visual overlay.
     pub fn submit_inspector_transform(&mut self, lease: Lease, value: SceneTransform) {
@@ -106,13 +178,13 @@ impl SceneInteraction {
     }
 
     pub fn has_submission(&self) -> bool {
-        self.submitted.is_some()
+        self.submitted.is_some() || self.parameter_submitted.is_some()
     }
     pub fn has_active_gesture(&self) -> bool {
-        self.drag.is_some()
+        self.drag.is_some() || self.parameter_drag.is_some()
     }
     pub fn reject_submission(&mut self) {
-        if self.submitted.is_some() {
+        if self.has_submission() {
             self.cancel();
         }
     }
@@ -126,20 +198,172 @@ impl SceneInteraction {
         self.draft()
             .or_else(|| self.submitted.map(|(_, value)| value))
     }
+
+    /// Complete candidate component for the same temporary projection used by the Inspector.
+    pub fn visual_component_edit(&self) -> Option<(SceneComponentId, SceneComponentKind)> {
+        self.owner?;
+        self.presented
+            .as_ref()
+            .and_then(|p| p.parameter.as_ref())
+            .zip(self.parameter_draft.candidate())
+            .map(|((component, _), candidate)| (*component, candidate.clone()))
+            .or_else(|| {
+                self.parameter_submitted
+                    .as_ref()
+                    .map(|(_, component, candidate)| (*component, candidate.clone()))
+            })
+    }
+
+    /// Delivered once after semantic Confirm. The caller submits one versioned Project Command.
+    pub fn take_parameter_commit(
+        &mut self,
+    ) -> Option<(Lease, SceneComponentId, SceneComponentKind)> {
+        self.owner?;
+        if self.parameter_commit_pending {
+            self.parameter_commit_pending = false;
+            self.parameter_submitted.clone()
+        } else {
+            None
+        }
+    }
+
+    pub fn selected_control_point(&self) -> Option<cell_3d::parametric::CurvePointId> {
+        self.selected_control_point
+    }
+
+    pub fn selected_curve_control_point(
+        &self,
+    ) -> Option<(SceneComponentId, cell_3d::parametric::CurvePointId)> {
+        let component = self
+            .parameter_geometry()
+            .map(|(component, _)| component)
+            .or_else(|| self.readonly_curve_view.as_ref().map(|view| view.component))?;
+        self.selected_control_point.map(|point| (component, point))
+    }
+
+    pub fn curve_control_mode(&self) -> Option<SceneComponentId> {
+        self.curve_control_mode
+    }
+
+    /// View mode only: no component mutation, author revision, dirty state or transaction.
+    pub fn set_curve_control_mode(&mut self, component: SceneComponentId, enabled: bool) {
+        let target = self
+            .presented
+            .as_ref()
+            .and_then(|p| p.parameter.as_ref())
+            .filter(|(id, geometry)| *id == component && geometry.supports_curve_controls());
+        let readonly_target = self.readonly_curve_view.as_ref().is_some_and(|view| {
+            view.component == component
+                && crate::parametric_gizmo::local_handles(
+                    &view.snapshot.scene.components[&component].kind,
+                )
+                .iter()
+                .any(|handle| handle.handle.point_id().is_some())
+        });
+        if enabled && target.is_none() && !readonly_target {
+            return;
+        }
+        if !enabled && self.curve_control_mode != Some(component) {
+            return;
+        }
+        let mode = enabled.then_some(component);
+        if self.curve_control_mode == mode {
+            return;
+        }
+        self.cancel_active();
+        self.curve_control_mode = mode;
+        self.selected_control_point = None;
+        if let Some((_, geometry)) = self.presented.as_mut().and_then(|p| p.parameter.as_mut()) {
+            *geometry = geometry.clone().with_curve_controls(enabled);
+        }
+        if let Some(geometry) = self
+            .readonly_curve_view
+            .as_mut()
+            .and_then(|view| view.geometry.as_mut())
+        {
+            *geometry = geometry.clone().with_curve_controls(enabled);
+        }
+    }
+
+    /// Explicit Escape intent. Pointer Cancel also represents hover exit, so it cannot exit mode.
+    /// Returns true when this view consumed Escape.
+    pub fn escape_curve_controls(&mut self) -> bool {
+        if self.has_active_gesture() {
+            self.cancel_active();
+            self.pressed = false;
+            return true;
+        }
+        if let Some(component) = self.curve_control_mode {
+            self.set_curve_control_mode(component, false);
+            return true;
+        }
+        false
+    }
+
+    /// View selection only. An Inspector selection never creates an author transaction.
+    pub fn select_curve_control_point(
+        &mut self,
+        component: SceneComponentId,
+        point: cell_3d::parametric::CurvePointId,
+    ) {
+        let visible_target = self.parameter_geometry().is_some_and(|(id, geometry)| {
+            id == component
+                && geometry
+                    .handles()
+                    .iter()
+                    .any(|h| h.handle.point_id() == Some(point))
+        });
+        let readonly_target = self.readonly_curve_view.as_ref().is_some_and(|view| {
+            view.component == component
+                && crate::parametric_gizmo::local_handles(
+                    &view.snapshot.scene.components[&component].kind,
+                )
+                .iter()
+                .any(|handle| handle.handle.point_id() == Some(point))
+        });
+        if visible_target || readonly_target {
+            self.selected_control_point = Some(point);
+        }
+    }
+
+    pub fn test_parameter_handle_point(&self, handle: ParameterHandle) -> Option<Vec2> {
+        self.parameter_geometry()?.1.handle_pixel(handle)
+    }
+    fn parameter_geometry(&self) -> Option<(SceneComponentId, &ParameterGeometry)> {
+        self.presented
+            .as_ref()
+            .and_then(|p| p.parameter.as_ref())
+            .map(|(id, geometry)| (*id, geometry))
+            .or_else(|| {
+                self.readonly_curve_view.as_ref().and_then(|view| {
+                    view.geometry
+                        .as_ref()
+                        .map(|geometry| (view.component, geometry))
+                })
+            })
+    }
     /// Retire an unconfirmed viewport gesture when its author surface is hidden.
     /// Released input still awaiting Project completion remains consumable.
     pub fn cancel_unconfirmed_draft(&mut self) {
         self.cancel_active();
         self.presented = None;
+        self.curve_control_mode = None;
+        self.selected_control_point = None;
+        self.readonly_curve_view = None;
     }
     pub fn cancel(&mut self) {
         self.submitted = None;
+        self.parameter_submitted = None;
+        self.parameter_commit_pending = false;
         self.cancel_active();
     }
     fn cancel_active(&mut self) {
         // Only an already claimed Gizmo press stays suppressed. Camera changes during an
         // ordinary blank-canvas drag must not claim that press on the next rendered frame.
         self.drag = None;
+        self.parameter_drag = None;
+        self.parameter_draft = ParameterDraft::default();
+        self.parameter_hover = None;
         self.hover = None;
         if self.submitted.is_none() {
             self.transforms.clear();
@@ -159,6 +383,10 @@ impl SceneInteraction {
         bounds: Rect,
         scale: f32,
     ) -> Result<(), String> {
+        if self.owner.is_none() {
+            self.presented = None;
+            return self.prepare_readonly_curve(snapshot, camera, bounds);
+        }
         self.validate_layout(bounds);
         if self
             .presented
@@ -177,10 +405,37 @@ impl SceneInteraction {
             self.configure(None);
             return Ok(());
         }
-        if self.drag.is_none() {
+        if !self.has_active_gesture() {
             // A selected entity behind the camera simply has no visible handles.
             self.presented = match Geometry::new(snapshot, lease.entity, camera, bounds.size()) {
                 Ok(geometry) => {
+                    let parameter = snapshot
+                        .scene
+                        .entities
+                        .get(&lease.entity)
+                        .into_iter()
+                        .flat_map(|entity| entity.components.iter())
+                        .filter_map(|id| snapshot.scene.components.get(id))
+                        .find(|component| {
+                            !crate::parametric_gizmo::local_handles(&component.kind).is_empty()
+                        })
+                        .and_then(|component| {
+                            ParameterGeometry::new(
+                                &component.kind,
+                                geometry.author_world(),
+                                camera,
+                                bounds.size(),
+                            )
+                            .ok()
+                            .map(|g| {
+                                (
+                                    component.id,
+                                    g.with_curve_controls(
+                                        self.curve_control_mode == Some(component.id),
+                                    ),
+                                )
+                            })
+                        });
                     self.unavailable = None;
                     Some(Presented {
                         lease,
@@ -189,6 +444,7 @@ impl SceneInteraction {
                         bounds,
                         scale,
                         camera,
+                        parameter,
                     })
                 }
                 Err(error) => {
@@ -207,6 +463,61 @@ impl SceneInteraction {
         } else {
             GizmoMesh::default()
         };
+        if let Some((_, geometry)) = self.presented.as_ref().and_then(|p| p.parameter.as_ref()) {
+            let candidate = self.visual_component_edit();
+            let selected_handle = self.selected_control_point.and_then(|point| {
+                geometry.handles().iter().find(|handle| matches!(handle.handle,
+                    ParameterHandle::BezierAnchor(id) | ParameterHandle::NurbsPoint(id) if id == point))
+                    .map(|handle| handle.handle)
+            });
+            let parameter_mesh = geometry.mesh(
+                candidate.as_ref().map(|(_, v)| v),
+                self.parameter_hover,
+                self.parameter_draft.active_handle().or(selected_handle),
+            );
+            self.mesh.vertices.extend(parameter_mesh.vertices);
+        }
+        Ok(())
+    }
+    fn prepare_readonly_curve(
+        &mut self,
+        snapshot: Option<&Arc<SceneResourceSnapshot>>,
+        camera: StaticCamera,
+        bounds: Rect,
+    ) -> Result<(), String> {
+        self.mesh = GizmoMesh::default();
+        self.transforms.clear();
+        let Some(view) = &mut self.readonly_curve_view else {
+            return Ok(());
+        };
+        if !snapshot.is_some_and(|current| Lease::new(current, view.lease.entity) == view.lease) {
+            self.configure_readonly_curve_view(None, None);
+            return Ok(());
+        }
+        if self.curve_control_mode != Some(view.component) {
+            view.geometry = None;
+            return Ok(());
+        }
+        let kind = &view.snapshot.scene.components[&view.component].kind;
+        let geometry = Geometry::new(&view.snapshot, view.lease.entity, camera, bounds.size())
+            .and_then(|transform| {
+                ParameterGeometry::new(kind, transform.author_world(), camera, bounds.size())
+            });
+        match geometry {
+            Ok(geometry) => {
+                let geometry = geometry.with_curve_controls(true);
+                let selected = self.selected_control_point.and_then(|point| geometry.handles().iter()
+                    .find(|handle| matches!(handle.handle, ParameterHandle::BezierAnchor(id) | ParameterHandle::NurbsPoint(id) if id == point))
+                    .map(|handle| handle.handle));
+                self.mesh = geometry.mesh(None, self.parameter_hover, selected);
+                view.geometry = Some(geometry);
+                self.unavailable = None;
+            }
+            Err(error) => {
+                view.geometry = None;
+                self.unavailable = Some(error);
+            }
+        }
         Ok(())
     }
     pub fn blocks_camera(&self, action: eui_components::ImageViewportAction) -> bool {
@@ -217,25 +528,56 @@ impl SceneInteraction {
                 self.suppress_activation || (self.pressed && self.suppressed)
             }
             Wheel(_) => {
-                self.drag.is_some() || self.submitted.is_some() || (self.pressed && self.suppressed)
+                self.has_active_gesture()
+                    || self.has_submission()
+                    || (self.pressed && self.suppressed)
             }
             _ => false,
         }
     }
     pub fn hovers_gizmo(&self, point: Vec2) -> bool {
-        self.presented
+        self.presented.as_ref().is_some_and(|p| {
+            p.geometry.hit(point).is_some()
+                || p.parameter
+                    .as_ref()
+                    .is_some_and(|(_, g)| g.hit(point).is_some())
+        }) || self
+            .readonly_curve_view
             .as_ref()
-            .is_some_and(|p| p.geometry.hit(point).is_some())
+            .and_then(|view| view.geometry.as_ref())
+            .is_some_and(|geometry| geometry.hit(point).is_some())
     }
     pub fn hint(&self) -> Option<String> {
         if self.owner.is_none() {
-            return None;
+            return self.parameter_hover.zip(self.parameter_geometry()).map(
+                |(handle, (_, geometry))| {
+                    format!("{}\n只读 · 选择查看参数", geometry.feedback(handle))
+                },
+            );
         }
-        if self.submitted.is_some() {
+        if self.has_submission() {
             return Some("正在提交变换…".into());
         }
         if let Some(error) = &self.unavailable {
             return Some(error.clone());
+        }
+        if let Some(handle) = self
+            .parameter_draft
+            .active_handle()
+            .or(self.parameter_hover)
+        {
+            if let Some((_, geometry)) = self.presented.as_ref().and_then(|p| p.parameter.as_ref())
+            {
+                return Some(format!(
+                    "{}\n{}",
+                    geometry.feedback(handle),
+                    if self.parameter_drag.is_some() {
+                        "松开提交，Esc 取消"
+                    } else {
+                        "拖动编辑参数"
+                    }
+                ));
+            }
         }
         if let Some(drag) = &self.drag {
             return Some(format!("{}\n松开提交，Esc 取消", drag.solver.feedback()));
@@ -264,8 +606,12 @@ impl SceneInteraction {
         &mut self,
         action: ImageViewportGestureAction,
     ) -> Result<Option<(Lease, SceneTransform)>, String> {
+        if self.owner.is_none() {
+            self.readonly_curve_gesture(action);
+            return Ok(None);
+        }
         use ImageViewportGestureAction::*;
-        if self.busy || self.submitted.is_some() {
+        if self.busy || self.has_submission() {
             match action {
                 Begin { .. } => {
                     self.pressed = true;
@@ -281,6 +627,11 @@ impl SceneInteraction {
         }
         match action {
             Hover(point) => {
+                self.parameter_hover = self
+                    .presented
+                    .as_ref()
+                    .and_then(|p| p.parameter.as_ref())
+                    .and_then(|(_, g)| g.hit(point));
                 self.hover = self.presented.as_ref().and_then(|p| p.geometry.hit(point));
             }
             Begin { button, position } => {
@@ -289,6 +640,20 @@ impl SceneInteraction {
                 self.pressed = true;
                 if button == eui::PointerButton::Primary {
                     if let Some(p) = &self.presented {
+                        if let Some((component, geometry)) = &p.parameter {
+                            if let Some(handle) = geometry.hit(position) {
+                                // This narrow Input adapter resolves physical mapping and hit geometry.
+                                // The editor Draft receives only stable handles/local metre positions.
+                                self.suppressed = true;
+                                let solver = geometry.begin(handle, position)?;
+                                let original = &p.snapshot.scene.components[component].kind;
+                                self.parameter_draft
+                                    .apply(original, ParameterIntent::Begin(handle))?;
+                                self.parameter_drag = Some(solver);
+                                self.selected_control_point = handle.point_id();
+                                return Ok(None);
+                            }
+                        }
                         if let Some(handle) = p.geometry.hit(position) {
                             self.suppressed = true;
                             self.drag = Some(Drag {
@@ -310,6 +675,32 @@ impl SceneInteraction {
                     self.pressed = false;
                     return Err(error);
                 }
+                if self.parameter_drag.is_some() {
+                    let result = self
+                        .presented
+                        .as_ref()
+                        .and_then(|p| {
+                            p.parameter
+                                .as_ref()
+                                .map(|(component, _)| (p.lease, *component))
+                        })
+                        .map(|(lease, component)| {
+                            let original =
+                                &self.presented.as_ref().unwrap().snapshot.scene.components
+                                    [&component]
+                                    .kind;
+                            self.parameter_draft
+                                .apply(original, ParameterIntent::Confirm)
+                                .map(|candidate| candidate.map(|value| (lease, component, value)))
+                        })
+                        .transpose()?
+                        .flatten();
+                    self.parameter_submitted = result;
+                    self.parameter_commit_pending = self.parameter_submitted.is_some();
+                    self.cancel_active();
+                    self.pressed = false;
+                    return Ok(None);
+                }
                 let result = self
                     .presented
                     .as_ref()
@@ -328,6 +719,39 @@ impl SceneInteraction {
             }
         }
         Ok(None)
+    }
+    fn readonly_curve_gesture(&mut self, action: ImageViewportGestureAction) {
+        use ImageViewportGestureAction::*;
+        match action {
+            Hover(position) => {
+                self.parameter_hover = self
+                    .parameter_geometry()
+                    .and_then(|(_, geometry)| geometry.hit(position));
+            }
+            Begin { button, position } => {
+                self.pressed = true;
+                self.suppressed = false;
+                if button == eui::PointerButton::Primary {
+                    if let Some(point) = self
+                        .parameter_geometry()
+                        .and_then(|(_, geometry)| geometry.hit(position))
+                        .and_then(|handle| handle.point_id())
+                    {
+                        self.selected_control_point = Some(point);
+                        self.suppressed = true;
+                    }
+                }
+            }
+            Update { .. } => {} // Observation has no Drag, candidate or mutation intent.
+            End { .. } => {
+                self.suppress_activation = self.suppressed;
+                self.pressed = false;
+            }
+            Cancel => {
+                self.parameter_hover = None;
+                self.pressed = false;
+            }
+        }
     }
     pub fn test_axis_point(&self) -> Option<Vec2> {
         self.test_handle_point(match self.tool {
@@ -349,6 +773,25 @@ impl SceneInteraction {
         None
     }
     fn update(&mut self, point: Vec2) -> Result<(), String> {
+        if let Some(solver) = &self.parameter_drag {
+            let result = solver.local_position(point).and_then(|position| {
+                let (component, _) = self
+                    .presented
+                    .as_ref()
+                    .and_then(|p| p.parameter.as_ref())
+                    .ok_or("参数编辑目标已失效")?;
+                let original =
+                    &self.presented.as_ref().unwrap().snapshot.scene.components[component].kind;
+                self.parameter_draft
+                    .apply(original, ParameterIntent::UpdateLocalPosition(position))
+                    .map(|_| ())
+            });
+            if result.is_err() {
+                self.cancel();
+            }
+            result?;
+            return Ok(());
+        }
         if let Some((p, d)) = self.presented.as_ref().zip(self.drag.as_mut()) {
             let result = d.solver.update(point).and_then(|value| {
                 self.transforms = p.geometry.overrides(&p.snapshot, value)?;
@@ -367,6 +810,364 @@ impl SceneInteraction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn component_fixture(
+        kind: SceneComponentKind,
+    ) -> (
+        Arc<SceneResourceSnapshot>,
+        SceneEntityId,
+        SceneComponentId,
+        StaticCamera,
+        Rect,
+    ) {
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        use render::three_d::{OrbitCamera, StandardView};
+        let mut ids = SystemIdGenerator;
+        let mut scene = cell_3d::document::SceneDocument::new_parametric("parameter gesture");
+        let entity = scene.create_entity(&mut ids, None, "Cube").unwrap();
+        let component = scene.add_component(&mut ids, entity, kind).unwrap();
+        let snapshot = Arc::new(SceneResourceSnapshot {
+            provenance: None,
+            residency_generation: 0,
+            readiness: Default::default(),
+            effects: Default::default(),
+            effect_models: Default::default(),
+            project: ids.generate(),
+            project_revision: cell_project::ProjectRevision::INITIAL,
+            scene_asset: ids.generate(),
+            author_revision: 0,
+            author_dirty: false,
+            scene,
+            resources: Default::default(),
+            materials: Default::default(),
+            textures: Default::default(),
+            animations: Default::default(),
+            gaussians: Default::default(),
+            blocks: Default::default(),
+            current_versions: Default::default(),
+            projection: Default::default(),
+            stats: Default::default(),
+            demand: cell_3d::display::ResourceDemand::FULL,
+            prepared: Default::default(),
+        });
+        let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 600.));
+        let mut camera = OrbitCamera::default();
+        camera.set_standard_view(StandardView::Front);
+        (
+            snapshot,
+            entity,
+            component,
+            camera.camera(bounds.size()).unwrap(),
+            bounds,
+        )
+    }
+    fn parameter_fixture() -> (
+        Arc<SceneResourceSnapshot>,
+        SceneEntityId,
+        SceneComponentId,
+        StaticCamera,
+        Rect,
+    ) {
+        component_fixture(SceneComponentKind::CubeMesh(Default::default()))
+    }
+    #[test]
+    fn parameter_viewport_updates_frozen_candidate_and_delivers_one_versioned_commit() {
+        use eui_components::ImageViewportGestureAction as A;
+        let (snapshot, entity, component, camera, bounds) = parameter_fixture();
+        let lease = Lease::new(&snapshot, entity);
+        let mut interaction = SceneInteraction::default();
+        interaction.configure_frame(Some(lease), false);
+        interaction
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+        let handle = ParameterHandle::Dimension(crate::parametric_gizmo::Dimension::Length);
+        let point = interaction.test_parameter_handle_point(handle).unwrap();
+        assert!(
+            interaction
+                .gesture(A::Begin {
+                    button: eui::PointerButton::Primary,
+                    position: point
+                })
+                .unwrap()
+                .is_none()
+        );
+        for i in 1..=100 {
+            assert!(
+                interaction
+                    .gesture(A::Update {
+                        button: eui::PointerButton::Primary,
+                        position: point + Vec2::new(i as f32 * 0.1, 0.)
+                    })
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(snapshot.author_revision, 0);
+        assert!(!snapshot.author_dirty);
+        assert_eq!(
+            snapshot.scene.components[&component].kind,
+            SceneComponentKind::CubeMesh(Default::default())
+        );
+        assert!(interaction.visual_component_edit().is_some());
+        assert!(interaction.take_parameter_commit().is_none());
+        interaction
+            .gesture(A::End {
+                button: eui::PointerButton::Primary,
+                position: point + Vec2::new(10., 0.),
+            })
+            .unwrap();
+        let (submitted_lease, submitted_component, candidate) =
+            interaction.take_parameter_commit().unwrap();
+        assert_eq!(submitted_lease, lease);
+        assert_eq!(submitted_component, component);
+        assert_ne!(candidate, snapshot.scene.components[&component].kind);
+        assert!(interaction.take_parameter_commit().is_none());
+        assert!(interaction.has_submission());
+        interaction.cancel_unconfirmed_draft();
+        assert!(interaction.has_submission());
+        interaction.configure_frame(Some(lease), false);
+        assert!(interaction.visual_component_edit().is_none());
+    }
+    #[test]
+    fn parameter_cancel_and_revision_change_retire_draft_without_commit() {
+        use eui_components::ImageViewportGestureAction as A;
+        for stale in [false, true] {
+            let (snapshot, entity, _, camera, bounds) = parameter_fixture();
+            let lease = Lease::new(&snapshot, entity);
+            let mut interaction = SceneInteraction::default();
+            interaction.configure_frame(Some(lease), false);
+            interaction
+                .prepare(Some(&snapshot), camera, bounds, 1.)
+                .unwrap();
+            let point = interaction
+                .test_parameter_handle_point(ParameterHandle::Dimension(
+                    crate::parametric_gizmo::Dimension::Length,
+                ))
+                .unwrap();
+            interaction
+                .gesture(A::Begin {
+                    button: eui::PointerButton::Primary,
+                    position: point,
+                })
+                .unwrap();
+            interaction
+                .gesture(A::Update {
+                    button: eui::PointerButton::Primary,
+                    position: point + Vec2::new(10., 0.),
+                })
+                .unwrap();
+            if stale {
+                interaction.configure(Some(Lease {
+                    author: lease.author + 1,
+                    ..lease
+                }));
+            } else {
+                interaction.gesture(A::Cancel).unwrap();
+            }
+            assert!(interaction.visual_component_edit().is_none());
+            interaction
+                .gesture(A::End {
+                    button: eui::PointerButton::Primary,
+                    position: point + Vec2::new(20., 0.),
+                })
+                .unwrap();
+            assert!(interaction.take_parameter_commit().is_none());
+            assert!(!interaction.has_submission());
+        }
+    }
+
+    #[test]
+    fn curve_control_mode_is_disposable_and_escape_cancels_before_leaving_mode() {
+        use eui_components::ImageViewportGestureAction as A;
+        let kind = cell_3d::parametric::CurvePreset::BezierCurve
+            .default_curve(&mut cell_id::SystemIdGenerator)
+            .into_component();
+        let (snapshot, entity, component, camera, bounds) = component_fixture(kind);
+        let lease = Lease::new(&snapshot, entity);
+        let original = snapshot.scene.clone();
+        let handle =
+            crate::parametric_gizmo::local_handles(&snapshot.scene.components[&component].kind)[0]
+                .handle;
+        let mut interaction = SceneInteraction::default();
+        interaction.configure_frame(Some(lease), false);
+        interaction
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+        assert!(interaction.curve_control_mode().is_none());
+        assert!(interaction.test_parameter_handle_point(handle).is_none());
+        interaction.set_curve_control_mode(component, true);
+        assert_eq!(interaction.curve_control_mode(), Some(component));
+        let point = interaction.test_parameter_handle_point(handle).unwrap();
+        interaction
+            .gesture(A::Begin {
+                button: eui::PointerButton::Primary,
+                position: point,
+            })
+            .unwrap();
+        interaction
+            .gesture(A::Update {
+                button: eui::PointerButton::Primary,
+                position: point + Vec2::new(0., 10.),
+            })
+            .unwrap();
+        assert!(interaction.visual_component_edit().is_some());
+        assert!(interaction.escape_curve_controls());
+        assert_eq!(interaction.curve_control_mode(), Some(component));
+        assert!(interaction.visual_component_edit().is_none());
+        assert!(interaction.take_parameter_commit().is_none());
+        // A pointer hover exit is not Escape, and must permit moving to the Inspector.
+        interaction.gesture(A::Cancel).unwrap();
+        assert_eq!(interaction.curve_control_mode(), Some(component));
+        assert!(interaction.escape_curve_controls());
+        assert!(interaction.curve_control_mode().is_none());
+        assert!(interaction.test_parameter_handle_point(handle).is_none());
+        assert!(!interaction.escape_curve_controls());
+        assert_eq!(snapshot.scene, original);
+        assert_eq!(snapshot.author_revision, 0);
+        assert!(!snapshot.author_dirty);
+    }
+
+    #[test]
+    fn curve_control_mode_close_owner_change_and_author_revision_change_retire_without_commit() {
+        for change in 0..3 {
+            let kind = cell_3d::parametric::CurvePreset::NurbsCurve
+                .default_curve(&mut cell_id::SystemIdGenerator)
+                .into_component();
+            let (snapshot, entity, component, camera, bounds) = component_fixture(kind);
+            let lease = Lease::new(&snapshot, entity);
+            let mut interaction = SceneInteraction::default();
+            interaction.configure_frame(Some(lease), false);
+            interaction
+                .prepare(Some(&snapshot), camera, bounds, 1.)
+                .unwrap();
+            interaction.set_curve_control_mode(component, true);
+            assert_eq!(interaction.curve_control_mode(), Some(component));
+            match change {
+                0 => interaction.set_curve_control_mode(component, false),
+                1 => interaction.configure(None),
+                _ => interaction.configure(Some(Lease {
+                    author: lease.author + 1,
+                    ..lease
+                })),
+            }
+            assert!(interaction.curve_control_mode().is_none());
+            assert!(interaction.take_parameter_commit().is_none());
+            assert!(!interaction.has_submission());
+        }
+    }
+
+    #[test]
+    fn readonly_curve_controls_show_and_select_but_never_begin_a_candidate_or_commit() {
+        use eui_components::ImageViewportGestureAction as A;
+        let kind = cell_3d::parametric::CurvePreset::NurbsCurve
+            .default_curve(&mut cell_id::SystemIdGenerator)
+            .into_component();
+        let (snapshot, entity, component, camera, bounds) = component_fixture(kind);
+        let original = snapshot.scene.clone();
+        let handle =
+            crate::parametric_gizmo::local_handles(&snapshot.scene.components[&component].kind)[0]
+                .handle;
+        let point_id = handle.point_id().unwrap();
+        let mut interaction = SceneInteraction::default();
+        interaction.configure_frame(None, false);
+        interaction.configure_readonly_curve_view(Some(&snapshot), Some(entity));
+        // Enabling uses the frozen readonly component identity, before any writable presentation.
+        interaction.set_curve_control_mode(component, true);
+        assert_eq!(interaction.curve_control_mode(), Some(component));
+        interaction
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+        assert!(!interaction.mesh.vertices.is_empty());
+        assert!(interaction.transforms.is_empty());
+        assert!(interaction.owner.is_none());
+        assert!(interaction.presented.is_none());
+        let pixel = interaction.test_parameter_handle_point(handle).unwrap();
+        interaction.gesture(A::Hover(pixel)).unwrap();
+        assert!(interaction.hint().unwrap().contains("只读"));
+        interaction
+            .gesture(A::Begin {
+                button: eui::PointerButton::Primary,
+                position: pixel,
+            })
+            .unwrap();
+        assert_eq!(
+            interaction.selected_curve_control_point(),
+            Some((component, point_id))
+        );
+        for i in 1..=100 {
+            interaction
+                .gesture(A::Update {
+                    button: eui::PointerButton::Primary,
+                    position: pixel + Vec2::new(i as f32, 0.),
+                })
+                .unwrap();
+            assert!(interaction.visual_component_edit().is_none());
+            assert!(!interaction.has_active_gesture());
+            assert!(interaction.parameter_draft.candidate().is_none());
+            assert!(interaction.take_parameter_commit().is_none());
+        }
+        interaction
+            .gesture(A::End {
+                button: eui::PointerButton::Primary,
+                position: pixel + Vec2::new(100., 0.),
+            })
+            .unwrap();
+        assert!(interaction.take_parameter_commit().is_none());
+        assert!(!interaction.has_submission());
+        interaction.gesture(A::Cancel).unwrap();
+        assert_eq!(interaction.curve_control_mode(), Some(component));
+        assert!(interaction.escape_curve_controls());
+        assert!(interaction.curve_control_mode().is_none());
+        interaction
+            .prepare(Some(&snapshot), camera, bounds, 1.)
+            .unwrap();
+        assert!(interaction.mesh.vertices.is_empty());
+        assert_eq!(snapshot.scene, original);
+        assert_eq!(snapshot.author_revision, 0);
+        assert!(!snapshot.author_dirty);
+    }
+
+    #[test]
+    fn readonly_curve_view_missing_selection_or_author_version_retires_mode_without_history() {
+        for variant in 0..3 {
+            let kind = cell_3d::parametric::CurvePreset::BezierCurve
+                .default_curve(&mut cell_id::SystemIdGenerator)
+                .into_component();
+            let (snapshot, entity, component, camera, bounds) = component_fixture(kind);
+            let mut interaction = SceneInteraction::default();
+            interaction.configure_frame(None, false);
+            interaction.configure_readonly_curve_view(Some(&snapshot), Some(entity));
+            interaction.set_curve_control_mode(component, true);
+            interaction
+                .prepare(Some(&snapshot), camera, bounds, 1.)
+                .unwrap();
+            let point =
+                crate::parametric_gizmo::local_handles(&snapshot.scene.components[&component].kind)
+                    [0]
+                .handle
+                .point_id()
+                .unwrap();
+            interaction.select_curve_control_point(component, point);
+            assert_eq!(
+                interaction.selected_curve_control_point(),
+                Some((component, point))
+            );
+            match variant {
+                0 => interaction.configure_readonly_curve_view(None, None),
+                1 => interaction.configure_readonly_curve_view(Some(&snapshot), None),
+                _ => {
+                    let mut next = (*snapshot).clone();
+                    next.author_revision += 1;
+                    interaction.configure_readonly_curve_view(Some(&next), Some(entity));
+                }
+            }
+            assert!(interaction.curve_control_mode().is_none());
+            assert!(interaction.selected_curve_control_point().is_none());
+            assert!(interaction.owner.is_none());
+            assert!(interaction.take_parameter_commit().is_none());
+            assert!(interaction.visual_component_edit().is_none());
+            assert!(!interaction.has_active_gesture());
+        }
+    }
     #[test]
     fn cancelled_pointer_deltas_stay_blocked_but_later_keyboard_activation_is_allowed() {
         use eui_components::ImageViewportAction as A;

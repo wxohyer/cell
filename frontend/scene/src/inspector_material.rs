@@ -437,6 +437,13 @@ impl MaterialTextSummary {
             "只读 · 材质不可修改".into()
         } else {
             slot.map_or_else(String::new, |slot| {
+                if matches!(slot.target, SceneMaterialTarget::Generated { .. }) {
+                    return if slot.binding.effective.is_some() {
+                        "surface 材质 · 当前参数组件".into()
+                    } else {
+                        "内置中性默认表面".into()
+                    };
+                }
                 match slot.binding.source {
                     MaterialBindingSource::Model => "继承 Model 默认材质",
                     MaterialBindingSource::Renderer
@@ -458,7 +465,8 @@ impl MaterialTextSummary {
                         .binding
                         .renderer_override
                         .unwrap_or(slot.binding.model_default),
-                    SceneMaterialTarget::Renderer { .. } => slot.binding.model_default,
+                    SceneMaterialTarget::Renderer { .. }
+                    | SceneMaterialTarget::Generated { .. } => slot.binding.model_default,
                 };
                 let pin = match slot.value {
                     SceneMaterialValue::Material(AssetRef {
@@ -468,12 +476,18 @@ impl MaterialTextSummary {
                     SceneMaterialValue::Material(_) => "跟随项目中的当前版本".into(),
                     _ => "选择项目材质后可固定版本".into(),
                 };
+                let displayed_name = |reference: Option<AssetRef>| {
+                    if reference.is_none()
+                        && matches!(slot.target, SceneMaterialTarget::Generated { .. })
+                    {
+                        "内置中性默认表面".into()
+                    } else {
+                        material_name(reference, &p.context.options)
+                    }
+                };
                 (
-                    format!(
-                        "当前效果：{}",
-                        material_name(slot.binding.effective, &p.context.options)
-                    ),
-                    format!("继承来源：{}", material_name(inherited, &p.context.options)),
+                    format!("当前效果：{}", displayed_name(slot.binding.effective)),
+                    format!("继承来源：{}", displayed_name(inherited)),
                     pin,
                 )
             },

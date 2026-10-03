@@ -1,0 +1,29 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 07s
+     Running unittests src/lib.rs (target/debug/deps/cell_3d-c56116e25469292f)
+
+running 2 tests
+PARAMETRIC_CPU,type,iterations,p50_ms,p95_ms,resident_bytes
+PARAMETRIC_CPU,Plane,40,0.0048,0.0061,520
+PARAMETRIC_CPU,Cube,40,0.0064,0.0077,1600
+PARAMETRIC_CPU,Circle,40,0.0077,0.0136,2320
+PARAMETRIC_CPU,UvSphere,40,0.0874,0.1020,38752
+PARAMETRIC_CPU,Cylinder,40,0.0187,0.0198,8272
+PARAMETRIC_CPU,Cone,40,0.0137,0.0141,5872
+PARAMETRIC_CPU,Torus,40,0.1281,0.1314,58720
+PARAMETRIC_CPU,Grid,40,0.0214,0.0223,8512
+PARAMETRIC_CPU,BezierCurve-Line,40,0.0105,0.0120,744
+PARAMETRIC_CPU,BezierCurve-Tube,40,0.0565,0.0760,16864
+PARAMETRIC_CPU,BezierCircle-Line,40,0.0070,0.0084,1704
+PARAMETRIC_CPU,BezierCircle-Tube,40,0.1375,0.1561,40672
+PARAMETRIC_CPU,NurbsCurve-Line,40,0.0239,0.0242,744
+PARAMETRIC_CPU,NurbsCurve-Tube,40,0.0703,0.0840,16864
+PARAMETRIC_CPU,NurbsCircle-Line,40,0.0092,0.0110,1704
+PARAMETRIC_CPU,NurbsCircle-Tube,40,0.1112,0.1555,40672
+test parametric::tests::default_generation_latency_sample ... ok
+PARAMETRIC_MAX_GRID,512,512,20,avg_ms=67.1462,p50_ms=73.0195,p95_ms=88.0708,resident_bytes=18923872
+test parametric::tests::maximal_grid_generation_latency_sample ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 81 filtered out; finished in 1.43s
+

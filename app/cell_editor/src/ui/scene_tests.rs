@@ -18,6 +18,9 @@ mod effect_bindings;
 #[path = "scene_material_tests.rs"]
 mod material;
 
+#[path = "scene_parametric_tests.rs"]
+mod parametric;
+
 struct Fixture {
     // Keep the project and its user-state storage alive until after the app is dropped.
     app: CellEditor,
@@ -3182,7 +3185,10 @@ fn visual_payload_revision_installs_through_both_scene_document_sync_paths() {
         .author_revision;
     assert_eq!(
         f.app.editor_documents.scene_demand_for_test(),
-        Some(ResourceDemand::UNLIT)
+        Some(ResourceDemand {
+            pbr_maps: true,
+            ..ResourceDemand::UNLIT
+        })
     );
     assert!(
         f.app

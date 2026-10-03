@@ -270,3 +270,23 @@ Mesh/环境完成后、曝光与色调映射前，render 开启一个读取已�
 `skin_palette_bytes` / `skin_palette_upload_bytes` 记录动态驻留与本次上传；固定identity palette另为16KiB。
 此局部限额尚不包括旧新快照短暂并存、驱动in-flight退休或其它renderer，设备总账将在后续阶段接入。
 预算拒绝发生在新GPU资源分配前，保留之前已接受的画面与统计。
+
+## 参数化 Generated 来源和世界 Line
+
+`StaticDraw.geometry` 使用 `GeometrySourceKey`：真实 Model 保留 `PrimitiveKey`，
+Generated 由纯生成器版本和几何参数指纹寻址。两种来源使用不同 GPU representation key；
+生成器来源必须在每次冻结快照中提供私有 `VerifiedPrimitive`，缓存命中仍核对来源。
+它们共用 Mesh vertex/index、PBR 材质、负缩放、阴影、设备预算及分片上传路径。
+参数变化替换派生几何，TRS/材质变化复用它；不会制造 Model AssetId 或 Catalog 条目。
+
+作者 Line 通过 `SceneProjection.lines/generated` 进入同一 Scene update（包括 streamed commit）。
+编码在 f64 世界坐标减相机原点后裁剪，再以逻辑像素宽度展开带真实 WebGPU 深度的三角条带，
+在 `Rgba16Float` 线性阶段以 LessEqual 读取 Scene 深度且不写深度，随后接受同一次显示变换。
+该线条不受灯光、不投影，编辑和运行始终可见；选中/悬停的暖黄仅为临时编辑显示。
+近裁剪和闭合端连接与 picker 共用纯投影规则。当前 Line 条带在帧编码时准备，其上传字节
+计入现有 FrameResourceBudget 和设备账本，不以 Overlay Gizmo 冒充世界曲线。
+
+无作者材质引用的 Generated Mesh/Tube 使用稳定的内置中性 PBR（线性基础色0.5、
+metallic0、roughness0.6）。内部材质来源键区别于既有 Model 无材质白色 fallback，
+uniform 身份进入共享物理缓存；不会生成 Material/Model 的 Catalog 记录。
+Scene 的 StudioLights 显示档案可显示面间光照差异，EditFast/Unlit 仍遵守用户选择。

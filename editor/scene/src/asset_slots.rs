@@ -4,12 +4,16 @@ use super::*;
 enum AssetReferenceSlot {
     Model,
     Material,
+    Surface,
     Controller,
     Clip,
     Gaussian,
 }
 impl AssetReferenceSlot {
     fn choices(kind: &SceneComponentKind) -> &'static [Self] {
+        if crate::parametric_editing::surface(kind).is_some() {
+            return &[Self::Surface];
+        }
         match kind {
             SceneComponentKind::MeshRenderer { .. }
             | SceneComponentKind::SkinnedMeshRenderer { .. } => &[Self::Model, Self::Material],
@@ -21,7 +25,7 @@ impl AssetReferenceSlot {
     fn name(self) -> &'static str {
         match self {
             Self::Model => "model",
-            Self::Material => "material",
+            Self::Material | Self::Surface => "material",
             Self::Controller => "controller",
             Self::Clip => "clip",
             Self::Gaussian => "gaussian",
@@ -30,7 +34,7 @@ impl AssetReferenceSlot {
     fn kind(self) -> &'static str {
         match self {
             Self::Model => "model",
-            Self::Material => "material",
+            Self::Material | Self::Surface => "material",
             Self::Controller | Self::Clip => "animation",
             Self::Gaussian => "gaussian-splat",
         }
@@ -42,6 +46,12 @@ impl AssetReferenceSlot {
         }
     }
     fn assets(self, kind: &SceneComponentKind) -> Vec<AssetId> {
+        if matches!(self, Self::Surface) {
+            return crate::parametric_editing::surface(kind)
+                .and_then(|v| v.material)
+                .map(|v| vec![v.asset])
+                .unwrap_or_default();
+        }
         match (self, kind) {
             (
                 Self::Model,
@@ -74,6 +84,16 @@ pub(super) fn set(
         .ok_or_else(|| {
             invalid("unsupported component asset slot; use the target's discovered allowed values")
         })?;
+    if matches!(slot, AssetReferenceSlot::Surface) {
+        crate::parametric_editing::map_surface(&mut component.kind, |surface| {
+            surface.material = Some(cell_3d::asset::AssetRef {
+                asset,
+                revision: None,
+            });
+            Ok(())
+        })?;
+        return Ok(());
+    }
     match (slot, &mut component.kind) {
         (
             AssetReferenceSlot::Model,

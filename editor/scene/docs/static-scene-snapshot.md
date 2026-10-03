@@ -67,3 +67,22 @@ Catalog 来自可信宿主完整视图，其复制、JSON 解码的内部开销�
 Effect引用的纹理有独立用途，不随Mesh的无光照显示消失。已选Blob继续逐typed用途校验，旧缓存不授予权限。
 需求变化不改作者revision，调用方必须同时比较snapshot.demand并隔离迟到的读请求generation。
 具体显示映射见[视图显示策略](../../../render/docs/view-policies.md)。
+
+## 参数化来源与后台准备
+
+Scene/Prefab v9 的八种 Mesh 与 Bézier/NURBS 组件直接由作者参数派生。
+`GeometrySourceKey::Model(PrimitiveKey)` 保留真实 Model 版本身份；
+`Generated(GeneratedGeometryKey)` 由 generator version 和完整几何参数指纹寻址，
+不生成隐藏 Model、不写 Catalog、不创建 Blob 或持久顶点 ID。材质、TRS、阴影开关不进入几何指纹。
+`SceneProjection.generated` 保存私有生成器构造的不可变结果，重复参数和 Prefab 实例共享同一 Arc；
+`PreparedResources` 按指纹接入共享 CPU cache，`VerifiedPrimitive` 与生成器共享已经验证的流。
+
+投影首先检查全部 Scene/Prefab 元数据，再对包括 inactive 在内的组件逐项检查完整参数和
+派生证明；匹配缓存只免除生成，不免除作者结构与参数核对。Native 快照读取的纯派生工作
+通过窄后台 `ProjectionTask` 执行，释放 Future 或取消读取会在生成器有界检查点停止。
+Project/Storage 的授权读取继续在同一端口执行，返回前保留原作者/Catalog/Revision 复核。
+浏览器无该 Native worker，超过单批计算预算时返回明确 BudgetExceeded，保留旧快照。
+
+派生输出另限 256 个组件、262,144 条可见 Line 段和 128MiB CPU/GPU 驻留；
+生成中的候选限64MiB，全部属于现有共享资源总预算的子额度。新旧结果同时驻留计费。
+Line 有独立世界空间投影和正常深度测试，Tube 使用相同 PBR Mesh、材质与拾取路径。

@@ -16,6 +16,8 @@ use db::{AssetId, AssetKind, BlobId, ProjectId};
 
 #[path = "scene_load_plan.rs"]
 mod load_plan;
+#[path = "projection_task.rs"]
+mod projection_task;
 pub use load_plan::{
     SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness,
 };
@@ -128,13 +130,17 @@ impl SceneResourceSnapshot {
                 "Scene author body exceeds display budget",
             ));
         }
-        let scene = crate::SceneProjectAdapter::new()
-            .decode(bytes)
-            .map_err(invalid)?;
+        // ProjectSession has already accepted this author body. The projection validates all
+        // metadata and reuses only matching sealed generator results, so TRS edits do not remesh.
+        let scene: SceneDocument = serde_json::from_slice(bytes).map_err(invalid)?;
+        let mut resources = self.resources.clone();
+        resources.generated = self.projection.generated.clone();
         let projection =
-            project_static_scene(&scene, &self.resources, limits, &|| false).map_err(invalid)?;
+            project_static_scene(&scene, &resources, limits, &|| false).map_err(invalid)?;
         let mut updated = self.clone();
         updated.scene = scene;
+        updated.resources.generated = projection.generated.clone();
+        updated.prepared.prepare_generated(&projection)?;
         updated.projection = projection;
         updated.author_revision = author_revision;
         updated.author_dirty = author_dirty;
@@ -272,13 +278,13 @@ impl SceneResourceSnapshot {
         } else if author.document.domain == "cell.prefab" {
             let prefab: PrefabDocument =
                 serde_json::from_slice(&author.document.bytes).map_err(invalid)?;
-            prefab.validate().map_err(invalid)?;
+            prefab.validate_metadata().map_err(invalid)?;
             prefab.scene
         } else {
             return Err(invalid("author document is not a Scene or Prefab"));
         };
         check_scene_size(&scene, &limits.projection)?;
-        scene.validate().map_err(invalid)?;
+        scene.validate_metadata().map_err(invalid)?;
         validate_static_instances(&scene).map_err(invalid)?;
         let catalog = port
             .catalog_async(project, revision, context.clone())
@@ -426,7 +432,7 @@ impl SceneResourceSnapshot {
             if kind == AssetKind::Prefab {
                 let prefab: PrefabDocument = serde_json::from_slice(&bytes).map_err(invalid)?;
                 check_scene_size(&prefab.scene, &limits.projection)?;
-                prefab.validate().map_err(invalid)?;
+                prefab.validate_metadata().map_err(invalid)?;
                 pending.scene(&prefab.scene)?;
                 snapshot.resources.prefabs.insert(
                     version.asset,
@@ -492,13 +498,50 @@ impl SceneResourceSnapshot {
             )
             .map_err(invalid)?;
         }
-        snapshot.projection = project_static_scene(
+        if let Some(cache) = cache.as_ref() {
+            for document in std::iter::once(&snapshot.scene).chain(
+                snapshot
+                    .resources
+                    .prefabs
+                    .values()
+                    .map(|prefab| &prefab.document.scene),
+            ) {
+                for component in document.components.values() {
+                    loader.check()?;
+                    if let Some(fingerprint) =
+                        cell_3d::parametric::component_fingerprint(&component.kind)
+                            .map_err(invalid)?
+                    {
+                        if let Some((generator_version, mesh)) = cache.generated_mesh(fingerprint) {
+                            if generator_version
+                                == cell_3d::parametric::PARAMETRIC_GENERATOR_VERSION
+                            {
+                                snapshot.resources.generated.insert(
+                                    GeneratedGeometryKey {
+                                        generator_version,
+                                        fingerprint,
+                                    },
+                                    Arc::new(cell_3d::parametric::GeneratedCurve::Tube(mesh)),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        snapshot.projection = projection_task::prepare(
             &snapshot.scene,
             &snapshot.resources,
             limits.projection,
-            &|| loader.context.check(0).is_err(),
+            &loader.context,
         )
-        .map_err(projection_error)?;
+        .await?;
+        snapshot.resources.generated = snapshot.projection.generated.clone();
+        snapshot.prepared.cache = cache.clone();
+        snapshot
+            .prepared
+            .prepare_generated_cached(&snapshot.projection, &context)
+            .await?;
         extend_gaussian_bounds(&mut snapshot.projection, &snapshot.gaussians)?;
         let active_materials: std::collections::BTreeSet<_> = snapshot
             .projection
@@ -572,8 +615,14 @@ fn check_scene_size(scene: &SceneDocument, limits: &ProjectionLimits) -> Result<
 }
 fn projection_error(e: ProjectionError) -> Error {
     let code = match e {
-        ProjectionError::Cancelled => Code::Cancelled,
-        ProjectionError::Budget(_) => Code::BudgetExceeded,
+        ProjectionError::Cancelled
+        | ProjectionError::Parametric(cell_3d::parametric::ParametricError::Cancelled) => {
+            Code::Cancelled
+        }
+        ProjectionError::Budget(_)
+        | ProjectionError::Parametric(cell_3d::parametric::ParametricError::Budget) => {
+            Code::BudgetExceeded
+        }
         _ => Code::InvalidRequest,
     };
     error(code, e.to_string())
@@ -670,6 +719,18 @@ impl<'a> Pending<'a> {
         }
 
         for component in scene.components.values() {
+            if let Some(surface) =
+                cell_3d::parametric::ParametricMesh::from_component(&component.kind)
+                    .map(|m| m.surface().clone())
+                    .or_else(|| {
+                        cell_3d::parametric::ParametricCurve::from_component(&component.kind)
+                            .map(|c| c.surface().clone())
+                    })
+            {
+                if let Some(material) = surface.material {
+                    self.push(material, AssetKind::Material)?;
+                }
+            }
             let (asset, kind) = match &component.kind {
                 SceneComponentKind::MeshRenderer { model, .. } => (*model, AssetKind::Model),
                 SceneComponentKind::SkinnedMeshRenderer { model, .. } => (*model, AssetKind::Model),

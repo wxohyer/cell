@@ -275,6 +275,7 @@ fn binding(texture: ResourceVersion) -> TextureBinding {
 struct Source {
     demand: cell_3d::display::ResourceDemand,
     verified_primitives: BTreeMap<PrimitiveKey, Arc<VerifiedPrimitive>>,
+    generated_primitives: BTreeMap<GeneratedGeometryKey, Arc<VerifiedPrimitive>>,
     verified_mips: BTreeMap<ResourceVersion, Arc<VerifiedTextureMips>>,
     models: BTreeMap<ResourceVersion, ModelAsset>,
     materials: BTreeMap<ResourceVersion, MaterialAsset>,
@@ -287,6 +288,9 @@ struct Source {
 impl SceneRenderSource for Source {
     fn decoded_primitive(&self, key: &PrimitiveKey) -> Option<Arc<VerifiedPrimitive>> {
         self.verified_primitives.get(key).cloned()
+    }
+    fn generated_primitive(&self, key: &GeneratedGeometryKey) -> Option<Arc<VerifiedPrimitive>> {
+        self.generated_primitives.get(key).cloned()
     }
     fn decoded_mips(&self, version: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
         self.verified_mips.get(&version).cloned()
@@ -360,7 +364,8 @@ impl Fixture {
                 geometry: PrimitiveKey {
                     model,
                     primitive: local("primitive"),
-                },
+                }
+                .into(),
                 world: world([1.; 3], [0., 0., 0.5]),
                 material: Some(reference(material)),
                 cast_shadows: false,
@@ -816,7 +821,7 @@ async fn failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene() 
         let mut removed_model = None;
         let mut removed_texture = None;
         match case {
-            0 => failed.draws[0].geometry.model = version(&mut fixture.ids),
+            0 => failed.draws[0].geometry.model_mut().unwrap().model = version(&mut fixture.ids),
             1 => {
                 fixture.source.ignore_pin = true;
                 fixture.source.heads.insert(
@@ -841,7 +846,7 @@ async fn failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene() 
                 let mut model = fixture.source.models[&fixture.model].clone();
                 model.blocks[0].blob = BlobId::for_bytes(b"missing geometry bytes");
                 fixture.source.models.insert(key, model);
-                failed.draws[0].geometry.model = key;
+                failed.draws[0].geometry.model_mut().unwrap().model = key;
             }
             5 => removed_model = fixture.source.models.remove(&fixture.model),
             6 => removed_texture = fixture.source.textures.remove(&fixture.texture),
@@ -931,7 +936,11 @@ async fn failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene() 
                 .blocks
                 .insert(BlobId::for_bytes(&bytes), bytes);
             budget_fixture.source.models.insert(key, document);
-            budget_fixture.projection.draws[0].geometry.model = key;
+            budget_fixture.projection.draws[0]
+                .geometry
+                .model_mut()
+                .unwrap()
+                .model = key;
         }
         assert!(
             limited
@@ -1188,7 +1197,7 @@ async fn linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels() {
             .insert(BlobId::for_bytes(&bytes), bytes);
         fixture.source.models.insert(key, model);
         let mut draw = fixture.projection.draws[0].clone();
-        draw.geometry.model = key;
+        draw.geometry.model_mut().unwrap().model = key;
         draw.material = Some(reference(material));
         draw.world = world([1.; 3], [0., 0., 1e20]);
         distant_draws.push(draw);
@@ -1207,7 +1216,11 @@ async fn linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels() {
         ),
         [188, 0, 137, 191],
     );
-    fixture.projection.draws[0].geometry.model = fixture.model;
+    fixture.projection.draws[0]
+        .geometry
+        .model_mut()
+        .unwrap()
+        .model = fixture.model;
     fixture.projection.draws[0].world = world([1.; 3], [0., 0., 0.5]);
     let pbr = fixture.add_material(MaterialAsset {
         model: MaterialModel::Pbr {
@@ -1650,6 +1663,7 @@ mod material_bindings_gpu {
                         }),
                     )]),
                     gaussians: BTreeMap::new(),
+                    generated: BTreeMap::new(),
                 },
             }
         }
@@ -1756,7 +1770,7 @@ mod material_bindings_gpu {
                 .filter(|draw| draw.id.component == component)
                 .collect();
             assert_eq!(draws.len(), 1);
-            assert_eq!(draws[0].geometry.model, self.model);
+            assert_eq!(draws[0].geometry.model().unwrap().model, self.model);
             draws[0].material
         }
     }
@@ -3186,10 +3200,14 @@ async fn verified_cpu_payloads_are_reused_by_two_independent_gpu_renderers() {
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut fixture = Fixture::new(1);
     let (geometry, mips) = fixture.verified_inputs();
-    fixture
-        .source
-        .verified_primitives
-        .insert(fixture.projection.draws[0].geometry.clone(), geometry);
+    fixture.source.verified_primitives.insert(
+        fixture.projection.draws[0]
+            .geometry
+            .model()
+            .unwrap()
+            .clone(),
+        geometry,
+    );
     fixture.source.verified_mips.insert(fixture.texture, mips);
     // A fallback decode cannot accidentally make the shared-input test pass.
     fixture.source.blocks.clear();
@@ -3299,7 +3317,11 @@ async fn mismatched_verified_payloads_reject_without_replacing_accepted_gpu_stat
     );
     assert_ne!(alternate_geometry.fingerprint(), geometry.fingerprint());
     fixture.source.verified_primitives.insert(
-        fixture.projection.draws[0].geometry.clone(),
+        fixture.projection.draws[0]
+            .geometry
+            .model()
+            .unwrap()
+            .clone(),
         geometry.clone(),
     );
     fixture
@@ -3322,14 +3344,26 @@ async fn mismatched_verified_payloads_reject_without_replacing_accepted_gpu_stat
             // alone is intentionally insufficient now that identical GPU representations share.
             let model = version(&mut fixture.ids);
             fixture.source.models.insert(model, alternate_model.clone());
-            fixture.projection.draws[0].geometry.model = model;
+            fixture.projection.draws[0]
+                .geometry
+                .model_mut()
+                .unwrap()
+                .model = model;
             fixture.source.verified_primitives.insert(
-                fixture.projection.draws[0].geometry.clone(),
+                fixture.projection.draws[0]
+                    .geometry
+                    .model()
+                    .unwrap()
+                    .clone(),
                 geometry.clone(),
             );
             "shared decoded primitive identity"
         } else {
-            fixture.projection.draws[0].geometry.model = fixture.model;
+            fixture.projection.draws[0]
+                .geometry
+                .model_mut()
+                .unwrap()
+                .model = fixture.model;
             let changed = fixture.replace_texture([0, 255, 0, 255].repeat(4).try_into().unwrap());
             assert_ne!(
                 fixture.source.textures[&changed].mip_fingerprint().unwrap(),
@@ -3403,9 +3437,17 @@ async fn primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_an
         .source
         .models
         .insert(expanded_version, expanded.clone());
-    fixture.projection.draws[0].geometry.model = expanded_version;
+    fixture.projection.draws[0]
+        .geometry
+        .model_mut()
+        .unwrap()
+        .model = expanded_version;
     fixture.source.verified_primitives.insert(
-        fixture.projection.draws[0].geometry.clone(),
+        fixture.projection.draws[0]
+            .geometry
+            .model()
+            .unwrap()
+            .clone(),
         geometry.clone(),
     );
     fixture.source.verified_mips.insert(fixture.texture, mips);
@@ -3439,9 +3481,17 @@ async fn primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_an
         );
         let changed_version = version(&mut fixture.ids);
         fixture.source.models.insert(changed_version, changed);
-        fixture.projection.draws[0].geometry.model = changed_version;
+        fixture.projection.draws[0]
+            .geometry
+            .model_mut()
+            .unwrap()
+            .model = changed_version;
         fixture.source.verified_primitives.insert(
-            fixture.projection.draws[0].geometry.clone(),
+            fixture.projection.draws[0]
+                .geometry
+                .model()
+                .unwrap()
+                .clone(),
             geometry.clone(),
         );
         let error = renderer
@@ -3718,7 +3768,11 @@ async fn canonical_version_changes_reuse_identical_gpu_representations_without_c
         .source
         .heads
         .insert(changed_model.asset, changed_model);
-    fixture.projection.draws[0].geometry.model = changed_model;
+    fixture.projection.draws[0]
+        .geometry
+        .model_mut()
+        .unwrap()
+        .model = changed_model;
     let changed_texture = fixture.replace_texture([255, 0, 0, 255].repeat(4).try_into().unwrap());
     assert_ne!(changed_texture, fixture.texture);
     assert_eq!(
@@ -4073,4 +4127,174 @@ async fn studio_initialization_defers_display_atomically_and_charges_once() {
 #[test]
 fn studio_initialization_defers_display_atomically_and_charges_once_native() {
     pollster::block_on(studio_initialization_defers_display_atomically_and_charges_once());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn generated_mesh_and_world_lines_render_without_models_reuse_and_obey_depth() {
+    use cell_3d::{document::*, parametric::*};
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ids = SequenceIdGenerator::new(887_000);
+    let mut scene = SceneDocument::new_parametric("Generated GPU");
+    let cube_entity = scene.create_entity(&mut ids, None, "Cube").unwrap();
+    let cube = ids.generate();
+    scene
+        .entities
+        .get_mut(&cube_entity)
+        .unwrap()
+        .components
+        .push(cube);
+    scene.components.insert(
+        cube,
+        SceneComponent {
+            id: cube,
+            entity: cube_entity,
+            kind: ParametricMesh::Cube(CubeMesh {
+                length: 0.7,
+                width: 0.7,
+                height: 0.7,
+                ..Default::default()
+            })
+            .into_component(),
+        },
+    );
+    let transform = scene.entities[&cube_entity].components[0];
+    if let SceneComponentKind::Transform(value) =
+        &mut scene.components.get_mut(&transform).unwrap().kind
+    {
+        value.translation = [0., 0., 0.4];
+    }
+    let line_entity = scene.create_entity(&mut ids, None, "Line").unwrap();
+    let line_id = ids.generate();
+    let mut curve = CurvePreset::BezierCurve.default_curve(&mut ids);
+    if let ParametricCurve::Bezier(value) = &mut curve {
+        value.output = CurveOutput::Line {
+            width_pixels: 6.,
+            color_linear: [1., 0., 0.],
+        };
+        if let BezierShape::Free { points, .. } = &mut value.shape {
+            points[0].position = [-0.9, 0., 0.8];
+            points[0].handle_right = [0.5, 0., 0.];
+            points[1].position = [0.9, 0., 0.8];
+            points[1].handle_left = [-0.5, 0., 0.];
+        }
+    }
+    scene
+        .entities
+        .get_mut(&line_entity)
+        .unwrap()
+        .components
+        .push(line_id);
+    scene.components.insert(
+        line_id,
+        SceneComponent {
+            id: line_id,
+            entity: line_entity,
+            kind: curve.into_component(),
+        },
+    );
+    let mut projection =
+        project_static_scene(&scene, &Default::default(), Default::default(), &|| false).unwrap();
+    let mut source = Source::default();
+    for (key, value) in &projection.generated {
+        if let GeneratedCurve::Tube(mesh) = value.as_ref() {
+            source.generated_primitives.insert(
+                key.clone(),
+                Arc::new(VerifiedPrimitive::from_generated(mesh).unwrap()),
+            );
+        }
+    }
+    assert!(source.models.is_empty());
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    renderer.update(&projection, &source).unwrap();
+    assert_eq!(renderer.stats().geometries, 1);
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::FlatColor,
+        ..Default::default()
+    });
+    let output = target(&ctx);
+    let behind = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    let center = at(&behind, 32, 32);
+    let outside = at(&behind, 53, 32);
+    assert!(
+        center[1] > 60,
+        "opaque generated Cube must occlude Line: {center:?}"
+    );
+    assert!(
+        outside[0] > 100 && outside[1] < 10,
+        "world Line remains visible beyond Cube: {outside:?}"
+    );
+    // The generated builtin remains gray in unlit/flat views and becomes genuinely PBR lit
+    // under StudioLights. No material descriptor or Catalog asset is supplied by this source.
+    let mut cube_only = projection.clone();
+    cube_only.lines.clear();
+    cube_only.bounds = Some(WorldBounds {
+        min: [-0.35, -0.35, 0.05],
+        max: [0.35, 0.35, 0.75],
+    });
+    renderer.update(&cube_only, &source).unwrap();
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::BaseColor,
+        ..Default::default()
+    });
+    let neutral = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    near(at(&neutral, 32, 32), [188, 188, 188, 255]);
+    let mut orbit = OrbitCamera::default();
+    orbit.fit(cube_only.bounds, math::Vec2::splat(64.)).unwrap();
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::MaterialPreview,
+        ..Default::default()
+    });
+    let lit = pixels(
+        &ctx,
+        &renderer,
+        &mut view,
+        &output,
+        orbit.camera(math::Vec2::splat(64.)).unwrap(),
+    )
+    .await;
+    let face_colors: std::collections::BTreeSet<_> = lit
+        .chunks_exact(4)
+        .filter(|p| p[3] == 255 && p[0] > 30 && p[1] > 30 && p[2] > 30)
+        .map(|p| (p[0] / 8, p[1] / 8, p[2] / 8))
+        .collect();
+    assert!(
+        face_colors.len() > 3,
+        "neutral generated PBR shows differentiated lit faces: {face_colors:?}"
+    );
+    assert!(source.materials.is_empty() && source.models.is_empty());
+    renderer.update(&projection, &source).unwrap();
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::FlatColor,
+        ..Default::default()
+    });
+    projection.lines[0].world = world([1.; 3], [0., 0., -0.8]);
+    renderer.update(&projection, &source).unwrap();
+    assert_eq!(renderer.stats().geometry_upload_bytes, 0);
+    assert_eq!(renderer.stats().geometry_cache_hits, 1);
+    let front = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    let center = at(&front, 32, 32);
+    assert!(
+        center[0] > 100 && center[1] < 10,
+        "Line in front of Cube must be red: {center:?}"
+    );
+    projection.draws.clear();
+    renderer.update(&projection, &source).unwrap();
+    let only_line = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert!(at(&only_line, 32, 32)[0] > 100);
+    assert_eq!(renderer.stats().geometries, 0);
+    let visible_rows = (0..HEIGHT)
+        .filter(|&y| at(&only_line, 32, y as usize)[0] > 100)
+        .count();
+    assert!(
+        (5..=7).contains(&visible_rows),
+        "fixed six-pixel Line width: {visible_rows}"
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn generated_mesh_and_world_lines_render_without_models_reuse_and_obey_depth_native() {
+    pollster::block_on(generated_mesh_and_world_lines_render_without_models_reuse_and_obey_depth());
 }

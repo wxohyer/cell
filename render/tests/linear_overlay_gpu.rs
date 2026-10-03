@@ -151,7 +151,8 @@ fn fixture() -> (Source, SceneProjection) {
             geometry: PrimitiveKey {
                 model: model_version,
                 primitive: local("primitive"),
-            },
+            }
+            .into(),
             world: Affine3d::from_scale_rotation_translation(
                 [1.; 3],
                 [0., 0., 0., 1.],

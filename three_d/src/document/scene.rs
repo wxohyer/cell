@@ -16,6 +16,7 @@ pub const SCENE_GAUSSIAN_SCHEMA_VERSION: u32 = 5;
 pub const SCENE_BEHAVIOR_SCHEMA_VERSION: u32 = 6;
 pub const SCENE_REUSE_SCHEMA_VERSION: u32 = 7;
 pub const SCENE_LIGHT_CAMERA_SCHEMA_VERSION: u32 = 8;
+pub const SCENE_PARAMETRIC_SCHEMA_VERSION: u32 = 9;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneDocument {
@@ -50,6 +51,28 @@ impl SceneDocument {
         let mut scene = Self::new(name);
         scene.schema_version = SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
         scene
+    }
+
+    /// New versioned Mesh/Curve author documents. Existing documents are never auto-upgraded.
+    pub fn new_parametric(name: impl Into<String>) -> Self {
+        let mut scene = Self::new_light_camera(name);
+        scene.schema_version = SCENE_PARAMETRIC_SCHEMA_VERSION;
+        scene
+    }
+
+    /// The v8 units and light conversion must already be explicit before enabling generators.
+    pub fn migrate_parametric(&self) -> Result<Option<Self>, SceneDocumentError> {
+        self.validate()?;
+        if self.schema_version >= SCENE_PARAMETRIC_SCHEMA_VERSION {
+            return Ok(None);
+        }
+        if self.schema_version < SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
+            return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
+        }
+        let mut scene = self.clone();
+        scene.schema_version = SCENE_PARAMETRIC_SCHEMA_VERSION;
+        scene.validate()?;
+        Ok(Some(scene))
     }
 
     /// Explicit upgrade preserving all IDs and the original unitless legacy Light values.
@@ -415,7 +438,17 @@ impl SceneDocument {
     }
 
     pub fn validate(&self) -> Result<(), SceneDocumentError> {
-        if !matches!(self.schema_version, 1..=SCENE_LIGHT_CAMERA_SCHEMA_VERSION) {
+        self.validate_inner(true)
+    }
+
+    /// Checks hierarchy, identity, author parameters and allocation estimates. A consumer must
+    /// additionally obtain exact validated derived geometry before rendering or publishing.
+    pub fn validate_metadata(&self) -> Result<(), SceneDocumentError> {
+        self.validate_inner(false)
+    }
+
+    fn validate_inner(&self, verify_geometry: bool) -> Result<(), SceneDocumentError> {
+        if !matches!(self.schema_version, 1..=SCENE_PARAMETRIC_SCHEMA_VERSION) {
             return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
         }
         self.validate_material_bindings()?;
@@ -424,6 +457,11 @@ impl SceneDocument {
         let mut seen = BTreeSet::new();
         let mut components_seen = BTreeSet::new();
         let mut area_lights = 0usize;
+        let mut generated_components = 0usize;
+        let mut generated_bytes = 0u64;
+        let mut line_segments = 0usize;
+        let mut curve_point_ids = BTreeSet::new();
+        let mut generated_summaries = BTreeMap::new();
         let mut stack: Vec<_> = self.roots.iter().map(|id| (*id, None)).collect();
         while let Some((entity, expected_parent)) = stack.pop() {
             if !seen.insert(entity) {
@@ -448,6 +486,63 @@ impl SceneDocument {
                     || !components_seen.insert(*component_id)
                 {
                     return Err(SceneDocumentError::InvalidComponentOwner(component.id));
+                }
+                if let Some(fingerprint) =
+                    crate::parametric::component_fingerprint(&component.kind)?
+                {
+                    if self.schema_version < SCENE_PARAMETRIC_SCHEMA_VERSION {
+                        return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
+                    }
+                    generated_components += 1;
+                    let (_, segments) = if let Some(summary) = generated_summaries.get(&fingerprint)
+                    {
+                        *summary
+                    } else {
+                        let (bytes, segments) = if verify_geometry {
+                            let generated = crate::parametric::generate_component(&component.kind)?
+                                .ok_or(crate::parametric::ParametricError::Invalid(
+                                    "generated component",
+                                ))?;
+                            (
+                                generated.resident_bytes(),
+                                match &generated {
+                                    crate::parametric::GeneratedCurve::Line(line) => {
+                                        line.points().len() - usize::from(!line.closed())
+                                    }
+                                    crate::parametric::GeneratedCurve::Tube(_) => 0,
+                                },
+                            )
+                        } else {
+                            let estimate = crate::parametric::component_estimate(&component.kind)?
+                                .ok_or(crate::parametric::ParametricError::Invalid(
+                                    "generated component",
+                                ))?;
+                            (estimate.resident_bytes, estimate.line_segments)
+                        };
+                        generated_bytes = generated_bytes
+                            .checked_add(bytes)
+                            .ok_or(crate::parametric::ParametricError::Budget)?;
+                        generated_summaries.insert(fingerprint, (bytes, segments));
+                        (bytes, segments)
+                    };
+                    line_segments += segments;
+                    if generated_components > 256
+                        || generated_bytes > 128 * 1024 * 1024
+                        || line_segments > 262_144
+                    {
+                        return Err(crate::parametric::ParametricError::Budget.into());
+                    }
+                    if let Some(curve) =
+                        crate::parametric::ParametricCurve::from_component(&component.kind)
+                    {
+                        for id in curve.point_ids() {
+                            if !curve_point_ids.insert(id) {
+                                return Err(
+                                    crate::parametric::ParametricError::PointIdentity.into()
+                                );
+                            }
+                        }
+                    }
                 }
                 if let SceneComponentKind::PunctualLight { light } = &component.kind {
                     if self.schema_version < SCENE_RUNTIME_SCHEMA_VERSION
@@ -589,6 +684,16 @@ pub struct SceneComponent {
 pub enum SceneComponentKind {
     Transform(SceneTransform),
     Effect(super::EffectComponent),
+    PlaneMesh(crate::parametric::PlaneMesh),
+    CubeMesh(crate::parametric::CubeMesh),
+    CircleMesh(crate::parametric::CircleMesh),
+    UvSphereMesh(crate::parametric::UvSphereMesh),
+    CylinderMesh(crate::parametric::CylinderMesh),
+    ConeMesh(crate::parametric::ConeMesh),
+    TorusMesh(crate::parametric::TorusMesh),
+    GridMesh(crate::parametric::GridMesh),
+    BezierCurve(crate::parametric::BezierCurve),
+    NurbsCurve(crate::parametric::NurbsCurve),
     MeshRenderer {
         model: AssetId,
         materials: Vec<AssetId>,
@@ -808,6 +913,8 @@ pub enum SceneValue {
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SceneDocumentError {
+    #[error(transparent)]
+    Parametric(#[from] crate::parametric::ParametricError),
     #[error("invalid embedded behavior: {0}")]
     InvalidBehavior(String),
     #[error("Gaussian renderer requires Scene v5")]

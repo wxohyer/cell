@@ -179,6 +179,7 @@ impl StaticSceneRenderer {
                         &self.view_layout,
                     ),
                     8 => super::gizmo::pipeline(&self.device),
+                    13 => super::lines::pipeline(&self.device),
                     _ => unreachable!("private static pipeline family"),
                 };
                 Ok::<_, StaticRenderError>(StaticPipeline(pipeline))

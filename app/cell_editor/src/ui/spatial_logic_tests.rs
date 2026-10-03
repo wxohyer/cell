@@ -181,7 +181,10 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
             let after = adapter.decode(&changed.document.bytes).unwrap();
             assert_eq!(after.root, before.root);
             assert_eq!(after.scene.entities, before.scene.entities);
-            assert_eq!(after.schema_version, 8);
+            assert_eq!(
+                after.schema_version,
+                cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
+            );
             assert!(after.scene.behavior.is_none());
             assert!(
                 after
@@ -249,7 +252,10 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
                 .decode(&document.document.bytes)
                 .unwrap()
         };
-        assert_eq!(scene.schema_version, 8);
+        assert_eq!(
+            scene.schema_version,
+            cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
+        );
         assert!(
             scene
                 .attachment

@@ -25,6 +25,7 @@ pub struct SceneProjectionResources {
     pub prefabs: BTreeMap<AssetId, Arc<Versioned<PrefabDocument>>>,
     pub models: BTreeMap<AssetId, Arc<Versioned<ModelAsset>>>,
     pub gaussians: BTreeMap<AssetId, ResourceVersion>,
+    pub generated: BTreeMap<GeneratedGeometryKey, Arc<crate::parametric::GeneratedCurve>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProjectedEntityId {
@@ -55,6 +56,37 @@ pub struct PrimitiveKey {
     pub model: ResourceVersion,
     pub primitive: LocalId,
 }
+/// A derived source is addressed by generator ABI and immutable parameter fingerprint.
+/// It never reserves a Catalog asset or fabricates a Model resource identity.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GeneratedGeometryKey {
+    pub generator_version: u32,
+    pub fingerprint: db::BlobId,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GeometrySourceKey {
+    Model(PrimitiveKey),
+    Generated(GeneratedGeometryKey),
+}
+impl From<PrimitiveKey> for GeometrySourceKey {
+    fn from(key: PrimitiveKey) -> Self {
+        Self::Model(key)
+    }
+}
+impl GeometrySourceKey {
+    pub fn model_mut(&mut self) -> Option<&mut PrimitiveKey> {
+        match self {
+            Self::Model(key) => Some(key),
+            Self::Generated(_) => None,
+        }
+    }
+    pub fn model(&self) -> Option<&PrimitiveKey> {
+        match self {
+            Self::Model(key) => Some(key),
+            Self::Generated(_) => None,
+        }
+    }
+}
 /// A standalone Model projection, without synthetic Scene entities or components.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelProjection {
@@ -84,7 +116,7 @@ pub struct DrawIdentity {
 pub struct StaticDraw {
     pub id: DrawIdentity,
     pub entity: ProjectedEntityId,
-    pub geometry: PrimitiveKey,
+    pub geometry: GeometrySourceKey,
     pub world: Affine3d,
     pub material: Option<AssetRef>,
     pub cast_shadows: bool,
@@ -93,6 +125,13 @@ pub struct StaticDraw {
     /// mesh-local (joint global * inverse bind, rebased by the mesh node inverse) and are
     /// transient projection data; the author document remains the source of truth.
     pub skin_palette: Option<Vec<[[f32; 4]; 4]>>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedLine {
+    pub id: DrawIdentity,
+    pub entity: ProjectedEntityId,
+    pub geometry: GeneratedGeometryKey,
+    pub world: Affine3d,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectedGaussian {
@@ -166,6 +205,8 @@ impl Default for ProjectionLimits {
 pub struct SceneProjection {
     pub entities: Vec<ProjectedEntity>,
     pub draws: Vec<StaticDraw>,
+    pub lines: Vec<ProjectedLine>,
+    pub generated: BTreeMap<GeneratedGeometryKey, Arc<crate::parametric::GeneratedCurve>>,
     pub gaussians: Vec<ProjectedGaussian>,
     pub bounds: Option<WorldBounds>,
     pub unique_primitives: usize,
@@ -246,6 +287,8 @@ pub enum ProjectionError {
     WorldOverflow,
     #[error("invalid node animation: {0}")]
     Animation(#[from] crate::animation::AnimationError),
+    #[error("invalid parametric geometry: {0}")]
+    Parametric(#[from] crate::parametric::ParametricError),
 }
 fn check_cancel(cancelled: &dyn Fn() -> bool) -> Result<(), ProjectionError> {
     if cancelled() {
@@ -323,7 +366,51 @@ fn check_document(scene: &SceneDocument, limits: &ProjectionLimits) -> Result<()
         limits.max_document_components,
         "document components",
     )?;
-    scene.validate()?;
+    scene.validate_metadata()?;
+    Ok(())
+}
+
+/// Author metadata and each immutable generator result are checked once before traversal.
+/// Cached values are sealed private results and must still match the complete current parameters.
+fn prepare_generated_document(
+    scene: &SceneDocument,
+    resources: &SceneProjectionResources,
+    cache: &mut BTreeMap<GeneratedGeometryKey, Arc<crate::parametric::GeneratedCurve>>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), ProjectionError> {
+    for component in scene.components.values() {
+        check_cancel(cancelled)?;
+        let Some(fingerprint) = crate::parametric::component_fingerprint(&component.kind)? else {
+            continue;
+        };
+        let key = GeneratedGeometryKey {
+            generator_version: crate::parametric::PARAMETRIC_GENERATOR_VERSION,
+            fingerprint,
+        };
+        if cache.contains_key(&key) {
+            continue;
+        }
+        let value = if let Some(value) = resources.generated.get(&key) {
+            value.clone()
+        } else {
+            Arc::new(
+                crate::parametric::generate_component_with_cancel(&component.kind, cancelled)?
+                    .ok_or(ProjectionError::WorldOverflow)?,
+            )
+        };
+        if value.fingerprint() != fingerprint {
+            return Err(ProjectionError::WorldOverflow);
+        }
+        cache.insert(key, value);
+        let bytes = cache.values().try_fold(0u64, |bytes, value| {
+            bytes
+                .checked_add(value.resident_bytes())
+                .ok_or(ProjectionError::Budget("generated CPU residency"))
+        })?;
+        if bytes > 128 * 1024 * 1024 {
+            return Err(ProjectionError::Budget("generated CPU residency"));
+        }
+    }
     Ok(())
 }
 
@@ -731,6 +818,19 @@ fn project_static_scene_internal(
     check_cancel(cancelled)?;
     check_document(scene, &limits)?;
     validate_static_instances(scene)?;
+    let mut generated_cache = BTreeMap::new();
+    prepare_generated_document(scene, resources, &mut generated_cache, cancelled)?;
+    for prefab in resources.prefabs.values() {
+        check_cancel(cancelled)?;
+        prefab.document.validate_metadata()?;
+        check_document(&prefab.document.scene, &limits)?;
+        prepare_generated_document(
+            &prefab.document.scene,
+            resources,
+            &mut generated_cache,
+            cancelled,
+        )?;
+    }
     let mut output = SceneProjection::default();
     let mut prepared_models = BTreeMap::<AssetId, PreparedModel>::new();
     let mut validated_prefabs = BTreeSet::new();
@@ -940,7 +1040,7 @@ fn project_static_scene_internal(
                         .ok_or(ProjectionError::Resource(*prefab))?;
                     if validated_prefabs.insert(*prefab) {
                         check_document(&prefab_resource.document.scene, &limits)?;
-                        prefab_resource.document.validate()?;
+                        prefab_resource.document.validate_metadata()?;
                     }
                     let definition = &prefab_resource.document.scene;
                     let mut bindings = BTreeMap::new();
@@ -1076,7 +1176,7 @@ fn project_static_scene_internal(
                             model: prepared.version,
                             primitive: draw.primitive.clone(),
                         };
-                        unique_primitives.insert(geometry.clone());
+                        unique_primitives.insert(GeometrySourceKey::Model(geometry.clone()));
                         extend_world_bounds(&mut output.bounds, draw.bounds, world)?;
                         output.draws.push(StaticDraw {
                             id: DrawIdentity {
@@ -1085,7 +1185,7 @@ fn project_static_scene_internal(
                                 primitive: draw.primitive.clone(),
                             },
                             entity: key,
-                            geometry,
+                            geometry: geometry.into(),
                             world,
                             material: resolve_material_inheritance(
                                 draw.material,
@@ -1110,7 +1210,99 @@ fn project_static_scene_internal(
                 SceneComponentKind::SkinnedMeshRenderer { .. } => {
                     return Err(ProjectionError::SkinnedRenderer(component_key));
                 }
-                _ => {}
+                _ => {
+                    if !active {
+                        continue;
+                    }
+                    if let Some(fingerprint) =
+                        crate::parametric::component_fingerprint(&component.kind)?
+                    {
+                        check_cancel(cancelled)?;
+                        let geometry = GeneratedGeometryKey {
+                            generator_version: crate::parametric::PARAMETRIC_GENERATOR_VERSION,
+                            fingerprint,
+                        };
+                        let generated = generated_cache
+                            .get(&geometry)
+                            .ok_or(ProjectionError::WorldOverflow)?
+                            .clone();
+                        if generated.fingerprint() != fingerprint {
+                            return Err(ProjectionError::WorldOverflow);
+                        }
+                        let surface =
+                            crate::parametric::ParametricMesh::from_component(&component.kind)
+                                .map(|m| m.surface().clone())
+                                .or_else(|| {
+                                    crate::parametric::ParametricCurve::from_component(
+                                        &component.kind,
+                                    )
+                                    .map(|c| c.surface().clone())
+                                })
+                                .ok_or(ProjectionError::WorldOverflow)?;
+                        let id = DrawIdentity {
+                            component: component_key,
+                            node: LocalId::new("generated")?,
+                            primitive: LocalId::new("surface")?,
+                        };
+                        match generated.as_ref() {
+                            crate::parametric::GeneratedCurve::Tube(mesh) => {
+                                add_count(output.draws.len(), 1, limits.max_draws, "scene draws")?;
+                                extend_world_bounds(&mut output.bounds, mesh.bounds(), world)?;
+                                let source = GeometrySourceKey::Generated(geometry.clone());
+                                unique_primitives.insert(source.clone());
+                                output.draws.push(StaticDraw {
+                                    id,
+                                    entity: key,
+                                    geometry: source,
+                                    world,
+                                    material: surface.material,
+                                    cast_shadows: surface.cast_shadows,
+                                    receive_shadows: surface.receive_shadows,
+                                    skin_palette: None,
+                                });
+                            }
+                            crate::parametric::GeneratedCurve::Line(line) => {
+                                extend_world_bounds(&mut output.bounds, line.bounds(), world)?;
+                                output.lines.push(ProjectedLine {
+                                    id,
+                                    entity: key,
+                                    geometry: geometry.clone(),
+                                    world,
+                                });
+                            }
+                        }
+                        output.generated.insert(geometry, generated);
+                        if output
+                            .draws
+                            .iter()
+                            .filter(|d| matches!(d.geometry, GeometrySourceKey::Generated(_)))
+                            .count()
+                            + output.lines.len()
+                            > 256
+                        {
+                            return Err(ProjectionError::Budget("visible generated components"));
+                        }
+                        let bytes: u64 =
+                            output.generated.values().map(|g| g.resident_bytes()).sum();
+                        if bytes > 128 * 1024 * 1024 {
+                            return Err(ProjectionError::Budget("generated CPU residency"));
+                        }
+                        let segments: usize = output
+                            .lines
+                            .iter()
+                            .map(|l| match output.generated[&l.geometry].as_ref() {
+                                crate::parametric::GeneratedCurve::Line(line) => line
+                                    .points()
+                                    .len()
+                                    .saturating_sub(usize::from(!line.closed())),
+                                _ => 0,
+                            })
+                            .sum();
+                        if segments > 262_144 {
+                            return Err(ProjectionError::Budget("generated line segments"));
+                        }
+                    }
+                }
             }
         }
     }
@@ -1288,7 +1480,7 @@ fn apply_node_animation_filtered(
         .map(|entity| (entity.id, entity.world))
         .collect();
     for draw in &mut result.draws {
-        if draw.geometry.model != model.version
+        if draw.geometry.model().map(|key| key.model) != Some(model.version)
             || component.is_some_and(|id| draw.id.component != id)
         {
             continue;
@@ -1326,9 +1518,11 @@ fn apply_node_animation_filtered(
                     .find(|mesh_value| mesh_value.id == *mesh)
             })
             .and_then(|mesh| {
-                mesh.primitives
-                    .iter()
-                    .find(|primitive| primitive.id == draw.geometry.primitive)
+                mesh.primitives.iter().find(|primitive| {
+                    draw.geometry
+                        .model()
+                        .is_some_and(|key| primitive.id == key.primitive)
+                })
             });
         if let Some(primitive) = primitive {
             for corner in 0..8 {

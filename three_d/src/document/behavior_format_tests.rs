@@ -49,11 +49,11 @@ fn prefab_behavior_upgrade_has_one_owner_and_matching_inner_version() {
 #[test]
 fn future_scene_format_cannot_be_rewritten_by_this_writer() {
     let mut scene = SceneDocument::new("future");
-    scene.schema_version = SCENE_LIGHT_CAMERA_SCHEMA_VERSION + 1;
+    scene.schema_version = SCENE_PARAMETRIC_SCHEMA_VERSION + 1;
     assert!(matches!(
         scene.validate(),
         Err(SceneDocumentError::UnsupportedSchema(version))
-            if version == SCENE_LIGHT_CAMERA_SCHEMA_VERSION + 1
+            if version == SCENE_PARAMETRIC_SCHEMA_VERSION + 1
     ));
     assert!(scene.migrate_behavior().is_err());
 }

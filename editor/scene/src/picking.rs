@@ -1,6 +1,6 @@
 //! Adapts an authorized SceneResourceSnapshot to the platform-independent picker.
 
-use cell_3d::{asset::DecodedPrimitive, picking::*, projection::PrimitiveKey};
+use cell_3d::{asset::DecodedPrimitive, picking::*, projection::GeometrySourceKey};
 use std::sync::Arc;
 
 use crate::SceneResourceSnapshot;
@@ -16,15 +16,24 @@ impl<'a> SnapshotPickGeometry<'a> {
 }
 
 impl PickGeometrySource for SnapshotPickGeometry<'_> {
-    fn primitive(&self, key: &PrimitiveKey) -> Result<Arc<PickPrimitive>, PickError> {
+    fn primitive(&self, key: &GeometrySourceKey) -> Result<Arc<PickPrimitive>, PickError> {
         self.primitive_with_budget(key, 128 * 1024 * 1024)
     }
     fn primitive_with_budget(
         &self,
-        key: &PrimitiveKey,
+        key: &GeometrySourceKey,
         max_bytes: u64,
     ) -> Result<Arc<PickPrimitive>, PickError> {
         let max_bytes = max_bytes.min(128 * 1024 * 1024);
+        if let GeometrySourceKey::Generated(key) = key {
+            let prepared = self
+                .snapshot
+                .prepared
+                .generated(key)
+                .ok_or(PickError::MissingPrimitive)?;
+            return pick_primitive(&prepared, max_bytes);
+        }
+        let key = key.model().ok_or(PickError::MissingPrimitive)?;
         let model = self
             .snapshot
             .resources

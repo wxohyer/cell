@@ -44,7 +44,7 @@ fn charged<T>(
 use super::lighting::{CAMERA_BYTES, Instance, camera_uniform};
 use super::scene::{SkinVertex, Vertex};
 use super::*;
-use cell_3d::projection::PrimitiveKey;
+use cell_3d::projection::GeometrySourceKey;
 use std::{collections::BTreeMap, sync::Arc};
 use wgpu::util::DeviceExt;
 
@@ -393,8 +393,8 @@ impl StaticSceneView {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct BatchKey {
     cast_shadow: bool,
-    geometry: PrimitiveKey,
-    material: Option<ResourceVersion>,
+    geometry: GeometrySourceKey,
+    material: super::scene::MaterialSourceKey,
     pipeline: usize,
     skin: usize,
     highlight: Option<SceneHighlight>,
@@ -487,6 +487,12 @@ impl StaticSceneRenderer {
                 .checked_mul(std::mem::size_of::<Instance>() as u64)
                 .ok_or(StaticRenderError::Budget("view upload estimate"))?,
             (gizmo as u64) * std::mem::size_of::<GizmoVertex>() as u64,
+            self.lines
+                .iter()
+                .map(|line| line.segment_count() as u64)
+                .sum::<u64>()
+                * 6
+                * std::mem::size_of::<super::lines::LineVertex>() as u64,
             environment.map_or(0, |_| super::environment::UNIFORM_BYTES),
             if overlay
                 .and_then(|o| o.highlights)
@@ -697,6 +703,23 @@ impl StaticSceneRenderer {
             return Err(StaticRenderError::NonFinite);
         }
         let (width, height) = target.size();
+        let logical = environment
+            .map(|e| [e.logical_size.x, e.logical_size.y])
+            .unwrap_or([width as f32, height as f32]);
+        let lines = super::lines::prepare(
+            &self.lines,
+            camera,
+            (width, height),
+            logical,
+            overlay.and_then(|o| o.highlights),
+        )?;
+        let line_bytes =
+            lines.len() as u64 * std::mem::size_of::<super::lines::LineVertex>() as u64;
+        let line_pipeline = if line_bytes > 0 {
+            Some(self.auxiliary_pipeline(13, 0)?)
+        } else {
+            None
+        };
         let environment_data = environment
             .map(|settings| settings.prepare(camera, (width, height)))
             .transpose()?;
@@ -736,7 +759,7 @@ impl StaticSceneRenderer {
         }
         let highlights = overlay.and_then(|o| o.highlights).filter(|h| !h.is_empty());
         if let Some(highlights) = highlights {
-            if highlights.len() > self.draws.len() {
+            if highlights.len() > self.draws.len() + self.lines.len() {
                 return Err(StaticRenderError::Missing("highlight draw identity"));
             }
             let mut remaining: std::collections::BTreeSet<_> = highlights.keys().collect();
@@ -744,6 +767,9 @@ impl StaticSceneRenderer {
                 if let Some(id) = &draw.scene_id {
                     remaining.remove(id);
                 }
+            }
+            for line in &self.lines {
+                remaining.remove(&line.draw.id);
             }
             if !remaining.is_empty() {
                 return Err(StaticRenderError::Missing("highlight draw identity"));
@@ -960,7 +986,7 @@ impl StaticSceneRenderer {
             opaque: opaque_batches > 0,
             grid: grid_pipeline.is_some(),
             transparent: batches.len() > opaque_batches,
-            linear: linear_overlay.is_some(),
+            linear: linear_overlay.is_some() || line_bytes > 0,
             selection: highlights.is_some(),
             gizmo: gizmo_bytes > 0,
         };
@@ -1030,7 +1056,8 @@ impl StaticSceneRenderer {
         let environment_bytes = environment_data
             .as_ref()
             .map_or(0, |_| super::environment::UNIFORM_BYTES);
-        let base_upload_bytes = CAMERA_BYTES + gizmo_bytes + environment_bytes + instance_bytes;
+        let base_upload_bytes =
+            CAMERA_BYTES + line_bytes + gizmo_bytes + environment_bytes + instance_bytes;
         let dynamic_upload_bytes = base_upload_bytes + if features.selection { 16 } else { 0 };
         if base_upload_bytes > self.device.limits().max_buffer_size {
             return Err(StaticRenderError::Budget("view staging buffer"));
@@ -1227,6 +1254,7 @@ impl StaticSceneRenderer {
         };
         let mut packed = Vec::with_capacity(base_upload_bytes as usize);
         packed.extend_from_slice(bytemuck::bytes_of(&camera_data));
+        packed.extend_from_slice(bytemuck::cast_slice(&lines));
         packed.extend_from_slice(bytemuck::cast_slice(&gizmo));
         if let Some(data) = &environment_data {
             packed.extend_from_slice(bytemuck::bytes_of(data));
@@ -1239,7 +1267,7 @@ impl StaticSceneRenderer {
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("render.three_d.view.frame-upload"),
                     contents: &packed,
-                    usage: wgpu::BufferUsages::COPY_SRC,
+                    usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::VERTEX,
                 }),
             upload_reservation,
         )?;
@@ -1295,7 +1323,7 @@ impl StaticSceneRenderer {
         if gizmo_bytes > 0 {
             encoder.copy_buffer_to_buffer(
                 &upload.value,
-                CAMERA_BYTES,
+                CAMERA_BYTES + line_bytes,
                 &view.gizmo_vertices.as_ref().unwrap().value,
                 0,
                 gizmo_bytes,
@@ -1304,7 +1332,7 @@ impl StaticSceneRenderer {
         if environment_bytes > 0 {
             encoder.copy_buffer_to_buffer(
                 &upload.value,
-                CAMERA_BYTES + gizmo_bytes,
+                CAMERA_BYTES + line_bytes + gizmo_bytes,
                 &view.environment_uniform.value,
                 0,
                 environment_bytes,
@@ -1313,7 +1341,7 @@ impl StaticSceneRenderer {
         if instance_bytes > 0 {
             encoder.copy_buffer_to_buffer(
                 &upload.value,
-                CAMERA_BYTES + gizmo_bytes + environment_bytes,
+                CAMERA_BYTES + line_bytes + gizmo_bytes + environment_bytes,
                 &view.instances.as_ref().unwrap().value,
                 0,
                 instance_bytes,
@@ -1495,11 +1523,18 @@ impl StaticSceneRenderer {
                             }
                         }
                         Stage::LinearOverlay => {
-                            linear_overlay
-                                .take()
-                                .expect("graph contains one prepared overlay")(
-                                &mut pass
-                            );
+                            if let Some(pipeline) = &line_pipeline {
+                                pass.set_pipeline(&pipeline.0);
+                                pass.set_vertex_buffer(
+                                    0,
+                                    upload.value.slice(CAMERA_BYTES..CAMERA_BYTES + line_bytes),
+                                );
+                                pass.draw(0..lines.len() as u32, 0..1);
+                                stats.draw_calls += 1;
+                            }
+                            if let Some(overlay) = linear_overlay.take() {
+                                overlay(&mut pass);
+                            }
                         }
                         _ => {}
                     }

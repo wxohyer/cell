@@ -10,6 +10,7 @@
 
 当前产品：
 
+- [Cell 场景灯光与相机编辑](cell-scene-lights-camera/README.md)
 - [Cell 项目设置页面](cell-editor-project-settings/README.md)
 
 - [Cell 编辑器家族概念稿](cell-editor-family/README.md)

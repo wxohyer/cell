@@ -12,7 +12,6 @@ pub(crate) struct UiTestLayer {
     run: Option<blueprint::RunId>,
     sequence: u64,
     body: Rect,
-    window_area: Rect,
     console: Option<Rect>,
     focus_roots: Vec<WidgetId>,
     dirty: bool,
@@ -29,7 +28,6 @@ impl UiTestLayer {
             run: None,
             sequence: 0,
             body: empty,
-            window_area: empty,
             console: None,
             focus_roots: Vec::new(),
             dirty: true,
@@ -57,7 +55,7 @@ impl UiTestLayer {
         self.close();
         let mut window = eui::Window::new(format!("测试界面 · {title}"));
         window.set_min_size(Vec2::new(260., 180.));
-        let area = self.window_area.size();
+        let area = self.body.size();
         let size = Vec2::new(
             (area.x * 0.72).clamp(260., 900.),
             (area.y * 0.8).clamp(180., 640.),
@@ -109,11 +107,6 @@ impl UiTestLayer {
         self.console = console;
         self.focus_roots = focus_roots;
         let fragments = subtract(body, console);
-        self.window_area = fragments
-            .iter()
-            .copied()
-            .max_by(|a, b| (a.width() * a.height()).total_cmp(&(b.width() * b.height())))
-            .unwrap_or(body);
         self.backdrops = fragments.into_iter().map(TestBackdrop::new).collect();
         self.dirty = true;
     }
@@ -258,7 +251,7 @@ impl Widget for UiTestLayer {
     }
     fn layout(&mut self, _: Vec2, _: Vec2) {
         if let Some(window) = &mut self.window {
-            window.arrange(self.window_area);
+            window.arrange(self.body);
             self.screen.viewport = Some(window.content_bounds());
         }
     }

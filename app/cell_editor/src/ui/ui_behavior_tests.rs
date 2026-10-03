@@ -902,6 +902,125 @@ fn floating_window_move_resize_close_preserve_dock_and_stale_close_cannot_stop_n
     assert_eq!(author(&app, ui), before);
 }
 
+#[test]
+fn floating_ui_window_can_cover_output_without_clicking_through_to_the_log() {
+    let (_temporary, mut app, ui) = empty_ui();
+    controls(&mut app, ui);
+    app.show_run_output();
+    settle(&mut app, None);
+    let before = author(&app, ui);
+    let history = session(&app).history_state().unwrap();
+    let dock = dock_snapshot(&app);
+    start_current_ui(&mut app);
+    let log = app.run_output.log_source();
+    let console = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.run_output.root_id(), |widget| widget.bounds())
+        .unwrap();
+    let (_, resize, _, _, size) = window_geometry(&app);
+    pointer_drag(
+        &mut app,
+        (resize.min + resize.max) * 0.5,
+        Vec2::new(320. - size.x, 200. - size.y),
+    );
+    let (title, _, _, _, _) = window_geometry(&app);
+    pointer_drag(
+        &mut app,
+        title.min + Vec2::new(80., 14.),
+        Vec2::new(console.min.x + 24., console.min.y) - title.min,
+    );
+    assert_runtime_viewport_matches_window(&mut app);
+    let owner = identity(&app).1;
+    let observation = app
+        .automation_runtime_intent(
+            "observe floating UI over output".into(),
+            RuntimeIntent::UiObserve {
+                owner: owner.into(),
+            },
+        )
+        .unwrap();
+    let button = observation["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["tag"] == "Button")
+        .unwrap();
+    let bounds = &button["bounds"];
+    let local = Vec2::new(
+        (bounds["x"].as_f64().unwrap() + bounds["width"].as_f64().unwrap() * 0.5) as f32,
+        (bounds["y"].as_f64().unwrap() + bounds["height"].as_f64().unwrap() * 0.5) as f32,
+    );
+    let point = app
+        .application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .regions[&owner]
+        .min
+        + local;
+    assert!(point.x > console.min.x && point.x < console.max.x);
+    assert!(point.y > console.min.y && point.y < console.max.y);
+    assert_eq!(
+        app.declarative
+            .runtime()
+            .scene()
+            .overlay_manager()
+            .topmost_blocking(point)
+            .map(|overlay| overlay.owner),
+        app.application_run_ui.ui_test_window,
+    );
+    pointer_click(&mut app, point);
+    for _ in 0..4 {
+        frame(&mut app);
+    }
+    assert_eq!(print_texts(&app), vec!["按钮验证通过"]);
+    assert_ne!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(log)
+    );
+    let log_bounds = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(log, |widget| widget.bounds())
+        .unwrap();
+    let uncovered = Vec2::new(log_bounds.max.x - 40., log_bounds.min.y + 12.);
+    let hit = app
+        .declarative
+        .runtime()
+        .scene()
+        .hit_test_widget(uncovered)
+        .unwrap();
+    fn contains(widget: &dyn eui::Widget, id: WidgetId) -> bool {
+        if widget.id() == id {
+            return true;
+        }
+        let mut found = false;
+        widget.visit_children(&mut |child| found |= contains(child, id));
+        found
+    }
+    assert!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(log, |widget| contains(widget, hit))
+            .unwrap()
+    );
+    pointer_click(&mut app, uncovered);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(log)
+    );
+    assert_eq!(author(&app, ui), before);
+    assert_eq!(session(&app).history_state().unwrap(), history);
+    assert_eq!(dock_snapshot(&app), dock);
+    app.stop_application_run();
+    settle(&mut app, None);
+}
+
 fn click_print(app: &CellEditor) -> NodeId {
     app.project_controller.blueprint_snapshot().unwrap().document.nodes.iter().find(|node| {
         matches!(&node.property, blueprint_editor::NodeProperty::PrintString(settings) if settings.text == "按钮验证通过")

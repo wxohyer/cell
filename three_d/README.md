@@ -6,6 +6,12 @@
 已有 Scene/Prefab v1 的 JSON、ID 前缀和 Prefab 根派生规则保持不变。
 显式采用的[稳定材质绑定 v2](docs/material-bindings-v2.md)提供完整目标身份、纯校验与无损迁移；
 默认仍为 v1，持久升级由 Project epoch 5 屏障保护，静态投影解析稳定绑定，正式编辑入口由 scene_editor / Cell Editor 提供。
+新建项目的 Scene/Prefab 作者 Adapter 现在生成 v8 正文：Point、Directional/Sun、Spot、Area
+分别为独立组件，Camera 含完整光学参数与可空的 Scene 主相机组件身份。纯校验检查颜色、
+强度、角度、范围、相机裁剪、正交高度、面积尺寸、唯一 Transform 和主相机归属。
+`SceneDocument::new` 仍供显式旧格式工具与测试使用；普通打开不会替旧正文改格式。
+新格式由 Project Head epoch 15 保护。Model v2/v3 仍拒绝 Spot 灯光，直到新 Model
+格式、导入与实际渲染一同接入。
 `PrefabImportDraft` 只在候选图中以真实 Model binding 生成规范 Prefab，不持久化导入局部 key。
 
 持久修改继续由 [`scene_editor`](../editor/scene/README.md) 的 Project Adapter 经权限、

@@ -23,6 +23,7 @@ mod asset_slots;
 pub struct SceneProjectAdapter {
     main_events: bool,
     event_outputs: bool,
+    light_camera: bool,
     runtime: bool,
     effects: bool,
     gaussian: bool,
@@ -32,6 +33,12 @@ pub struct SceneProjectAdapter {
 }
 
 impl SceneProjectAdapter {
+    /// New Scene documents use the versioned author light/camera component format.
+    pub fn light_camera_authoring() -> Self {
+        let mut adapter = Self::event_output_authoring();
+        adapter.light_camera = true;
+        adapter
+    }
     /// Opt in to the event data-output writer barrier; existing documents convert only by command.
     pub fn event_output_authoring() -> Self {
         let mut adapter = Self::main_event_authoring();
@@ -294,11 +301,16 @@ impl SceneProjectAdapter {
                 SceneComponentKind::Transform(_)
                 | SceneComponentKind::Camera { .. }
                 | SceneComponentKind::PunctualLight { .. }
+                | SceneComponentKind::PointLight(_)
+                | SceneComponentKind::DirectionalLight(_)
+                | SceneComponentKind::SpotLight(_)
+                | SceneComponentKind::AreaLight(_)
                 | SceneComponentKind::Light { .. } => {}
             }
             components.insert(component.id, component);
         }
         scene.components = components;
+        scene.main_camera = scene.main_camera.map(component_id);
         if let Some(behavior) = &scene.behavior {
             let mapping = blueprint_definition::BehaviorIdentityMap::for_namespace(
                 destination.into_raw(),
@@ -355,6 +367,7 @@ impl SceneProjectAdapter {
             reuse: false,
             main_events: false,
             event_outputs: false,
+            light_camera: false,
         }
     }
 
@@ -368,6 +381,7 @@ impl SceneProjectAdapter {
             reuse: false,
             main_events: false,
             event_outputs: false,
+            light_camera: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -380,6 +394,7 @@ impl SceneProjectAdapter {
             reuse: false,
             main_events: false,
             event_outputs: false,
+            light_camera: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -392,6 +407,7 @@ impl SceneProjectAdapter {
             reuse: false,
             main_events: false,
             event_outputs: false,
+            light_camera: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -404,6 +420,7 @@ impl SceneProjectAdapter {
             reuse: false,
             main_events: false,
             event_outputs: false,
+            light_camera: false,
         }
     }
 
@@ -695,9 +712,34 @@ impl SceneProjectAdapter {
                                     && node.kind.as_str() == "scene.component.effect"
                             }
                             "scene.light_create" => scene.schema_version >= 3,
+                            "scene.area_light_create" | "scene.camera_create" => {
+                                scene.schema_version
+                                    >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+                            }
                             "scene.light_set" => {
                                 scene.schema_version >= 3
-                                    && node.kind.as_str() == "scene.component.punctual_light"
+                                    && matches!(
+                                        node.kind.as_str(),
+                                        "scene.component.punctual_light"
+                                            | "scene.component.point_light"
+                                            | "scene.component.directional_light"
+                                            | "scene.component.spot_light"
+                                    )
+                            }
+                            "scene.area_light_set" => {
+                                scene.schema_version
+                                    >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+                                    && node.kind.as_str() == "scene.component.area_light"
+                            }
+                            "scene.camera_set" => {
+                                scene.schema_version
+                                    >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+                                    && node.kind.as_str() == "scene.component.camera"
+                            }
+                            "scene.camera_main_set" => {
+                                !is_prefab
+                                    && scene.schema_version
+                                        >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
                             }
                             "scene.light_convert_legacy" => {
                                 scene.schema_version >= 3
@@ -706,13 +748,17 @@ impl SceneProjectAdapter {
                             "scene.component_remove" => {
                                 node.kind.as_str() != "scene.component.transform"
                             }
-                            "scene.component_property_set" => matches!(
-                                node.kind.as_str(),
-                                "scene.component.animator"
-                                    | "scene.component.camera"
-                                    | "scene.component.light"
-                                    | "scene.component.custom"
-                            ),
+                            "scene.component_property_set" => {
+                                matches!(
+                                    node.kind.as_str(),
+                                    "scene.component.animator"
+                                        | "scene.component.camera"
+                                        | "scene.component.light"
+                                        | "scene.component.custom"
+                                ) && !(scene.schema_version
+                                    >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+                                    && node.kind.as_str() == "scene.component.camera")
+                            }
                             "scene.asset_reference_set" => matches!(
                                 node.kind.as_str(),
                                 "scene.component.mesh_renderer"
@@ -745,6 +791,9 @@ impl SceneProjectAdapter {
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
+        if self.light_camera {
+            return 15;
+        }
         if self.event_outputs {
             return 13;
         }
@@ -818,6 +867,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                 .map(blueprint_editor::required_behavior_epoch)
                 .unwrap_or(11)
                 .max(11),
+            cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION => 15,
             _ => unreachable!("validated schema"),
         })
     }
@@ -892,7 +942,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
         let document = self.decode(bytes)?;
         let scene = &document;
-        if scene.schema_version == 7 {
+        if scene.schema_version >= cell_3d::document::SCENE_REUSE_SCHEMA_VERSION {
             let current = self.query_source_requirements(asset, bytes, descriptors)?;
             let requested =
                 blueprint_editor::attachment_authoring::requested_attachment_source_requirements(
@@ -1031,6 +1081,9 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         } else if self.behavior {
             scene = scene.migrate_behavior().map_err(adapter_error)?.unwrap();
         }
+        if self.light_camera {
+            scene.schema_version = cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
+        }
         self.encode(&scene)
     }
 
@@ -1056,7 +1109,9 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         let resolved = crate::attachment::borrowed_source(source.as_ref());
         let before =
             self.snapshot_for_owner_with_source(asset, revision, &scene, false, resolved)?;
-        if request.operation.as_str() == "behavior.source_set" && scene.schema_version == 7 {
+        if request.operation.as_str() == "behavior.source_set"
+            && scene.schema_version >= cell_3d::document::SCENE_REUSE_SCHEMA_VERSION
+        {
             let applied =
                 blueprint_editor::attachment_authoring::apply_attachment_request_with_sources(
                     asset.into_raw(),
@@ -1341,6 +1396,73 @@ fn apply_request(
                 ));
             }
             let light = light_from_request(request)?;
+            let initial_transform = initial_transform_from_request(request)?;
+            let entity = scene
+                .create_entity(
+                    &mut ids,
+                    target_parent(&request.target)?,
+                    argument_text(request, "scene.name")?,
+                )
+                .map_err(adapter_error)?;
+            if let Some(transform) = initial_transform {
+                scene
+                    .set_transform(entity, transform)
+                    .map_err(adapter_error)?;
+            }
+            let kind = if scene.schema_version
+                >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+            {
+                match light {
+                    cell_3d::light::PunctualLight::Directional {
+                        color_linear,
+                        illuminance_lux,
+                    } => SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
+                        color_linear,
+                        illuminance_lux,
+                    }),
+                    cell_3d::light::PunctualLight::Point {
+                        color_linear,
+                        intensity_candela,
+                        range_meters,
+                    } => SceneComponentKind::PointLight(cell_3d::light::PointLight {
+                        color_linear,
+                        intensity_candela,
+                        range_meters,
+                    }),
+                    cell_3d::light::PunctualLight::Spot {
+                        color_linear,
+                        intensity_candela,
+                        range_meters,
+                        inner_cone_angle_rad,
+                        outer_cone_angle_rad,
+                    } => SceneComponentKind::SpotLight(cell_3d::light::SpotLight {
+                        color_linear,
+                        intensity_candela,
+                        range_meters,
+                        inner_cone_angle_rad,
+                        outer_cone_angle_rad,
+                    }),
+                }
+            } else {
+                if matches!(light, cell_3d::light::PunctualLight::Spot { .. }) {
+                    return Err(invalid("Spot requires Scene v8"));
+                }
+                SceneComponentKind::PunctualLight { light }
+            };
+            scene
+                .add_component(&mut ids, entity, kind)
+                .map_err(adapter_error)?;
+        }
+        "scene.area_light_create" | "scene.camera_create" => {
+            if scene.schema_version < cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
+                return Err(invalid("AreaLight and Camera creation require Scene v8"));
+            }
+            let kind = if request.operation.as_str() == "scene.area_light_create" {
+                SceneComponentKind::AreaLight(area_light_from_request(request)?)
+            } else {
+                camera_from_request(request)?.into_component()
+            };
+            let transform = initial_transform_from_request(request)?.unwrap_or_default();
             let entity = scene
                 .create_entity(
                     &mut ids,
@@ -1349,30 +1471,113 @@ fn apply_request(
                 )
                 .map_err(adapter_error)?;
             scene
-                .add_component(
-                    &mut ids,
-                    entity,
-                    SceneComponentKind::PunctualLight { light },
-                )
+                .set_transform(entity, transform)
                 .map_err(adapter_error)?;
+            scene
+                .add_component(&mut ids, entity, kind)
+                .map_err(adapter_error)?;
+        }
+        "scene.area_light_set" | "scene.camera_set" => {
+            if scene.schema_version < cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
+                return Err(invalid("typed light and Camera edits require Scene v8"));
+            }
+            let component = scene
+                .component_mut(target_component(&request.target)?)
+                .ok_or_else(|| invalid("missing author component"))?;
+            let kind = if request.operation.as_str() == "scene.area_light_set" {
+                if !matches!(component.kind, SceneComponentKind::AreaLight(_)) {
+                    return Err(invalid("target is not an AreaLight"));
+                }
+                SceneComponentKind::AreaLight(area_light_from_request(request)?)
+            } else {
+                if !matches!(component.kind, SceneComponentKind::Camera { .. }) {
+                    return Err(invalid("target is not a Camera"));
+                }
+                camera_from_request(request)?.into_component()
+            };
+            component.kind = kind;
+        }
+        "scene.camera_main_set" => {
+            if scene.schema_version < cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
+                return Err(invalid("main camera requires Scene v8"));
+            }
+            let camera = match request.arguments.get(&name("scene.main_camera")) {
+                Some(SemanticValue::Null) => None,
+                Some(SemanticValue::Text(value)) => Some(
+                    value
+                        .parse()
+                        .map_err(|_| invalid("invalid Camera component ID"))?,
+                ),
+                _ => return Err(invalid("main camera must be a Camera component ID or null")),
+            };
+            scene.set_main_camera(camera).map_err(adapter_error)?;
         }
         "scene.light_set" | "scene.light_convert_legacy" => {
             if scene.schema_version < 3 {
                 return Err(invalid("physical lights require Scene v3"));
             }
+            let typed_schema =
+                scene.schema_version >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
             let component = scene
                 .component_mut(target_component(&request.target)?)
                 .ok_or_else(|| invalid("missing light"))?;
-            let compatible = if request.operation.as_str() == "scene.light_convert_legacy" {
-                matches!(component.kind, SceneComponentKind::Light { .. })
-            } else {
-                matches!(component.kind, SceneComponentKind::PunctualLight { .. })
+            let new_light = light_from_request(request)?;
+            let compatible = match (&component.kind, &new_light) {
+                (SceneComponentKind::Light { .. }, _) => {
+                    request.operation.as_str() == "scene.light_convert_legacy"
+                }
+                (SceneComponentKind::PunctualLight { .. }, _) => {
+                    request.operation.as_str() == "scene.light_set"
+                }
+                (
+                    SceneComponentKind::PointLight(_),
+                    cell_3d::light::PunctualLight::Point { .. },
+                )
+                | (
+                    SceneComponentKind::DirectionalLight(_),
+                    cell_3d::light::PunctualLight::Directional { .. },
+                )
+                | (SceneComponentKind::SpotLight(_), cell_3d::light::PunctualLight::Spot { .. }) => {
+                    request.operation.as_str() == "scene.light_set"
+                }
+                _ => false,
             };
             if !compatible {
                 return Err(invalid("light action does not match the component type"));
             }
-            component.kind = SceneComponentKind::PunctualLight {
-                light: light_from_request(request)?,
+            component.kind = match new_light {
+                cell_3d::light::PunctualLight::Directional {
+                    color_linear,
+                    illuminance_lux,
+                } if typed_schema => {
+                    SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
+                        color_linear,
+                        illuminance_lux,
+                    })
+                }
+                cell_3d::light::PunctualLight::Point {
+                    color_linear,
+                    intensity_candela,
+                    range_meters,
+                } if typed_schema => SceneComponentKind::PointLight(cell_3d::light::PointLight {
+                    color_linear,
+                    intensity_candela,
+                    range_meters,
+                }),
+                cell_3d::light::PunctualLight::Spot {
+                    color_linear,
+                    intensity_candela,
+                    range_meters,
+                    inner_cone_angle_rad,
+                    outer_cone_angle_rad,
+                } if typed_schema => SceneComponentKind::SpotLight(cell_3d::light::SpotLight {
+                    color_linear,
+                    intensity_candela,
+                    range_meters,
+                    inner_cone_angle_rad,
+                    outer_cone_angle_rad,
+                }),
+                light => SceneComponentKind::PunctualLight { light },
             };
         }
         "scene.entity_create" => {
@@ -1415,6 +1620,14 @@ fn apply_request(
                 .get_mut(&entity)
                 .ok_or_else(|| invalid("scene entity does not exist"))?
                 .name = name.into();
+        }
+        "scene.entity_active_set" => {
+            let active = boolean(argument(request, "scene.active")?)?;
+            scene
+                .entities
+                .get_mut(&target_entity(&request.target)?)
+                .ok_or_else(|| invalid("Scene entity does not exist"))?
+                .active = active;
         }
         "scene.entity_clone" => {
             crate::fragment::duplicate_scene_entities(
@@ -1468,6 +1681,11 @@ fn apply_request(
                 .map_err(adapter_error)?;
         }
         "scene.component_add" => {
+            if scene.schema_version >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+                && argument_text(request, "scene.component_kind")? == "light"
+            {
+                return Err(invalid("Scene v8 lights use scene.light_create"));
+            }
             let entity = target_entity(&request.target)?;
             let kind = component_from_request(request)?;
             scene
@@ -1481,6 +1699,15 @@ fn apply_request(
             }
         }
         "scene.component_property_set" => {
+            if scene.schema_version >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+                && scene
+                    .component(target_component(&request.target)?)
+                    .is_some_and(|component| {
+                        matches!(component.kind, SceneComponentKind::Camera { .. })
+                    })
+            {
+                return Err(invalid("Scene v8 Camera optics require scene.camera_set"));
+            }
             let component = target_component(&request.target)?;
             let property = argument_text(request, "scene.property_name")?;
             let value = argument(request, "scene.property_value")?;
@@ -1573,6 +1800,7 @@ fn component_from_request(
         "camera" => SceneComponentKind::Camera {
             projection: CameraProjection::Perspective,
             field_of_view: 60.0,
+            orthographic_height: cell_3d::document::default_orthographic_height(),
             near: 0.1,
             far: 1_000.0,
         },
@@ -1615,9 +1843,16 @@ fn light_from_request(
             intensity_candela: intensity,
             range_meters: range,
         },
+        "spot" => PunctualLight::Spot {
+            color_linear,
+            intensity_candela: intensity,
+            range_meters: range,
+            inner_cone_angle_rad: argument_number(request, "scene.inner_cone_angle_rad")?,
+            outer_cone_angle_rad: argument_number(request, "scene.outer_cone_angle_rad")?,
+        },
         _ => {
             return Err(invalid(
-                "light type must be directional (without range) or point",
+                "light type must be directional (without range), point or spot",
             ));
         }
     };
@@ -1635,7 +1870,8 @@ pub(crate) fn light_arguments(
             SemanticValue::Text(
                 match light {
                     PunctualLight::Directional { .. } => "directional",
-                    _ => "point",
+                    PunctualLight::Point { .. } => "point",
+                    PunctualLight::Spot { .. } => "spot",
                 }
                 .into(),
             ),
@@ -1651,11 +1887,80 @@ pub(crate) fn light_arguments(
     if let PunctualLight::Point {
         range_meters: Some(range),
         ..
+    }
+    | PunctualLight::Spot {
+        range_meters: Some(range),
+        ..
     } = light
     {
         args.insert(name("scene.range_meters"), SemanticValue::Number(*range));
     }
+    if let PunctualLight::Spot {
+        inner_cone_angle_rad,
+        outer_cone_angle_rad,
+        ..
+    } = light
+    {
+        args.insert(
+            name("scene.inner_cone_angle_rad"),
+            SemanticValue::Number(*inner_cone_angle_rad),
+        );
+        args.insert(
+            name("scene.outer_cone_angle_rad"),
+            SemanticValue::Number(*outer_cone_angle_rad),
+        );
+    }
     args
+}
+
+fn bounded_json_argument<'a>(
+    request: &'a SemanticActionRequest,
+    key: &str,
+) -> Result<&'a str, ProjectCommandError> {
+    let payload = argument_text(request, key)?;
+    if payload.len() > 4096 {
+        return Err(invalid(format!("{key} exceeds the 4 KiB parameter budget")));
+    }
+    Ok(payload)
+}
+
+fn area_light_from_request(
+    request: &SemanticActionRequest,
+) -> Result<cell_3d::light::AreaLight, ProjectCommandError> {
+    let value = serde_json::from_str::<cell_3d::light::AreaLight>(bounded_json_argument(
+        request,
+        "scene.area_light",
+    )?)
+    .map_err(adapter_error)?;
+    value.validate().map_err(adapter_error)?;
+    Ok(value)
+}
+
+fn camera_from_request(
+    request: &SemanticActionRequest,
+) -> Result<cell_3d::document::SceneCamera, ProjectCommandError> {
+    let value = serde_json::from_str::<cell_3d::document::SceneCamera>(bounded_json_argument(
+        request,
+        "scene.camera",
+    )?)
+    .map_err(adapter_error)?;
+    value.validate().map_err(adapter_error)?;
+    Ok(value)
+}
+
+fn initial_transform_from_request(
+    request: &SemanticActionRequest,
+) -> Result<Option<SceneTransform>, ProjectCommandError> {
+    let Some(_) = request.arguments.get(&name("scene.initial_transform")) else {
+        return Ok(None);
+    };
+    let value = serde_json::from_str::<SceneTransform>(bounded_json_argument(
+        request,
+        "scene.initial_transform",
+    )?)
+    .map_err(adapter_error)?;
+    value.validate().map_err(adapter_error)?;
+    Ok(Some(value))
 }
 
 fn set_component_property(
@@ -1737,6 +2042,12 @@ fn scene_root_node(asset: AssetId, scene: &SceneDocument) -> SemanticNode {
             property(
                 "scene.component_count",
                 SemanticValue::Integer(scene.components.len() as i64),
+            ),
+            property(
+                "scene.main_camera",
+                scene.main_camera.map_or(SemanticValue::Null, |component| {
+                    SemanticValue::Text(component.to_string())
+                }),
             ),
         ]),
         relations: Vec::new(),
@@ -1852,6 +2163,48 @@ fn component_properties(
     kind: &SceneComponentKind,
 ) -> (SemanticName, BTreeMap<SemanticName, SemanticProperty>) {
     match kind {
+        SceneComponentKind::PointLight(light) => (
+            name("scene.component.point_light"),
+            light_arguments(&cell_3d::light::PunctualLight::from(light))
+                .into_iter()
+                .map(|(key, value)| property(key.as_str(), value))
+                .collect(),
+        ),
+        SceneComponentKind::DirectionalLight(light) => (
+            name("scene.component.directional_light"),
+            light_arguments(&cell_3d::light::PunctualLight::from(light))
+                .into_iter()
+                .map(|(key, value)| property(key.as_str(), value))
+                .collect(),
+        ),
+        SceneComponentKind::SpotLight(light) => (
+            name("scene.component.spot_light"),
+            light_arguments(&cell_3d::light::PunctualLight::from(light))
+                .into_iter()
+                .map(|(key, value)| property(key.as_str(), value))
+                .collect(),
+        ),
+        SceneComponentKind::AreaLight(light) => (
+            name("scene.component.area_light"),
+            BTreeMap::from([
+                property(
+                    "scene.area_light",
+                    SemanticValue::Text(serde_json::to_string(light).expect("validated AreaLight")),
+                ),
+                property(
+                    "scene.luminous_flux_lm",
+                    SemanticValue::Number(light.luminous_flux_lm),
+                ),
+                property(
+                    "scene.width_meters",
+                    SemanticValue::Number(light.width_meters),
+                ),
+                property(
+                    "scene.height_meters",
+                    SemanticValue::Number(light.height_meters),
+                ),
+            ]),
+        ),
         SceneComponentKind::PunctualLight { light } => (
             name("scene.component.punctual_light"),
             light_arguments(light)
@@ -1935,14 +2288,30 @@ fn component_properties(
             ]),
         ),
         SceneComponentKind::Camera {
+            projection,
             field_of_view,
+            orthographic_height,
             near,
             far,
             ..
         } => (
             name("scene.component.camera"),
             BTreeMap::from([
+                property(
+                    "scene.camera_projection",
+                    SemanticValue::Text(
+                        match projection {
+                            CameraProjection::Perspective => "perspective",
+                            CameraProjection::Orthographic => "orthographic",
+                        }
+                        .into(),
+                    ),
+                ),
                 property("scene.field_of_view", SemanticValue::Number(*field_of_view)),
+                property(
+                    "scene.orthographic_height",
+                    SemanticValue::Number(*orthographic_height),
+                ),
                 property("scene.near", SemanticValue::Number(*near)),
                 property("scene.far", SemanticValue::Number(*far)),
             ]),
@@ -2234,6 +2603,10 @@ fn component_label(kind: &SceneComponentKind) -> &'static str {
         SceneComponentKind::GaussianRenderer { .. } => "Gaussian Renderer",
         SceneComponentKind::Animator { .. } => "Animator",
         SceneComponentKind::Camera { .. } => "Camera",
+        SceneComponentKind::PointLight(_) => "Point Light",
+        SceneComponentKind::DirectionalLight(_) => "Sun Light",
+        SceneComponentKind::SpotLight(_) => "Spot Light",
+        SceneComponentKind::AreaLight(_) => "Area Light",
         SceneComponentKind::Light { .. } => "Legacy Light",
         SceneComponentKind::PunctualLight { .. } => "Physical Light",
         SceneComponentKind::PrefabInstance { .. } => "Prefab Instance",

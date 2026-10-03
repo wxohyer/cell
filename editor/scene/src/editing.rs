@@ -7,7 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cell_3d::{
-    document::{PrefabDocument, SceneComponentKind, SceneDocument, SceneEntityId, SceneTransform},
+    document::{
+        PrefabDocument, SceneCamera, SceneComponentId, SceneComponentKind, SceneDocument,
+        SceneEntityId, SceneTransform,
+    },
     import_record::{IMPORT_RECORD_KIND, ImportRecord},
 };
 use cell_id::{IdGenerator, IdGeneratorExt};
@@ -65,6 +68,24 @@ pub enum SceneEditRequest {
         name: String,
         light: cell_3d::light::PunctualLight,
     },
+    CreateLightAt {
+        parent: Option<SceneEntityId>,
+        name: String,
+        light: cell_3d::light::PunctualLight,
+        transform: SceneTransform,
+    },
+    CreateAreaLight {
+        parent: Option<SceneEntityId>,
+        name: String,
+        light: cell_3d::light::AreaLight,
+        transform: SceneTransform,
+    },
+    CreateCamera {
+        parent: Option<SceneEntityId>,
+        name: String,
+        camera: SceneCamera,
+        transform: SceneTransform,
+    },
     AddAnimator {
         entity: SceneEntityId,
         clips: Vec<AssetId>,
@@ -74,8 +95,23 @@ pub enum SceneEditRequest {
         model: AssetId,
     },
     SetLight {
-        component: cell_3d::document::SceneComponentId,
+        component: SceneComponentId,
         light: cell_3d::light::PunctualLight,
+    },
+    SetAreaLight {
+        component: SceneComponentId,
+        light: cell_3d::light::AreaLight,
+    },
+    SetCamera {
+        component: SceneComponentId,
+        camera: SceneCamera,
+    },
+    SetMainCamera {
+        camera: Option<SceneComponentId>,
+    },
+    SetEntityActive {
+        entity: SceneEntityId,
+        active: bool,
     },
     ConvertLegacyLight {
         component: cell_3d::document::SceneComponentId,
@@ -438,6 +474,101 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 args,
             )
         }
+        SceneEditRequest::CreateLightAt {
+            parent,
+            name,
+            light,
+            transform,
+        } => {
+            light
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            transform
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            let mut args = crate::project_adapter::light_arguments(&light);
+            args.insert(semantic_name("scene.name"), SemanticValue::Text(name));
+            args.insert(
+                semantic_name("scene.initial_transform"),
+                SemanticValue::Text(
+                    serde_json::to_string(&transform)
+                        .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                ),
+            );
+            (
+                parent_reference(target.scene, &scene, parent)?,
+                "scene.light_create",
+                args,
+            )
+        }
+        SceneEditRequest::CreateAreaLight {
+            parent,
+            name,
+            light,
+            transform,
+        } => {
+            light
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            transform
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            (
+                parent_reference(target.scene, &scene, parent)?,
+                "scene.area_light_create",
+                BTreeMap::from([
+                    (semantic_name("scene.name"), SemanticValue::Text(name)),
+                    (
+                        semantic_name("scene.area_light"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&light)
+                                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                        ),
+                    ),
+                    (
+                        semantic_name("scene.initial_transform"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&transform)
+                                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                        ),
+                    ),
+                ]),
+            )
+        }
+        SceneEditRequest::CreateCamera {
+            parent,
+            name,
+            camera,
+            transform,
+        } => {
+            camera
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            transform
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            (
+                parent_reference(target.scene, &scene, parent)?,
+                "scene.camera_create",
+                BTreeMap::from([
+                    (semantic_name("scene.name"), SemanticValue::Text(name)),
+                    (
+                        semantic_name("scene.camera"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&camera)
+                                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                        ),
+                    ),
+                    (
+                        semantic_name("scene.initial_transform"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&transform)
+                                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                        ),
+                    ),
+                ]),
+            )
+        }
         SceneEditRequest::SetLight { component, light }
         | SceneEditRequest::ConvertLegacyLight { component, light } => {
             light
@@ -452,19 +583,43 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                     cell_3d::document::SceneComponentKind::Light { .. }
                 )
             } else {
-                matches!(
-                    stored.kind,
-                    cell_3d::document::SceneComponentKind::PunctualLight { .. }
-                )
+                match (&stored.kind, &light) {
+                    (SceneComponentKind::PunctualLight { .. }, _) => true,
+                    (
+                        SceneComponentKind::PointLight(_),
+                        cell_3d::light::PunctualLight::Point { .. },
+                    ) => true,
+                    (
+                        SceneComponentKind::DirectionalLight(_),
+                        cell_3d::light::PunctualLight::Directional { .. },
+                    ) => true,
+                    (
+                        SceneComponentKind::SpotLight(_),
+                        cell_3d::light::PunctualLight::Spot { .. },
+                    ) => true,
+                    _ => false,
+                }
             };
             if !correct_type {
                 return Err(error(
                     Code::InvalidTarget,
-                    "use the explicit legacy conversion action for unitless lights",
+                    "light type must match its component; legacy lights require explicit conversion",
                 ));
             }
-            if matches!(&stored.kind, cell_3d::document::SceneComponentKind::PunctualLight { light: current } if current == &light)
-            {
+            let unchanged = match &stored.kind {
+                SceneComponentKind::PunctualLight { light: current } => current == &light,
+                SceneComponentKind::PointLight(current) => {
+                    cell_3d::light::PunctualLight::from(current) == light
+                }
+                SceneComponentKind::DirectionalLight(current) => {
+                    cell_3d::light::PunctualLight::from(current) == light
+                }
+                SceneComponentKind::SpotLight(current) => {
+                    cell_3d::light::PunctualLight::from(current) == light
+                }
+                _ => false,
+            };
+            if unchanged {
                 return Ok(None);
             }
             let operation = if convert_legacy {
@@ -476,6 +631,88 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 component_ref(target.scene, stored.entity, component),
                 operation,
                 crate::project_adapter::light_arguments(&light),
+            )
+        }
+        SceneEditRequest::SetAreaLight { component, light } => {
+            light
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            let stored = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing AreaLight component"))?;
+            if !matches!(&stored.kind, SceneComponentKind::AreaLight(_)) {
+                return Err(error(Code::InvalidTarget, "target is not an AreaLight"));
+            }
+            if stored.kind == SceneComponentKind::AreaLight(light.clone()) {
+                return Ok(None);
+            }
+            (
+                component_ref(target.scene, stored.entity, component),
+                "scene.area_light_set",
+                BTreeMap::from([(
+                    semantic_name("scene.area_light"),
+                    SemanticValue::Text(
+                        serde_json::to_string(&light)
+                            .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                    ),
+                )]),
+            )
+        }
+        SceneEditRequest::SetCamera { component, camera } => {
+            camera
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            let stored = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing Camera component"))?;
+            if !matches!(&stored.kind, SceneComponentKind::Camera { .. }) {
+                return Err(error(Code::InvalidTarget, "target is not a Camera"));
+            }
+            if stored.kind == camera.clone().into_component() {
+                return Ok(None);
+            }
+            (
+                component_ref(target.scene, stored.entity, component),
+                "scene.camera_set",
+                BTreeMap::from([(
+                    semantic_name("scene.camera"),
+                    SemanticValue::Text(
+                        serde_json::to_string(&camera)
+                            .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                    ),
+                )]),
+            )
+        }
+        SceneEditRequest::SetMainCamera { camera } => {
+            if scene.main_camera == camera {
+                return Ok(None);
+            }
+            let mut candidate = scene.clone();
+            candidate
+                .set_main_camera(camera)
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            (
+                scene_root_ref(target.scene),
+                "scene.camera_main_set",
+                BTreeMap::from([(
+                    semantic_name("scene.main_camera"),
+                    camera.map_or(SemanticValue::Null, |id| {
+                        SemanticValue::Text(id.to_string())
+                    }),
+                )]),
+            )
+        }
+        SceneEditRequest::SetEntityActive { entity, active } => {
+            let stored = scene
+                .entity(entity)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing Scene entity"))?;
+            if stored.active == active {
+                return Ok(None);
+            }
+            (
+                entity_ref(target.scene, entity),
+                "scene.entity_active_set",
+                BTreeMap::from([(semantic_name("scene.active"), SemanticValue::Bool(active))]),
             )
         }
         SceneEditRequest::CreateEntity { parent, name } => (

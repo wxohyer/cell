@@ -299,7 +299,7 @@ pub(crate) fn extract(
     blueprint_definition::BlueprintLibraryDocument<cell_project::ProjectDomainAssetReference>,
     ProjectCommandError,
 > {
-    if scene.schema_version != 7 {
+    if scene.schema_version < cell_3d::document::SCENE_REUSE_SCHEMA_VERSION {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::Unsupported,
             "NeedsMigration: shared behavior extraction requires Scene/Prefab schema 7",

@@ -5,17 +5,19 @@ use std::{collections::BTreeMap, sync::Arc};
 use cell_3d::{
     asset::AssetDocument,
     document::{
-        PrefabDocument, SceneComponentId, SceneComponentKind, SceneDocument, SceneEntityId,
+        PrefabDocument, SceneCamera, SceneComponentId, SceneComponentKind, SceneDocument,
+        SceneEntityId, SceneTransform,
     },
-    light::PunctualLight,
+    light::{AreaLight, PunctualLight},
 };
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
     DesktopProjectSession, ProjectAccessMode, ProjectAuthorDocument, ProjectAuthorDocumentRequest,
-    ProjectChange, ProjectCommand, ProjectCommandResult, ProjectCommandStatus, ProjectEntryRef,
-    ProjectErrorCode, ProjectHistoryState, ProjectPreparedCommand, ProjectResourceBlobRequest,
-    ProjectRevision, ProjectSessionCommandPort, ProjectSessionErrorCode as Code,
-    ProjectSessionPortError, ProjectSessionQueryPort, ProjectWorkingCopy,
+    ProjectChange, ProjectCommand, ProjectCommandResult, ProjectCommandStatus,
+    ProjectDomainAdapter, ProjectEntryRef, ProjectErrorCode, ProjectHistoryState,
+    ProjectPreparedCommand, ProjectResourceBlobRequest, ProjectRevision, ProjectSessionAdapterPort,
+    ProjectSessionCommandPort, ProjectSessionErrorCode as Code, ProjectSessionPortError,
+    ProjectSessionQueryPort, ProjectWorkingCopy,
 };
 use cell_semantics::{
     SemanticActionRequest, SemanticChange, SemanticName, SemanticRef, SemanticValue,
@@ -28,7 +30,7 @@ use db::{
 use scene_editor::{
     ImportRecordAdapter, PrefabProjectAdapter, SceneEditRequest, SceneEditTarget,
     SceneProjectAdapter, ThreeDResourceAdapter, component_ref, created_scene_entity, entity_ref,
-    import_self_contained_glb, prepare_scene_edit,
+    import_self_contained_glb, prefab_entity_ref, prepare_scene_edit,
 };
 use serde_json::json;
 
@@ -322,6 +324,410 @@ fn semantic_changes(result: &ProjectCommandResult, scene: AssetId) -> Vec<Semant
         })
         .flatten()
         .collect()
+}
+
+#[test]
+fn current_scene_lights_camera_and_main_identity_are_atomic_and_reopen() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.session
+            .configure_domain_adapter(Arc::new(SceneProjectAdapter::light_camera_authoring()))
+            .unwrap();
+        f.session
+            .configure_domain_adapter(Arc::new(PrefabProjectAdapter::light_camera_authoring()))
+            .unwrap();
+        execute(
+            &f.session,
+            ProjectCommand::MigrateDomains {
+                assets: vec![f.scene, f.prefab],
+            },
+        );
+        let head: serde_json::Value = serde_json::from_slice(&f.state().head).unwrap();
+        assert_eq!(head["schema_version"], 15);
+        let project = f.session.manifest().project_id;
+        execute(
+            &f.session,
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Lighting.scene".into(),
+                kind: AssetKind::Scene,
+            },
+        );
+        f.scene = f
+            .session
+            .current_catalog()
+            .asset_by_path(&AssetPath::new("Lighting.scene").unwrap())
+            .unwrap()
+            .id;
+        assert_eq!(f.document().await.schema_version, 8);
+        let before = f.state();
+
+        let point_result = f
+            .apply(SceneEditRequest::CreateLightAt {
+                parent: None,
+                name: "Point".into(),
+                light: point(),
+                transform: SceneTransform {
+                    translation: [1.0, 2.0, 3.0],
+                    ..SceneTransform::default()
+                },
+            })
+            .await;
+        let point_entity = created_scene_entity(&point_result, f.scene).unwrap();
+        let document = f.document().await;
+        assert_eq!(
+            document.transform(point_entity).unwrap().translation,
+            [1.0, 2.0, 3.0]
+        );
+        let point_id = document.entities[&point_entity].components[1];
+        assert!(
+            document.entities[&point_entity]
+                .components
+                .iter()
+                .any(|id| matches!(
+                    document.components[id].kind,
+                    SceneComponentKind::PointLight(_)
+                ))
+        );
+        assert!(
+            f.prepare(SceneEditRequest::SetLight {
+                component: point_id,
+                light: point(),
+            })
+            .await
+            .unwrap()
+            .is_none(),
+            "setting identical typed light parameters is a no-op"
+        );
+        assert!(
+            f.prepare(SceneEditRequest::SetLight {
+                component: point_id,
+                light: directional(),
+            })
+            .await
+            .is_err(),
+            "a different light type cannot silently replace the component"
+        );
+        assert_eq!(
+            f.session.history_state().undo_len,
+            before.history.undo_len + 1
+        );
+        execute(&f.session, ProjectCommand::Undo);
+        assert_eq!(f.document().await.entities.len(), 0);
+        execute(&f.session, ProjectCommand::Redo);
+        assert_eq!(f.document().await, document);
+
+        for (label, light) in [
+            ("Sun", directional()),
+            (
+                "Spot",
+                PunctualLight::Spot {
+                    color_linear: [1.0; 3],
+                    intensity_candela: 1000.0,
+                    range_meters: Some(20.0),
+                    inner_cone_angle_rad: std::f64::consts::FRAC_PI_4 / 3.0,
+                    outer_cone_angle_rad: std::f64::consts::FRAC_PI_2,
+                },
+            ),
+        ] {
+            let result = f
+                .apply(SceneEditRequest::CreateLightAt {
+                    parent: None,
+                    name: label.into(),
+                    light,
+                    transform: SceneTransform::default(),
+                })
+                .await;
+            let entity = created_scene_entity(&result, f.scene).unwrap();
+            let document = f.document().await;
+            let component = &document.components[&document.entities[&entity].components[1]].kind;
+            assert!(matches!(
+                (label, component),
+                ("Sun", SceneComponentKind::DirectionalLight(_))
+                    | ("Spot", SceneComponentKind::SpotLight(_))
+            ));
+        }
+
+        let area_light = AreaLight {
+            color_linear: [0.8, 0.9, 1.0],
+            luminous_flux_lm: 500.0,
+            width_meters: 2.0,
+            height_meters: 1.0,
+        };
+        let area = f
+            .apply(SceneEditRequest::CreateAreaLight {
+                parent: None,
+                name: "Area".into(),
+                light: area_light.clone(),
+                transform: SceneTransform::default(),
+            })
+            .await;
+        let area_entity = created_scene_entity(&area, f.scene).unwrap();
+        let area_id = f.document().await.entities[&area_entity].components[1];
+        f.apply(SceneEditRequest::SetAreaLight {
+            component: area_id,
+            light: AreaLight {
+                width_meters: 3.0,
+                ..area_light
+            },
+        })
+        .await;
+
+        let camera = f
+            .apply(SceneEditRequest::CreateCamera {
+                parent: None,
+                name: "Camera".into(),
+                camera: SceneCamera::perspective_default(),
+                transform: SceneTransform {
+                    translation: [0.0, 2.0, 5.0],
+                    ..SceneTransform::default()
+                },
+            })
+            .await;
+        let camera_entity = created_scene_entity(&camera, f.scene).unwrap();
+        let camera_id = f.document().await.entities[&camera_entity].components[1];
+        f.apply(SceneEditRequest::SetMainCamera {
+            camera: Some(camera_id),
+        })
+        .await;
+        f.apply(SceneEditRequest::SetCamera {
+            component: camera_id,
+            camera: SceneCamera {
+                projection: cell_3d::document::CameraProjection::Orthographic,
+                orthographic_height: 25.0,
+                near: 0.2,
+                far: 200.0,
+                ..SceneCamera::perspective_default()
+            },
+        })
+        .await;
+        assert_eq!(f.document().await.main_camera, Some(camera_id));
+        assert!(matches!(
+            f.document().await.components[&camera_id].kind,
+            SceneComponentKind::Camera {
+                projection: cell_3d::document::CameraProjection::Orthographic,
+                orthographic_height: 25.0,
+                near: 0.2,
+                far: 200.0,
+                ..
+            }
+        ));
+        let foreign_camera = f.ids.generate();
+        assert!(
+            f.prepare(SceneEditRequest::SetMainCamera {
+                camera: Some(foreign_camera),
+            })
+            .await
+            .is_err(),
+            "a missing Camera component ID cannot become main"
+        );
+        assert!(
+            f.prepare(SceneEditRequest::SetCamera {
+                component: camera_id,
+                camera: SceneCamera {
+                    near: 10.0,
+                    far: 1.0,
+                    ..SceneCamera::perspective_default()
+                },
+            })
+            .await
+            .is_err()
+        );
+        assert_eq!(f.document().await.main_camera, Some(camera_id));
+
+        let before_delete = f.document().await;
+        let deletion = f
+            .apply(SceneEditRequest::DeleteEntity {
+                entity: camera_entity,
+            })
+            .await;
+        assert_eq!(f.document().await.main_camera, None);
+        assert!(
+            semantic_changes(&deletion, f.scene)
+                .iter()
+                .any(|change| matches!(change,
+                    SemanticChange::PropertyChanged { target, property, before, after }
+                        if target.kind.as_str() == "scene.document"
+                        && property.as_str() == "scene.main_camera"
+                        && *before == Some(SemanticValue::Text(camera_id.to_string()))
+                        && *after == Some(SemanticValue::Null)
+                )),
+            "delete must report the cleared main-camera reference"
+        );
+        execute(&f.session, ProjectCommand::Undo);
+        assert_eq!(f.document().await, before_delete);
+        execute(&f.session, ProjectCommand::Redo);
+        assert_eq!(f.document().await.main_camera, None);
+        execute(&f.session, ProjectCommand::Undo);
+        assert_eq!(f.document().await, before_delete);
+
+        f.apply(SceneEditRequest::Save {
+            message: "Save lights and Camera".into(),
+        })
+        .await;
+        let saved = author(&f.session, f.scene).await.document.bytes;
+        f = f.reopen(ProjectAccessMode::ReadOnly).await;
+        assert_eq!(author(&f.session, f.scene).await.document.bytes, saved);
+        assert_eq!(f.document().await.main_camera, Some(camera_id));
+        assert!(matches!(
+            f.document().await.components[&area_id].kind,
+            SceneComponentKind::AreaLight(_)
+        ));
+        assert!(
+            f.prepare(SceneEditRequest::CreateCamera {
+                parent: None,
+                name: "Denied".into(),
+                camera: SceneCamera::perspective_default(),
+                transform: SceneTransform::default(),
+            })
+            .await
+            .is_err(),
+            "read-only session cannot create a Camera"
+        );
+    });
+}
+
+#[test]
+fn current_prefab_camera_uses_one_child_creation_and_cannot_own_scene_main_camera() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.session
+            .configure_domain_adapter(Arc::new(SceneProjectAdapter::light_camera_authoring()))
+            .unwrap();
+        f.session
+            .configure_domain_adapter(Arc::new(PrefabProjectAdapter::light_camera_authoring()))
+            .unwrap();
+        execute(
+            &f.session,
+            ProjectCommand::MigrateDomains {
+                assets: vec![f.scene, f.prefab],
+            },
+        );
+        let project = f.session.manifest().project_id;
+        execute(
+            &f.session,
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Rig.prefab".into(),
+                kind: AssetKind::Prefab,
+            },
+        );
+        f.prefab = f
+            .session
+            .current_catalog()
+            .asset_by_path(&AssetPath::new("Rig.prefab").unwrap())
+            .unwrap()
+            .id;
+        let definition = f.prefab_document().await;
+        assert_eq!(definition.schema_version, 8);
+        let before = f.state();
+        let document = author(&f.session, f.prefab).await;
+        let child_camera = SemanticActionRequest {
+            request_id: f.ids.generate(),
+            target: prefab_entity_ref(f.prefab, definition.root),
+            operation: "prefab.camera_create".parse().unwrap(),
+            arguments: BTreeMap::from([
+                (name("prefab.name"), SemanticValue::Text("Lens".into())),
+                (
+                    name("prefab.camera"),
+                    SemanticValue::Text(
+                        serde_json::to_string(&SceneCamera::perspective_default()).unwrap(),
+                    ),
+                ),
+                (
+                    name("prefab.initial_transform"),
+                    SemanticValue::Text(serde_json::to_string(&SceneTransform::default()).unwrap()),
+                ),
+            ]),
+            expected_revision: Some(document.document.revision),
+            dry_run: false,
+        };
+        let created = execute(
+            &f.session,
+            ProjectCommand::ApplySemanticAction {
+                asset: f.prefab,
+                request: child_camera,
+            },
+        );
+        assert_eq!(f.session.revision(), before.revision.next().unwrap());
+        let after = f.prefab_document().await;
+        assert_eq!(after.scene.roots, vec![after.root]);
+        assert_eq!(after.scene.entities[&after.root].children.len(), 1);
+        assert_eq!(after.scene.main_camera, None);
+        assert!(!semantic_changes(&created, f.prefab).is_empty());
+
+        let snapshot = PrefabProjectAdapter::light_camera_authoring()
+            .query_snapshot(
+                f.prefab,
+                &author(&f.session, f.prefab).await.document.bytes,
+                author(&f.session, f.prefab).await.document.revision,
+            )
+            .unwrap();
+        let root = snapshot
+            .nodes
+            .iter()
+            .find(|node| node.reference.kind.as_str() == "prefab.document")
+            .unwrap()
+            .reference
+            .clone();
+        let main_camera = after.scene.entities[&after.root].children[0];
+        let camera_component = after.scene.entities[&main_camera].components[1];
+        let before_rejected = f.state();
+        for (op, args) in [
+            (
+                "prefab.camera_main_set",
+                BTreeMap::from([(
+                    name("prefab.main_camera"),
+                    SemanticValue::Text(camera_component.to_string()),
+                )]),
+            ),
+            (
+                "prefab.camera_create",
+                BTreeMap::from([
+                    (
+                        name("prefab.name"),
+                        SemanticValue::Text("Second root".into()),
+                    ),
+                    (
+                        name("prefab.camera"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&SceneCamera::perspective_default()).unwrap(),
+                        ),
+                    ),
+                    (
+                        name("prefab.initial_transform"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&SceneTransform::default()).unwrap(),
+                        ),
+                    ),
+                ]),
+            ),
+        ] {
+            let request = SemanticActionRequest {
+                request_id: f.ids.generate(),
+                target: root.clone(),
+                operation: op.parse().unwrap(),
+                arguments: args,
+                expected_revision: Some(author(&f.session, f.prefab).await.document.revision),
+                dry_run: false,
+            };
+            let rejected = f.session.execute_command(
+                ProjectCommand::ApplySemanticAction {
+                    asset: f.prefab,
+                    request,
+                },
+                "Prefab author boundary",
+            );
+            assert!(
+                !matches!(rejected, Ok(result) if result.status == ProjectCommandStatus::Applied)
+            );
+            assert_eq!(
+                f.state(),
+                before_rejected,
+                "invalid Prefab camera operation must not mutate history or Head"
+            );
+        }
+    });
 }
 
 #[test]

@@ -40,6 +40,25 @@ fn point() -> PunctualLight {
     }
 }
 
+#[test]
+fn spot_cannot_be_published_as_an_old_model_lighting_format() {
+    let spot = PunctualLight::Spot {
+        color_linear: [1.0; 3],
+        intensity_candela: 1000.0,
+        range_meters: Some(20.0),
+        inner_cone_angle_rad: 0.0,
+        outer_cone_angle_rad: std::f64::consts::FRAC_PI_2,
+    };
+    spot.validate().unwrap();
+    let mut model = model_with_lights();
+    model.lighting.as_mut().unwrap().lights[0].light = spot;
+    let document = AssetDocument::new(AssetData::Model(model));
+    assert!(
+        document.encode().is_err(),
+        "old Model lighting readers do not understand Spot"
+    );
+}
+
 fn model_with_lights() -> ModelAsset {
     let mut model = old_model();
     model.nodes.push(ModelNode {

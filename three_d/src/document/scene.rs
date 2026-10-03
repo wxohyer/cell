@@ -15,6 +15,7 @@ pub const SCENE_RUNTIME_SCHEMA_VERSION: u32 = 3;
 pub const SCENE_GAUSSIAN_SCHEMA_VERSION: u32 = 5;
 pub const SCENE_BEHAVIOR_SCHEMA_VERSION: u32 = 6;
 pub const SCENE_REUSE_SCHEMA_VERSION: u32 = 7;
+pub const SCENE_LIGHT_CAMERA_SCHEMA_VERSION: u32 = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneDocument {
@@ -23,6 +24,8 @@ pub struct SceneDocument {
     pub roots: Vec<SceneEntityId>,
     pub entities: BTreeMap<SceneEntityId, SceneEntity>,
     pub components: BTreeMap<SceneComponentId, SceneComponent>,
+    /// The authored Scene camera. Project and asset identity come from the containing document.
+    pub main_camera: Option<SceneComponentId>,
     pub behavior: Option<super::SceneEmbeddedBehavior>,
     pub attachment: Option<super::SceneBehaviorAttachment>,
 }
@@ -35,9 +38,18 @@ impl SceneDocument {
             roots: Vec::new(),
             entities: BTreeMap::new(),
             components: BTreeMap::new(),
+            main_camera: None,
             behavior: None,
             attachment: None,
         }
+    }
+
+    /// New author documents opt into the complete light/camera component format.
+    /// Existing documents retain their explicit schema until the project migrates.
+    pub fn new_light_camera(name: impl Into<String>) -> Self {
+        let mut scene = Self::new(name);
+        scene.schema_version = SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
+        scene
     }
 
     /// Explicit upgrade preserving all IDs and the original unitless legacy Light values.
@@ -216,6 +228,9 @@ impl SceneDocument {
                 stack.extend(removed.children);
                 for component in removed.components {
                     self.components.remove(&component);
+                    if self.main_camera == Some(component) {
+                        self.main_camera = None;
+                    }
                 }
             }
         }
@@ -335,6 +350,9 @@ impl SceneDocument {
         }
         let entity = stored.entity;
         self.components.remove(&component);
+        if self.main_camera == Some(component) {
+            self.main_camera = None;
+        }
         self.entities
             .get_mut(&entity)
             .expect("component owner exists")
@@ -379,8 +397,25 @@ impl SceneDocument {
         self.components.get_mut(&id)
     }
 
+    pub fn set_main_camera(
+        &mut self,
+        camera: Option<SceneComponentId>,
+    ) -> Result<(), SceneDocumentError> {
+        if self.schema_version < SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+            || camera.is_some_and(|id| {
+                !self.components.get(&id).is_some_and(|component| {
+                    matches!(component.kind, SceneComponentKind::Camera { .. })
+                })
+            })
+        {
+            return Err(SceneDocumentError::InvalidMainCamera);
+        }
+        self.main_camera = camera;
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), SceneDocumentError> {
-        if !matches!(self.schema_version, 1..=7) {
+        if !matches!(self.schema_version, 1..=SCENE_LIGHT_CAMERA_SCHEMA_VERSION) {
             return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
         }
         self.validate_material_bindings()?;
@@ -388,6 +423,7 @@ impl SceneDocument {
         self.validate_behavior()?;
         let mut seen = BTreeSet::new();
         let mut components_seen = BTreeSet::new();
+        let mut area_lights = 0usize;
         let mut stack: Vec<_> = self.roots.iter().map(|id| (*id, None)).collect();
         while let Some((entity, expected_parent)) = stack.pop() {
             if !seen.insert(entity) {
@@ -415,9 +451,50 @@ impl SceneDocument {
                 }
                 if let SceneComponentKind::PunctualLight { light } = &component.kind {
                     if self.schema_version < SCENE_RUNTIME_SCHEMA_VERSION
+                        || (self.schema_version < SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+                            && matches!(light, crate::light::PunctualLight::Spot { .. }))
                         || light.validate().is_err()
                     {
                         return Err(SceneDocumentError::InvalidLight);
+                    }
+                }
+                if self.schema_version < SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
+                    if matches!(
+                        component.kind,
+                        SceneComponentKind::PointLight(_)
+                            | SceneComponentKind::DirectionalLight(_)
+                            | SceneComponentKind::SpotLight(_)
+                            | SceneComponentKind::AreaLight(_)
+                    ) {
+                        return Err(SceneDocumentError::InvalidLight);
+                    }
+                    if matches!(component.kind, SceneComponentKind::Camera { orthographic_height, .. }
+                        if orthographic_height != default_orthographic_height())
+                    {
+                        return Err(SceneDocumentError::InvalidCamera);
+                    }
+                } else {
+                    if matches!(component.kind, SceneComponentKind::Light { .. }) {
+                        return Err(SceneDocumentError::InvalidLight);
+                    }
+                    let light_valid = match &component.kind {
+                        SceneComponentKind::PointLight(light) => Some(light.validate()),
+                        SceneComponentKind::DirectionalLight(light) => Some(light.validate()),
+                        SceneComponentKind::SpotLight(light) => Some(light.validate()),
+                        SceneComponentKind::AreaLight(light) => Some(light.validate()),
+                        _ => None,
+                    };
+                    if light_valid.is_some_and(|result| result.is_err()) {
+                        return Err(SceneDocumentError::InvalidLight);
+                    }
+                    if matches!(component.kind, SceneComponentKind::AreaLight(_)) {
+                        area_lights += 1;
+                        if area_lights > crate::light::MAX_AREA_LIGHTS {
+                            return Err(SceneDocumentError::InvalidLight);
+                        }
+                    }
+                    if let Some(camera) = SceneCamera::from_component(&component.kind) {
+                        camera.validate()?;
                     }
                 }
                 if matches!(component.kind, SceneComponentKind::GaussianRenderer { .. })
@@ -445,6 +522,15 @@ impl SceneDocument {
             .find(|id| !components_seen.contains(id))
         {
             return Err(SceneDocumentError::InvalidComponentOwner(*id));
+        }
+        if let Some(main) = self.main_camera {
+            if self.schema_version < SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+                || !self.components.get(&main).is_some_and(|component| {
+                    matches!(component.kind, SceneComponentKind::Camera { .. })
+                })
+            {
+                return Err(SceneDocumentError::InvalidMainCamera);
+            }
         }
         Ok(())
     }
@@ -528,9 +614,18 @@ pub enum SceneComponentKind {
     Camera {
         projection: CameraProjection,
         field_of_view: f64,
+        #[serde(
+            default = "default_orthographic_height",
+            skip_serializing_if = "is_default_orthographic_height"
+        )]
+        orthographic_height: f64,
         near: f64,
         far: f64,
     },
+    PointLight(crate::light::PointLight),
+    DirectionalLight(crate::light::DirectionalLight),
+    SpotLight(crate::light::SpotLight),
+    AreaLight(crate::light::AreaLight),
     PunctualLight {
         light: crate::light::PunctualLight,
     },
@@ -555,6 +650,7 @@ pub enum SceneComponentKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SceneTransform {
     pub translation: [f64; 3],
     pub rotation: [f64; 4],
@@ -612,6 +708,83 @@ pub enum CameraProjection {
     Orthographic,
 }
 
+/// Complete author optics; FOV is the vertical full angle in degrees.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneCamera {
+    pub projection: CameraProjection,
+    pub field_of_view: f64,
+    pub orthographic_height: f64,
+    pub near: f64,
+    pub far: f64,
+}
+
+impl SceneCamera {
+    pub const fn perspective_default() -> Self {
+        Self {
+            projection: CameraProjection::Perspective,
+            field_of_view: 60.0,
+            orthographic_height: 10.0,
+            near: 0.1,
+            far: 1000.0,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), SceneDocumentError> {
+        if self.field_of_view.is_finite()
+            && (1.0..=179.0).contains(&self.field_of_view)
+            && self.orthographic_height.is_finite()
+            && self.orthographic_height > 0.0
+            && self.near.is_finite()
+            && self.far.is_finite()
+            && 0.0 < self.near
+            && self.near < self.far
+        {
+            Ok(())
+        } else {
+            Err(SceneDocumentError::InvalidCamera)
+        }
+    }
+
+    pub fn from_component(kind: &SceneComponentKind) -> Option<Self> {
+        let SceneComponentKind::Camera {
+            projection,
+            field_of_view,
+            orthographic_height,
+            near,
+            far,
+        } = kind
+        else {
+            return None;
+        };
+        Some(Self {
+            projection: *projection,
+            field_of_view: *field_of_view,
+            orthographic_height: *orthographic_height,
+            near: *near,
+            far: *far,
+        })
+    }
+
+    pub fn into_component(self) -> SceneComponentKind {
+        SceneComponentKind::Camera {
+            projection: self.projection,
+            field_of_view: self.field_of_view,
+            orthographic_height: self.orthographic_height,
+            near: self.near,
+            far: self.far,
+        }
+    }
+}
+
+pub const fn default_orthographic_height() -> f64 {
+    10.0
+}
+
+fn is_default_orthographic_height(value: &f64) -> bool {
+    *value == default_orthographic_height()
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LightKind {
@@ -643,6 +816,10 @@ pub enum SceneDocumentError {
     InvalidEffect,
     #[error("physical light requires Scene v3 and valid finite parameters")]
     InvalidLight,
+    #[error("Camera requires valid finite optical parameters")]
+    InvalidCamera,
+    #[error("Scene main camera must refer to one of its Camera components")]
+    InvalidMainCamera,
     #[error("unsupported Scene schema {0}")]
     UnsupportedSchema(u32),
     #[error("Scene entity not found: {0}")]
@@ -746,5 +923,119 @@ mod tests {
         let mut invalid = migrated;
         invalid.schema_version = 4;
         assert_eq!(invalid.validate(), Err(SceneDocumentError::InvalidGaussian));
+    }
+
+    #[test]
+    fn versioned_light_and_camera_roundtrip_and_main_camera_lifecycle() {
+        let mut ids = SequenceIdGenerator::default();
+        let mut scene = SceneDocument::new_light_camera("Lighting");
+        let lamp = scene.create_entity(&mut ids, None, "Area").unwrap();
+        scene
+            .add_component(
+                &mut ids,
+                lamp,
+                SceneComponentKind::AreaLight(crate::light::AreaLight {
+                    color_linear: [1.0; 3],
+                    luminous_flux_lm: 500.0,
+                    width_meters: 2.0,
+                    height_meters: 1.0,
+                }),
+            )
+            .unwrap();
+        let camera_entity = scene.create_entity(&mut ids, None, "Camera").unwrap();
+        let camera = scene
+            .add_component(
+                &mut ids,
+                camera_entity,
+                SceneCamera::perspective_default().into_component(),
+            )
+            .unwrap();
+        scene.set_main_camera(Some(camera)).unwrap();
+        scene.validate().unwrap();
+        let bytes = serde_json::to_vec(&scene).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<SceneDocument>(&bytes).unwrap(),
+            scene
+        );
+
+        let before = scene.clone();
+        assert!(scene.delete_entity(camera_entity));
+        assert_eq!(scene.main_camera, None);
+        scene.validate().unwrap();
+        assert_eq!(before.main_camera, Some(camera));
+        assert!(scene.set_main_camera(Some(camera)).is_err());
+        assert!(scene.remove_component(before.entities[&lamp].components[1]));
+        scene.validate().unwrap();
+    }
+
+    #[test]
+    fn spot_angles_area_size_and_camera_clipping_reject_invalid_author_data() {
+        let mut ids = SequenceIdGenerator::default();
+        let mut scene = SceneDocument::new_light_camera("Invalid");
+        let entity = scene.create_entity(&mut ids, None, "Light").unwrap();
+        let spot = scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::SpotLight(crate::light::SpotLight {
+                    color_linear: [1.0; 3],
+                    intensity_candela: 1000.0,
+                    range_meters: Some(20.0),
+                    inner_cone_angle_rad: 0.0,
+                    outer_cone_angle_rad: std::f64::consts::FRAC_PI_2,
+                }),
+            )
+            .unwrap();
+        scene.validate().unwrap();
+        if let SceneComponentKind::SpotLight(light) =
+            &mut scene.components.get_mut(&spot).unwrap().kind
+        {
+            light.inner_cone_angle_rad = light.outer_cone_angle_rad;
+        }
+        assert_eq!(scene.validate(), Err(SceneDocumentError::InvalidLight));
+        if let SceneComponentKind::SpotLight(light) =
+            &mut scene.components.get_mut(&spot).unwrap().kind
+        {
+            light.inner_cone_angle_rad = 0.0;
+        }
+        let camera = scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneCamera::perspective_default().into_component(),
+            )
+            .unwrap();
+        if let SceneComponentKind::Camera { near, far, .. } =
+            &mut scene.components.get_mut(&camera).unwrap().kind
+        {
+            *near = *far;
+        }
+        assert_eq!(scene.validate(), Err(SceneDocumentError::InvalidCamera));
+        if let SceneComponentKind::Camera { near, .. } =
+            &mut scene.components.get_mut(&camera).unwrap().kind
+        {
+            *near = 0.1;
+        }
+        let area = scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::AreaLight(crate::light::AreaLight {
+                    color_linear: [1.0; 3],
+                    luminous_flux_lm: 500.0,
+                    width_meters: 0.0,
+                    height_meters: 1.0,
+                }),
+            )
+            .unwrap();
+        assert_eq!(scene.validate(), Err(SceneDocumentError::InvalidLight));
+        scene.components.remove(&area);
+        scene
+            .entities
+            .get_mut(&entity)
+            .unwrap()
+            .components
+            .retain(|id| *id != area);
+        scene.validate().unwrap();
     }
 }

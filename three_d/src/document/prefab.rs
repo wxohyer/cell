@@ -47,6 +47,12 @@ impl PrefabDocument {
             scene,
         }
     }
+    pub fn new_light_camera(asset: AssetId, name: impl Into<String>) -> Self {
+        let mut prefab = Self::new(asset, name);
+        prefab.schema_version = super::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
+        prefab.scene.schema_version = super::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
+        prefab
+    }
     pub fn migrate_effects(&self) -> Result<Option<Self>, PrefabDocumentError> {
         self.validate()?;
         let Some(scene) = self.scene.migrate_effects()? else {
@@ -113,12 +119,18 @@ impl PrefabDocument {
 
     pub fn validate(&self) -> Result<(), PrefabDocumentError> {
         if self.format != "cell.prefab"
-            || !matches!(self.schema_version, 1..=7)
+            || !matches!(
+                self.schema_version,
+                1..=super::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+            )
             || self.schema_version != self.scene.schema_version
         {
             return Err(PrefabDocumentError::UnsupportedFormat);
         }
         self.scene.validate()?;
+        if self.scene.main_camera.is_some() {
+            return Err(PrefabDocumentError::InvalidMainCamera);
+        }
         if self.scene.roots != [self.root] {
             return Err(PrefabDocumentError::InvalidRoot);
         }
@@ -143,6 +155,8 @@ pub enum PrefabDocumentError {
     UnsupportedFormat,
     #[error("Prefab definition requires its original single root")]
     InvalidRoot,
+    #[error("Prefab cannot own the Scene main camera")]
+    InvalidMainCamera,
     #[error("nested Prefab definitions and variants are unsupported")]
     NestedPrefabUnsupported,
     #[error(transparent)]

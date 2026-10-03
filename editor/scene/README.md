@@ -5,6 +5,10 @@ Scene/Prefab 正式 JSON 作者编码使用两空格缩进，字段与数组顺�
 未修改旧正文不自动重写。片段作者候选预算按实际格式化输出检查，片段传输合同保持原状。
 
 `scene_editor` 拥有 Scene/Prefab 的项目 Adapter、语义发现、Action 与历史接入。
+`light_camera_authoring` 对新项目创建 v8 Scene/Prefab；`scene.light_create` 在该格式下
+一次创建 Entity、Transform 和具体 Point/Directional/Spot 组件，`scene.area_light_create`
+与 `scene.camera_create` 采用相同的单事务边界。灯光/相机参数整体替换、显式主相机引用
+和实体启用均经过同一 Project Command。旧无单位 `Light` 在 v8 被拒绝。
 权威文档、稳定 ID、层级、组件、Transform 与纯校验由
 [`cell_3d::document`](../../three_d/README.md) 提供；调用方直接依赖新内核，本包不重导出旧路径。
 `SceneProjectAdapter` 将 Scene 接入 ProjectSession。

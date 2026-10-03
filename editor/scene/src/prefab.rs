@@ -29,6 +29,7 @@ pub fn prefab_component_ref(
 pub struct PrefabProjectAdapter {
     main_events: bool,
     event_outputs: bool,
+    light_camera: bool,
     runtime: bool,
     effects: bool,
     gaussian: bool,
@@ -37,6 +38,11 @@ pub struct PrefabProjectAdapter {
     reuse: bool,
 }
 impl PrefabProjectAdapter {
+    pub fn light_camera_authoring() -> Self {
+        let mut adapter = Self::event_output_authoring();
+        adapter.light_camera = true;
+        adapter
+    }
     /// Opt in to the event data-output writer barrier; existing documents convert only by command.
     pub fn event_output_authoring() -> Self {
         let mut adapter = Self::main_event_authoring();
@@ -75,6 +81,7 @@ impl PrefabProjectAdapter {
             reuse: false,
             main_events: false,
             event_outputs: false,
+            light_camera: false,
         }
     }
 
@@ -88,6 +95,7 @@ impl PrefabProjectAdapter {
             reuse: false,
             main_events: false,
             event_outputs: false,
+            light_camera: false,
         }
     }
     pub fn new_effects() -> Self {
@@ -100,6 +108,7 @@ impl PrefabProjectAdapter {
             reuse: false,
             main_events: false,
             event_outputs: false,
+            light_camera: false,
         }
     }
     pub fn new_runtime() -> Self {
@@ -112,6 +121,7 @@ impl PrefabProjectAdapter {
             reuse: false,
             main_events: false,
             event_outputs: false,
+            light_camera: false,
         }
     }
     pub fn new_gaussian() -> Self {
@@ -124,6 +134,7 @@ impl PrefabProjectAdapter {
             reuse: false,
             main_events: false,
             event_outputs: false,
+            light_camera: false,
         }
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -188,6 +199,9 @@ impl PrefabProjectAdapter {
                             action.operation.as_str(),
                             "scene.entity_create"
                                 | "scene.light_create"
+                                | "scene.area_light_create"
+                                | "scene.camera_create"
+                                | "scene.camera_main_set"
                                 | "scene.entities_delete"
                                 | "scene.entities_clone"
                                 | "scene.fragment_paste"
@@ -220,6 +234,9 @@ impl PrefabProjectAdapter {
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
+        if self.light_camera {
+            return 15;
+        }
         if self.event_outputs {
             return 13;
         }
@@ -294,6 +311,7 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
                 .map(blueprint_editor::required_behavior_epoch)
                 .unwrap_or(11)
                 .max(11),
+            cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION => 15,
             _ => unreachable!("validated schema"),
         })
     }
@@ -385,9 +403,12 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
             });
         }
         schema.domain = self.domain();
-        schema
-            .operations
-            .retain(|op| op.action.operation.as_str() != "scene.prefab_instantiate");
+        schema.operations.retain(|op| {
+            !matches!(
+                op.action.operation.as_str(),
+                "scene.prefab_instantiate" | "scene.camera_main_set"
+            )
+        });
         for op in &mut schema.operations {
             op.target_kinds = op
                 .target_kinds
@@ -408,7 +429,7 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
         let document = self.decode(bytes)?;
         let scene = &document.scene;
-        if scene.schema_version == 7 {
+        if scene.schema_version >= cell_3d::document::SCENE_REUSE_SCHEMA_VERSION {
             let current = self.query_source_requirements(asset, bytes, descriptors)?;
             let requested =
                 blueprint_editor::attachment_authoring::requested_attachment_source_requirements(
@@ -539,6 +560,10 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         } else if self.behavior {
             prefab = prefab.migrate_behavior().map_err(prefab_error)?.unwrap();
         }
+        if self.light_camera {
+            prefab.schema_version = cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
+            prefab.scene.schema_version = cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
+        }
         self.encode(&prefab)
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
@@ -606,7 +631,8 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
             SceneProjectAdapter::new()
         };
         let mut after = before;
-        if translated.operation.as_str() == "behavior.source_set" && after.scene.schema_version == 7
+        if translated.operation.as_str() == "behavior.source_set"
+            && after.scene.schema_version >= cell_3d::document::SCENE_REUSE_SCHEMA_VERSION
         {
             let applied =
                 blueprint_editor::attachment_authoring::apply_attachment_request_with_sources(
@@ -859,9 +885,9 @@ fn prefab_error(error_value: PrefabDocumentError) -> ProjectCommandError {
         PrefabDocumentError::UnsupportedFormat | PrefabDocumentError::NestedPrefabUnsupported => {
             ProjectErrorCode::Unsupported
         }
-        PrefabDocumentError::InvalidRoot | PrefabDocumentError::Scene(_) => {
-            ProjectErrorCode::InvalidRequest
-        }
+        PrefabDocumentError::InvalidRoot
+        | PrefabDocumentError::InvalidMainCamera
+        | PrefabDocumentError::Scene(_) => ProjectErrorCode::InvalidRequest,
     };
     error(code, &error_value.to_string())
 }

@@ -171,6 +171,8 @@ pub struct SceneProjection {
     pub unique_primitives: usize,
     pub model_nodes: usize,
     pub lights: Vec<ProjectedLight>,
+    pub area_lights: Vec<ProjectedAreaLight>,
+    pub cameras: Vec<ProjectedCamera>,
     pub legacy_light_count: usize,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -187,6 +189,24 @@ pub enum ProjectedLightId {
 pub struct ProjectedLight {
     pub id: ProjectedLightId,
     pub light: crate::light::PunctualLight,
+    pub world: Affine3d,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedAreaLight {
+    pub component: ProjectedComponentId,
+    pub entity: ProjectedEntityId,
+    pub light: crate::light::AreaLight,
+    pub world: Affine3d,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedCamera {
+    pub component: ProjectedComponentId,
+    pub entity: ProjectedEntityId,
+    pub projection: CameraProjection,
+    pub field_of_view: f64,
+    pub orthographic_height: f64,
+    pub near: f64,
+    pub far: f64,
     pub world: Affine3d,
 }
 #[derive(Debug, thiserror::Error)]
@@ -814,12 +834,85 @@ fn project_static_scene_internal(
                     });
                 }
                 SceneComponentKind::PunctualLight { light } if active => {
-                    if output.lights.len() >= crate::light::MAX_PUNCTUAL_LIGHTS {
+                    if output.lights.len() + output.area_lights.len()
+                        >= crate::light::MAX_PUNCTUAL_LIGHTS
+                    {
                         return Err(ProjectionError::Budget("scene lights"));
                     }
                     output.lights.push(ProjectedLight {
                         id: ProjectedLightId::Author(component_key),
                         light: light.clone(),
+                        world,
+                    });
+                }
+                SceneComponentKind::PointLight(light) if active => {
+                    if output.lights.len() + output.area_lights.len()
+                        >= crate::light::MAX_PUNCTUAL_LIGHTS
+                    {
+                        return Err(ProjectionError::Budget("scene lights"));
+                    }
+                    output.lights.push(ProjectedLight {
+                        id: ProjectedLightId::Author(component_key),
+                        light: light.into(),
+                        world,
+                    });
+                }
+                SceneComponentKind::DirectionalLight(light) if active => {
+                    if output.lights.len() + output.area_lights.len()
+                        >= crate::light::MAX_PUNCTUAL_LIGHTS
+                    {
+                        return Err(ProjectionError::Budget("scene lights"));
+                    }
+                    output.lights.push(ProjectedLight {
+                        id: ProjectedLightId::Author(component_key),
+                        light: light.into(),
+                        world,
+                    });
+                }
+                SceneComponentKind::SpotLight(light) if active => {
+                    if output.lights.len() + output.area_lights.len()
+                        >= crate::light::MAX_PUNCTUAL_LIGHTS
+                    {
+                        return Err(ProjectionError::Budget("scene lights"));
+                    }
+                    output.lights.push(ProjectedLight {
+                        id: ProjectedLightId::Author(component_key),
+                        light: light.into(),
+                        world,
+                    });
+                }
+                SceneComponentKind::AreaLight(light) if active => {
+                    if output.area_lights.len() >= crate::light::MAX_AREA_LIGHTS
+                        || output.lights.len() + output.area_lights.len()
+                            >= crate::light::MAX_PUNCTUAL_LIGHTS
+                    {
+                        return Err(ProjectionError::Budget("scene area lights"));
+                    }
+                    output.area_lights.push(ProjectedAreaLight {
+                        component: component_key,
+                        entity: key,
+                        light: light.clone(),
+                        world,
+                    });
+                }
+                SceneComponentKind::Camera {
+                    projection,
+                    field_of_view,
+                    orthographic_height,
+                    near,
+                    far,
+                } => {
+                    if output.cameras.len() >= 64 {
+                        return Err(ProjectionError::Budget("scene cameras"));
+                    }
+                    output.cameras.push(ProjectedCamera {
+                        component: component_key,
+                        entity: key,
+                        projection: *projection,
+                        field_of_view: *field_of_view,
+                        orthographic_height: *orthographic_height,
+                        near: *near,
+                        far: *far,
                         world,
                     });
                 }
@@ -950,7 +1043,11 @@ fn project_static_scene_internal(
                         limits.max_draws,
                         "scene draws",
                     )?;
-                    if output.lights.len().saturating_add(prepared.lights.len())
+                    if output
+                        .lights
+                        .len()
+                        .saturating_add(output.area_lights.len())
+                        .saturating_add(prepared.lights.len())
                         > crate::light::MAX_PUNCTUAL_LIGHTS
                     {
                         return Err(ProjectionError::Budget("scene lights"));

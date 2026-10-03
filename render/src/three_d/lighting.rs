@@ -133,6 +133,11 @@ pub(super) fn camera_uniform(
         result.settings[2] = lights.len() as f32;
         for (out, projected) in result.lights.iter_mut().zip(lights) {
             projected.light.validate()?;
+            if matches!(projected.light, PunctualLight::Spot { .. }) {
+                return Err(StaticRenderError::Unsupported(
+                    "Spot lighting requires the Scene-light render pass",
+                ));
+            }
             let color = projected.light.color();
             out.color_intensity = [
                 color[0] as f32,

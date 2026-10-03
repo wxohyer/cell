@@ -91,18 +91,99 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.light_create",
                 parent,
-                "Create an entity with a physical light in Scene v3.",
+                "Create one entity, Transform and physical light in one Scene transaction.",
                 [
-                    vec![p("scene.name", Some(Text), true, "Name")],
+                    vec![
+                        p("scene.name", Some(Text), true, "Name"),
+                        p(
+                            "scene.initial_transform",
+                            Some(Text),
+                            false,
+                            "Complete SceneTransform JSON",
+                        ),
+                    ],
                     light_parameters(),
                 ]
                 .concat(),
+            ),
+            op(
+                "scene.area_light_create",
+                parent,
+                "Create one entity, Transform and rectangular AreaLight in Scene v8.",
+                vec![
+                    p("scene.name", Some(Text), true, "Name"),
+                    p(
+                        "scene.area_light",
+                        Some(Text),
+                        true,
+                        "Validated AreaLight JSON, max 4 KiB",
+                    ),
+                    p(
+                        "scene.initial_transform",
+                        Some(Text),
+                        true,
+                        "Complete SceneTransform JSON",
+                    ),
+                ],
+            ),
+            op(
+                "scene.camera_create",
+                parent,
+                "Create one entity, Transform and Camera in Scene v8.",
+                vec![
+                    p("scene.name", Some(Text), true, "Name"),
+                    p(
+                        "scene.camera",
+                        Some(Text),
+                        true,
+                        "Validated SceneCamera JSON, max 4 KiB",
+                    ),
+                    p(
+                        "scene.initial_transform",
+                        Some(Text),
+                        true,
+                        "Complete SceneTransform JSON",
+                    ),
+                ],
             ),
             op(
                 "scene.light_set",
                 component,
                 "Replace complete physical light parameters atomically.",
                 light_parameters(),
+            ),
+            op(
+                "scene.area_light_set",
+                component,
+                "Replace complete AreaLight parameters atomically.",
+                vec![p(
+                    "scene.area_light",
+                    Some(Text),
+                    true,
+                    "Validated AreaLight JSON, max 4 KiB",
+                )],
+            ),
+            op(
+                "scene.camera_set",
+                component,
+                "Replace complete Camera optical parameters atomically.",
+                vec![p(
+                    "scene.camera",
+                    Some(Text),
+                    true,
+                    "Validated SceneCamera JSON, max 4 KiB",
+                )],
+            ),
+            op(
+                "scene.camera_main_set",
+                &["scene.document"],
+                "Set or clear the Scene's exact authored Camera component identity.",
+                vec![p(
+                    "scene.main_camera",
+                    None,
+                    true,
+                    "Camera SceneComponentId string or null",
+                )],
             ),
             op(
                 "scene.light_convert_legacy",
@@ -162,6 +243,17 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 vec![p("scene.name", Some(Text), true, "Nonempty entity name")],
             ),
             op(
+                "scene.entity_active_set",
+                entity,
+                "Set the authored entity active flag.",
+                vec![p(
+                    "scene.active",
+                    Some(Bool),
+                    true,
+                    "Active in Scene and Run",
+                )],
+            ),
+            op(
                 "scene.entity_clone",
                 entity,
                 "Clone a complete entity subtree beside its source with fresh entity, component and instance identities.",
@@ -196,13 +288,13 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.component_add",
                 entity,
-                "Renderer requires model/materials; animator accepts controller/clips; camera, light and custom.<name> have defaults.",
+                "Renderer requires model/materials; animator accepts controller/clips; camera and custom.<name> have defaults. Legacy light is available only before Scene v8.",
                 vec![
                     p(
                         "scene.component_kind",
                         Some(Text),
                         true,
-                        "mesh_renderer, skinned_mesh_renderer, animator, camera, light or custom.<name>",
+                        "mesh_renderer, skinned_mesh_renderer, animator, camera, custom.<name>; legacy light only before v8",
                     ),
                     p(
                         "scene.model",
@@ -333,7 +425,12 @@ pub(crate) fn schema() -> ProjectDomainSchema {
 }
 fn light_parameters() -> Vec<cell_semantics::SemanticParameter> {
     vec![
-        p("scene.light_type", Some(Text), true, "directional or point"),
+        p(
+            "scene.light_type",
+            Some(Text),
+            true,
+            "directional, point or spot",
+        ),
         p("scene.color_r", Some(Number), true, "Linear color 0..1"),
         p("scene.color_g", Some(Number), true, "Linear color 0..1"),
         p("scene.color_b", Some(Number), true, "Linear color 0..1"),
@@ -341,13 +438,25 @@ fn light_parameters() -> Vec<cell_semantics::SemanticParameter> {
             "scene.intensity",
             Some(Number),
             true,
-            "Nonnegative lux for directional; candela for point",
+            "Nonnegative lux for directional; candela for point or spot",
         ),
         p(
             "scene.range_meters",
             Some(Number),
             false,
-            "Point only; positive cutoff distance, omitted means unbounded",
+            "Point or Spot; positive cutoff distance, omitted means unbounded",
+        ),
+        p(
+            "scene.inner_cone_angle_rad",
+            Some(Number),
+            false,
+            "Spot inner half-angle in radians",
+        ),
+        p(
+            "scene.outer_cone_angle_rad",
+            Some(Number),
+            false,
+            "Spot outer half-angle in radians",
         ),
     ]
 }

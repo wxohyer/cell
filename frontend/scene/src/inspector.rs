@@ -17,6 +17,10 @@ pub fn component_name(kind: &SceneComponentKind) -> &str {
         SceneComponentKind::GaussianRenderer { .. } => "GaussianRenderer",
         SceneComponentKind::Animator { .. } => "Animator",
         SceneComponentKind::Camera { .. } => "Camera",
+        SceneComponentKind::PointLight(_) => "PointLight",
+        SceneComponentKind::DirectionalLight(_) => "DirectionalLight",
+        SceneComponentKind::SpotLight(_) => "SpotLight",
+        SceneComponentKind::AreaLight(_) => "AreaLight",
         SceneComponentKind::PunctualLight { .. } => "PunctualLight",
         SceneComponentKind::Light { .. } => "Light",
         SceneComponentKind::PrefabInstance { .. } => "PrefabInstance",
@@ -88,17 +92,47 @@ pub fn component_summary(snapshot: &SceneResourceSnapshot, component: &SceneComp
         SceneComponentKind::Camera {
             projection,
             field_of_view,
+            orthographic_height,
             near,
             far,
         } => format!(
-            "投影：{}\n视野：{}\n近裁剪：{} · 远裁剪：{}",
+            "投影：{}\n{}\n近裁剪：{} m · 远裁剪：{} m",
             match projection {
                 CameraProjection::Perspective => "透视",
                 CameraProjection::Orthographic => "正交",
             },
-            field_of_view,
+            match projection {
+                CameraProjection::Perspective => format!("垂直视场角：{field_of_view}°"),
+                CameraProjection::Orthographic => format!("正交高度：{orthographic_height} m"),
+            },
             near,
             far,
+        ),
+        SceneComponentKind::PointLight(light) => format!(
+            "线性颜色：{}\n光强：{} cd\n范围：{}",
+            color_text(&light.color_linear),
+            light.intensity_candela,
+            light.range_meters.map_or_else(|| "未限制".into(), |range| format!("{range} m")),
+        ),
+        SceneComponentKind::DirectionalLight(light) => format!(
+            "线性颜色：{}\n照度：{} lx",
+            color_text(&light.color_linear),
+            light.illuminance_lux,
+        ),
+        SceneComponentKind::SpotLight(light) => format!(
+            "线性颜色：{}\n光强：{} cd\n范围：{}\n内锥角：{}° · 外锥角：{}°",
+            color_text(&light.color_linear),
+            light.intensity_candela,
+            light.range_meters.map_or_else(|| "未限制".into(), |range| format!("{range} m")),
+            light.inner_cone_angle_rad.to_degrees() * 2.0,
+            light.outer_cone_angle_rad.to_degrees() * 2.0,
+        ),
+        SceneComponentKind::AreaLight(light) => format!(
+            "线性颜色：{}\n光通量：{} lm\n尺寸：{} × {} m · 单面 -Z",
+            color_text(&light.color_linear),
+            light.luminous_flux_lm,
+            light.width_meters,
+            light.height_meters,
         ),
         SceneComponentKind::PunctualLight { light } => match light {
             PunctualLight::Directional {
@@ -118,6 +152,20 @@ pub fn component_summary(snapshot: &SceneResourceSnapshot, component: &SceneComp
                 color_text(color_linear),
                 intensity_candela,
                 range_meters.map_or_else(|| "未限制".into(), |range| format!("{range} m")),
+            ),
+            PunctualLight::Spot {
+                color_linear,
+                intensity_candela,
+                range_meters,
+                inner_cone_angle_rad,
+                outer_cone_angle_rad,
+            } => format!(
+                "类型：聚光\n线性颜色：{}\n光强：{} cd\n范围：{}\n内锥角：{}° · 外锥角：{}°",
+                color_text(color_linear),
+                intensity_candela,
+                range_meters.map_or_else(|| "未限制".into(), |range| format!("{range} m")),
+                inner_cone_angle_rad.to_degrees() * 2.0,
+                outer_cone_angle_rad.to_degrees() * 2.0,
             ),
         },
         SceneComponentKind::Light {

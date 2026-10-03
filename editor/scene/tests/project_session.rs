@@ -711,8 +711,8 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         let mut f = Fixture::new().await;
         let query = ProjectDomainQuery::new(f.scene);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
-        // Includes Effect/Gaussian and physical-light operations added after the original fixture.
-        assert_eq!(before.schema.operations.len(), 23);
+        // Includes current physical lights, Camera and active-state operations.
+        assert_eq!(before.schema.operations.len(), 29);
         for operation in [
             "scene.entities_delete",
             "scene.entities_clone",
@@ -803,7 +803,14 @@ fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert_eq!(before.schema.domain.as_str(), "cell.prefab");
         // Prefab excludes Scene-only placement while retaining shared typed operations.
-        assert_eq!(before.schema.operations.len(), 22);
+        assert_eq!(before.schema.operations.len(), 27);
+        assert!(
+            !before
+                .schema
+                .operations
+                .iter()
+                .any(|operation| operation.action.operation.as_str() == "prefab.camera_main_set")
+        );
         assert_eq!(before.snapshot.nodes.len(), 3);
         assert_eq!(
             before,

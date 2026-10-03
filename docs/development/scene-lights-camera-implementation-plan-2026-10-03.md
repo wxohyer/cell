@@ -1,6 +1,6 @@
 # 场景灯光、相机与 Inspector 实施方案
 
-状态：已按用户指示开始编码，M1 实施中。日期：2026-10-03。初审基线 `main@08eaac93`，
+状态：M1 数据与命令闭环已验证，M2 输入与界面接入中。日期：2026-10-03。初审基线 `main@08eaac93`，
 交付前针对相关代码差异复核至 `04d9e892`。此期间已有其他工作提交，均保留。
 
 用户已审阅实施方案并要求开始编码。本轮基线产物是
@@ -187,7 +187,7 @@ Renderer 消费投影，不能直接读 Widget、Inspector 或作者文档。
 | 阶段 | 主要工作及所有权 | 完成条件 |
 | --- | --- | --- |
 | M0 设计定稿 | 分级菜单、字段、首版光照质量与相机规则 | 用户已要求开始编码；采用推荐的第一张方向 |
-| M1 领域和命令 | `three_d` 参数/四组件/Camera/schema；`editor/scene` 原子动作、Diff；`project` 版本屏障 | 无窗口创建/修改、非法值、权限/修订、Undo/Redo、保存重开、Shared行为回归通过 |
+| M1 领域和命令 | `three_d` 参数/四组件/Camera/schema；`editor/scene` 原子动作、Diff；`project` 版本屏障 | 已完成，详见 [M1 验证记录](evidence/scene-lights-camera-m1-2026-10-03/README.md) |
 | M2 创建、基础 Inspector | `frontend/scene` 字段模板/层级图标，`ImageViewport` 上下文及Shift平移策略，app 菜单与Command接线；正式图标包 | 五种对象都能创建和编辑；Point/Sun真实光照；右键菜单与Shift+右拖平移不冲突；GUI与无窗口等价 |
 | M3 辅助图形与参数拖动 | `scene_view` 辅助投影/拾取/Draft；`render` 深度线框；参数与Inspector联动 | 无mesh对象可选；TRS和参数拖动一次确认，取消零写入；遮挡/DPI/重叠选择通过 |
 | M4 Spot 与相机 | Spot renderer/glTF导入；Camera透视/正交、查看/对齐、主相机及运行Host | Spot锥角真实像素变化；相机位置/方向与视锥/预览一致；主相机生命周期和运行边界通过 |

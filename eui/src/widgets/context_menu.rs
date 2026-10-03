@@ -195,7 +195,7 @@ impl ContextMenu {
         let child_input = self.submenu.as_ref().is_some_and(|(_, menu)| {
             interaction
                 .pointer
-                .is_some_and(|pointer| rect_contains(menu.bounds(), pointer.position))
+                .is_some_and(|pointer| menu.contains_visible_panel(pointer.position))
                 || interaction.text_edit.as_ref().is_some_and(|edit| {
                     menu.highlighted.is_some()
                         || edit.move_up > 0
@@ -213,15 +213,28 @@ impl ContextMenu {
 
         if let Some(pointer) = interaction.pointer {
             if rect_contains(self.bounds, pointer.position) {
-                let new_highlight = self
+                let hit_index = self
                     .item_bounds
                     .iter()
                     .position(|rect| rect_contains(*rect, pointer.position));
+                // The item ends before the panel edge. Crossing that padding keeps
+                // the open owner highlighted until another actual row is reached.
+                let new_highlight =
+                    hit_index.or_else(|| self.submenu.as_ref().map(|(owner, _)| *owner));
                 if self.highlighted != new_highlight {
                     self.highlighted = new_highlight;
                     self.dirty = true;
                     self.layout_dirty = true;
+                }
+                if let Some(index) = hit_index
+                    && self
+                        .submenu
+                        .as_ref()
+                        .is_some_and(|(owner, _)| *owner != index)
+                {
                     self.submenu = None;
+                    self.dirty = true;
+                    self.layout_dirty = true;
                 }
 
                 if let Some(index) = self.highlighted {
@@ -229,7 +242,7 @@ impl ContextMenu {
                 }
 
                 if pointer.released
-                    && let Some(index) = self.highlighted
+                    && let Some(index) = hit_index
                     && let Some(item) = self.items.get(index)
                     && item.enabled
                 {
@@ -368,6 +381,18 @@ impl ContextMenu {
         if child.bounds != bounds || child.layout_dirty {
             child.layout(origin, size);
         }
+    }
+
+    /// A union AABB contains empty space when descendants flip back over an
+    /// ancestor. Route through actual panels so that those holes do not steal
+    /// ancestor rows, and let each child dispatch to its deepest visible panel.
+    fn contains_visible_panel(&self, position: Vec2) -> bool {
+        self.visible
+            && (rect_contains(self.bounds, position)
+                || self
+                    .submenu
+                    .as_ref()
+                    .is_some_and(|(_, child)| child.contains_visible_panel(position)))
     }
 
     fn visible_bounds(&self) -> Rect {
@@ -994,3 +1019,7 @@ mod tests {
         assert_eq!(menu.style().text_color, Theme::light().palette.text);
     }
 }
+
+#[cfg(test)]
+#[path = "context_menu_cascade_tests.rs"]
+mod cascade_tests;

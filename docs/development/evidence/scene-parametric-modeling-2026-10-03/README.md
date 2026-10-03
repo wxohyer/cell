@@ -57,7 +57,7 @@ Web实际启动已有首帧，WebMCP状态`ready=true, stage=ready, error=null`�
 区分原因和修复证据。浏览器本地HTTP `127.0.0.1:18104` 进行GUI验收；通过普通Canvas鼠标/键盘输入，
 创建`ParametricWebQA`项目和Scene，右键Mesh菜单创建Grid，长度10→12m，保存后重载页面并重开，字段仍12m。
 工作室/场景照明切换可见。Canvas截图来自工具观察，暂未归档为文件，不能称已保存Web截图。
-测试视口临时固定1280×1000；结束应恢复默认。
+测试视口临时固定1280×1000；收尾已恢复默认、关闭临时页面并停止HTTP测试进程。
 
 ## 性能与明确限制
 
@@ -72,4 +72,4 @@ Native大型候选后台取消并保留最后释放值；Web本轮单批准备�
 Prefab Definition的generated surface单槽支持；实例专属材质覆盖未增加新格式字段，展开保持既有只读规则。
 Tube不承诺消除自交；本期无Mesh顶点编辑、点增删、NURBS曲面、布尔/修改器或Bake to Model。
 
-用户追加的右键子菜单间隙缺陷已独立用UiInputCollector重现；按要求在本参数化实施之后单独修复并记录。
+用户追加的右键子菜单间隙缺陷在参数化提交`08a449fe`之后独立修复；[旧失败、新回归与同输入Web实测](../context-menu-hover-gap-2026-10-04/README.md)记录共享控件结果。最终Web还验证新建Cube自动显示Inspector与默认工作室灰色PBR。

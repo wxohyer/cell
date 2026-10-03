@@ -23,7 +23,8 @@
 - 通过 `cell_icons` 的稳定 `IconRef` 统一小图标资源；Scene 在绘制前按逻辑尺寸和设备像素
   倍率准备光栅图集，Icon、Tree 和 Tab 复用相同来源与缓存；
 - Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、AutoComplete、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Drawer、Tree 等控件；水平 Menu 的 SubMenu 使用独立 Popup Overlay，支持命令激活、外部点击与 Escape 关闭；
-- `ContextMenu` 的 `MenuItem::with_children` 提供级联子菜单；悬停或 Enter/右方向键展开，左方向键返回，子项沿根菜单 ID 发出稳定选择。整组菜单复用一个 Overlay，按场景视口向左翻转或夹紧位置，外部点击和 Escape 一并关闭。
+- `ContextMenu` 的 `MenuItem::with_children` 提供级联子菜单；悬停或 Enter/右方向键展开，左方向键返回，子项沿根菜单 ID 发出稳定选择。跨父项边缘 padding 保持展开，递归命中实际子面板；
+  只有释放在真实条目内才选择，子面板包围框的空白区域不会吞掉祖先条目。整组菜单复用一个 Overlay，按场景视口向左翻转或夹紧位置，外部点击和 Escape 一并关闭。
 - `Breadcrumb` 提供通用路径导航，按稳定 key 报告激活，支持静态声明式条目、禁用状态和键盘导航；
 - Button 可通过 `set_semantics_label` 给纯图标操作设置独立辅助功能名称，不添加可见文字。
 - Menu 支持按稳定 key 动态更新叶子项的 enabled/extra，供菜单灰态和快捷键提示与应用命令状态同步；

@@ -1,0 +1,7 @@
+{
+  "artifact": "app/cell_editor/dist/cell_editor-ff6d8dcc7af466af_bg.wasm",
+  "bytes": 182584327,
+  "sha256": "4ef123cf93c29a3b38cf76f0c2f98f65f6f8886ec3b6a80bbec7dc25a1ee45c5",
+  "wasm_bindgen_cli": "0.2.128",
+  "source_baseline": "08a449fe plus ContextMenu repair"
+}

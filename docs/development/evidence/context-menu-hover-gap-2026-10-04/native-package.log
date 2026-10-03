@@ -1,0 +1,18 @@
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+   Compiling editor_ui_shared v0.1.0 (/Volumes/App/Cell/frontend/shared)
+   Compiling ui_editor v0.1.0 (/Volumes/App/Cell/editor/ui)
+   Compiling eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/ui)
+   Compiling eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
+   Compiling resource_browser v0.1.0 (/Volumes/App/Cell/frontend/resource_browser)
+   Compiling scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/blueprint)
+   Compiling asset_preview v0.1.0 (/Volumes/App/Cell/frontend/asset_preview)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 33.73s
+/Volumes/App/Cell/target/qa/scene-parametric/.Cell Editor.app.stage-cn355yd7: replacing existing signature
+/Volumes/App/Cell/target/qa/scene-parametric/Cell Editor.app

@@ -1,7 +1,7 @@
 //! Scene entity tree projection for the shared hierarchy Widget.
 use std::collections::{BTreeMap, BTreeSet};
 
-use cell_3d::document::SceneDocument;
+use cell_3d::document::{SceneComponentKind, SceneDocument, SceneEntity};
 use eui::{IconRef, TreeNode, TreeNodeIcon};
 
 pub fn roots(document: &SceneDocument) -> Vec<TreeNode> {
@@ -13,11 +13,13 @@ pub fn roots(document: &SceneDocument) -> Vec<TreeNode> {
             continue;
         };
         if exit {
+            let (icon, tooltip) = entity_icon(document, entity);
             let mut node = TreeNode::new(&entity.name)
                 .with_key(id.to_string())
-                .with_icon(TreeNodeIcon::reference(IconRef::from_static(
-                    "cell/resources/component",
-                )));
+                .with_icon(TreeNodeIcon::reference(IconRef::from_static(icon)));
+            if let Some(tooltip) = tooltip {
+                node = node.with_tooltip(tooltip);
+            }
             node.children = entity
                 .children
                 .iter()
@@ -34,6 +36,38 @@ pub fn roots(document: &SceneDocument) -> Vec<TreeNode> {
         .iter()
         .filter_map(|id| built.remove(id))
         .collect()
+}
+
+fn entity_icon(document: &SceneDocument, entity: &SceneEntity) -> (&'static str, Option<String>) {
+    let components = entity
+        .components
+        .iter()
+        .filter_map(|id| document.components.get(id))
+        .filter(|component| !matches!(component.kind, SceneComponentKind::Transform(_)))
+        .collect::<Vec<_>>();
+    if components.len() == 1 {
+        return match &components[0].kind {
+            SceneComponentKind::PointLight(_) => ("cell/resources/light-point", None),
+            SceneComponentKind::DirectionalLight(_) => ("cell/resources/light-sun", None),
+            SceneComponentKind::SpotLight(_) => ("cell/resources/light-spot", None),
+            SceneComponentKind::AreaLight(_) => ("cell/resources/light-area", None),
+            SceneComponentKind::Camera { .. } => ("cell/resources/camera", None),
+            _ => ("cell/resources/component", None),
+        };
+    }
+    let types = components
+        .iter()
+        .filter_map(|component| match component.kind {
+            SceneComponentKind::PointLight(_) => Some("Point"),
+            SceneComponentKind::DirectionalLight(_) => Some("Sun"),
+            SceneComponentKind::SpotLight(_) => Some("Spot"),
+            SceneComponentKind::AreaLight(_) => Some("Area"),
+            SceneComponentKind::Camera { .. } => Some("Camera"),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let tooltip = (!types.is_empty()).then(|| format!("组件：{}", types.join("、")));
+    ("cell/resources/component", tooltip)
 }
 
 #[cfg(test)]
@@ -58,5 +92,36 @@ mod tests {
             vec![first.to_string(), second.to_string()]
         );
         assert_eq!(nodes[0].children[0].key, child.to_string());
+    }
+    #[test]
+    fn hierarchy_uses_component_identity_for_light_and_camera_icons() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let mut document = SceneDocument::new_light_camera("icons");
+        let entity = document.create_entity(&mut ids, None, "任意名称").unwrap();
+        document
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::PointLight(cell_3d::light::PointLight {
+                    color_linear: [1.; 3],
+                    intensity_candela: 100.,
+                    range_meters: Some(10.),
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            entity_icon(&document, &document.entities[&entity]).0,
+            "cell/resources/light-point"
+        );
+        document
+            .add_component(
+                &mut ids,
+                entity,
+                cell_3d::document::SceneCamera::perspective_default().into_component(),
+            )
+            .unwrap();
+        let (icon, tooltip) = entity_icon(&document, &document.entities[&entity]);
+        assert_eq!(icon, "cell/resources/component");
+        assert!(tooltip.unwrap().contains("Camera"));
     }
 }

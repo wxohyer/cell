@@ -56,6 +56,7 @@ pub struct SceneUi {
     pointer_down: bool,
     cancelled: bool,
     preview_blocked: bool,
+    entity_target: Option<(Version, SceneEntityId)>,
 }
 
 impl SceneUi {
@@ -76,6 +77,7 @@ impl SceneUi {
             pointer_down: false,
             cancelled: false,
             preview_blocked: false,
+            entity_target: None,
         })
     }
 
@@ -133,6 +135,7 @@ impl SceneUi {
             )
         });
         let selected = frame.selected;
+        self.entity_target = version.zip(selected);
         let accepted = snapshot.and_then(|s| {
             let entity = selected?;
             Some(TransformDraft::new(
@@ -181,6 +184,10 @@ impl SceneUi {
                     && !frame.pending_author
                     && !frame.residency_loading,
                 selected_name: name,
+                entity_active: snapshot.and_then(|s| {
+                    selected
+                        .and_then(|entity| s.scene.entities.get(&entity).map(|owner| owner.active))
+                }),
                 status: frame
                     .preview_error
                     .map_or_else(|| frame.scene_status.clone(), preview_failure_status),
@@ -248,6 +255,34 @@ impl SceneUi {
         gate.cancelled = self.cancelled;
         self.components.action(action, gate)
     }
+    pub fn parameter_action(
+        &self,
+        action: &UiAction,
+    ) -> Option<crate::inspector_components::ParameterAction> {
+        self.components.parameter_action(action)
+    }
+    pub fn entity_active_action(
+        &self,
+        action: &UiAction,
+    ) -> Option<(Version, SceneEntityId, bool)> {
+        if action.source != self.widgets.entity_active_id()
+            || action.kind != UiActionKind::ValueChanged
+        {
+            return None;
+        }
+        let UiActionValue::Bool(active) = action.value else {
+            return None;
+        };
+        let (version, entity) = self.entity_target?;
+        Some((version, entity, active))
+    }
+
+    pub fn parameter_pointer_down(&self) -> bool {
+        self.pointer_down
+    }
+    pub fn parameter_cancelled(&self) -> bool {
+        self.cancelled
+    }
 
     pub fn submitted_transform(&self) -> Option<TransformDraft> {
         self.transform.submitted
@@ -267,10 +302,13 @@ impl SceneUi {
         self.material.cancel_for_execution();
         self.components.cancel_for_execution();
         self.widgets.cancel_author_drafts(ui);
+        self.components.cancel_parameter_edits(ui);
         self.cancelled = true;
     }
     pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
-        self.transform.draft.is_some() || self.widgets.has_unconfirmed_author_draft(scene)
+        self.transform.draft.is_some()
+            || self.widgets.has_unconfirmed_author_draft(scene)
+            || self.components.has_unconfirmed_parameter_edit(scene)
     }
 
     pub fn begin_input(&mut self, input: SceneFrameInput) {

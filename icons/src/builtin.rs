@@ -96,6 +96,10 @@ pub mod resources {
     pub const CAMERA: IconRef = IconRef::from_static("cell/resources/camera");
     pub const COMPONENT: IconRef = IconRef::from_static("cell/resources/component");
     pub const LIGHT: IconRef = IconRef::from_static("cell/resources/light");
+    pub const LIGHT_AREA: IconRef = IconRef::from_static("cell/resources/light-area");
+    pub const LIGHT_POINT: IconRef = IconRef::from_static("cell/resources/light-point");
+    pub const LIGHT_SPOT: IconRef = IconRef::from_static("cell/resources/light-spot");
+    pub const LIGHT_SUN: IconRef = IconRef::from_static("cell/resources/light-sun");
     pub const MATERIAL: IconRef = IconRef::from_static("cell/resources/material");
     pub const MODEL: IconRef = IconRef::from_static("cell/resources/model");
     pub const PREFAB: IconRef = IconRef::from_static("cell/resources/prefab");
@@ -721,6 +725,22 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/component.svg" => {
                 include_bytes!("../packs/cell/assets/resources/component.svg")
             }
+            // sha256: 3ac35ae3eb58c12ae7365edbb1e66781ee54eede5986353cc7282c2309a2067c
+            "assets/resources/light-area.svg" => {
+                include_bytes!("../packs/cell/assets/resources/light-area.svg")
+            }
+            // sha256: d2d2453e92f2fbd3f8ca9411ea089c6084bd9490236bc08b2833b5a0a037142c
+            "assets/resources/light-point.svg" => {
+                include_bytes!("../packs/cell/assets/resources/light-point.svg")
+            }
+            // sha256: f6353764799088e21e6d82e7995702f44fa0d684909fbc2a2559260a6cf9e0c0
+            "assets/resources/light-spot.svg" => {
+                include_bytes!("../packs/cell/assets/resources/light-spot.svg")
+            }
+            // sha256: 413f2bacf8a7afc54a4dbd0be77e867e36f9712cbcb829b9fa69c6f11e6ea20d
+            "assets/resources/light-sun.svg" => {
+                include_bytes!("../packs/cell/assets/resources/light-sun.svg")
+            }
             // sha256: 2222754e7b8e6862c1343ea45db98af874101d0c3217b1aa60e1f84fcacd27be
             "assets/resources/light.svg" => {
                 include_bytes!("../packs/cell/assets/resources/light.svg")
@@ -804,6 +824,22 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 27b408da0056ccc5a69643dad53d118422ed4d0aea2b10d64a8c955f66e6716c
             "assets/resources/variants/16/component.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/component.svg")
+            }
+            // sha256: bf2df58dc832bd4655bd23972f8b6110e2bddc6e4aec13a8404c8486e5e17cbb
+            "assets/resources/variants/16/light-area.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/light-area.svg")
+            }
+            // sha256: eca83e2736bd42c1284b817150f33fb0904944a5c458ddaadfca3bc38f68cfd6
+            "assets/resources/variants/16/light-point.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/light-point.svg")
+            }
+            // sha256: bf1a77535d98660807db1d96c305463c6d85e25003fababd57da3fa89bcb9a2c
+            "assets/resources/variants/16/light-spot.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/light-spot.svg")
+            }
+            // sha256: 715dda9f6f847317ae46b50b050cc2bae04e05606f331508c80bebad06555131
+            "assets/resources/variants/16/light-sun.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/light-sun.svg")
             }
             // sha256: 28c1c705a380eac967365ca1db56ec44b9422b2ae12afcb39cabff901c2bb37d
             "assets/resources/variants/16/light.svg" => {

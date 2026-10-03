@@ -188,6 +188,16 @@ fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
                 if light.direction_range.w > 0.0 {
                     attenuation *= clamp(1.0-pow(sqrt(d2)/light.direction_range.w,4.0),0.0,1.0);
                 }
+                if light.position_kind.w > 1.5 {
+                    let angle = dot(-l, light.direction_range.xyz);
+                    let cone_width = light.cone.x-light.cone.y;
+                    if cone_width < 0.00001 {
+                        // Valid very narrow cones may collapse to one f32 cosine; retain a hard beam.
+                        attenuation *= select(0.0, 1.0, angle >= light.cone.y-0.000001);
+                    } else {
+                        attenuation *= clamp((angle-light.cone.y)/cone_width,0.0,1.0);
+                    }
+                }
             }
             radiance += brdf(n,v,l,color.rgb,metallic,roughness)
                 * light.color_intensity.rgb * light.color_intensity.w * attenuation * direct_shadow(input.world,n,l,i,input.receive_shadow);

@@ -74,7 +74,7 @@ fn ui_and_scene_graph_controller_commit_the_owner_and_reopen_with_the_same_ident
             "SceneOwnedGraph",
             ProjectAssetTemplate::Scene,
             "scene.ready",
-            7,
+            8,
         ),
     ] {
         let (temp, mut controller) = controller_fixture(name);

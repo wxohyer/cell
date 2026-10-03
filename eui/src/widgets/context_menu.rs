@@ -1,5 +1,6 @@
 //! 右键或快捷操作使用的上下文菜单。
 
+use crate::{IconRef, IconRequestCollector};
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
@@ -26,6 +27,7 @@ pub struct MenuItem {
     pub label: String,
     pub enabled: bool,
     pub children: Vec<MenuItem>,
+    pub icon: Option<IconRef>,
 }
 
 impl MenuItem {
@@ -35,11 +37,17 @@ impl MenuItem {
             label: label.into(),
             enabled: true,
             children: Vec::new(),
+            icon: None,
         }
     }
 
     pub fn with_children(mut self, children: impl IntoIterator<Item = MenuItem>) -> Self {
         self.children.extend(children);
+        self
+    }
+
+    pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
+        self.icon = Some(icon);
         self
     }
 }
@@ -422,7 +430,8 @@ impl ContextMenu {
             } else {
                 self.style.font_size + self.style.item_padding.x
             };
-            max_width = max_width.max(text_size.x + self.style.item_padding.x * 2.0 + arrow);
+            let icon = if item.icon.is_some() { 22.0 } else { 0.0 };
+            max_width = max_width.max(text_size.x + self.style.item_padding.x * 2.0 + arrow + icon);
         }
         max_width + self.style.outer_padding.x * 2.0
     }
@@ -463,6 +472,19 @@ impl ContextMenu {
 }
 
 impl Widget for ContextMenu {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if !self.visible {
+            return;
+        }
+        for (index, item) in self.items.iter().enumerate() {
+            if let (Some(icon), Some(rect)) = (&item.icon, self.item_bounds.get(index)) {
+                collector.request(icon, menu_icon_bounds(*rect, self.style.item_padding.x));
+            }
+        }
+        if let Some((_, child)) = &self.submenu {
+            child.collect_icon_requests(collector);
+        }
+    }
     fn invalidation(&self) -> crate::WidgetInvalidation {
         if self.layout_dirty {
             crate::WidgetInvalidation::Layout
@@ -646,9 +668,18 @@ impl Widget for ContextMenu {
             };
             let text_size = estimate_text_size(&item.label, self.style.font_size);
             let text_origin = Vec2::new(
-                rect.min.x + self.style.item_padding.x,
+                rect.min.x
+                    + self.style.item_padding.x
+                    + if item.icon.is_some() { 22.0 } else { 0.0 },
                 rect.min.y + (self.style.item_height - text_size.y).max(0.0) * 0.5,
             );
+            if let Some(icon) = &item.icon {
+                renderer.draw_icon(
+                    icon,
+                    menu_icon_bounds(rect, self.style.item_padding.x),
+                    text_color,
+                );
+            }
             renderer.draw_text(
                 text_origin,
                 &item.label,
@@ -740,6 +771,11 @@ impl Widget for ContextMenu {
             self.apply_resolved_style(ContextMenuStyle::from_theme(theme));
         }
     }
+}
+
+fn menu_icon_bounds(row: Rect, padding: f32) -> Rect {
+    let origin = Vec2::new(row.min.x + padding, row.min.y + (row.height() - 16.0) * 0.5);
+    Rect::from_min_max(origin, origin + Vec2::splat(16.0))
 }
 
 impl Default for ContextMenu {

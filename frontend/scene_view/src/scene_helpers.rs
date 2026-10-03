@@ -1,0 +1,526 @@
+//! Disposable projected light/camera helpers. Their identity always resolves to an author entity.
+use cell_3d::{
+    document::{SceneDocument, SceneEntityId},
+    light::PunctualLight,
+    projection::{ProjectedComponentId, ProjectedEntityId, ProjectedLightId, SceneProjection},
+};
+use math::{Vec2, core::Affine3d};
+use render::three_d::{GizmoMesh, GizmoVertex, StaticCamera};
+
+const MAX_HELPERS: usize = 128;
+const COLOR_LIGHT: [f32; 4] = [0.864, 0.639, 0.216, 0.9];
+const COLOR_CAMERA: [f32; 4] = [0.342, 0.702, 0.873, 0.9];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Point,
+    Sun,
+    Spot,
+    Area,
+    Camera,
+}
+#[derive(Clone, Copy)]
+struct Helper {
+    entity: SceneEntityId,
+    center: Vec2,
+    depth: f64,
+}
+
+pub struct ProjectedHelpers {
+    pub mesh: GizmoMesh,
+    entries: Vec<Helper>,
+}
+
+impl ProjectedHelpers {
+    pub fn new(
+        document: &SceneDocument,
+        projection: &SceneProjection,
+        camera: StaticCamera,
+        size: Vec2,
+    ) -> Self {
+        let mut result = Self {
+            mesh: GizmoMesh::default(),
+            entries: Vec::new(),
+        };
+        if size.x <= 0. || size.y <= 0. {
+            return result;
+        }
+        for light in &projection.lights {
+            let ProjectedLightId::Author(ProjectedComponentId::Author(component)) = &light.id
+            else {
+                continue;
+            };
+            let Some(owner) = document.components.get(component) else {
+                continue;
+            };
+            let kind = match &light.light {
+                PunctualLight::Point { .. } => Kind::Point,
+                PunctualLight::Directional { .. } => Kind::Sun,
+                PunctualLight::Spot { .. } => Kind::Spot,
+            };
+            result.push(
+                owner.entity,
+                kind,
+                light.world,
+                camera,
+                size,
+                match &light.light {
+                    PunctualLight::Spot {
+                        outer_cone_angle_rad,
+                        ..
+                    } => Some(*outer_cone_angle_rad),
+                    _ => None,
+                },
+                None,
+            );
+            if let PunctualLight::Point {
+                range_meters: Some(range),
+                ..
+            } = &light.light
+            {
+                if result
+                    .entries
+                    .last()
+                    .is_some_and(|entry| entry.entity == owner.entity)
+                {
+                    point_range(
+                        &mut result.mesh,
+                        camera,
+                        size,
+                        light.world.columns()[3],
+                        *range,
+                    );
+                }
+            }
+        }
+        for area in &projection.area_lights {
+            let ProjectedEntityId::Author(entity) = area.entity else {
+                continue;
+            };
+            result.push(
+                entity,
+                Kind::Area,
+                area.world,
+                camera,
+                size,
+                None,
+                Some([area.light.width_meters, area.light.height_meters]),
+            );
+        }
+        for authored in &projection.cameras {
+            let ProjectedEntityId::Author(entity) = authored.entity else {
+                continue;
+            };
+            result.push(
+                entity,
+                Kind::Camera,
+                authored.world,
+                camera,
+                size,
+                None,
+                None,
+            );
+            if result
+                .entries
+                .last()
+                .is_some_and(|entry| entry.entity == entity)
+            {
+                camera_frustum(&mut result.mesh, camera, size, authored);
+            }
+        }
+        result
+    }
+
+    pub fn hit(&self, point: Vec2) -> Option<SceneEntityId> {
+        self.entries
+            .iter()
+            .filter(|item| (item.center - point).length_squared() <= 14.0_f32.powi(2))
+            .min_by(|a, b| {
+                a.depth
+                    .total_cmp(&b.depth)
+                    .then_with(|| a.entity.cmp(&b.entity))
+            })
+            .map(|item| item.entity)
+    }
+
+    fn push(
+        &mut self,
+        entity: SceneEntityId,
+        kind: Kind,
+        world: Affine3d,
+        camera: StaticCamera,
+        size: Vec2,
+        cone: Option<f64>,
+        area: Option<[f64; 2]>,
+    ) {
+        if self.entries.len() >= MAX_HELPERS {
+            return;
+        }
+        let Some((center, depth)) = project(camera, size, world.columns()[3]) else {
+            return;
+        };
+        let color = if kind == Kind::Camera {
+            COLOR_CAMERA
+        } else {
+            COLOR_LIGHT
+        };
+        match kind {
+            Kind::Point => {
+                circle(&mut self.mesh, center, 8., color);
+                line(
+                    &mut self.mesh,
+                    center + Vec2::new(-3., 0.),
+                    center + Vec2::new(3., 0.),
+                    color,
+                );
+                line(
+                    &mut self.mesh,
+                    center + Vec2::new(0., -3.),
+                    center + Vec2::new(0., 3.),
+                    color,
+                );
+            }
+            Kind::Sun => {
+                circle(&mut self.mesh, center, 6., color);
+                for i in 0..8 {
+                    let angle = i as f32 * std::f32::consts::TAU / 8.;
+                    let axis = Vec2::new(angle.cos(), angle.sin());
+                    line(
+                        &mut self.mesh,
+                        center + axis * 9.,
+                        center + axis * 14.,
+                        color,
+                    );
+                }
+            }
+            Kind::Spot => {
+                circle(&mut self.mesh, center, 5., color);
+                let distance = 1.5;
+                let radius = cone.unwrap_or(0.4).min(1.2).tan() * distance;
+                let Some((right, up, forward)) = light_axes(world) else {
+                    return;
+                };
+                let endpoints =
+                    [(radius, 0.), (-radius, 0.), (0., radius), (0., -radius)].map(|(x, y)| {
+                        std::array::from_fn(|axis| {
+                            world.columns()[3][axis]
+                                + right[axis] * x
+                                + up[axis] * y
+                                + forward[axis] * distance
+                        })
+                    });
+                let points: Vec<_> = endpoints
+                    .into_iter()
+                    .filter_map(|p| project(camera, size, p).map(|v| v.0))
+                    .collect();
+                for p in &points {
+                    line(&mut self.mesh, center, *p, color);
+                }
+                if points.len() == 4 {
+                    line(&mut self.mesh, points[0], points[2], color);
+                    line(&mut self.mesh, points[2], points[1], color);
+                    line(&mut self.mesh, points[1], points[3], color);
+                    line(&mut self.mesh, points[3], points[0], color);
+                }
+            }
+            Kind::Area => {
+                let [w, h] = area.unwrap_or([1., 1.]);
+                let corners = [
+                    [-w / 2., -h / 2., 0.],
+                    [w / 2., -h / 2., 0.],
+                    [w / 2., h / 2., 0.],
+                    [-w / 2., h / 2., 0.],
+                ];
+                let points: Vec<_> = corners
+                    .into_iter()
+                    .filter_map(|p| project(camera, size, world.transform_point(p)).map(|v| v.0))
+                    .collect();
+                if points.len() == 4 {
+                    for i in 0..4 {
+                        line(&mut self.mesh, points[i], points[(i + 1) % 4], color);
+                    }
+                }
+                line(&mut self.mesh, center, center + Vec2::new(0., -5.), color);
+            }
+            Kind::Camera => {
+                let a = center + Vec2::new(-8., -6.);
+                let b = center + Vec2::new(4., -6.);
+                let c = center + Vec2::new(4., 6.);
+                let d = center + Vec2::new(-8., 6.);
+                line(&mut self.mesh, a, b, color);
+                line(&mut self.mesh, b, c, color);
+                line(&mut self.mesh, c, d, color);
+                line(&mut self.mesh, d, a, color);
+                line(&mut self.mesh, b, center + Vec2::new(13., -10.), color);
+                line(&mut self.mesh, c, center + Vec2::new(13., 10.), color);
+            }
+        }
+        self.entries.push(Helper {
+            entity,
+            center,
+            depth,
+        });
+    }
+}
+
+fn light_axes(world: Affine3d) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+    let unit = |v: [f64; 3]| {
+        let length = v[0].hypot(v[1]).hypot(v[2]);
+        (length.is_finite() && length > 1e-12).then(|| v.map(|value| value / length))
+    };
+    let forward = unit(world.transform_vector([0., 0., -1.]))?;
+    let up = unit(world.transform_vector([0., 1., 0.]))?;
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let right = unit(cross(forward, up))?;
+    let up = unit(cross(right, forward))?;
+    Some((right, up, forward))
+}
+
+fn project(camera: StaticCamera, size: Vec2, world: [f64; 3]) -> Option<(Vec2, f64)> {
+    let relative = std::array::from_fn::<_, 3, _>(|axis| world[axis] - camera.origin[axis]);
+    let clip = std::array::from_fn::<_, 4, _>(|row| {
+        camera.view_projection[0][row] as f64 * relative[0]
+            + camera.view_projection[1][row] as f64 * relative[1]
+            + camera.view_projection[2][row] as f64 * relative[2]
+            + camera.view_projection[3][row] as f64
+    });
+    if !clip.iter().all(|v| v.is_finite()) || clip[3] <= 1e-12 {
+        return None;
+    }
+    let depth = clip[2] / clip[3];
+    if !(0. ..=1.).contains(&depth) {
+        return None;
+    }
+    let p = Vec2::new(
+        ((clip[0] / clip[3] + 1.) * size.x as f64 * 0.5) as f32,
+        ((1. - clip[1] / clip[3]) * size.y as f64 * 0.5) as f32,
+    );
+    (p.x.is_finite() && p.y.is_finite()).then_some((p, depth))
+}
+fn point_range(
+    mesh: &mut GizmoMesh,
+    camera: StaticCamera,
+    size: Vec2,
+    center: [f64; 3],
+    radius: f64,
+) {
+    if !radius.is_finite() || radius <= 0. {
+        return;
+    }
+    let axes = [(0, 1), (0, 2), (1, 2)];
+    for (a, b) in axes {
+        for index in 0..24 {
+            let position = |index: usize| {
+                let angle = index as f64 * std::f64::consts::TAU / 24.;
+                let mut point = center;
+                point[a] += angle.cos() * radius;
+                point[b] += angle.sin() * radius;
+                point
+            };
+            world_line(
+                mesh,
+                camera,
+                size,
+                position(index),
+                position(index + 1),
+                [0.36, 0.27, 0.10, 0.45],
+            );
+        }
+    }
+}
+
+fn camera_frustum(
+    mesh: &mut GizmoMesh,
+    observer: StaticCamera,
+    size: Vec2,
+    authored: &cell_3d::projection::ProjectedCamera,
+) {
+    let Ok(pose) = crate::scene_camera::authored_pose(authored, size) else {
+        return;
+    };
+    let aspect = f64::from(size.x) / f64::from(size.y);
+    let depths = [0.25_f64, 1.5_f64];
+    let corners = depths.map(|depth| {
+        let height = match authored.projection {
+            cell_3d::document::CameraProjection::Perspective => {
+                (authored.field_of_view.to_radians() * 0.5).tan() * depth
+            }
+            cell_3d::document::CameraProjection::Orthographic => authored.orthographic_height * 0.5,
+        }
+        .min(4.);
+        let width = (height * aspect).min(8.);
+        [
+            (-width, -height),
+            (width, -height),
+            (width, height),
+            (-width, height),
+        ]
+        .map(|(x, y)| {
+            std::array::from_fn(|axis| {
+                pose.eye[axis]
+                    + pose.right[axis] * x
+                    + pose.up[axis] * y
+                    + pose.scene.forward[axis] * depth
+            })
+        })
+    });
+    for ring in &corners {
+        for index in 0..4 {
+            world_line(
+                mesh,
+                observer,
+                size,
+                ring[index],
+                ring[(index + 1) % 4],
+                COLOR_CAMERA,
+            );
+        }
+    }
+    for index in 0..4 {
+        world_line(
+            mesh,
+            observer,
+            size,
+            pose.eye,
+            corners[0][index],
+            COLOR_CAMERA,
+        );
+        world_line(
+            mesh,
+            observer,
+            size,
+            corners[0][index],
+            corners[1][index],
+            COLOR_CAMERA,
+        );
+    }
+}
+
+fn world_line(
+    mesh: &mut GizmoMesh,
+    camera: StaticCamera,
+    size: Vec2,
+    a: [f64; 3],
+    b: [f64; 3],
+    color: [f32; 4],
+) {
+    if let (Some((a, _)), Some((b, _))) = (project(camera, size, a), project(camera, size, b)) {
+        line(mesh, a, b, color);
+    }
+}
+
+fn circle(mesh: &mut GizmoMesh, center: Vec2, r: f32, color: [f32; 4]) {
+    for i in 0..20 {
+        let a = i as f32 * std::f32::consts::TAU / 20.;
+        let b = (i + 1) as f32 * std::f32::consts::TAU / 20.;
+        line(
+            mesh,
+            center + Vec2::new(a.cos(), a.sin()) * r,
+            center + Vec2::new(b.cos(), b.sin()) * r,
+            color,
+        );
+    }
+}
+fn line(mesh: &mut GizmoMesh, a: Vec2, b: Vec2, color: [f32; 4]) {
+    let delta = b - a;
+    if !delta.x.is_finite() || !delta.y.is_finite() || delta.length_squared() < 1e-8 {
+        return;
+    }
+    let normal = Vec2::new(-delta.y, delta.x).normalize_or_zero() * 0.75;
+    let corners = [a - normal, a + normal, b + normal, b - normal];
+    for index in [0, 1, 2, 0, 2, 3] {
+        mesh.vertices.push(GizmoVertex {
+            position: [corners[index].x, corners[index].y],
+            color,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::SequenceIdGenerator;
+    #[test]
+    fn helper_projection_and_hit_are_bounded() {
+        let camera = StaticCamera {
+            view_projection: [
+                [1., 0., 0., 0.],
+                [0., 1., 0., 0.],
+                [0., 0., 1., 0.],
+                [0., 0., 0., 1.],
+            ],
+            origin: [0.; 3],
+            forward: [0., 0., 1.],
+        };
+        assert_eq!(
+            project(camera, Vec2::new(200., 100.), [0., 0., 0.5])
+                .unwrap()
+                .0,
+            Vec2::new(100., 50.)
+        );
+        assert!(project(camera, Vec2::new(200., 100.), [0., 0., 2.]).is_none());
+    }
+    #[test]
+    fn light_without_mesh_renders_a_glyph_and_picks_its_author_entity() {
+        use cell_3d::{
+            document::SceneComponentKind,
+            light::PointLight,
+            projection::{ProjectedComponentId, ProjectedLight},
+        };
+        let mut ids = SequenceIdGenerator::new(1);
+        let mut document = SceneDocument::new_light_camera("helpers");
+        let entity = document.create_entity(&mut ids, None, "Point").unwrap();
+        let component = document
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::PointLight(PointLight {
+                    color_linear: [1.; 3],
+                    intensity_candela: 100.,
+                    range_meters: Some(10.),
+                }),
+            )
+            .unwrap();
+        let projection = SceneProjection {
+            lights: vec![ProjectedLight {
+                id: ProjectedLightId::Author(ProjectedComponentId::Author(component)),
+                light: PunctualLight::Point {
+                    color_linear: [1.; 3],
+                    intensity_candela: 100.,
+                    range_meters: Some(10.),
+                },
+                world: Affine3d::from_scale_rotation_translation(
+                    [1.; 3],
+                    [0., 0., 0., 1.],
+                    [0., 0., 0.5],
+                ),
+            }],
+            ..Default::default()
+        };
+        let camera = StaticCamera {
+            view_projection: [
+                [1., 0., 0., 0.],
+                [0., 1., 0., 0.],
+                [0., 0., 1., 0.],
+                [0., 0., 0., 1.],
+            ],
+            origin: [0.; 3],
+            forward: [0., 0., 1.],
+        };
+        let helpers = ProjectedHelpers::new(&document, &projection, camera, Vec2::new(200., 100.));
+        assert!(!helpers.mesh.vertices.is_empty());
+        assert!(helpers.mesh.vertices.iter().all(|vertex| {
+            vertex.color[..3]
+                .iter()
+                .all(|channel| *channel <= vertex.color[3])
+        }));
+        assert_eq!(helpers.hit(Vec2::new(100., 50.)), Some(entity));
+        assert_eq!(helpers.hit(Vec2::new(150., 50.)), None);
+    }
+}

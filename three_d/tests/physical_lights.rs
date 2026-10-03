@@ -41,7 +41,7 @@ fn point() -> PunctualLight {
 }
 
 #[test]
-fn spot_cannot_be_published_as_an_old_model_lighting_format() {
+fn spot_publishes_as_model_v4_and_old_model_versions_reject_it() {
     let spot = PunctualLight::Spot {
         color_linear: [1.0; 3],
         intensity_candela: 1000.0,
@@ -53,9 +53,14 @@ fn spot_cannot_be_published_as_an_old_model_lighting_format() {
     let mut model = model_with_lights();
     model.lighting.as_mut().unwrap().lights[0].light = spot;
     let document = AssetDocument::new(AssetData::Model(model));
+    assert_eq!(document.schema_version, 4);
+    let bytes = document.encode().unwrap();
+    assert_eq!(AssetDocument::decode(&bytes).unwrap(), document);
+    let mut mislabeled = document;
+    mislabeled.schema_version = 2;
     assert!(
-        document.encode().is_err(),
-        "old Model lighting readers do not understand Spot"
+        mislabeled.encode().is_err(),
+        "Model v2 cannot claim Spot capability"
     );
 }
 

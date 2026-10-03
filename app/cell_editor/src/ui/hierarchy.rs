@@ -229,7 +229,53 @@ impl CellEditor {
                 HierarchyAction::ContextCommand {
                     key, keys, command, ..
                 } => {
-                    self.hierarchy_basic_command(kind, &keys, &key, command);
+                    use crate::hierarchy_views::HierarchyCommand as H;
+                    let create = match command {
+                        H::CreatePointLight => {
+                            Some(scene_editor_frontend::scene_create_menu::SceneCreateKind::Point)
+                        }
+                        H::CreateSunLight => {
+                            Some(scene_editor_frontend::scene_create_menu::SceneCreateKind::Sun)
+                        }
+                        H::CreateSpotLight => {
+                            Some(scene_editor_frontend::scene_create_menu::SceneCreateKind::Spot)
+                        }
+                        H::CreateAreaLight => {
+                            Some(scene_editor_frontend::scene_create_menu::SceneCreateKind::Area)
+                        }
+                        H::CreateCamera => {
+                            Some(scene_editor_frontend::scene_create_menu::SceneCreateKind::Camera)
+                        }
+                        _ => None,
+                    };
+                    if kind == HierarchyKind::Scene
+                        && let Some(create) = create
+                    {
+                        if !self.project_controller.can_modify_project()
+                            || self.project_controller.has_pending_operation()
+                        {
+                            continue;
+                        }
+                        let parent = if key.is_empty() {
+                            None
+                        } else {
+                            key.parse().ok()
+                        };
+                        if !key.is_empty() && parent.is_none() {
+                            continue;
+                        }
+                        let (request, label) = scene_create::create_request(
+                            create,
+                            parent,
+                            cell_3d::document::SceneTransform::default(),
+                        );
+                        let outcome = self
+                            .project_controller
+                            .scene_submit_edit(request, label, true);
+                        self.apply_project_outcome(outcome);
+                    } else {
+                        self.hierarchy_basic_command(kind, &keys, &key, command);
+                    }
                 }
                 HierarchyAction::Rename { key, name, .. } => {
                     self.hierarchy_views

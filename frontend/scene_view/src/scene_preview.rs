@@ -1,8 +1,10 @@
 //! Window-owned preview composition. Author state and resource IO stay in ProjectSession.
 use cell_3d::{asset::*, gaussian::GaussianCloud, projection::ResourceVersion};
 use cell_3d::{
-    document::SceneEntityId,
-    projection::{DrawIdentity, ProjectedEntityId, SceneProjection},
+    document::{SceneComponentId, SceneComponentKind, SceneEntityId},
+    projection::{
+        DrawIdentity, ProjectedComponentId, ProjectedEntityId, ProjectedLightId, SceneProjection,
+    },
 };
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
@@ -30,6 +32,8 @@ pub struct ScenePreview {
     hover_key: Option<(Vec2, Rect, StaticCamera)>,
     hovered: Option<SceneEntityId>,
     pub orbit: OrbitCamera,
+    observing_camera: Option<cell_3d::document::SceneComponentId>,
+    parameter_preview: Option<ParameterPreview>,
     pub fit_requested: bool,
     pub interaction: crate::scene_interaction::SceneInteraction,
     playback: Option<cell_3d::runtime::PlaybackGroup>,
@@ -114,7 +118,33 @@ struct PreviewGpu {
         u64,
     )>,
 }
+#[derive(Clone)]
+pub struct ParameterPreview {
+    pub project: db::ProjectId,
+    pub asset: db::AssetId,
+    pub project_revision: cell_project::ProjectRevision,
+    pub author_revision: u64,
+    pub entity: SceneEntityId,
+    pub component: SceneComponentId,
+    pub kind: SceneComponentKind,
+}
 impl ScenePreview {
+    pub fn set_parameter_preview(&mut self, candidate: Option<ParameterPreview>) {
+        self.parameter_preview = candidate;
+    }
+    pub fn parameter_preview(&self) -> Option<&ParameterPreview> {
+        self.parameter_preview.as_ref()
+    }
+    pub fn view_from_camera(&mut self, component: cell_3d::document::SceneComponentId) {
+        self.observing_camera = Some(component);
+        self.interaction.cancel();
+    }
+    pub fn stop_camera_view(&mut self) {
+        self.observing_camera = None;
+    }
+    pub fn observing_camera(&self) -> Option<cell_3d::document::SceneComponentId> {
+        self.observing_camera
+    }
     /// Hidden editor views release only unfinished work. Accepted GPU/presented images and the
     /// CPU evaluation/clock remain intact; the same source can restart preparation after Stop.
     pub fn suspend_gpu_preparation(&mut self) {
@@ -202,6 +232,27 @@ impl ScenePreview {
         .map_err(|e| e.to_string())
     }
     pub fn accept_snapshot(&mut self, snapshot: &SceneResourceSnapshot) {
+        if self.parameter_preview.as_ref().is_some_and(|candidate| {
+            (
+                candidate.project,
+                candidate.asset,
+                candidate.project_revision,
+                candidate.author_revision,
+            ) != (
+                snapshot.project,
+                snapshot.scene_asset,
+                snapshot.project_revision,
+                snapshot.author_revision,
+            )
+        }) {
+            self.parameter_preview = None;
+        }
+        if self
+            .observing_camera
+            .is_some_and(|id| !snapshot.scene.components.contains_key(&id))
+        {
+            self.observing_camera = None;
+        }
         let scope = (snapshot.project, snapshot.scene_asset);
         if self.picker_scope != Some(scope) {
             self.picker.clear();
@@ -253,9 +304,91 @@ impl ScenePreview {
         if (accepted.project, accepted.scene_asset) != (snapshot.project, snapshot.scene_asset) {
             return Ok(Default::default());
         }
-        let projection = gpu.presented_projection.clone();
+        let preview = self.parameter_preview.as_ref().filter(|candidate| {
+            (
+                candidate.project,
+                candidate.asset,
+                candidate.project_revision,
+                candidate.author_revision,
+            ) == (
+                accepted.project,
+                accepted.scene_asset,
+                accepted.project_revision,
+                accepted.author_revision,
+            )
+        });
+        let projection = projected_parameter_candidate(&gpu.presented_projection, preview);
         let accepted = accepted.clone();
         self.pick_projection(&accepted, &projection, viewport, point)
+    }
+    pub fn pick_helper(
+        &self,
+        viewport: Vec2,
+        point: Vec2,
+    ) -> Result<Option<SceneEntityId>, String> {
+        let Some(gpu) = &self.gpu else {
+            return Ok(None);
+        };
+        let Some(snapshot) = &gpu.presented_source else {
+            return Ok(None);
+        };
+        let projection = projected_parameter_candidate(
+            &gpu.presented_projection,
+            self.parameter_preview.as_ref(),
+        );
+        let camera = preview_camera(self.observing_camera, self.orbit, &projection, viewport, 0.)?;
+        Ok(crate::scene_helpers::ProjectedHelpers::new(
+            &snapshot.scene,
+            &projection,
+            camera,
+            viewport,
+        )
+        .hit(point))
+    }
+
+    /// A disposable placement candidate for the author menu. It never changes the Scene.
+    pub fn creation_transform(
+        &self,
+        viewport: Vec2,
+        point: Vec2,
+    ) -> Result<cell_3d::document::SceneTransform, String> {
+        let projection = self
+            .gpu
+            .as_ref()
+            .map_or_else(SceneProjection::default, |gpu| {
+                projected_parameter_candidate(
+                    &gpu.presented_projection,
+                    self.parameter_preview.as_ref(),
+                )
+            });
+        let camera = preview_camera(self.observing_camera, self.orbit, &projection, viewport, 0.)?;
+        let ray = cell_3d::picking::PickService::ray_for_screen(&cell_3d::picking::PickRequest {
+            viewport: [viewport.x, viewport.y],
+            screen_point: [point.x, point.y],
+            camera: cell_3d::picking::PickCamera {
+                view_projection: camera.view_projection,
+                origin: camera.origin,
+            },
+            backface: cell_3d::picking::PickBackfaceMode::IncludeBackFaces,
+            max_hits: 1,
+        })
+        .map_err(|error| error.to_string())?;
+        let focus = self.orbit.focus();
+        let distance = (0.0 - ray.origin[1]) / ray.direction[1];
+        let translation = if ray.direction[1].abs() > 1e-8
+            && distance.is_finite()
+            && (0.0..=1e6).contains(&distance)
+        {
+            std::array::from_fn(|axis| ray.origin[axis] + ray.direction[axis] * distance)
+        } else {
+            focus
+        };
+        let transform = cell_3d::document::SceneTransform {
+            translation,
+            ..Default::default()
+        };
+        transform.validate().map_err(|error| error.to_string())?;
+        Ok(transform)
     }
     fn pick_projection(
         &mut self,
@@ -264,10 +397,7 @@ impl ScenePreview {
         viewport: Vec2,
         point: Vec2,
     ) -> Result<cell_3d::picking::PickResult, String> {
-        let camera = self
-            .orbit
-            .camera_with_minimum_far(viewport, 0.)
-            .map_err(|error| error.to_string())?;
+        let camera = preview_camera(self.observing_camera, self.orbit, projection, viewport, 0.)?;
         let request = cell_3d::picking::PickRequest {
             viewport: [viewport.x, viewport.y],
             screen_point: [point.x, point.y],
@@ -830,10 +960,50 @@ impl ScenePreview {
             Some(StandardView::Left | StandardView::Right) => GridPlane::Yz,
             _ => GridPlane::Xz,
         };
-        let camera = self
-            .orbit
-            .camera_with_minimum_far(size, (environment.fade_distance * 1.2).min(1e12))
-            .map_err(|e| e.to_string())?;
+        let parameter_preview = self.parameter_preview.as_ref().filter(|candidate| {
+            gpu.accepted_source.as_ref().is_some_and(|source| {
+                (
+                    candidate.project,
+                    candidate.asset,
+                    candidate.project_revision,
+                    candidate.author_revision,
+                ) == (
+                    source.project,
+                    source.scene_asset,
+                    source.project_revision,
+                    source.author_revision,
+                )
+            })
+        });
+        let display_projection =
+            projected_parameter_candidate(&gpu.ready_projection, parameter_preview);
+        let light_preview = parameter_preview.is_some_and(|candidate| {
+            matches!(
+                candidate.kind,
+                SceneComponentKind::PointLight(_)
+                    | SceneComponentKind::DirectionalLight(_)
+                    | SceneComponentKind::SpotLight(_)
+                    | SceneComponentKind::AreaLight(_)
+            )
+        });
+        gpu.view
+            .set_transient_lights(if light_preview {
+                Some(
+                    render::three_d::editor_projected_lights(&display_projection)
+                        .map_err(|error| error.to_string())?,
+                )
+            } else {
+                None
+            })
+            .map_err(|error| error.to_string())?;
+        let camera_pose = preview_pose(
+            self.observing_camera,
+            self.orbit,
+            &display_projection,
+            size,
+            (environment.fade_distance * 1.2).min(1e12),
+        )?;
+        let camera = camera_pose.scene;
         let width = (size.x * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
         let height = (size.y * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
         let target = match frame.images.get(image) {
@@ -855,6 +1025,16 @@ impl ScenePreview {
             if self.hover_key != Some(key) {
                 self.hover_key = Some(key);
                 self.hovered = gpu.accepted_source.as_ref().and_then(|snapshot| {
+                    if let Some(helper) = crate::scene_helpers::ProjectedHelpers::new(
+                        &snapshot.scene,
+                        &display_projection,
+                        camera,
+                        size,
+                    )
+                    .hit(point)
+                    {
+                        return Some(helper);
+                    }
                     let request = cell_3d::picking::PickRequest {
                         viewport: [size.x, size.y],
                         screen_point: [point.x, point.y],
@@ -884,10 +1064,25 @@ impl ScenePreview {
         }
         let highlights = highlight_draws(&gpu.ready_projection, self.selected, self.hovered);
         let no_overrides = Default::default();
+        let mut helper_mesh = gpu.accepted_source.as_ref().map_or_else(
+            render::three_d::GizmoMesh::default,
+            |source| {
+                crate::scene_helpers::ProjectedHelpers::new(
+                    &source.scene,
+                    &display_projection,
+                    camera,
+                    size,
+                )
+                .mesh
+            },
+        );
+        helper_mesh
+            .vertices
+            .extend_from_slice(&self.interaction.mesh.vertices);
         let overlay = render::three_d::StaticEditorOverlay {
             highlights: Some(&highlights),
             transforms: &no_overrides,
-            gizmo: Some(&self.interaction.mesh),
+            gizmo: Some(&helper_mesh),
         };
         let dynamic_bytes = gpu
             .renderer
@@ -907,7 +1102,6 @@ impl ScenePreview {
             }
             Err(error) => return Err(error.to_string()),
         }
-        let basis = self.orbit.basis();
         let gaussian_key = gpu
             .accepted_source
             .as_ref()
@@ -921,11 +1115,8 @@ impl ScenePreview {
             gpu.gaussian_renderer.cancel_streamed();
         }
         let gaussian_prepared = if let Some((_, _, cloud)) = &gpu.gaussian_source {
-            let focus = self.orbit.focus();
-            let back = self.orbit.basis().back;
-            let eye = std::array::from_fn(|axis| {
-                (focus[axis] + back[axis] * self.orbit.distance() - camera.origin[axis]) as f32
-            });
+            let eye =
+                std::array::from_fn(|axis| (camera_pose.eye[axis] - camera.origin[axis]) as f32);
             gpu.gaussian_renderer
                 .prepare_managed_with_budget(
                     cloud.clone(),
@@ -948,8 +1139,8 @@ impl ScenePreview {
                 &gpu.accepted_effects.inputs(),
                 render::effects::EffectCamera {
                     scene: camera,
-                    right: basis.right,
-                    up: basis.up,
+                    right: camera_pose.right,
+                    up: camera_pose.up,
                 },
                 frame.resources,
             )
@@ -1127,6 +1318,103 @@ impl SceneRenderSource for EmptySource {
     }
 }
 
+fn projected_parameter_candidate(
+    projection: &SceneProjection,
+    preview: Option<&ParameterPreview>,
+) -> SceneProjection {
+    let mut candidate = projection.clone();
+    let Some(preview) = preview else {
+        return candidate;
+    };
+    let component = ProjectedComponentId::Author(preview.component);
+    match &preview.kind {
+        SceneComponentKind::PointLight(light) => {
+            if let Some(target) = candidate
+                .lights
+                .iter_mut()
+                .find(|light| light.id == ProjectedLightId::Author(component))
+            {
+                target.light = cell_3d::light::PunctualLight::from(light);
+            }
+        }
+        SceneComponentKind::DirectionalLight(light) => {
+            if let Some(target) = candidate
+                .lights
+                .iter_mut()
+                .find(|light| light.id == ProjectedLightId::Author(component))
+            {
+                target.light = cell_3d::light::PunctualLight::from(light);
+            }
+        }
+        SceneComponentKind::SpotLight(light) => {
+            if let Some(target) = candidate
+                .lights
+                .iter_mut()
+                .find(|light| light.id == ProjectedLightId::Author(component))
+            {
+                target.light = cell_3d::light::PunctualLight::from(light);
+            }
+        }
+        SceneComponentKind::AreaLight(light) => {
+            if let Some(target) = candidate
+                .area_lights
+                .iter_mut()
+                .find(|area| area.component == component)
+            {
+                target.light = light.clone();
+            }
+        }
+        SceneComponentKind::Camera {
+            projection,
+            field_of_view,
+            orthographic_height,
+            near,
+            far,
+        } => {
+            if let Some(target) = candidate
+                .cameras
+                .iter_mut()
+                .find(|camera| camera.component == component)
+            {
+                target.projection = *projection;
+                target.field_of_view = *field_of_view;
+                target.orthographic_height = *orthographic_height;
+                target.near = *near;
+                target.far = *far;
+            }
+        }
+        _ => {}
+    }
+    candidate
+}
+
+fn preview_camera(
+    observing: Option<cell_3d::document::SceneComponentId>,
+    orbit: OrbitCamera,
+    projection: &SceneProjection,
+    viewport: Vec2,
+    minimum_far: f64,
+) -> Result<StaticCamera, String> {
+    preview_pose(observing, orbit, projection, viewport, minimum_far).map(|pose| pose.scene)
+}
+
+fn preview_pose(
+    observing: Option<cell_3d::document::SceneComponentId>,
+    orbit: OrbitCamera,
+    projection: &SceneProjection,
+    viewport: Vec2,
+    minimum_far: f64,
+) -> Result<crate::scene_camera::ViewCameraPose, String> {
+    if let Some(component) = observing
+        && let Some(camera) = projection.cameras.iter().find(|camera| {
+            camera.component == cell_3d::projection::ProjectedComponentId::Author(component)
+        })
+    {
+        return crate::scene_camera::authored_pose(camera, viewport);
+    }
+    crate::scene_camera::orbit_pose(orbit, viewport, minimum_far)
+}
+
 // Projection parent chains preserve Prefab instance identity; geometry sharing does not imply selection.
 fn author_owner(
     projection: &SceneProjection,
@@ -1187,6 +1475,9 @@ fn highlight_draws(
         .collect()
 }
 
+#[cfg(test)]
+#[path = "scene_parameter_preview_tests.rs"]
+mod parameter_tests;
 #[cfg(test)]
 #[path = "scene_highlight_tests.rs"]
 mod tests;

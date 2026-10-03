@@ -53,6 +53,115 @@ fn darkened(a: &[u8], b: &[u8]) -> usize {
         .count()
 }
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn spot_cone_faces_receiver_and_turns_off_when_reversed() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut f = fixture();
+    f.projection.lights.clear();
+    f.projection.lights.push(ProjectedLight {
+        id: ProjectedLightId::Author(f.projection.draws[0].id.component.clone()),
+        light: cell_3d::light::PunctualLight::Spot {
+            color_linear: [1.; 3],
+            intensity_candela: 8.,
+            range_meters: Some(4.),
+            inner_cone_angle_rad: 15.0_f64.to_radians(),
+            outer_cone_angle_rad: 25.0_f64.to_radians(),
+        },
+        world: world([1.; 3], [0., 0., 0.9]),
+    });
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    renderer.update(&f.projection, &f.source).unwrap();
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    lit(&mut view);
+    let output = target(&ctx);
+    let facing = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    f.projection.lights[0].world =
+        Affine3d::from_scale_rotation_translation([1.; 3], [0., 1., 0., 0.], [0., 0., 0.9]);
+    renderer.update(&f.projection, &f.source).unwrap();
+    let reversed = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    let difference = darkened(&facing, &reversed);
+    assert!(difference > 10, "Spot must illuminate only inside the cone");
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn spot_cone_faces_receiver_and_turns_off_when_reversed_native() {
+    pollster::block_on(spot_cone_faces_receiver_and_turns_off_when_reversed());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn area_emitter_is_one_sided_and_changes_actual_pixels() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut f = fixture();
+    f.projection.lights.clear();
+    f.projection.area_lights.push(ProjectedAreaLight {
+        component: f.projection.draws[0].id.component,
+        entity: f.projection.draws[0].entity,
+        light: cell_3d::light::AreaLight {
+            color_linear: [1.; 3],
+            luminous_flux_lm: 24.,
+            width_meters: 1.,
+            height_meters: 1.,
+        },
+        world: world([1.; 3], [0., 0., 0.9]),
+    });
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    renderer.update(&f.projection, &f.source).unwrap();
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    lit(&mut view);
+    let output = target(&ctx);
+    let facing = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    f.projection.area_lights[0].world =
+        Affine3d::from_scale_rotation_translation([1.; 3], [0., 1., 0., 0.], [0., 0., 0.9]);
+    renderer.update(&f.projection, &f.source).unwrap();
+    let reversed = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert!(
+        darkened(&facing, &reversed) > 10,
+        "Area must illuminate only its front hemisphere"
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn area_emitter_is_one_sided_and_changes_actual_pixels_native() {
+    pollster::block_on(area_emitter_is_one_sided_and_changes_actual_pixels());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn transient_light_candidate_changes_pixels_without_replacing_scene_resources() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let f = fixture();
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    renderer.update(&f.projection, &f.source).unwrap();
+    let generation = renderer.stats().update_generation;
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    lit(&mut view);
+    let output = target(&ctx);
+    let accepted = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    let mut candidate = f.projection.lights.clone();
+    candidate[0].light = cell_3d::light::PunctualLight::Directional {
+        color_linear: [1.; 3],
+        illuminance_lux: 0.,
+    };
+    view.set_transient_lights(Some(candidate)).unwrap();
+    let draft = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert!(darkened(&accepted, &draft) > 10);
+    assert_eq!(renderer.stats().update_generation, generation);
+    view.set_transient_lights(None).unwrap();
+    let restored = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert_eq!(restored, accepted);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn transient_light_candidate_changes_pixels_without_replacing_scene_resources_native() {
+    pollster::block_on(
+        transient_light_candidate_changes_pixels_without_replacing_scene_resources(),
+    );
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 async fn directional_shadow_visible_cast_receive_and_budget_switch() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);

@@ -31,8 +31,11 @@ Scene Inspector follows the [component grouping rule](docs/inspector.md): one Co
 per actual component instance, titled with its component name. `inspector_components`
 mounts stable declarative groups and an independent material-slot presentation per
 renderer/Prefab component; resource snapshots and catalog choices remain shared.
-Read-only fallback fields stay within their owning component. Transform uses its
-existing dedicated editor; absent components never produce empty panels.
+Point, Sun, Spot, Area and Camera expose typed parameters in their owning group;
+each parameter action is checked against the selected component and author revision
+before the Host submits one Project Command. Invalid numeric candidates remain in
+the field and do not mutate the document. Transform keeps its dedicated Draft;
+absent components never produce empty panels.
 The Scene Inspector's declarative Transform and material layout lives in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml) with its
 [`CSS`](ui/inspector.eui.css); the app injects its field values and
@@ -61,7 +64,9 @@ transform is retained until its write result is consumed, including across tab c
 `hierarchy_intent` plans Scene drops from an immutable document into a typed
 parent/index request; the Host still performs the authorized Project Command.
 `hierarchy::roots` projects the authorized Scene entity tree, preserving author
-order and stable keys for the shared TreeView.
+order and stable keys for the shared TreeView. Point/Sun/Spot/Area/Camera icons
+follow component identity; mixed entities retain the generic icon with a
+component tooltip, independent of their display name.
 The Workbench hierarchy mount point is declared in
 [`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml) and contributed through this
 frontend's `REGISTRATION`; the entity tree remains a specialized retained control.
@@ -124,7 +129,9 @@ The state samples CPU simulation once; the renderer never advances it.
 logical TimeSample, a runtime sample epoch, the primary frozen resource snapshot and
 additional frozen resource layers. `RuntimeSceneRenderSource` adapts a borrowed state
 without owning another evaluator. The opaque `SceneRunId` is a transient rendering token;
-the application associates it with the real Run/Owner/generation. Cameras remain view state.
+the application associates it with the real Run/Owner/generation. The free Orbit
+observer remains view state; new-format Scene runs require an explicit author main
+Camera and render through its current runtime projection.
 `SceneExecutionView::encode_source` reuses the original static, Effect and Gaussian renderer
 within the Host's shared GPU frame budget. Existing `encode(session)` callers remain supported.
 

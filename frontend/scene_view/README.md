@@ -7,6 +7,12 @@ command, document storage, history or queue submission is owned here. This is a
 low-level reusable view package, not another editor. Validate with
 `cargo test --locked -p scene_view` and Cell Editor Scene/Prefab integration tests.
 
+Scene helpers project Point, Sun, Spot, Area and Camera shapes into the viewport
+overlay, with bounded hit targets mapped back to exact author entities. The
+Inspector's “从此相机查看” overrides only observation state; Orbit navigation exits it.
+作者相机的矩阵、eye 和正交化 right/up 同时供 Mesh、FX 与 Gaussian 使用；
+Inspector 未确认的类型化参数只覆盖一次预览投影，不修改已接受的 Scene 快照。
+
 ## Frozen runtime instances
 
 [`RuntimeSceneState`](src/runtime_overrides.rs) owns one immutable source lease,

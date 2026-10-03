@@ -10,8 +10,8 @@
 分别为独立组件，Camera 含完整光学参数与可空的 Scene 主相机组件身份。纯校验检查颜色、
 强度、角度、范围、相机裁剪、正交高度、面积尺寸、唯一 Transform 和主相机归属。
 `SceneDocument::new` 仍供显式旧格式工具与测试使用；普通打开不会替旧正文改格式。
-新格式由 Project Head epoch 15 保护。Model v2/v3 仍拒绝 Spot 灯光，直到新 Model
-格式、导入与实际渲染一同接入。
+新格式由 Project Head epoch 15 保护。含 Spot 的 Model 使用 v4，v2/v3 不能声明
+这一能力；glTF 导入与 Spot GPU 照明共用同一类型化参数。
 `PrefabImportDraft` 只在候选图中以真实 Model binding 生成规范 Prefab，不持久化导入局部 key。
 
 持久修改继续由 [`scene_editor`](../editor/scene/README.md) 的 Project Adapter 经权限、

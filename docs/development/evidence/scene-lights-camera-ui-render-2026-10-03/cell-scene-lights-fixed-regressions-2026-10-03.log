@@ -1,0 +1,41 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.53s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-9c9defa7a4a13eea)
+
+running 1 test
+test project_controller::tests::embedded_behavior_tests::ui_and_scene_graph_controller_commit_the_owner_and_reopen_with_the_same_identity ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 696 filtered out; finished in 1.74s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-9c9defa7a4a13eea)
+
+running 1 test
+test ui::scene_drop_tests::prefab_drop_on_any_floating_or_anchored_tool_region_does_not_create_an_instance ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 696 filtered out; finished in 8.65s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-9c9defa7a4a13eea)
+
+running 1 test
+test ui::scene_tests::material::material_inspector_blocks_preview_busy_read_only_and_old_recovery_input ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 696 filtered out; finished in 8.99s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-9c9defa7a4a13eea)
+
+running 1 test
+test ui::scene_tests::material::modern_material_inspector_preserves_format_and_edits_inherit_clear_pin_with_history ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 696 filtered out; finished in 9.07s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-9c9defa7a4a13eea)
+
+running 1 test
+test ui::spatial_logic_tests::scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_faces ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 696 filtered out; finished in 8.84s
+

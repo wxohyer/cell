@@ -1,12 +1,13 @@
 //! One retained declarative section per author component instance.
 use crate::inspector_material::*;
+use crate::inspector_parameters::{ParameterControls, ParameterIntent};
 use cell_3d::document::{SceneComponentId, SceneComponentKind, SceneEntityId};
 use db::{AssetId, ProjectId};
 use editor_ui_shared::{
     ParsedTemplate,
     field_rows::{FieldRowKey, KeyedFieldRows},
 };
-use eui::{BuildOutput, DeclarativeError, DeclarativeUi, UiAction, WidgetId};
+use eui::{BuildOutput, DeclarativeError, DeclarativeUi, IconRef, UiAction, WidgetId};
 use scene_editor::SceneResourceSnapshot;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,12 +21,25 @@ type Key = FieldRowKey<Target>;
 struct ComponentView {
     collapse: WidgetId,
     summary: WidgetId,
+    summary_visible: WidgetId,
     material_visible: WidgetId,
     material: MaterialEditState,
     ids: MaterialWidgetIds,
     bindings: MaterialBindingRows,
     supports_material: bool,
     summary_version: Option<(cell_project::ProjectRevision, u64, u64)>,
+    parameters: ParameterControls,
+    parameter_version: Option<(cell_project::ProjectRevision, u64)>,
+    parameter_kind: SceneComponentKind,
+    parameter_frame: Option<(cell_project::ProjectRevision, u64, SceneComponentKind)>,
+}
+#[derive(Clone, Debug)]
+pub struct ParameterAction {
+    pub version: (ProjectId, AssetId, cell_project::ProjectRevision, u64),
+    pub entity: SceneEntityId,
+    pub component: SceneComponentId,
+    pub kind: SceneComponentKind,
+    pub intent: ParameterIntent,
 }
 pub struct ComponentInspectors {
     container: WidgetId,
@@ -80,7 +94,7 @@ impl ComponentInspectors {
             "scene-material-state" => Some(view.ids.state),
             "scene-material-select" => view.bindings.control_ids().map(|ids| ids.0),
             "scene-material-pin" => view.bindings.control_ids().map(|ids| ids.1),
-            _ => None,
+            _ => view.parameters.control_id(name),
         }
     }
     pub fn label_ids(&self) -> Option<(WidgetId, WidgetId)> {
@@ -166,6 +180,7 @@ impl ComponentInspectors {
                     ComponentView {
                         collapse: output.id("scene-component-group").unwrap(),
                         summary: output.id("scene-component-summary").unwrap(),
+                        summary_visible: output.id("scene-component-summary-visible").unwrap(),
                         material_visible: output.id("scene-component-material").unwrap(),
                         ids: MaterialWidgetIds::new(output)?,
                         bindings: MaterialBindingRows::new(output)?,
@@ -176,6 +191,10 @@ impl ComponentInspectors {
                                 | SceneComponentKind::PrefabInstance { .. }
                         ),
                         summary_version: None,
+                        parameters: ParameterControls::new(output)?,
+                        parameter_version: None,
+                        parameter_kind: component.kind.clone(),
+                        parameter_frame: None,
                     },
                 );
             }
@@ -185,12 +204,33 @@ impl ComponentInspectors {
                 SceneComponentKind::MeshRenderer { .. } | SceneComponentKind::PrefabInstance { .. }
             );
             let name = crate::inspector::component_name(&component.kind);
+            let icon = match component.kind {
+                SceneComponentKind::PointLight(_) => {
+                    Some(IconRef::from_static("cell/resources/light-point"))
+                }
+                SceneComponentKind::DirectionalLight(_) => {
+                    Some(IconRef::from_static("cell/resources/light-sun"))
+                }
+                SceneComponentKind::SpotLight(_) => {
+                    Some(IconRef::from_static("cell/resources/light-spot"))
+                }
+                SceneComponentKind::AreaLight(_) => {
+                    Some(IconRef::from_static("cell/resources/light-area"))
+                }
+                SceneComponentKind::Camera { .. } => {
+                    Some(IconRef::from_static("cell/resources/camera"))
+                }
+                _ => None,
+            };
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(view.collapse, |widget| {
                     let collapse = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
                     if collapse.item("component").unwrap().label() != name {
                         collapse.item_mut("component").unwrap().set_label(name);
+                    }
+                    if collapse.item("component").unwrap().icon_ref() != icon.as_ref() {
+                        collapse.item_mut("component").unwrap().set_icon_ref(icon);
                     }
                 });
             let snapshot = snapshot.unwrap();
@@ -212,6 +252,36 @@ impl ComponentInspectors {
                     });
                 view.summary_version = Some(summary_version);
             }
+            view.parameter_version = Some((snapshot.project_revision, snapshot.author_revision));
+            view.parameter_kind = component.kind.clone();
+            let editable = matches!(
+                component.kind,
+                SceneComponentKind::PointLight(_)
+                    | SceneComponentKind::DirectionalLight(_)
+                    | SceneComponentKind::SpotLight(_)
+                    | SceneComponentKind::AreaLight(_)
+                    | SceneComponentKind::Camera { .. }
+            );
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(view.summary_visible, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Visibility>()
+                        .unwrap()
+                        .set_visibility(if editable {
+                            eui::WidgetVisibility::Collapsed
+                        } else {
+                            eui::WidgetVisibility::Visible
+                        });
+                });
+            view.parameters.sync(
+                ui,
+                &component.kind,
+                status.writable && !status.preview_blocked && !status.author_pending,
+                snapshot.scene.main_camera == Some(component.id),
+                pointer_down || status.author_pending,
+            );
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(view.material_visible, |widget| {
@@ -267,6 +337,21 @@ impl ComponentInspectors {
             )
         })
     }
+    pub fn parameter_action(&self, action: &UiAction) -> Option<ParameterAction> {
+        self.order.iter().find_map(|key| {
+            let view = self.views.get(key)?;
+            let intent = view.parameters.action(action)?;
+            let (revision, author_revision, kind) = view.parameter_frame.as_ref()?;
+            let (project, asset, entity, component) = key.targets[0];
+            Some(ParameterAction {
+                version: (project, asset, *revision, *author_revision),
+                entity,
+                component,
+                kind: kind.clone(),
+                intent,
+            })
+        })
+    }
     pub fn begin_frame(
         &mut self,
         previously_down: bool,
@@ -276,6 +361,9 @@ impl ComponentInspectors {
         cancelled: bool,
     ) {
         for view in self.views.values_mut() {
+            view.parameter_frame = view
+                .parameter_version
+                .map(|(revision, author)| (revision, author, view.parameter_kind.clone()));
             view.material
                 .begin_frame(previously_down, down, released, pressed, cancelled);
         }
@@ -289,6 +377,16 @@ impl ComponentInspectors {
         for view in self.views.values_mut() {
             view.material.cancel_for_execution();
         }
+    }
+    pub fn cancel_parameter_edits(&self, ui: &mut DeclarativeUi) {
+        for view in self.views.values() {
+            view.parameters.cancel_author_drafts(ui);
+        }
+    }
+    pub fn has_unconfirmed_parameter_edit(&self, scene: &eui::UiScene) -> bool {
+        self.views
+            .values()
+            .any(|view| view.parameters.has_unconfirmed_author_draft(scene))
     }
 }
 

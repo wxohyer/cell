@@ -1,0 +1,41 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.14s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-9c9defa7a4a13eea)
+
+running 1 test
+test runtime_scene_host::tests::combining_runtime_prefab_rejects_total_light_budget_before_mutating_projection ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 701 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-9c9defa7a4a13eea)
+
+running 1 test
+test ui::scene_tests::scene_entity_active_checkbox_is_one_reversible_project_command ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 701 filtered out; finished in 8.27s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-9c9defa7a4a13eea)
+
+running 1 test
+test ui::scene_tests::scene_context_menu_focus_loss_retires_old_create_action ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 701 filtered out; finished in 8.69s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.83s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-9c9defa7a4a13eea)
+
+running 1 test
+test ui::scene_tests::actual_secondary_click_opens_scene_menu_and_camera_row_creates_once ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 701 filtered out; finished in 9.07s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.52s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-9c9defa7a4a13eea)
+
+running 1 test
+test automation::schema::tests::bridge_schema_preserves_exact_baselines_and_unsupported_variants_are_not_preparable ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 701 filtered out; finished in 0.01s
+

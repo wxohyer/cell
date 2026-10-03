@@ -203,6 +203,7 @@ fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
 }
 pub(super) fn prepare(
     renderer: &StaticSceneRenderer,
+    lights: &[cell_3d::projection::ProjectedLight],
     camera: StaticCamera,
     settings: DirectionalShadowSettings,
     mode: ShadingMode,
@@ -224,8 +225,7 @@ pub(super) fn prepare(
     let (direction, index) = if mode == ShadingMode::MaterialPreview && studio_intensity > 0.0 {
         (unit([-0.4364358, -0.8728716, -0.2182179]).unwrap(), 0)
     } else if scene_lights {
-        let mut candidates: Vec<_> = renderer
-            .lights
+        let mut candidates: Vec<_> = lights
             .iter()
             .enumerate()
             .filter(|(_, l)| {

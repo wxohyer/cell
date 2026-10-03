@@ -6,6 +6,7 @@
 //! Each view owns camera/depth/instances; geometry and textures are shared.
 //! Host-owned linear overlay passes can share opaque scene depth before the common display mapping
 //! without becoming scene resources. This module performs no project or source-file IO.
+mod area_lighting;
 mod auxiliary;
 mod environment;
 mod gizmo;
@@ -24,6 +25,12 @@ pub use auxiliary::StaticAuxiliaryStats;
 pub use environment::{GridPlane, StaticEnvironment};
 pub use gizmo::{GizmoMesh, GizmoVertex, MAX_GIZMO_VERTICES, SceneHighlight, StaticEditorOverlay};
 pub use lighting::{ShadingMode, ShadingSettings};
+/// Expand an editor-only projection candidate with the same bounded area sampling as Scene update.
+pub fn editor_projected_lights(
+    projection: &cell_3d::projection::SceneProjection,
+) -> Result<Vec<cell_3d::projection::ProjectedLight>, StaticRenderError> {
+    area_lighting::render_lights(projection)
+}
 pub use orbit::{CameraBasis, CameraProjection, OrbitCamera, StandardView};
 pub use policy::{
     RenderPolicyBudget, RenderPolicyCapabilities, RenderPolicyReason, ResolvedRenderPlan,

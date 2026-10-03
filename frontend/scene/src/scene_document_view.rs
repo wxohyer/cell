@@ -42,6 +42,7 @@ fn toolbar_template(theme: &Theme) -> TemplateInstance {
 #[derive(Clone, Copy, Debug)]
 pub struct SceneCanvasIds {
     pub viewport: WidgetId,
+    pub create_menu: WidgetId,
     pub tools: WidgetId,
     pub display_panel: WidgetId,
     pub display_collapse: WidgetId,
@@ -291,9 +292,18 @@ impl SceneViewParts {
             .register_composite_descriptor(viewport_descriptor, move |_, _, _| {
                 let mut viewport = ImageViewport::new(image);
                 viewport.set_emit_gestures(true);
+                viewport.set_secondary_policy(
+                    eui_components::ImageViewportSecondaryPolicy::ContextMenuShiftPan,
+                );
                 Ok(Box::new(viewport))
             })
             .expect("Scene viewport factory");
+        factories
+            .register_composite_descriptor(
+                WidgetDescriptor::custom("SceneCreateMenu"),
+                |_, _, _| Ok(Box::new(crate::scene_create_menu::SceneCreateMenu::new())),
+            )
+            .expect("Scene creation menu factory");
         let mut toolbar_descriptor = WidgetDescriptor::custom("SceneToolbar");
         toolbar_descriptor.child_policy = WidgetChildPolicy::None;
         factories
@@ -341,6 +351,7 @@ impl SceneViewParts {
             .expect("Scene display factory");
         for tag in [
             "SceneViewport",
+            "SceneCreateMenu",
             "SceneToolbar",
             "SceneNavigation",
             "SceneDisplay",
@@ -382,6 +393,7 @@ impl SceneViewParts {
         assert!(root.as_any().is::<eui_components::ViewportTools>());
         let ids = SceneCanvasIds {
             viewport: viewport_id,
+            create_menu: document_template.id("scene-create-menu").unwrap(),
             tools: document_template.id("scene-tools").unwrap(),
             display_panel: document_template.id("scene-display-floating").unwrap(),
             display_collapse: display_controls.panel_id(),

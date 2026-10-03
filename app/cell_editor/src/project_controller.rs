@@ -1719,6 +1719,15 @@ impl ProjectController {
         Ok(())
     }
 
+    pub(crate) fn scene_submit_edit(
+        &mut self,
+        request: SceneEditRequest,
+        label: &str,
+        select_created: bool,
+    ) -> ProjectControllerOutcome {
+        self.execute_scene_edit(request, label, select_created)
+    }
+
     fn execute_scene_edit(
         &mut self,
         request: SceneEditRequest,

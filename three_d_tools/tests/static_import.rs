@@ -140,6 +140,44 @@ fn glb(document: &Value, bin: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn gltf_spot_light_imports_as_typed_model_light() {
+    let (mut document, bytes) = triangle();
+    document["extensionsUsed"] = json!(["KHR_lights_punctual"]);
+    document["extensions"] = json!({"KHR_lights_punctual": {"lights": [{
+        "type": "spot", "color": [1.0, 0.5, 0.25], "intensity": 700.0,
+        "range": 15.0, "spot": {"innerConeAngle": 0.2, "outerConeAngle": 0.5}
+    }]}});
+    document["nodes"][0]["extensions"] = json!({"KHR_lights_punctual": {"light": 0}});
+    let mut resolver = MemoryResolver::default();
+    let mut sink = MemorySink::default();
+    let draft = import(
+        &glb(&document, &bytes),
+        &ImportOptions::new("spot", "spot.glb"),
+        &mut resolver,
+        &mut sink,
+    )
+    .unwrap();
+    let model = draft
+        .assets
+        .iter()
+        .find_map(|asset| match &asset.document.data {
+            ResourceDraftData::Model(model) => Some(model),
+            _ => None,
+        })
+        .unwrap();
+    let lighting = model.lighting.as_ref().unwrap();
+    assert_eq!(lighting.bindings.len(), 1);
+    assert!(matches!(
+        lighting.lights[0].light,
+        cell_3d::light::PunctualLight::Spot {
+            intensity_candela: 700.0,
+            range_meters: Some(15.0),
+            ..
+        }
+    ));
+}
+
+#[test]
 fn animated_glb_publishes_a_node_trs_animation_asset() {
     let (mut document, mut bytes) = triangle();
     while bytes.len() % 4 != 0 {

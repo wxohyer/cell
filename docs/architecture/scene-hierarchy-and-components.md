@@ -1,10 +1,10 @@
 # 3D 场景层级、组件与代码导读
 
-核对日期：2026-09-26。源码基线：`08fae7fa`。
+核对日期：2026-10-03。原始源码审查基线 `08fae7fa`；灯光与相机增量见
+[实施方案](../development/scene-lights-camera-implementation-plan-2026-10-03.md)。
 
 本文解释当前实现，供组织场景和阅读代码使用。示例名称是组织建议，并非仓库中已有的场景文件。
-说明来自源码审查；没有运行桌面交互、GPU 验收或保存重开测试。现有设计文档中的后续能力不能
-直接当作已实现功能。
+当前功能的自动化、GPU、离屏视觉与平台验收状态以实施方案和证据记录为准。
 
 ## 1. 先分清四种结构
 
@@ -32,14 +32,14 @@ Model 的节点也不是 SceneEntity。一个 Scene 实体可以用一个 MeshRe
 Lesson.scene                         Scene 资源，不是一个实体
 ├── Environment                      普通实体，用于分组；Transform
 │   ├── Ground                       Transform + MeshRenderer → Ground Model
-│   └── MainLight                    Transform + PunctualLight
+│   └── MainLight                    Transform + PointLight
 ├── Engine_A                         Transform + PrefabInstance → Engine Prefab
 │   └── LabelAnchor                  作者额外添加的子实体；Transform
 ├── Engine_B                         另一个 Prefab 实例，有独立位置和实例 ID
 └── Airflow                          Transform + Effect → Airflow Effect
 ```
 
-这是数据组织示例，不表示当前 GUI 已提供表内所有组件的创建按钮。分组可以直接使用只有 Transform
+这是数据组织示例。GUI 已提供四种灯光和 Camera 的右键创建；分组可以直接使用只有 Transform
 的普通实体，不需要额外定义一个“文件夹组件”。场景根可以有多个，根和兄弟的顺序均显式保存。
 
 ### 实际数据结构
@@ -107,11 +107,12 @@ TRS 编辑操作的是 Scene 内的实例放置根，不能理解成已经支持
 | **PrefabInstance** | Prefab AssetId、PrefabInstanceId、root 映射、覆盖数据 | Scene 保存实例放置根；Definition 子树在投影时展开。当前支持稳定材质覆盖，不支持任意字段 override/Unpack |
 | **Animator** | `controller`、有序 `clips`、`autoplay`、`speed` | 关联模型动画；正式运行拒绝非空 Animator Controller，并校验片段与目标模型身份 |
 | **SkinnedMeshRenderer** | Model AssetId、materials、skin 选择字段 | Scene 直接组件可做只读 rest-pose 归一化；Prefab Definition 内同类型仍被静态展开拒绝。不要把此枚举等同于完整蒙皮编辑器 |
-| **PunctualLight** | 有物理单位的 Directional / Point | 方向光用 lux，点光用 candela 与可选米制范围；当前此类型没有 Spot。会进入投影 lights |
+| **PointLight / DirectionalLight / SpotLight** | 分别持有 cd+range、lux、cd+range+锥角；共享 `PunctualLight` 运行投影 | 作者组件保持独立类型，Sun 是 Directional 的界面名称；Spot 锥角在作者值中是半角 radians |
+| **AreaLight** | 线性颜色、总光通量 lm、矩形局部宽高 | 单面朝本地 -Z；运行使用有界采样近似，不包含面积阴影 |
 | **Light** | 旧 kind、color、intensity、range | 遗留无单位灯光；投影统计 `legacy_light_count`，不作为现代灯光直接渲染。转换应通过明确的灯光转换请求 |
 | **Effect** | Effect 资源引用、enabled、seed、tint、intensity、锚点、时钟和动画相位映射 | 支持绑定 Scene/Prefab 实体、组件及 Model 节点；采样结果和播放时间不写回组件 |
 | **GaussianRenderer** | Gaussian 资源 AssetId | 产生单独的高斯投影，交给 GaussianRenderer 绘制；并非普通 MeshRenderer |
-| **Camera** | 投影类型、FOV、near/far | 有持久数据和领域属性操作。当前 Scene 运行使用独立 OrbitCamera observer，没有从 Camera 组件选择主相机的接线 |
+| **Camera** | 透视垂直 FOV 或正交高度、near/far、世界位姿 | Scene v8 以精确 ComponentId 引用可空主相机；新格式运行要求有效主相机，编辑观察 Orbit 独立 |
 | **Custom** | `type_name` 与类型化 `SceneValue` 属性表 | 可保存、查询和扫描引用；不会自动执行脚本。当前运行遇到激活实体上的 Custom 组件会明确拒绝启动 |
 
 组件细节入口：
@@ -120,11 +121,12 @@ TRS 编辑操作的是 Scene 内的实例放置根，不能理解成已经支持
 - [effects.rs](../../three_d/src/document/effects.rs)：`EffectComponent`、`EffectTarget`、锚点与时钟。
 - [material_bindings.rs](../../three_d/src/document/material_bindings.rs)：`MeshMaterialBinding` 与 `PrefabMaterialBinding`。
 - [scene_execution.rs](../../frontend/scene/src/scene_execution.rs)：`execution_animation` / `inspect_document` 的运行支持范围。
-- [scene_execution_view.rs](../../frontend/scene/src/scene_execution_view.rs)：使用运行会话 observer 生成实际绘制相机。
+- [scene_execution_view.rs](../../frontend/scene/src/scene_execution_view.rs)：新格式运行从显式主相机生成 Mesh/FX/Gaussian 共用位姿；旧格式保留会话 observer。
 - [projection.rs](../../three_d/src/projection.rs)：直接 SkinnedMeshRenderer 归一化、Prefab 展开和绘制组件分支。
 
-当前 Scene/Prefab 接受文档 schema 1–5，新文档默认仍为 1。稳定材质绑定从 v2 引入，
-PunctualLight 要求 v3，Effect 要求 v4，GaussianRenderer 要求 v5。通过领域显式迁移和 Project
+当前 Scene/Prefab 接受文档 schema 1–8；新 Project 作者入口创建 v8，纯领域 `SceneDocument::new`
+仍是 v1 基础构造。稳定材质绑定从 v2 引入，PunctualLight 要求 v3，Effect 要求 v4，
+GaussianRenderer 要求 v5，v8 加入独立四灯组件与主相机。通过领域显式迁移和 Project
 迁移协议采用新格式；不要仅修改 JSON 中的版本数字。所有组件的字段校验和运行限制仍分别生效。
 
 ## 4. Prefab 与 Model 怎么组合
@@ -219,9 +221,10 @@ render::StaticSceneRenderer / EffectRenderer / GaussianRenderer
 和就绪度；它不建立另一套作者历史。`SceneLoadPlan` 先验证完整描述图，再分批准备 payload，
 尚未就绪资源只影响显示，不应删掉作者 Hierarchy。
 
-编辑视口的观察相机、hover、高亮、Gizmo、临时 Draft 和播放时钟属于视图/运行状态。当前相机随每个
-文档视口保留，而活动实体选择由 SceneControllerState 管理，切换 Scene 时会清空选择。
-场景中的 Camera 组件是作者数据，不能和上述 OrbitCamera 混作同一对象。
+编辑视口的观察相机、hover、高亮、Gizmo、临时 Draft 和播放时钟属于视图/运行状态。自由 Orbit
+随每个文档视口保留；“从此相机查看”只临时切换观察投影，导航可返回自由视角。活动实体选择由
+SceneControllerState 管理，切换 Scene 时会清空选择。场景中的 Camera 组件是作者数据，
+不能和 Orbit 状态混作同一对象。
 
 ### 常用操作去哪找
 

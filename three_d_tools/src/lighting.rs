@@ -54,11 +54,16 @@ pub(crate) fn convert(
                 intensity_candela: intensity,
                 range_meters: source.range().map(f64::from),
             },
-            gltf::khr_lights_punctual::Kind::Spot { .. } => {
-                return Err(ImportError::Unsupported(
-                    "spot lights are outside the directional/point profile".into(),
-                ));
-            }
+            gltf::khr_lights_punctual::Kind::Spot {
+                inner_cone_angle,
+                outer_cone_angle,
+            } => PunctualLight::Spot {
+                color_linear,
+                intensity_candela: intensity,
+                range_meters: source.range().map(f64::from),
+                inner_cone_angle_rad: f64::from(inner_cone_angle),
+                outer_cone_angle_rad: f64::from(outer_cone_angle),
+            },
         };
         light.validate()?;
         lighting.lights.push(ModelLight {

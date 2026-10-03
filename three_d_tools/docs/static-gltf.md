@@ -3,6 +3,8 @@
 当前入口 `import_static_gltf` 由 Host 提供 root bytes、`SourceResolver`、`BlobSink`、
 `IdGenerator` 和取消检查。它输出导入局部 key 的 `ResourceImportDraft`、独立 `PrefabImportDraft`、来源清单、
 identity sidecar、SourceMap/outcome 草稿与统计，不分配最终 AssetId/Revision、不写项目。
+`KHR_lights_punctual` 的 Directional、Point、Spot 均转换为类型化 Model 光；
+含 Spot 的 Model 使用 schema v4，旧 v2/v3 描述不能冒充这一能力。
 
 ## 身份与来源
 

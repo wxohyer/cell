@@ -80,6 +80,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                     image: ExternalImageId::new(),
                     ids: SceneCanvasIds {
                         viewport: id,
+                        create_menu: id,
                         tools: id,
                         display_panel: id,
                         display_collapse: id,

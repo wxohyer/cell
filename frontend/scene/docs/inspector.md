@@ -5,7 +5,8 @@
 ## 基本规则
 
 1. 一个实际组件实例对应一个 Collapse。标题使用组件名称，例如 Transform、MeshRenderer、
-   SkinnedMeshRenderer、GaussianRenderer、Animator、Camera、PunctualLight、Light、
+   SkinnedMeshRenderer、GaussianRenderer、Animator、Camera、PointLight、DirectionalLight、
+   SpotLight、AreaLight、PunctualLight、Light、
    Effect、PrefabInstance；Custom 使用其声明的类型名。
 2. 同类型的多个组件分别成组，不按名称合并。组件不存在时不显示空组；未选中对象时
    只显示选择提示。对象名称属于实体信息，放在组件组之前。
@@ -14,8 +15,8 @@
    不再在组件组外放一个混合所有组件的“材质绑定”区域。
 4. PrefabInstance 的实例材质覆盖属于该实例组件，不能伪装为 Scene 中新增的渲染组件。
    Model、Prefab 定义内部的投影信息不得变成另一份可编辑的场景正文。
-5. 已实现的专用编辑器继续使用原能力；没有专用编辑器的组件先展示只读概况。
-   分组不等于为每种组件实现了全部字段编辑。将来接入的新字段也必须进入所属组件组。
+5. 已实现的专用编辑器继续使用原能力；五种灯光/相机组件在本组编辑类型化参数，
+   其余没有专用编辑器的组件展示只读概况。将来接入的新字段也必须进入所属组件组。
 
 ## 布局与身份
 
@@ -27,6 +28,10 @@
 复用控件。作者 Revision、资源驻留版本不进入控件身份：普通刷新保留展开状态、
 输入 WidgetId、焦点及编辑租约。切换实体或删除组件时撤销旧展示资格，迟到输入
 不得重定向到新组件。Transform 保留现有固定挂载的专用编辑器及其授权版本检查。
+灯光/相机数值在提交前仍是组件 Draft；确认时按完整参数组校验并指向确切 ComponentId。
+颜色选择器在 UI 边界做 sRGB/线性转换，作者正文保存线性 RGB；非法数值留在字段并提示。
+同一 Draft 可临时覆盖本场景视口的直接光、辅助图形和相机观察；取消或版本失效即恢复
+已接受投影，不为预览写 Project Command。失焦或 Esc 后，仍按住的旧拖动不能绑定新修订。
 
 每个支持材质编辑的组件拥有独立的槽选择与展示状态，共享同一已授权的材质目录和
 资源快照。无关组件的材质槽不能出现在该组件的选择列表里。只读概况按作者及资源

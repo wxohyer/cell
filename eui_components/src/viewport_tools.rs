@@ -125,6 +125,7 @@ impl ViewportTools {
             .children()
             .filter(|widget| widget.widget_state().visibility.is_visible())
             .map(|widget| widget.bounds())
+            .filter(|bounds| bounds.width() > 0. && bounds.height() > 0.)
             .collect()
     }
     pub fn set_tool_slot(&mut self, id: WidgetId, slot: AnchorSlot) -> Result<bool, LayoutError> {

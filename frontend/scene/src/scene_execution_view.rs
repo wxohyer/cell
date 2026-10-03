@@ -552,9 +552,13 @@ impl SceneExecutionView {
                 .min(frame.context.device().limits().max_texture_dimension_2d),
             StaticViewLimits::default(),
         )?;
-        let camera = observer
-            .camera(Vec2::new(width as f32, height as f32))
-            .map_err(|e| e.to_string())?;
+        let camera_pose = runtime_camera(
+            &source.scene,
+            projection,
+            observer,
+            Vec2::new(width as f32, height as f32),
+        )?;
+        let camera = camera_pose.scene;
         let render_key = (
             gpu.renderer.stats().update_generation,
             sample,
@@ -595,13 +599,9 @@ impl SceneExecutionView {
             gpu.deferred_frame = true;
             return Ok(());
         }
-        let basis = observer.basis();
         let gaussian_prepared = if let Some(cloud) = &gpu.gaussian_source {
-            let focus = observer.focus();
-            let back = basis.back;
-            let eye = std::array::from_fn(|axis| {
-                (focus[axis] + back[axis] * observer.distance() - camera.origin[axis]) as f32
-            });
+            let eye =
+                std::array::from_fn(|axis| (camera_pose.eye[axis] - camera.origin[axis]) as f32);
             gpu.gaussian
                 .prepare_managed_with_budget(
                     cloud.clone(),
@@ -624,8 +624,8 @@ impl SceneExecutionView {
                 &snapshot.effect_inputs,
                 EffectCamera {
                     scene: camera,
-                    right: basis.right,
-                    up: basis.up,
+                    right: camera_pose.right,
+                    up: camera_pose.up,
                 },
                 frame.resources,
             )
@@ -684,6 +684,27 @@ impl SceneExecutionView {
     }
 }
 
+fn runtime_camera(
+    scene: &cell_3d::document::SceneDocument,
+    projection: &cell_3d::projection::SceneProjection,
+    observer: OrbitCamera,
+    viewport: Vec2,
+) -> Result<scene_view::scene_camera::ViewCameraPose, String> {
+    if scene.schema_version >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
+        let main = scene.main_camera.ok_or("请先设置主相机")?;
+        let authored = projection
+            .cameras
+            .iter()
+            .find(|camera| {
+                camera.component == cell_3d::projection::ProjectedComponentId::Author(main)
+            })
+            .ok_or("主相机已禁用或不在当前运行场景中")?;
+        scene_view::scene_camera::authored_pose(authored, viewport)
+    } else {
+        scene_view::scene_camera::orbit_pose(observer, viewport, 0.)
+    }
+}
+
 fn runtime_plan(
     projection: &cell_3d::projection::SceneProjection,
 ) -> Result<ResolvedRenderPlan, String> {
@@ -692,7 +713,7 @@ fn runtime_plan(
         DisplayRequest::preset(DisplayPreset::RuntimeQuality, ViewPurpose::RunPreview);
     // Imported/static teaching scenes often have no authored light. Studio defaults belong only
     // to this observation view; even a Point-only authored rig retains its original lighting.
-    if projection.lights.is_empty() {
+    if projection.lights.is_empty() && projection.area_lights.is_empty() {
         request.lighting = LightingSource::StudioLights;
         request.studio_ibl = true;
     }

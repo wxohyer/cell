@@ -65,7 +65,7 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
     geometry::preflight(&parsed, &inventory, &options.limits, control)?;
     let selected = geometry::select(&parsed, options, control)?;
     let table = IdentityTable::new(&parsed, &inventory, options, ids)?;
-    // Validate selected lighting before the first output block; unsupported Spot never produces a partial graph.
+    // Validate selected lighting before the first output block; invalid light data never produces a partial graph.
     let lighting = crate::lighting::convert(&parsed, &selected, &table)?;
     let has_lights = lighting.is_some();
     let snapshot_digest = table.sidecar.snapshot_digest;

@@ -6,6 +6,7 @@ use crate::{inspector_transform::TransformDraft, scene_document_view::SceneCanva
 
 pub struct SceneInspectorWidgets {
     transform_inputs: [WidgetId; 9],
+    entity_active: WidgetId,
     transform_visible: WidgetId,
     properties_tabs: WidgetId,
     write_buttons: [WidgetId; 4],
@@ -26,6 +27,7 @@ pub struct SceneInspectorWidgetState {
     pub write_enabled: [bool; 4],
     pub import_enabled: bool,
     pub selected_name: String,
+    pub entity_active: Option<bool>,
     pub status: String,
     pub linked_scale: bool,
 }
@@ -50,6 +52,7 @@ impl SceneInspectorWidgets {
                 id("scene-scale-y")?,
                 id("scene-scale-z")?,
             ],
+            entity_active: id("scene-entity-active")?,
             properties_tabs: id("scene-properties-tabs")?,
             transform_visible: id("scene-transform-visible")?,
             write_buttons: [WidgetId::new_v4(); 4],
@@ -66,6 +69,9 @@ impl SceneInspectorWidgets {
 
     pub fn axis_for(&self, source: WidgetId) -> Option<usize> {
         self.transform_inputs.iter().position(|id| *id == source)
+    }
+    pub fn entity_active_id(&self) -> WidgetId {
+        self.entity_active
     }
 
     pub fn cancel_author_drafts(&self, ui: &mut DeclarativeUi) {
@@ -96,6 +102,13 @@ impl SceneInspectorWidgets {
     }
 
     pub fn sync(&self, ui: &mut DeclarativeUi, state: SceneInspectorWidgetState) {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.entity_active, |widget| {
+                let checkbox = widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
+                checkbox.set_checked(state.entity_active.unwrap_or(false));
+                checkbox.set_enabled(state.enabled && state.ready && !state.submitted);
+            });
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.transform_visible, |widget| {

@@ -2387,6 +2387,135 @@
       "license": "Cell-owned"
     },
     {
+      "name": "resources/light-area",
+      "category": "resources",
+      "tags": [
+        "light",
+        "area",
+        "scene"
+      ],
+      "description": "Area light rectangle and emission direction",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/light-area.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/light-area.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/light-point",
+      "category": "resources",
+      "tags": [
+        "light",
+        "point",
+        "scene"
+      ],
+      "description": "Point light origin and range",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/light-point.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/light-point.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/light-spot",
+      "category": "resources",
+      "tags": [
+        "light",
+        "spot",
+        "scene"
+      ],
+      "description": "Spot light cone",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/light-spot.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/light-spot.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/light-sun",
+      "category": "resources",
+      "tags": [
+        "light",
+        "sun",
+        "directional",
+        "scene"
+      ],
+      "description": "Directional Sun light",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/light-sun.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/light-sun.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "resources/material",
       "category": "resources",
       "tags": [

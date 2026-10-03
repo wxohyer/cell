@@ -538,9 +538,10 @@ impl StaticSceneRenderer {
         projection: &SceneProjection,
         source: &dyn SceneRenderSource,
     ) -> Result<(), StaticRenderError> {
+        let lights = super::area_lighting::render_lights(projection)?;
         self.update_draws(
             projection.draws.iter().map(RenderDraw::from),
-            &projection.lights,
+            &lights,
             source,
         )
     }
@@ -610,7 +611,7 @@ impl StaticSceneRenderer {
         require_prepared: bool,
     ) -> Result<PreparedUpdate, StaticRenderError> {
         self.preparation_work(|stats| stats.preparation_calls += 1);
-        if lights.len() > cell_3d::light::MAX_PUNCTUAL_LIGHTS {
+        if lights.len() > super::area_lighting::MAX_RENDER_LIGHTS {
             return Err(StaticRenderError::Budget("lights"));
         }
         for light in lights {

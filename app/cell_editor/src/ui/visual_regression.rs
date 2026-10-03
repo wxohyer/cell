@@ -416,6 +416,160 @@ fn scene_fixture() -> (tempfile::TempDir, CellEditor) {
 }
 
 #[test]
+#[ignore = "requires a real GPU; writes isolated Scene light/camera review artifacts under /tmp"]
+fn capture_scene_lights_camera_inspector_gpu() {
+    let (_temporary, mut app) = scene_fixture();
+    let result = app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateLightAt {
+            parent: None,
+            name: "点光源".into(),
+            light: cell_3d::light::PunctualLight::Point {
+                color_linear: [1., 0.5, 0.25],
+                intensity_candela: 100.,
+                range_meters: Some(10.),
+            },
+            transform: cell_3d::document::SceneTransform::default(),
+        },
+        "创建点光源",
+        true,
+    );
+    settle(&mut app, Some(result));
+    app.refresh_scene_ui();
+    capture_workbench_page_gpu(
+        &mut app,
+        "/tmp/cell-scene-point-light-inspector",
+        "Point Light with typed Inspector and Scene helper.",
+    );
+
+    let ids = app.editor_documents.active_scene_ids().unwrap();
+    let bounds = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.viewport, |widget| widget.bounds())
+        .unwrap();
+    let point = bounds.size() * 0.5;
+    let request = eui::UiAction::new(ids.viewport, eui::UiActionKind::ContextRequested).with_value(
+        eui::UiActionValue::Property {
+            key: "image-viewport.context".into(),
+            value: eui::widgets::UiPropertyValue::Vector2([f64::from(point.x), f64::from(point.y)]),
+        },
+    );
+    assert!(app.scene_create_action(&request));
+    capture_workbench_page_gpu(
+        &mut app,
+        "/tmp/cell-scene-light-create-menu",
+        "Scene viewport right-click Light and Camera creation menu.",
+    );
+    let light_row = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.create_menu, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<scene_editor_frontend::scene_create_menu::SceneCreateMenu>()
+                .unwrap()
+                .light_row_bounds()
+        })
+        .flatten()
+        .unwrap();
+    let mut input = input::UiInputCollector::default();
+    input.pointer_moved((light_row.min + light_row.max) * 0.5);
+    let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(frame, SIZE);
+    capture_workbench_page_gpu(
+        &mut app,
+        "/tmp/cell-scene-light-submenu",
+        "Four typed lights in the cascading Scene creation menu.",
+    );
+    app.cancel_scene_create();
+
+    let result = app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateCamera {
+            parent: None,
+            name: "相机".into(),
+            camera: cell_3d::document::SceneCamera::perspective_default(),
+            transform: cell_3d::document::SceneTransform::default(),
+        },
+        "创建相机",
+        true,
+    );
+    settle(&mut app, Some(result));
+    app.refresh_scene_ui();
+    capture_workbench_page_gpu(
+        &mut app,
+        "/tmp/cell-scene-camera-inspector",
+        "Camera with typed Inspector and Scene helper.",
+    );
+    let result = app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateLightAt {
+            parent: None,
+            name: "太阳光".into(),
+            light: cell_3d::light::PunctualLight::Directional {
+                color_linear: [1.; 3],
+                illuminance_lux: 3.,
+            },
+            transform: cell_3d::document::SceneTransform::default(),
+        },
+        "创建太阳光",
+        true,
+    );
+    settle(&mut app, Some(result));
+    app.refresh_scene_ui();
+    capture_workbench_page_gpu(
+        &mut app,
+        "/tmp/cell-scene-sun-inspector",
+        "Sun with lux and direction helper.",
+    );
+    let result = app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateLightAt {
+            parent: None,
+            name: "聚光灯".into(),
+            light: cell_3d::light::PunctualLight::Spot {
+                color_linear: [1.; 3],
+                intensity_candela: 1000.,
+                range_meters: Some(20.),
+                inner_cone_angle_rad: 15_f64.to_radians(),
+                outer_cone_angle_rad: 22.5_f64.to_radians(),
+            },
+            transform: cell_3d::document::SceneTransform::default(),
+        },
+        "创建聚光灯",
+        true,
+    );
+    settle(&mut app, Some(result));
+    app.refresh_scene_ui();
+    capture_workbench_page_gpu(
+        &mut app,
+        "/tmp/cell-scene-spot-inspector",
+        "Spot with range and full inner/outer cone angle fields.",
+    );
+    let result = app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateAreaLight {
+            parent: None,
+            name: "面光源".into(),
+            light: cell_3d::light::AreaLight {
+                color_linear: [1.; 3],
+                luminous_flux_lm: 500.,
+                width_meters: 2.,
+                height_meters: 1.,
+            },
+            transform: cell_3d::document::SceneTransform::default(),
+        },
+        "创建面光源",
+        true,
+    );
+    settle(&mut app, Some(result));
+    app.refresh_scene_ui();
+    capture_workbench_page_gpu(
+        &mut app,
+        "/tmp/cell-scene-area-inspector",
+        "Area with flux and rectangular dimensions.",
+    );
+}
+
+#[test]
 #[ignore = "requires a real GPU; writes Scene viewport review artifacts under /tmp"]
 fn capture_scene_viewport_environment_gpu() {
     pollster::block_on(async {

@@ -380,9 +380,10 @@ impl StaticSceneRenderer {
         projection: &SceneProjection,
         source: &dyn SceneRenderSource,
     ) -> Result<StreamedResourceStatus, StreamedResourceError> {
+        let lights = super::area_lighting::render_lights(projection)?;
         let prepared = self.prepare_update(
             projection.draws.iter().map(RenderDraw::from),
-            &projection.lights,
+            &lights,
             source,
             true,
         )?;

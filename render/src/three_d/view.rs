@@ -148,6 +148,7 @@ pub struct StaticSceneView {
     shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
     shading: ShadingSettings,
     pub(super) scene_lights_enabled: bool,
+    transient_lights: Option<Vec<cell_3d::projection::ProjectedLight>>,
     studio: Option<StudioEnvironment>,
     preview_light_intensity: f32,
     stats: StaticViewStats,
@@ -234,6 +235,7 @@ impl StaticSceneView {
             shadow: None,
             shading: ShadingSettings::default(),
             scene_lights_enabled: true,
+            transient_lights: None,
             studio: None,
             preview_light_intensity: 1.,
             stats: StaticViewStats::default(),
@@ -328,6 +330,25 @@ impl StaticSceneView {
     }
     pub fn set_shading(&mut self, settings: ShadingSettings) {
         self.shading = settings;
+    }
+    /// One frame's unpublished editor candidate; None restores the accepted renderer rig.
+    pub fn set_transient_lights(
+        &mut self,
+        lights: Option<Vec<cell_3d::projection::ProjectedLight>>,
+    ) -> Result<(), StaticRenderError> {
+        if let Some(lights) = &lights {
+            if lights.len() > super::area_lighting::MAX_RENDER_LIGHTS {
+                return Err(StaticRenderError::Budget("lights"));
+            }
+            for light in lights {
+                light.light.validate()?;
+                if !light.world.is_finite() {
+                    return Err(StaticRenderError::NonFinite);
+                }
+            }
+        }
+        self.transient_lights = lights;
+        Ok(())
     }
     pub fn shading(&self) -> ShadingSettings {
         self.shading
@@ -662,7 +683,7 @@ impl StaticSceneRenderer {
             camera,
             view.shading,
             if view.scene_lights_enabled {
-                &self.lights
+                view.transient_lights.as_deref().unwrap_or(&self.lights)
             } else {
                 &[]
             },
@@ -826,6 +847,7 @@ impl StaticSceneRenderer {
             None => (None, DirectionalShadowStatus::Disabled),
             Some(settings) => match super::shadow::prepare(
                 self,
+                view.transient_lights.as_deref().unwrap_or(&self.lights),
                 camera,
                 settings,
                 view.shading.mode,

@@ -15,6 +15,12 @@ use std::{
     rc::Rc,
 };
 
+fn menu_item_enabled(items: &[MenuItem], id: MenuItemId) -> bool {
+    items.iter().any(|item| {
+        (item.id == id && item.enabled) || (item.enabled && menu_item_enabled(&item.children, id))
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HierarchyKind {
     Scene,
@@ -49,6 +55,11 @@ pub enum UiControlReferenceOperation {
 pub use crate::hierarchy_intent::HierarchyPlacement;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HierarchyCommand {
+    CreatePointLight,
+    CreateSunLight,
+    CreateSpotLight,
+    CreateAreaLight,
+    CreateCamera,
     Cut,
     Copy,
     Paste,
@@ -426,10 +437,9 @@ impl HierarchyViews {
                     let context = view.context_menu_context?;
                     let key = view.context_key.clone()?;
                     let operation = *view.control_menu_items.get(id)?;
-                    view.context_menu
-                        .items()
-                        .iter()
-                        .find(|item| item.id == *id && item.enabled)?;
+                    if !menu_item_enabled(view.context_menu.items(), *id) {
+                        return None;
+                    }
                     (view.context == Some(context)).then_some((
                         context,
                         key,
@@ -457,10 +467,9 @@ impl HierarchyViews {
                     let key = view.context_key.clone()?;
                     let context = view.context_menu_context?;
                     let command = *view.context_menu_items.get(id)?;
-                    view.context_menu
-                        .items()
-                        .iter()
-                        .find(|item| item.id == *id && item.enabled)?;
+                    if !menu_item_enabled(view.context_menu.items(), *id) {
+                        return None;
+                    }
                     (view.context == Some(context)).then_some((
                         context,
                         key,
@@ -904,6 +913,47 @@ impl Hierarchy {
         self.context_menu.clear_items();
         self.context_menu_items.clear();
         self.control_menu_items.clear();
+        if self.kind == HierarchyKind::Scene {
+            let mut children = Vec::new();
+            for (label, icon, command) in [
+                (
+                    "点光源",
+                    "cell/resources/light-point",
+                    HierarchyCommand::CreatePointLight,
+                ),
+                (
+                    "太阳光",
+                    "cell/resources/light-sun",
+                    HierarchyCommand::CreateSunLight,
+                ),
+                (
+                    "聚光灯",
+                    "cell/resources/light-spot",
+                    HierarchyCommand::CreateSpotLight,
+                ),
+                (
+                    "面光源",
+                    "cell/resources/light-area",
+                    HierarchyCommand::CreateAreaLight,
+                ),
+            ] {
+                let mut item = MenuItem::new(label).with_icon_ref(eui::IconRef::from_static(icon));
+                item.enabled = self.writable;
+                self.context_menu_items.insert(item.id, command);
+                children.push(item);
+            }
+            let mut parent = MenuItem::new("添加光源")
+                .with_icon_ref(eui::IconRef::from_static("cell/resources/light"))
+                .with_children(children);
+            parent.enabled = self.writable;
+            self.context_menu.add_item(parent);
+            let mut camera = MenuItem::new("添加相机")
+                .with_icon_ref(eui::IconRef::from_static("cell/resources/camera"));
+            camera.enabled = self.writable;
+            self.context_menu_items
+                .insert(camera.id, HierarchyCommand::CreateCamera);
+            self.context_menu.add_item(camera);
+        }
         if self.kind == HierarchyKind::Ui
             && self.control_reference_target.is_some()
             && self.context_keys.len() == 1
@@ -1321,15 +1371,22 @@ impl Widget for Hierarchy {
             && pointer.button == eui::PointerButton::Secondary
             && contains(self.scroll.viewport_rect(), pointer.position)
             && let Some(context) = self.context
-            && let Some(key) = self
+        {
+            let key = self
                 .tree()
                 .key_at(self.tree_point(pointer.position))
-                .map(str::to_owned)
-        {
-            self.select_context_target(context, &key);
+                .map(str::to_owned);
+            if self.kind != HierarchyKind::Scene && key.is_none() {
+                return;
+            }
+            if let Some(key) = &key {
+                self.select_context_target(context, key);
+            }
             self.context_menu_context = Some(context);
-            self.context_keys = self.tree().selected_keys();
-            self.context_key = Some(key);
+            self.context_keys = key
+                .as_ref()
+                .map_or_else(Vec::new, |_| self.tree().selected_keys());
+            self.context_key = Some(key.unwrap_or_default());
             self.context_position = pointer.position;
             self.rebuild_context_menu(
                 self.paste_targets
@@ -1537,6 +1594,54 @@ mod tests {
             .unwrap();
         assert!(duplicate.enabled);
         assert_eq!(duplicate.label, "生成副本");
+    }
+
+    #[test]
+    fn scene_hierarchy_submenu_routes_create_to_captured_parent() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Scene);
+        open_menu(&views, &mut scene, "a");
+        let action = menu_action(&scene, HierarchyCommand::CreateSpotLight);
+        assert!(views.handle_action(&action, &scene));
+        assert!(views.take_actions().iter().any(|action| matches!(
+            action,
+            HierarchyAction::ContextCommand {
+                context: captured,
+                key,
+                command: HierarchyCommand::CreateSpotLight,
+                ..
+            } if *captured == context && key == "a"
+        )));
+    }
+    #[test]
+    fn scene_hierarchy_blank_context_creates_at_root_without_a_stale_parent() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Scene);
+        let frame = scene.update(
+            Vec2::new(240., 280.),
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: Vec2::new(80., 260.),
+                    pressed: true,
+                    ..Default::default()
+                }),
+                secondary_pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+        for action in frame.actions {
+            views.handle_action(&action, &scene);
+        }
+        let action = menu_action(&scene, HierarchyCommand::CreateCamera);
+        assert!(views.handle_action(&action, &scene));
+        assert!(views.take_actions().iter().any(|action| matches!(
+            action,
+            HierarchyAction::ContextCommand {
+                context: captured,
+                key,
+                keys,
+                command: HierarchyCommand::CreateCamera,
+                ..
+            } if *captured == context && key.is_empty() && keys.is_empty()
+        )));
     }
 
     #[test]

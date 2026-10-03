@@ -283,6 +283,775 @@ fn revision(app: &CellEditor) -> u64 {
         .value()
 }
 
+#[test]
+fn scene_context_menu_creates_one_typed_light_and_rejects_replayed_action() {
+    let mut fixture = Fixture::new("SceneContextCreate");
+    let ids = fixture.app.editor_documents.active_scene_ids().unwrap();
+    let bounds = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.viewport, |widget| widget.bounds())
+        .unwrap();
+    let point = bounds.size() * 0.5;
+    let before_revision = revision(&fixture.app);
+    let before_entities = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .entities
+        .len();
+    let request = UiAction::new(ids.viewport, UiActionKind::ContextRequested).with_value(
+        UiActionValue::Property {
+            key: "image-viewport.context".into(),
+            value: eui::widgets::UiPropertyValue::Vector2([point.x as f64, point.y as f64]),
+        },
+    );
+    assert!(fixture.app.scene_create_action(&request));
+    assert_eq!(revision(&fixture.app), before_revision);
+    let (menu_id, item_id) = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.create_menu, |widget| {
+            let menu = widget
+                .as_any()
+                .downcast_ref::<scene_editor_frontend::scene_create_menu::SceneCreateMenu>()
+                .unwrap();
+            (
+                menu.menu_id(),
+                menu.item_id(scene_editor_frontend::scene_create_menu::SceneCreateKind::Point),
+            )
+        })
+        .unwrap();
+    let select = UiAction::new(menu_id, UiActionKind::SelectionChanged).with_value(
+        UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::StableId(item_id)),
+        },
+    );
+    assert!(fixture.app.scene_create_action(&select));
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before_revision + 1);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities
+            .len(),
+        before_entities + 1
+    );
+    assert!(!fixture.app.scene_create_action(&select));
+    assert_eq!(revision(&fixture.app), before_revision + 1);
+}
+
+#[test]
+fn scene_context_menu_focus_loss_retires_old_create_action() {
+    let mut fixture = Fixture::new("SceneContextFocusLoss");
+    let ids = fixture.app.editor_documents.active_scene_ids().unwrap();
+    let position = Vec2::new(100., 100.);
+    let request = UiAction::new(ids.viewport, UiActionKind::ContextRequested).with_value(
+        UiActionValue::Property {
+            key: "image-viewport.context".into(),
+            value: eui::widgets::UiPropertyValue::Vector2([position.x as f64, position.y as f64]),
+        },
+    );
+    assert!(fixture.app.scene_create_action(&request));
+    let (menu_id, item_id) = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.create_menu, |widget| {
+            let menu = widget
+                .as_any()
+                .downcast_ref::<scene_editor_frontend::scene_create_menu::SceneCreateMenu>()
+                .unwrap();
+            (
+                menu.menu_id(),
+                menu.item_id(scene_editor_frontend::scene_create_menu::SceneCreateKind::Camera),
+            )
+        })
+        .unwrap();
+    let before = revision(&fixture.app);
+    let mut input = UiInputCollector::default();
+    input.focus_lost();
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![],
+    );
+    assert!(fixture.app.scene_create_lease.is_none());
+    let old = UiAction::new(menu_id, UiActionKind::SelectionChanged).with_value(
+        UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::StableId(item_id)),
+        },
+    );
+    assert!(!fixture.app.scene_create_action(&old));
+    assert_eq!(revision(&fixture.app), before);
+}
+
+#[test]
+fn actual_secondary_click_opens_scene_menu_and_camera_row_creates_once() {
+    let mut fixture = Fixture::new("SceneActualContextMenu");
+    let ids = fixture.app.editor_documents.active_scene_ids().unwrap();
+    let bounds = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.viewport, |widget| widget.bounds())
+        .unwrap();
+    let point = bounds.min + Vec2::new(bounds.width() * 0.7, bounds.height() * 0.7);
+    let before = revision(&fixture.app);
+    let mut input = UiInputCollector::default();
+    input.pointer_moved(point);
+    input.secondary_pressed();
+    let down = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(down, SIZE);
+    input.secondary_released();
+    let up = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(up, SIZE);
+    assert!(fixture.app.scene_create_lease.is_some());
+    let row = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.create_menu, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<scene_editor_frontend::scene_create_menu::SceneCreateMenu>()
+                .unwrap()
+                .camera_row_bounds()
+        })
+        .flatten()
+        .unwrap();
+    let target = (row.min + row.max) * 0.5;
+    input.pointer_moved(target);
+    input.primary_pressed();
+    let press = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(press, SIZE);
+    input.primary_released();
+    let release = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(release, SIZE);
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+    let entity = fixture
+        .app
+        .project_controller
+        .scene_selected_entity()
+        .unwrap();
+    assert!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities[&entity]
+            .components
+            .iter()
+            .any(|id| matches!(
+                fixture
+                    .app
+                    .project_controller
+                    .scene_snapshot()
+                    .unwrap()
+                    .scene
+                    .components[id]
+                    .kind,
+                SceneComponentKind::Camera { .. }
+            ))
+    );
+}
+
+#[test]
+fn scene_right_drag_needs_shift_to_pan_and_neither_drag_opens_menu() {
+    let mut fixture = Fixture::new("SceneShiftRightPan");
+    let ids = fixture.app.editor_documents.active_scene_ids().unwrap();
+    let bounds = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.viewport, |widget| widget.bounds())
+        .unwrap();
+    let point = bounds.min + Vec2::new(bounds.width() * 0.7, bounds.height() * 0.7);
+    let mut input = UiInputCollector::default();
+    let focus = fixture
+        .app
+        .editor_documents
+        .active_scene_observer()
+        .unwrap()
+        .focus();
+    input.pointer_moved(point);
+    input.secondary_pressed();
+    let frame = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(frame, SIZE);
+    input.pointer_moved(point + Vec2::new(65., 0.));
+    let frame = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(frame, SIZE);
+    input.secondary_released();
+    let frame = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(frame, SIZE);
+    assert_eq!(
+        fixture
+            .app
+            .editor_documents
+            .active_scene_observer()
+            .unwrap()
+            .focus(),
+        focus
+    );
+    assert!(fixture.app.scene_create_lease.is_none());
+
+    input.modifiers_changed(winit::keyboard::ModifiersState::SHIFT);
+    input.pointer_moved(point);
+    input.secondary_pressed();
+    let frame = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(frame, SIZE);
+    input.pointer_moved(point + Vec2::new(65., 0.));
+    let frame = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(frame, SIZE);
+    input.secondary_released();
+    let frame = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(frame, SIZE);
+    assert_ne!(
+        fixture
+            .app
+            .editor_documents
+            .active_scene_observer()
+            .unwrap()
+            .focus(),
+        focus
+    );
+    assert!(fixture.app.scene_create_lease.is_none());
+}
+
+#[test]
+fn scene_light_inspector_submits_one_typed_parameter_command() {
+    let mut fixture = Fixture::new("SceneLightInspector");
+    let created = fixture.app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateLightAt {
+            parent: None,
+            name: "点光源".into(),
+            light: cell_3d::light::PunctualLight::Point {
+                color_linear: [1.; 3],
+                intensity_candela: 100.,
+                range_meters: Some(10.),
+            },
+            transform: cell_3d::document::SceneTransform::default(),
+        },
+        "创建点光源",
+        true,
+    );
+    settle(&mut fixture.app, Some(created));
+    fixture.app.refresh_scene_ui();
+    queue_frame(&mut fixture.app, &Default::default(), vec![]);
+    let selected = fixture
+        .app
+        .project_controller
+        .scene_selected_entity()
+        .unwrap();
+    let component = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .entities[&selected]
+        .components
+        .iter()
+        .copied()
+        .find(|id| {
+            matches!(
+                fixture
+                    .app
+                    .project_controller
+                    .scene_snapshot()
+                    .unwrap()
+                    .scene
+                    .components[id]
+                    .kind,
+                SceneComponentKind::PointLight(_)
+            )
+        })
+        .unwrap();
+    for name in [
+        "scene-param-color-r",
+        "scene-param-color-g",
+        "scene-param-color-b",
+    ] {
+        let id = fixture
+            .app
+            .scene_ui
+            .component_control_id(component, name)
+            .unwrap();
+        let bounds = fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| widget.bounds())
+            .unwrap();
+        assert!(
+            bounds.height() >= 28.,
+            "{name} must remain usable at the Inspector width"
+        );
+    }
+    let power = fixture
+        .app
+        .scene_ui
+        .component_control_id(component, "scene-param-power")
+        .unwrap();
+    let before = revision(&fixture.app);
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![
+            UiAction::new(power, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Number(125.)),
+        ],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+    assert!(matches!(
+        &fixture.app.project_controller.scene_snapshot().unwrap().scene.components[&component].kind,
+        SceneComponentKind::PointLight(light) if light.intensity_candela == 125.
+    ));
+    let before = revision(&fixture.app);
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![
+            UiAction::new(power, UiActionKind::ValueChanged).with_value(UiActionValue::Number(-1.)),
+        ],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before);
+}
+
+#[test]
+fn light_parameter_drag_confirms_once_and_escape_blocks_held_reentry() {
+    let mut fixture = Fixture::new("SceneLightParameterDraft");
+    let created = fixture.app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateLightAt {
+            parent: None,
+            name: "点光源".into(),
+            light: cell_3d::light::PunctualLight::Point {
+                color_linear: [1.; 3],
+                intensity_candela: 100.,
+                range_meters: Some(10.),
+            },
+            transform: cell_3d::document::SceneTransform::default(),
+        },
+        "创建点光源",
+        true,
+    );
+    settle(&mut fixture.app, Some(created));
+    fixture.app.refresh_scene_ui();
+    queue_frame(&mut fixture.app, &Default::default(), vec![]);
+    let selected = fixture
+        .app
+        .project_controller
+        .scene_selected_entity()
+        .unwrap();
+    let component = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .entities[&selected]
+        .components
+        .iter()
+        .copied()
+        .find(|id| {
+            matches!(
+                fixture
+                    .app
+                    .project_controller
+                    .scene_snapshot()
+                    .unwrap()
+                    .scene
+                    .components[id]
+                    .kind,
+                SceneComponentKind::PointLight(_)
+            )
+        })
+        .unwrap();
+    let power = fixture
+        .app
+        .scene_ui
+        .component_control_id(component, "scene-param-power")
+        .unwrap();
+    let action = |value| {
+        UiAction::new(power, UiActionKind::ValueChanged).with_value(UiActionValue::Number(value))
+    };
+    let mut input = UiInputCollector::default();
+    let before = revision(&fixture.app);
+    input.primary_pressed();
+    for value in [110., 120., 125.] {
+        queue_frame(
+            &mut fixture.app,
+            &input.next_frame_with_delta(None, 0.),
+            vec![action(value)],
+        );
+        assert_eq!(revision(&fixture.app), before);
+        assert!(
+            matches!(fixture.app.editor_documents.active_scene_parameter_preview(),
+            Some(SceneComponentKind::PointLight(light)) if light.intensity_candela == value)
+        );
+    }
+    input.primary_released();
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        Vec::new(),
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+    assert!(
+        matches!(&fixture.app.project_controller.scene_snapshot().unwrap().scene.components[&component].kind,
+        SceneComponentKind::PointLight(light) if light.intensity_candela == 125.)
+    );
+
+    input.primary_pressed();
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action(140.)],
+    );
+    input.key_input(UiInputKey::Escape, true, false);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action(150.)],
+    );
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action(160.)],
+    );
+    input.primary_released();
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action(170.)],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+}
+
+#[test]
+fn scene_camera_inspector_views_and_sets_explicit_main_camera() {
+    let mut fixture = Fixture::new("SceneCameraInspector");
+    let created = fixture.app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateCamera {
+            parent: None,
+            name: "相机".into(),
+            camera: cell_3d::document::SceneCamera::perspective_default(),
+            transform: cell_3d::document::SceneTransform::default(),
+        },
+        "创建相机",
+        true,
+    );
+    settle(&mut fixture.app, Some(created));
+    fixture.app.refresh_scene_ui();
+    queue_frame(&mut fixture.app, &Default::default(), vec![]);
+    let selected = fixture
+        .app
+        .project_controller
+        .scene_selected_entity()
+        .unwrap();
+    let component = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .entities[&selected]
+        .components
+        .iter()
+        .copied()
+        .find(|id| {
+            matches!(
+                fixture
+                    .app
+                    .project_controller
+                    .scene_snapshot()
+                    .unwrap()
+                    .scene
+                    .components[id]
+                    .kind,
+                SceneComponentKind::Camera { .. }
+            )
+        })
+        .unwrap();
+    let view = fixture
+        .app
+        .scene_ui
+        .component_control_id(component, "scene-param-view-camera")
+        .unwrap();
+    let main = fixture
+        .app
+        .scene_ui
+        .component_control_id(component, "scene-param-main-camera")
+        .unwrap();
+    let before = revision(&fixture.app);
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![UiAction::new(view, UiActionKind::Activated)],
+    );
+    assert_eq!(
+        fixture.app.editor_documents.active_scene_view_camera(),
+        Some(component)
+    );
+    assert_eq!(revision(&fixture.app), before);
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![UiAction::new(main, UiActionKind::Activated)],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .main_camera,
+        Some(component)
+    );
+}
+
+#[test]
+fn inspector_light_value_and_main_camera_survive_save_close_reopen() {
+    let name = "SceneInspectorPersistence";
+    let mut fixture = Fixture::new(name);
+    let asset = fixture.app.project_controller.active_scene_asset().unwrap();
+    let created = fixture.app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateLightAt {
+            parent: None,
+            name: "点光源".into(),
+            light: cell_3d::light::PunctualLight::Point {
+                color_linear: [1.; 3],
+                intensity_candela: 100.,
+                range_meters: Some(10.),
+            },
+            transform: cell_3d::document::SceneTransform::default(),
+        },
+        "创建点光源",
+        true,
+    );
+    settle(&mut fixture.app, Some(created));
+    fixture.app.refresh_scene_ui();
+    queue_frame(&mut fixture.app, &Default::default(), vec![]);
+    let entity = fixture
+        .app
+        .project_controller
+        .scene_selected_entity()
+        .unwrap();
+    let point = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .entities[&entity]
+        .components
+        .iter()
+        .copied()
+        .find(|id| {
+            matches!(
+                fixture
+                    .app
+                    .project_controller
+                    .scene_snapshot()
+                    .unwrap()
+                    .scene
+                    .components[id]
+                    .kind,
+                SceneComponentKind::PointLight(_)
+            )
+        })
+        .unwrap();
+    let field = fixture
+        .app
+        .scene_ui
+        .component_control_id(point, "scene-param-power")
+        .unwrap();
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![
+            UiAction::new(field, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Number(345.)),
+        ],
+    );
+    settle(&mut fixture.app, None);
+    let created = fixture.app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateCamera {
+            parent: None,
+            name: "相机".into(),
+            camera: cell_3d::document::SceneCamera::perspective_default(),
+            transform: cell_3d::document::SceneTransform::default(),
+        },
+        "创建相机",
+        true,
+    );
+    settle(&mut fixture.app, Some(created));
+    fixture.app.refresh_scene_ui();
+    queue_frame(&mut fixture.app, &Default::default(), vec![]);
+    let entity = fixture
+        .app
+        .project_controller
+        .scene_selected_entity()
+        .unwrap();
+    let camera = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .entities[&entity]
+        .components
+        .iter()
+        .copied()
+        .find(|id| {
+            matches!(
+                fixture
+                    .app
+                    .project_controller
+                    .scene_snapshot()
+                    .unwrap()
+                    .scene
+                    .components[id]
+                    .kind,
+                SceneComponentKind::Camera { .. }
+            )
+        })
+        .unwrap();
+    let button = fixture
+        .app
+        .scene_ui
+        .component_control_id(camera, "scene-param-main-camera")
+        .unwrap();
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![UiAction::new(button, UiActionKind::Activated)],
+    );
+    settle(&mut fixture.app, None);
+    let expected = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .clone();
+    let saved = fixture.app.project_controller.scene_save();
+    settle(&mut fixture.app, Some(saved));
+    let closed = fixture.app.project_controller.close_project();
+    settle(&mut fixture.app, Some(closed));
+    let reopened = fixture
+        .app
+        .project_controller
+        .open_project_path_with_access(
+            &fixture._temporary.path().join(format!("{name}.cell")),
+            "Inspector重开验收",
+            cell_project::ProjectAccessMode::Writable,
+        );
+    settle(&mut fixture.app, Some(reopened));
+    let opened = fixture.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: asset.to_string(),
+        },
+    );
+    settle(&mut fixture.app, Some(opened));
+    let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
+    assert_eq!(snapshot.scene, expected);
+    assert_eq!(snapshot.scene.main_camera, Some(camera));
+    assert!(matches!(&snapshot.scene.components[&point].kind,
+        SceneComponentKind::PointLight(light) if light.intensity_candela==345.));
+}
+
+#[test]
+fn scene_entity_active_checkbox_is_one_reversible_project_command() {
+    let mut fixture = Fixture::new("SceneActiveInspector");
+    let checkbox = fixture
+        .app
+        .declarative
+        .output()
+        .id("scene-entity-active")
+        .unwrap();
+    let before = revision(&fixture.app);
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![
+            UiAction::new(checkbox, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Bool(false)),
+        ],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+    assert!(
+        !fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities[&fixture.first]
+            .active
+    );
+    undo(&mut fixture.app);
+    assert!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities[&fixture.first]
+            .active
+    );
+}
+
 #[cfg(feature = "memory-authoring-test")]
 #[test]
 fn gui_scene_coordinate_uses_session_acceptance_before_save() {

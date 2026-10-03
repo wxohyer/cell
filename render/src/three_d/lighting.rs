@@ -1,9 +1,6 @@
 use super::{StaticCamera, StaticRenderError};
 use bytemuck::{Pod, Zeroable};
-use cell_3d::{
-    light::{MAX_PUNCTUAL_LIGHTS, PunctualLight},
-    projection::ProjectedLight,
-};
+use cell_3d::{light::PunctualLight, projection::ProjectedLight};
 use math::core::{Mat4, Vec4};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,6 +32,7 @@ pub(super) struct LightUniform {
     position_kind: [f32; 4],
     direction_range: [f32; 4],
     color_intensity: [f32; 4],
+    cone: [f32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -45,7 +43,7 @@ pub(super) struct CameraUniform {
     forward: [f32; 4],
     settings: [f32; 4],
     studio: [f32; 4],
-    lights: [LightUniform; MAX_PUNCTUAL_LIGHTS],
+    lights: [LightUniform; super::area_lighting::MAX_RENDER_LIGHTS],
 }
 pub(super) const CAMERA_BYTES: u64 = std::mem::size_of::<CameraUniform>() as u64;
 pub(super) fn camera_uniform(
@@ -58,7 +56,7 @@ pub(super) fn camera_uniform(
     if !settings.exposure.is_finite()
         || settings.exposure <= 0.
         || settings.exposure > 1e6
-        || lights.len() > MAX_PUNCTUAL_LIGHTS
+        || lights.len() > super::area_lighting::MAX_RENDER_LIGHTS
     {
         return Err(StaticRenderError::NonFinite);
     }
@@ -113,7 +111,7 @@ pub(super) fn camera_uniform(
             },
         ],
         studio: studio.map_or([0.; 4], super::StudioEnvironment::uniform),
-        lights: [LightUniform::zeroed(); MAX_PUNCTUAL_LIGHTS],
+        lights: [LightUniform::zeroed(); super::area_lighting::MAX_RENDER_LIGHTS],
     };
     if settings.mode == ShadingMode::MaterialPreview {
         result.settings[2] = 2.;
@@ -121,11 +119,13 @@ pub(super) fn camera_uniform(
             position_kind: [0.; 4],
             direction_range: [-0.4364358, -0.8728716, -0.2182179, 0.],
             color_intensity: [1., 0.95, 0.9, 3.],
+            cone: [0.; 4],
         };
         result.lights[1] = LightUniform {
             position_kind: [0.; 4],
             direction_range: [0.7071068, -0.2828427, 0.6480741, 0.],
             color_intensity: [0.65, 0.78, 1., 1.],
+            cone: [0.; 4],
         };
         result.lights[0].color_intensity[3] *= preview_light_intensity;
         result.lights[1].color_intensity[3] *= preview_light_intensity;
@@ -133,11 +133,6 @@ pub(super) fn camera_uniform(
         result.settings[2] = lights.len() as f32;
         for (out, projected) in result.lights.iter_mut().zip(lights) {
             projected.light.validate()?;
-            if matches!(projected.light, PunctualLight::Spot { .. }) {
-                return Err(StaticRenderError::Unsupported(
-                    "Spot lighting requires the Scene-light render pass",
-                ));
-            }
             let color = projected.light.color();
             out.color_intensity = [
                 color[0] as f32,
@@ -157,20 +152,40 @@ pub(super) fn camera_uniform(
                 (direction[2] / length) as f32,
                 0.,
             ];
-            if let PunctualLight::Point { range_meters, .. } = projected.light {
+            if let PunctualLight::Point { range_meters, .. }
+            | PunctualLight::Spot { range_meters, .. } = projected.light
+            {
                 out.position_kind = [
                     (position[0] - camera.origin[0]) as f32,
                     (position[1] - camera.origin[1]) as f32,
                     (position[2] - camera.origin[2]) as f32,
-                    1.,
+                    if matches!(projected.light, PunctualLight::Spot { .. }) {
+                        2.
+                    } else {
+                        1.
+                    },
                 ];
                 out.direction_range[3] = range_meters.unwrap_or(0.) as f32;
+            }
+            if let PunctualLight::Spot {
+                inner_cone_angle_rad,
+                outer_cone_angle_rad,
+                ..
+            } = projected.light
+            {
+                out.cone = [
+                    inner_cone_angle_rad.cos() as f32,
+                    outer_cone_angle_rad.cos() as f32,
+                    0.,
+                    0.,
+                ];
             }
             if !out
                 .position_kind
                 .iter()
                 .chain(out.direction_range.iter())
                 .chain(out.color_intensity.iter())
+                .chain(out.cone.iter())
                 .all(|v| v.is_finite())
             {
                 return Err(StaticRenderError::NonFinite);

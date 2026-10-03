@@ -1122,6 +1122,102 @@ impl EditorDocuments {
             _ => None,
         }
     }
+    /// Resolve a disposable world placement through the active Scene camera.
+    pub fn active_scene_creation_transform(
+        &self,
+        ui: &DeclarativeUi,
+        point: Vec2,
+    ) -> Result<cell_3d::document::SceneTransform, String> {
+        let record = self
+            .records
+            .get(self.active.as_ref().ok_or("没有活动场景")?)
+            .ok_or("活动场景已关闭")?;
+        let Surface::Scene(view) = &record.surface else {
+            return Err("活动文档不是场景".into());
+        };
+        if record.spatial_logic_active() {
+            return Err("场景视图未激活".into());
+        }
+        let size = ui
+            .runtime()
+            .scene()
+            .with_widget(view.ids.viewport, |widget| widget.bounds().size())
+            .ok_or("场景视口已改变")?;
+        if point.x < 0.0 || point.y < 0.0 || point.x > size.x || point.y > size.y {
+            return Err("创建位置不在场景视口内".into());
+        }
+        view.preview.creation_transform(size, point)
+    }
+    pub fn view_from_scene_camera(
+        &mut self,
+        component: cell_3d::document::SceneComponentId,
+    ) -> bool {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return false;
+        };
+        if record.spatial_logic_active() {
+            return false;
+        }
+        let Surface::Scene(view) = &mut record.surface else {
+            return false;
+        };
+        view.preview.view_from_camera(component);
+        true
+    }
+    pub fn set_scene_parameter_preview(
+        &mut self,
+        candidate: Option<scene_editor_frontend::scene_preview::ParameterPreview>,
+    ) -> bool {
+        if let Some(candidate) = candidate {
+            let Some(record) = self
+                .active
+                .as_ref()
+                .and_then(|key| self.records.get_mut(key))
+            else {
+                return false;
+            };
+            if self.project != Some(candidate.project)
+                || record.asset != candidate.asset
+                || record.spatial_logic_active()
+            {
+                return false;
+            }
+            let Surface::Scene(view) = &mut record.surface else {
+                return false;
+            };
+            view.preview.set_parameter_preview(Some(candidate));
+            true
+        } else {
+            for record in self.records.values_mut() {
+                if let Surface::Scene(view) = &mut record.surface {
+                    view.preview.set_parameter_preview(None);
+                }
+            }
+            true
+        }
+    }
+    #[cfg(test)]
+    pub fn active_scene_parameter_preview(&self) -> Option<cell_3d::document::SceneComponentKind> {
+        let record = self.active.as_ref().and_then(|key| self.records.get(key))?;
+        let Surface::Scene(view) = &record.surface else {
+            return None;
+        };
+        view.preview
+            .parameter_preview()
+            .map(|preview| preview.kind.clone())
+    }
+    #[cfg(test)]
+    pub fn active_scene_view_camera(&self) -> Option<cell_3d::document::SceneComponentId> {
+        let record = self.active.as_ref().and_then(|key| self.records.get(key))?;
+        let Surface::Scene(view) = &record.surface else {
+            return None;
+        };
+        view.preview.observing_camera()
+    }
     #[cfg(test)]
     pub fn active_scene_viewport(&self) -> Option<WidgetId> {
         self.active_scene_ids().map(|ids| ids.viewport)
@@ -1721,11 +1817,18 @@ impl EditorDocuments {
                         .with_widget(ids.viewport, |w| w.bounds().size())
                         .unwrap_or(Vec2::splat(1.));
                     let result = match action.intent() {
-                        ViewportIntent::Orbit(delta) => preview.orbit.rotate(delta),
+                        ViewportIntent::Orbit(delta) => {
+                            preview.stop_camera_view();
+                            preview.orbit.rotate(delta)
+                        }
                         ViewportIntent::Pan(delta) => {
+                            preview.stop_camera_view();
                             preview.orbit.pan_inertial(delta, size, 1. / 60.)
                         }
-                        ViewportIntent::Zoom(delta) => preview.orbit.zoom(delta.y),
+                        ViewportIntent::Zoom(delta) => {
+                            preview.stop_camera_view();
+                            preview.orbit.zoom(delta.y)
+                        }
                         _ => Ok(()),
                     };
                     if matches!(action.intent(), ViewportIntent::Pan(_)) {
@@ -1784,6 +1887,11 @@ impl EditorDocuments {
                 .scene()
                 .with_widget(ids.viewport, |widget| widget.bounds().size())
                 .unwrap_or(Vec2::splat(1.));
+            match preview.pick_helper(size, point) {
+                Ok(Some(entity)) => return Some(Ok(Some(entity))),
+                Err(error) => return Some(Err(error)),
+                Ok(None) => {}
+            }
             let result = match preview.pick(snapshot, size, point) {
                 Ok(result) => result,
                 Err(error) => return Some(Err(error)),

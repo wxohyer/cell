@@ -183,6 +183,14 @@ impl CellEditor {
             return Err("上一轮运行资源正在结束，请稍后重试".into());
         }
         let source = self.project_controller.scene_execution_source()?;
+        if source.scene.schema_version >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
+            let main = source.scene.main_camera.ok_or("请先设置主相机")?;
+            if !source.projection.cameras.iter().any(|camera| {
+                camera.component == cell_3d::projection::ProjectedComponentId::Author(main)
+            }) {
+                return Err("主相机已禁用或不在当前场景中".into());
+            }
+        }
         let observer = self
             .editor_documents
             .active_scene_observer()
@@ -519,6 +527,89 @@ impl CellEditor {
 mod tests {
     use super::*;
     #[cfg(not(target_arch = "wasm32"))]
+    fn install_main_camera(app: &mut CellEditor) {
+        use std::time::{Duration, Instant};
+        fn apply(app: &mut CellEditor, initial: ProjectControllerOutcome) {
+            assert!(initial.error_code.is_none(), "{initial:?}");
+            app.apply_project_outcome(initial);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while app.project_controller.has_pending_operation() {
+                if let Some(outcome) = app.project_controller.poll_async() {
+                    assert!(outcome.error_code.is_none(), "{outcome:?}");
+                    app.apply_project_outcome(outcome);
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "main camera fixture did not settle"
+                );
+                std::thread::yield_now();
+            }
+        }
+        let created = app.project_controller.scene_submit_edit(
+            scene_editor::SceneEditRequest::CreateCamera {
+                parent: None,
+                name: "主相机".into(),
+                camera: cell_3d::document::SceneCamera::perspective_default(),
+                transform: cell_3d::document::SceneTransform::default(),
+            },
+            "创建主相机",
+            true,
+        );
+        apply(app, created);
+        let entity = app.project_controller.scene_selected_entity().unwrap();
+        let camera = app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities[&entity]
+            .components
+            .iter()
+            .copied()
+            .find(|id| {
+                matches!(
+                    app.project_controller
+                        .scene_snapshot()
+                        .unwrap()
+                        .scene
+                        .components[id]
+                        .kind,
+                    cell_3d::document::SceneComponentKind::Camera { .. }
+                )
+            })
+            .unwrap();
+        let selected = app.project_controller.scene_submit_edit(
+            scene_editor::SceneEditRequest::SetMainCamera {
+                camera: Some(camera),
+            },
+            "设置主相机",
+            false,
+        );
+        apply(app, selected);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn new_scene_run_requires_explicit_main_camera_before_suspending_editor() {
+        let (_temporary, mut app, _) = super::super::blueprint_tests::fixture();
+        let asset = super::super::blueprint_tests::create_asset(
+            &mut app,
+            crate::project_controller::ProjectAssetTemplate::Scene,
+        );
+        super::super::blueprint_tests::open(&mut app, asset);
+        let before = app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .clone();
+        assert_eq!(app.start_scene_run(), Err("请先设置主相机".into()));
+        assert!(!app.scene_run.active());
+        assert_eq!(
+            app.project_controller.scene_snapshot().unwrap().scene,
+            before
+        );
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn scene_preview_completion_wakes_host_and_finishes_without_advancing_window_frames() {
         use std::sync::{
@@ -569,6 +660,7 @@ mod tests {
         let project = app.project_controller.current_project_id().unwrap();
         let opened = app.project_controller.open_document(project, asset);
         settle_without_frames(&mut app, opened);
+        install_main_camera(&mut app);
         let imported = app.project_controller.handle(
             "project",
             ProjectExplorerAction::ImportFiles {
@@ -699,6 +791,7 @@ mod tests {
         let project = app.project_controller.current_project_id().unwrap();
         let outcome = app.project_controller.open_document(project, scene);
         settle(&mut app, outcome);
+        install_main_camera(&mut app);
         let outcome = app.project_controller.handle(
             "project",
             ProjectExplorerAction::ImportFiles {
@@ -824,6 +917,7 @@ mod tests {
             crate::project_controller::ProjectAssetTemplate::Scene,
         );
         super::super::blueprint_tests::open(&mut app, asset);
+        install_main_camera(&mut app);
         app.with_workbench_mut(|w| w.set_title_bar_menu(None));
         app.start_scene_run().unwrap();
         let body = app.scene_run.body.unwrap();
@@ -943,6 +1037,7 @@ mod tests {
             crate::project_controller::ProjectAssetTemplate::Scene,
         );
         super::super::blueprint_tests::open(&mut app, asset);
+        install_main_camera(&mut app);
         app.start_scene_run().unwrap();
         let identity = app.scene_run.titlebar_source.clone().unwrap();
         assert_eq!(

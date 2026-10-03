@@ -140,18 +140,6 @@ impl AssetDocument {
         if self.schema_version != self.data.version() || self.schema_id != self.data.schema() {
             return Err(AssetError::Unsupported);
         }
-        if let AssetData::Model(model) = &self.data
-            && model.lighting.as_ref().is_some_and(|lighting| {
-                lighting
-                    .lights
-                    .iter()
-                    .any(|light| matches!(light.light, crate::light::PunctualLight::Spot { .. }))
-            })
-        {
-            // Model v2/v3 cannot describe Spot to older readers. Model v4 and
-            // its renderer/import contract are introduced together in M4.
-            return Err(AssetError::Unsupported);
-        }
         match &self.data {
             AssetData::Model(v) => v.validate(),
             AssetData::Material(v) => v.validate(),
@@ -330,6 +318,15 @@ impl AssetDocument {
 impl AssetData {
     fn version(&self) -> u32 {
         match self {
+            Self::Model(model)
+                if model.lighting.as_ref().is_some_and(|lighting| {
+                    lighting.lights.iter().any(|light| {
+                        matches!(light.light, crate::light::PunctualLight::Spot { .. })
+                    })
+                }) =>
+            {
+                4
+            }
             Self::Model(model) if model.skinning.is_some() => 3,
             Self::Model(model) if model.lighting.is_some() => 2,
             Self::Animation(_) => 1,

@@ -1,5 +1,6 @@
               <Tab key="scene" title="场景属性"><ScrollView padding="0" horizontal-scroll="false"><Frame class="ce-side-page"><VBox class="ce-side-content ce-scene-inspector-content">
                 <Label class="ce-primary-structure-title" bind="scene.selected-name"/>
+                <Checkbox id="scene-entity-active" text="启用实体"/>
                 <Visibility id="scene-transform-visible" state="collapsed" slot-cross-align="stretch"><Collapse id="scene-transform-group" class="ce-transform-group" bordered="false" size="medium">
                   <CollapseItem key="transform" label="Transform" icon-ref="cell/editor/axis" expanded="true">
                     <HeaderExtra start="160" end="8"><SizeBox height="28" padding="0"><AnchorPanel>

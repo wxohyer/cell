@@ -178,6 +178,11 @@ pub struct SceneProjection {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProjectedLightId {
     Author(ProjectedComponentId),
+    /// Renderer-only deterministic quadrature point; never a second author component.
+    AreaSample {
+        component: ProjectedComponentId,
+        index: u8,
+    },
     Model {
         component: ProjectedComponentId,
         model: ResourceVersion,

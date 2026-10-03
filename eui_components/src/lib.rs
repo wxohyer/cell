@@ -44,7 +44,8 @@ pub use floating_tool_panel::{
     FloatingToolPanelState,
 };
 pub use image_viewport::{
-    ImageViewport, ImageViewportAction, ImageViewportGestureAction, ViewportIntent,
+    ImageViewport, ImageViewportAction, ImageViewportGestureAction, ImageViewportSecondaryPolicy,
+    ViewportIntent,
 };
 pub use inspector_alignment::{
     AlignmentAxis, AlignmentChoice, AlignmentStrip, AlignmentStripWidget,

@@ -2063,6 +2063,15 @@ fn append_prefab_projection(
     instance: PrefabInstanceId,
 ) -> Result<()> {
     use cell_3d::projection::*;
+    if output.lights.len()
+        + output.area_lights.len()
+        + source.lights.len()
+        + source.area_lights.len()
+        > cell_3d::light::MAX_PUNCTUAL_LIGHTS
+        || output.area_lights.len() + source.area_lights.len() > cell_3d::light::MAX_AREA_LIGHTS
+    {
+        return Err(RuntimeSceneHostError::Budget);
+    }
     let entity = |id| match id {
         ProjectedEntityId::Author(entity) => Ok(ProjectedEntityId::Prefab { instance, entity }),
         _ => Err(RuntimeSceneHostError::Unsupported),
@@ -2096,6 +2105,13 @@ fn append_prefab_projection(
         let mut light = light.clone();
         light.id = match light.id {
             ProjectedLightId::Author(id) => ProjectedLightId::Author(component(id)?),
+            ProjectedLightId::AreaSample {
+                component: id,
+                index,
+            } => ProjectedLightId::AreaSample {
+                component: component(id)?,
+                index,
+            },
             ProjectedLightId::Model {
                 component: id,
                 model,
@@ -2109,6 +2125,18 @@ fn append_prefab_projection(
             },
         };
         output.lights.push(light);
+    }
+    for area in &source.area_lights {
+        let mut area = area.clone();
+        area.entity = entity(area.entity)?;
+        area.component = component(area.component)?;
+        output.area_lights.push(area);
+    }
+    for camera in &source.cameras {
+        let mut camera = camera.clone();
+        camera.entity = entity(camera.entity)?;
+        camera.component = component(camera.component)?;
+        output.cameras.push(camera);
     }
     output.bounds = match (output.bounds, source.bounds) {
         (None, other) => other,

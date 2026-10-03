@@ -1824,8 +1824,8 @@ mod material_bindings_gpu {
                 view_stats.instance_upload_bytes,
                 view_stats.camera_upload_bytes
             ),
-            // Includes the inverse camera and explicit studio settings used by all view layouts.
-            (224, 1728)
+            // Includes the inverse camera, studio settings and 96 bounded light slots.
+            (224, 6336)
         );
         let message = format!(
             "D2i4_MATERIAL_METRICS {{\"phase\":\"{phase}\",\"model_revision\":\"{}\",\"has_previous\":{},\"draws\":{},\"geometries\":{},\"materials\":{},\"textures\":{},\"geometry_bytes\":{},\"geometry_upload_bytes\":{},\"texture_upload_bytes\":{},\"material_upload_bytes\":{},\"source_block_reads\":{block_reads},\"draw_calls\":{},\"instances\":{},\"triangles\":{},\"instance_upload_bytes\":{},\"camera_upload_bytes\":{},\"left_rgba\":{:?},\"right_rgba\":{:?},\"left_changed_pixels\":{},\"right_changed_pixels\":{}}}",

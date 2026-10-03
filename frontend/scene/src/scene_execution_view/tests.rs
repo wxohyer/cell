@@ -11,6 +11,54 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[test]
+fn runtime_camera_uses_explicit_author_component_and_rejects_missing_main() {
+    let mut ids = SystemIdGenerator;
+    let mut scene = SceneDocument::new_light_camera("camera");
+    let entity = scene.create_entity(&mut ids, None, "Main").unwrap();
+    let component = scene
+        .add_component(
+            &mut ids,
+            entity,
+            SceneCamera::perspective_default().into_component(),
+        )
+        .unwrap();
+    let projection = SceneProjection {
+        cameras: vec![ProjectedCamera {
+            component: ProjectedComponentId::Author(component),
+            entity: ProjectedEntityId::Author(entity),
+            projection: cell_3d::document::CameraProjection::Perspective,
+            field_of_view: 60.,
+            orthographic_height: 10.,
+            near: 0.1,
+            far: 100.,
+            world: math::core::Affine3d::IDENTITY,
+        }],
+        ..Default::default()
+    };
+    let viewport = Vec2::new(200., 100.);
+    assert_eq!(
+        runtime_camera(&scene, &projection, OrbitCamera::default(), viewport),
+        Err("请先设置主相机".into())
+    );
+    scene.set_main_camera(Some(component)).unwrap();
+    let authored = runtime_camera(&scene, &projection, OrbitCamera::default(), viewport).unwrap();
+    let observer = OrbitCamera::default().camera(viewport).unwrap();
+    assert_ne!(authored.scene.view_projection, observer.view_projection);
+    assert_eq!(authored.scene.origin, [0.; 3]);
+    assert_eq!(authored.eye, [0.; 3]);
+    assert_eq!(authored.up, [0., 1., 0.]);
+    assert_eq!(
+        runtime_camera(
+            &scene,
+            &SceneProjection::default(),
+            OrbitCamera::default(),
+            viewport
+        ),
+        Err("主相机已禁用或不在当前运行场景中".into())
+    );
+}
+
 struct Fixture {
     snapshot: SceneResourceSnapshot,
     animator: Option<SceneComponentId>,
@@ -1120,6 +1168,20 @@ fn missing_lights_get_explicit_preview_defaults_but_authored_lights_are_preserve
         assert!(!plan.actual.studio_ibl);
         assert_eq!(projection, before);
     }
+    let mut area_only = SceneProjection::default();
+    area_only.area_lights.push(ProjectedAreaLight {
+        component: ProjectedComponentId::Author(f.animator.unwrap()),
+        entity: ProjectedEntityId::Author(SystemIdGenerator.generate()),
+        light: cell_3d::light::AreaLight {
+            color_linear: [1.; 3],
+            luminous_flux_lm: 500.,
+            width_meters: 2.,
+            height_meters: 1.,
+        },
+        world: math::core::Affine3d::IDENTITY,
+    });
+    let plan = runtime_plan(&area_only).unwrap();
+    assert_eq!(plan.actual.lighting, LightingSource::Scene);
 }
 
 /// Simulate the Host boundary: every producer sees one allowance, then exactly one device pump.

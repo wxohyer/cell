@@ -47,10 +47,14 @@ mod project_settings;
 mod run_messages;
 #[path = "ui/run_targets.rs"]
 mod run_targets;
+#[path = "ui/scene_create.rs"]
+mod scene_create;
 #[path = "ui/scene_display_panel.rs"]
 mod scene_display_panel;
 #[path = "ui/scene_logic.rs"]
 mod scene_logic;
+#[path = "ui/scene_parameters.rs"]
+mod scene_parameters;
 #[path = "ui/scene_run.rs"]
 mod scene_run;
 #[path = "ui/shared_event_navigation.rs"]
@@ -189,6 +193,9 @@ pub struct CellEditor {
     project_controller: ProjectController,
     scene_ui: crate::scene_ui::SceneUi,
     scene_run: scene_run::SceneRunUi,
+    scene_create_lease: Option<scene_create::Lease>,
+    scene_parameter_draft: Option<scene_parameters::Draft>,
+    scene_parameter_blocked: bool,
     application_run_ui: crate::application_run_control::ApplicationRunUi,
     project_settings: project_settings::ProjectSettingsUi,
     debugger_ui: debugger::DebuggerUi,
@@ -500,6 +507,9 @@ impl CellEditor {
             automation_lifecycle: Default::default(),
             scene_ui,
             scene_run: Default::default(),
+            scene_create_lease: None,
+            scene_parameter_draft: None,
+            scene_parameter_blocked: false,
             application_run_ui: Default::default(),
             project_settings: Default::default(),
             debugger_ui: Default::default(),
@@ -3333,6 +3343,7 @@ impl EuiApplication for CellEditor {
             }
         }
         if input.cancel_requested() || input.window_focused() == Some(false) {
+            self.cancel_scene_create();
             self.cancel_ui_resource_author_draft();
             self.blueprint_palette.cancel();
             self.editor_documents.cancel_scene_gestures();
@@ -3621,6 +3632,8 @@ impl EuiApplication for CellEditor {
         if let Some(output) = self.scene_run_frame(&frame, size) {
             return output;
         }
+        self.retire_scene_create_if_stale();
+        self.retire_scene_parameter_if_stale();
         self.ui_inspector_rows
             .begin_action_batch(&self.author_views);
         let mut changed = self.declarative.capture_bindings(&frame);
@@ -3895,6 +3908,41 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
+            if let Some((version, entity, active)) = self.scene_ui.entity_active_action(action) {
+                let valid = self
+                    .project_controller
+                    .scene_snapshot()
+                    .is_some_and(|snapshot| {
+                        (
+                            snapshot.project,
+                            snapshot.scene_asset,
+                            snapshot.project_revision,
+                            snapshot.author_revision,
+                        ) == version
+                            && snapshot.scene.entities.contains_key(&entity)
+                    })
+                    && self.project_controller.scene_selected_entity() == Some(entity)
+                    && self.project_controller.scene_edit_ready()
+                    && self.project_controller.can_modify_project();
+                if valid {
+                    let outcome = self.project_controller.scene_submit_edit(
+                        scene_editor::SceneEditRequest::SetEntityActive { entity, active },
+                        "设置实体启用状态",
+                        false,
+                    );
+                    self.apply_project_outcome(outcome);
+                } else {
+                    self.apply_project_outcome(crate::scene_ui::status(
+                        "实体状态已改变，请重新操作",
+                    ));
+                }
+                changed = true;
+                continue;
+            }
+            if self.scene_parameter_action(action) {
+                changed = true;
+                continue;
+            }
             if let Some(result) = self
                 .scene_ui
                 .material_action(action, &mut self.project_controller)
@@ -3930,6 +3978,10 @@ impl EuiApplication for CellEditor {
                 if let Err(error) = result {
                     self.apply_project_outcome(crate::scene_ui::status(error));
                 }
+                changed = true;
+                continue;
+            }
+            if self.scene_create_action(action) {
                 changed = true;
                 continue;
             }
@@ -4160,6 +4212,9 @@ impl EuiApplication for CellEditor {
         if let Some(result) = self.scene_ui.finish_transform(&mut self.project_controller) {
             self.inspector_owner = InspectorOwner::Editor;
             self.apply_project_outcome(result);
+            changed = true;
+        }
+        if self.finish_scene_parameters() {
             changed = true;
         }
         changed |= self.process_basic_edits();

@@ -20,7 +20,17 @@ const GESTURE_HOVER: &str = "image-viewport.gesture.hover";
 const GESTURE_PRIMARY: &str = "image-viewport.gesture.primary";
 const GESTURE_SECONDARY: &str = "image-viewport.gesture.secondary";
 const GESTURE_CANCEL: &str = "image-viewport.gesture.cancel";
+const CONTEXT: &str = "image-viewport.context";
 const DRAG_SLOP_SQUARED: f32 = 16.0;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ImageViewportSecondaryPolicy {
+    /// Existing viewports continue to pan with an ordinary secondary drag.
+    #[default]
+    Pan,
+    /// Scene authoring: secondary click requests a menu; Shift + secondary drag pans.
+    ContextMenuShiftPan,
+}
 
 /// Input intent for a host-controlled image viewport.
 ///
@@ -212,6 +222,8 @@ struct Press {
     last: Vec2,
     dragging: bool,
     emit_gestures: bool,
+    secondary_pan: bool,
+    secondary_context: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -242,6 +254,7 @@ pub struct ImageViewport {
     image: ExternalImage,
     press: Option<Press>,
     emit_gestures: bool,
+    secondary_policy: ImageViewportSecondaryPolicy,
 }
 
 impl ImageViewport {
@@ -250,6 +263,7 @@ impl ImageViewport {
             image: ExternalImage::new(image_id),
             press: None,
             emit_gestures: false,
+            secondary_policy: ImageViewportSecondaryPolicy::Pan,
         }
     }
     pub fn image_id(&self) -> ExternalImageId {
@@ -270,6 +284,36 @@ impl ImageViewport {
     /// retains its original setting so its Begin is always paired with End or Cancel.
     pub fn set_emit_gestures(&mut self, emit: bool) {
         self.emit_gestures = emit;
+    }
+
+    /// Applies to the next press. The current press retains its captured mode.
+    pub fn set_secondary_policy(&mut self, policy: ImageViewportSecondaryPolicy) {
+        self.secondary_policy = policy;
+    }
+
+    pub fn context_position_from_ui(action: &UiAction, viewport: WidgetId) -> Option<Vec2> {
+        if action.source != viewport || action.kind != UiActionKind::ContextRequested {
+            return None;
+        }
+        let UiActionValue::Property {
+            key,
+            value: UiPropertyValue::Vector2(value),
+        } = &action.value
+        else {
+            return None;
+        };
+        let position = Vec2::new(value[0] as f32, value[1] as f32);
+        (key == CONTEXT && finite(position)).then_some(position)
+    }
+
+    fn emit_context(&self, ctx: &mut EventContext<'_>, position: Vec2) {
+        ctx.emit_action_value(
+            UiActionKind::ContextRequested,
+            UiActionValue::Property {
+                key: CONTEXT.into(),
+                value: UiPropertyValue::Vector2([f64::from(position.x), f64::from(position.y)]),
+            },
+        );
     }
 
     fn emit_gesture(&self, ctx: &mut EventContext<'_>, action: ImageViewportGestureAction) {
@@ -309,7 +353,10 @@ impl ImageViewport {
         let action = if press.dragging && delta != Vec2::ZERO {
             Some(match press.button {
                 PointerButton::Primary => ImageViewportAction::PrimaryDrag(delta),
-                PointerButton::Secondary => ImageViewportAction::SecondaryDrag(delta),
+                PointerButton::Secondary if press.secondary_pan => {
+                    ImageViewportAction::SecondaryDrag(delta)
+                }
+                PointerButton::Secondary => return,
             })
         } else {
             None
@@ -417,6 +464,13 @@ impl Widget for ImageViewport {
                                 last: pointer.position,
                                 dragging: false,
                                 emit_gestures: self.emit_gestures,
+                                secondary_pan: pointer.button == PointerButton::Secondary
+                                    && (self.secondary_policy == ImageViewportSecondaryPolicy::Pan
+                                        || pointer.modifiers.shift),
+                                secondary_context: pointer.button == PointerButton::Secondary
+                                    && self.secondary_policy
+                                        == ImageViewportSecondaryPolicy::ContextMenuShiftPan
+                                    && !pointer.modifiers.shift,
                             });
                             if self.emit_gestures {
                                 self.emit_gesture(
@@ -472,6 +526,11 @@ impl Widget for ImageViewport {
                                 ctx,
                                 press.selection.action(pointer.position - self.bounds().min),
                             );
+                        } else if press.secondary_context
+                            && !press.dragging
+                            && rect_contains(self.bounds(), pointer.position)
+                        {
+                            self.emit_context(ctx, press.origin - self.bounds().min);
                         }
                         ctx.stop_propagation();
                     }
@@ -928,6 +987,97 @@ mod tests {
                     .press
                     .is_none())
                 .unwrap()
+        );
+    }
+
+    #[test]
+    fn scene_secondary_click_requests_context_and_latched_shift_drag_only_pans() {
+        let (mut scene, id) = scene();
+        scene.with_widget_mut(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<ImageViewport>()
+                .unwrap()
+                .set_secondary_policy(ImageViewportSecondaryPolicy::ContextMenuShiftPan);
+        });
+
+        let start = Vec2::new(20., 20.);
+        let mut down = pointer(start, false, false);
+        down.secondary_pointer_pressed = true;
+        assert!(actions(&mut scene, id, down).is_empty());
+        let mut up = pointer(start, false, false);
+        up.secondary_pointer_released = true;
+        let frame = scene.update(SIZE, up);
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter_map(|action| ImageViewport::context_position_from_ui(action, id))
+                .collect::<Vec<_>>(),
+            [start]
+        );
+
+        let mut down = pointer(start, false, false);
+        down.secondary_pointer_pressed = true;
+        scene.update(SIZE, down);
+        assert!(actions(&mut scene, id, pointer(Vec2::new(40., 20.), false, false)).is_empty());
+        let mut up = pointer(Vec2::new(40., 20.), false, false);
+        up.secondary_pointer_released = true;
+        let frame = scene.update(SIZE, up);
+        assert!(frame.actions.iter().all(|action| {
+            ImageViewport::context_position_from_ui(action, id).is_none()
+                && ImageViewportAction::from_ui(action, id).is_none()
+        }));
+
+        let mut down = pointer(start, false, false);
+        down.secondary_pointer_pressed = true;
+        down.modifiers.shift = true;
+        scene.update(SIZE, down);
+        let moved = pointer(Vec2::new(40., 20.), false, false);
+        assert_eq!(
+            actions(&mut scene, id, moved),
+            [ImageViewportAction::SecondaryDrag(Vec2::new(20., 0.))],
+            "releasing Shift during the drag retains the pan selected at press"
+        );
+        let mut up = pointer(Vec2::new(40., 20.), false, false);
+        up.secondary_pointer_released = true;
+        let frame = scene.update(SIZE, up);
+        assert!(
+            frame
+                .actions
+                .iter()
+                .all(|action| ImageViewport::context_position_from_ui(action, id).is_none())
+        );
+
+        let mut down = pointer(start, false, false);
+        down.secondary_pointer_pressed = true;
+        down.modifiers.shift = true;
+        scene.update(SIZE, down);
+        let mut up = pointer(start, false, false);
+        up.secondary_pointer_released = true;
+        let frame = scene.update(SIZE, up);
+        assert!(frame.actions.iter().all(|action| {
+            ImageViewport::context_position_from_ui(action, id).is_none()
+                && ImageViewportAction::from_ui(action, id).is_none()
+        }));
+
+        let mut down = pointer(start, false, false);
+        down.secondary_pointer_pressed = true;
+        scene.update(SIZE, down);
+        let mut moved = pointer(Vec2::new(40., 20.), false, false);
+        moved.modifiers.shift = true;
+        assert!(
+            actions(&mut scene, id, moved).is_empty(),
+            "pressing Shift after a context press cannot turn it into a pan"
+        );
+        let mut up = pointer(Vec2::new(40., 20.), false, false);
+        up.secondary_pointer_released = true;
+        let frame = scene.update(SIZE, up);
+        assert!(
+            frame
+                .actions
+                .iter()
+                .all(|action| ImageViewport::context_position_from_ui(action, id).is_none())
         );
     }
 

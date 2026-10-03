@@ -25,6 +25,7 @@ pub struct MenuItem {
     pub id: MenuItemId,
     pub label: String,
     pub enabled: bool,
+    pub children: Vec<MenuItem>,
 }
 
 impl MenuItem {
@@ -33,7 +34,13 @@ impl MenuItem {
             id: Uuid::new_v4(),
             label: label.into(),
             enabled: true,
+            children: Vec::new(),
         }
+    }
+
+    pub fn with_children(mut self, children: impl IntoIterator<Item = MenuItem>) -> Self {
+        self.children.extend(children);
+        self
     }
 }
 
@@ -47,6 +54,8 @@ pub struct ContextMenu {
     item_bounds: Vec<Rect>,
     visible: bool,
     highlighted: Option<usize>,
+    submenu: Option<(usize, Box<ContextMenu>)>,
+    viewport: Option<Rect>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -72,6 +81,8 @@ impl ContextMenu {
             item_bounds: Vec::new(),
             visible: false,
             highlighted: None,
+            submenu: None,
+            viewport: None,
             theme_managed,
             declarative_managed: false,
             dirty: true,
@@ -91,6 +102,8 @@ impl ContextMenu {
     }
 
     pub fn clear_items(&mut self) {
+        self.submenu = None;
+        self.highlighted = None;
         self.items.clear();
         self.item_bounds.clear();
         self.dirty = true;
@@ -103,6 +116,9 @@ impl ContextMenu {
 
     pub fn items_mut(&mut self) -> &mut [MenuItem] {
         self.semantic_epoch = Uuid::new_v4();
+        self.submenu = None;
+        self.dirty = true;
+        self.layout_dirty = true;
         &mut self.items
     }
 
@@ -128,6 +144,7 @@ impl ContextMenu {
         }
         if !visible {
             self.highlighted = None;
+            self.submenu = None;
         }
         if self.visible != visible {
             self.visible = visible;
@@ -155,6 +172,37 @@ impl ContextMenu {
             return event;
         }
 
+        if let Some(edit) = &interaction.text_edit
+            && edit.move_left > 0
+            && self
+                .submenu
+                .as_ref()
+                .is_some_and(|(_, child)| child.submenu.is_none())
+        {
+            self.submenu = None;
+            self.dirty = true;
+            self.layout_dirty = true;
+            return event;
+        }
+        let child_input = self.submenu.as_ref().is_some_and(|(_, menu)| {
+            interaction
+                .pointer
+                .is_some_and(|pointer| rect_contains(menu.bounds(), pointer.position))
+                || interaction.text_edit.as_ref().is_some_and(|edit| {
+                    menu.highlighted.is_some()
+                        || edit.move_up > 0
+                        || edit.move_down > 0
+                        || edit.move_to_start
+                        || edit.move_to_end
+                })
+        });
+        if child_input && let Some((_, child)) = &mut self.submenu {
+            let event = child.update_interaction(interaction);
+            self.dirty |= child.dirty;
+            self.layout_dirty |= child.layout_dirty;
+            return event;
+        }
+
         if let Some(pointer) = interaction.pointer {
             if rect_contains(self.bounds, pointer.position) {
                 let new_highlight = self
@@ -165,6 +213,11 @@ impl ContextMenu {
                     self.highlighted = new_highlight;
                     self.dirty = true;
                     self.layout_dirty = true;
+                    self.submenu = None;
+                }
+
+                if let Some(index) = self.highlighted {
+                    self.open_submenu(index, false);
                 }
 
                 if pointer.released
@@ -172,7 +225,9 @@ impl ContextMenu {
                     && let Some(item) = self.items.get(index)
                     && item.enabled
                 {
-                    event.selected = Some(item.id);
+                    if item.children.is_empty() {
+                        event.selected = Some(item.id);
+                    }
                 }
             } else {
                 if self.highlighted.is_some() {
@@ -221,8 +276,15 @@ impl ContextMenu {
                 if let Some(next) = next {
                     self.highlighted = Some(enabled[next]);
                     self.dirty = true;
-                    if edit.submit {
-                        event.selected = Some(self.items[enabled[next]].id);
+                    if edit.submit || edit.move_right > 0 {
+                        let index = enabled[next];
+                        if self.items[index].children.is_empty() {
+                            if edit.submit {
+                                event.selected = Some(self.items[index].id);
+                            }
+                        } else {
+                            self.open_submenu(index, true);
+                        }
                     }
                 }
             }
@@ -235,6 +297,96 @@ impl ContextMenu {
         }
 
         event
+    }
+
+    fn open_submenu(&mut self, index: usize, focus_first: bool) {
+        let Some(item) = self
+            .items
+            .get(index)
+            .filter(|item| item.enabled && !item.children.is_empty())
+        else {
+            return;
+        };
+        if let Some((open, child)) = &mut self.submenu
+            && *open == index
+        {
+            if focus_first {
+                child.highlighted = child.items.iter().position(|item| item.enabled);
+                child.dirty = true;
+                self.dirty = true;
+            }
+            return;
+        }
+        // A flyout belongs to this one overlay and emits the root menu's stable ID.
+        let mut child = ContextMenu::new(self.style);
+        child.id = self.id;
+        child.viewport = self.viewport;
+        for item in item.children.iter().cloned() {
+            child.add_item(item);
+        }
+        child.set_visible(true);
+        if focus_first {
+            child.highlighted = child.items.iter().position(|item| item.enabled);
+        }
+        self.submenu = Some((index, Box::new(child)));
+        self.place_submenu();
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
+
+    fn place_submenu(&mut self) {
+        let Some((index, child)) = &mut self.submenu else {
+            return;
+        };
+        let Some(anchor) = self.item_bounds.get(*index).copied() else {
+            return;
+        };
+        let size = child.preferred_size();
+        let mut origin = Vec2::new(self.bounds.max.x, anchor.min.y - self.style.outer_padding.y);
+        if let Some(viewport) = self.viewport {
+            if origin.x + size.x > viewport.max.x {
+                origin.x = self.bounds.min.x - size.x;
+            }
+            origin.x = origin.x.clamp(
+                viewport.min.x,
+                (viewport.max.x - size.x).max(viewport.min.x),
+            );
+            origin.y = origin.y.clamp(
+                viewport.min.y,
+                (viewport.max.y - size.y).max(viewport.min.y),
+            );
+        }
+        let bounds = Rect::from_min_max(origin, origin + size);
+        if child.bounds != bounds || child.layout_dirty {
+            child.layout(origin, size);
+        }
+    }
+
+    fn visible_bounds(&self) -> Rect {
+        self.submenu.as_ref().map_or(self.bounds, |(_, child)| {
+            let child = child.visible_bounds();
+            Rect::from_min_max(
+                Vec2::new(
+                    self.bounds.min.x.min(child.min.x),
+                    self.bounds.min.y.min(child.min.y),
+                ),
+                Vec2::new(
+                    self.bounds.max.x.max(child.max.x),
+                    self.bounds.max.y.max(child.max.y),
+                ),
+            )
+        })
+    }
+
+    fn item_index(&self, id: MenuItemId) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|item| item.id == id)
+            .or_else(|| {
+                self.submenu
+                    .as_ref()
+                    .and_then(|(_, child)| child.item_index(id))
+            })
     }
 
     fn recompute_item_bounds(&mut self) {
@@ -265,7 +417,12 @@ impl ContextMenu {
         let mut max_width = self.style.min_width;
         for item in &self.items {
             let text_size = estimate_text_size(&item.label, self.style.font_size);
-            max_width = max_width.max(text_size.x + self.style.item_padding.x * 2.0);
+            let arrow = if item.children.is_empty() {
+                0.0
+            } else {
+                self.style.font_size + self.style.item_padding.x
+            };
+            max_width = max_width.max(text_size.x + self.style.item_padding.x * 2.0 + arrow);
         }
         max_width + self.style.outer_padding.x * 2.0
     }
@@ -286,7 +443,7 @@ impl ContextMenu {
             (UiActionKind::SelectionChanged, event.selected),
         ] {
             if let Some(id) = id
-                && let Some(index) = self.items.iter().position(|item| item.id == id)
+                && let Some(index) = self.item_index(id)
             {
                 output.actions.push(UiAction::new(self.id, kind).with_value(
                     UiActionValue::Selection {
@@ -350,6 +507,11 @@ impl Widget for ContextMenu {
                         role: SemanticsRole::MenuItem,
                         label: Some(item.label.clone()),
                         selected: Some(self.highlighted == Some(index)),
+                        expanded: (!item.children.is_empty()).then_some(
+                            self.submenu
+                                .as_ref()
+                                .is_some_and(|(open, _)| *open == index),
+                        ),
                         actions: if item.enabled {
                             vec![
                                 crate::SemanticsActionKind::Focus,
@@ -360,7 +522,11 @@ impl Widget for ContextMenu {
                         },
                         ..Default::default()
                     },
-                    children: Vec::new(),
+                    children: self
+                        .submenu
+                        .as_ref()
+                        .filter(|(open, _)| *open == index)
+                        .map_or_else(Vec::new, |(_, child)| child.semantics_children()),
                 })
             })
             .collect()
@@ -377,15 +543,35 @@ impl Widget for ContextMenu {
         ) {
             return None;
         }
+        if let Some((_, child)) = &mut self.submenu
+            && let Some(update) = child.perform_semantics_action(target, action)
+        {
+            self.dirty = true;
+            self.layout_dirty = true;
+            return Some(update);
+        }
         let index = self
             .semantics_children()
             .iter()
             .position(|node| node.id == target && node.enabled)?;
         self.highlighted = Some(index);
+        if self
+            .submenu
+            .as_ref()
+            .is_some_and(|(open, _)| *open != index)
+        {
+            self.submenu = None;
+            self.layout_dirty = true;
+        }
         self.dirty = true;
+        let activate = *action == crate::SemanticsAction::Activate;
+        let leaf = self.items[index].children.is_empty();
+        if activate && !leaf {
+            self.open_submenu(index, true);
+        }
         let mut output = self.event_update(ContextMenuEvent {
             highlighted: Some(self.items[index].id),
-            selected: (*action == crate::SemanticsAction::Activate).then_some(self.items[index].id),
+            selected: (activate && leaf).then_some(self.items[index].id),
             ..Default::default()
         });
         output.focus_requested = true;
@@ -425,10 +611,11 @@ impl Widget for ContextMenu {
             self.layout_dirty = true;
         }
         self.recompute_item_bounds();
+        self.place_submenu();
     }
 
     fn bounds(&self) -> Rect {
-        self.bounds
+        self.visible_bounds()
     }
 
     fn render(&self, renderer: &mut Renderer) {
@@ -469,13 +656,42 @@ impl Widget for ContextMenu {
                 self.style.font_size,
                 None,
             );
+            if !item.children.is_empty() {
+                renderer.draw_text(
+                    Vec2::new(
+                        rect.max.x - self.style.item_padding.x - self.style.font_size,
+                        text_origin.y,
+                    ),
+                    "›",
+                    text_color,
+                    self.style.font_size,
+                    None,
+                );
+            }
         }
+        if let Some((_, child)) = &self.submenu {
+            child.render(renderer);
+        }
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.viewport = Some(viewport);
+        self.place_submenu();
+        if let Some((_, child)) = &mut self.submenu {
+            child.prepare_overlay(viewport);
+            self.dirty |= child.dirty;
+            self.layout_dirty |= child.layout_dirty;
+        }
+    }
+
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        true
     }
 
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.visible.then_some(super::overlay::OverlayDescriptor {
             kind: super::overlay::OverlayKind::ContextMenu,
-            bounds: self.bounds,
+            bounds: self.visible_bounds(),
             pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
             dismiss_policy: super::overlay::OverlayDismissPolicy::POPUP,
             focus_scope: false,
@@ -510,6 +726,9 @@ impl Widget for ContextMenu {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
+        if let Some((_, child)) = &mut self.submenu {
+            child.mark_clean();
+        }
     }
 
     fn hit_test_visible(&self) -> bool {
@@ -591,6 +810,9 @@ impl ContextMenu {
         }
         self.layout_dirty |= !self.style.same_layout(&style);
         self.style = style;
+        if let Some((_, child)) = &mut self.submenu {
+            child.apply_resolved_style(style);
+        }
         self.dirty = true;
     }
     pub(crate) fn set_declarative_style(&mut self, style: ContextMenuStyle) {

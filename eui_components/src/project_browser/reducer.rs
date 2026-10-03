@@ -6,6 +6,23 @@ impl ProjectBrowser {
     /// Entry identities are revalidated here, never trusted merely because a widget emitted them.
     pub(super) fn reduce_intent(&mut self, intent: BrowserIntent) -> Vec<ProjectBrowserAction> {
         match intent {
+            BrowserIntent::LocationContextRequested(location) => {
+                if self.state.current_location.as_ref() != Some(&location) {
+                    return Vec::new();
+                }
+                let target = ProjectBrowserEntryRef {
+                    source_id: location.source_id,
+                    entry_key: location.entry_key,
+                };
+                if !self.valid_entry(&target) || self.body_message().is_some() {
+                    return Vec::new();
+                }
+                self.cancel_rename();
+                self.active_pane = BrowserPane::Assets;
+                let position = self.context_pointer.take().unwrap_or(self.asset_bounds.min);
+                self.open_context_menu(target, position);
+                Vec::new()
+            }
             BrowserIntent::CancelRename => {
                 self.cancel_rename();
                 vec![ProjectBrowserAction::StateChanged]
@@ -49,6 +66,14 @@ impl ProjectBrowser {
                 self.state.selected_entry = Some(target.clone());
                 self.state.selected_entries = vec![target.clone()];
                 match command {
+                    Some(ContextCommand::Create(template)) => self
+                        .creation_destination(&target)
+                        .map(|destination| ProjectBrowserAction::CreateAsset {
+                            destination,
+                            template,
+                        })
+                        .into_iter()
+                        .collect(),
                     Some(ContextCommand::ImportPackage) => self
                         .package_import_destination(&target)
                         .map(|destination| ProjectBrowserAction::ImportPackage { destination })

@@ -286,6 +286,36 @@ impl ProjectBrowser {
         })
     }
 
+    pub(super) fn creation_destination(
+        &self,
+        target: &ProjectBrowserEntryRef,
+    ) -> Option<ProjectBrowserEntryRef> {
+        let source = self.sources.get(&target.source_id)?;
+        if !source.source.capabilities.browse || !source.source.capabilities.mutate {
+            return None;
+        }
+        let item = source.items.get(&target.entry_key)?;
+        if !item.capabilities.select || !item.capabilities.context_menu {
+            return None;
+        }
+        let key = match item.kind {
+            ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder => &item.key,
+            ProjectExplorerItemKind::Loading | ProjectExplorerItemKind::Error => return None,
+            _ => item.parent_key.as_ref()?,
+        };
+        let destination = source.items.get(key)?;
+        (destination.capabilities.select
+            && destination.capabilities.create
+            && matches!(
+                destination.kind,
+                ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
+            ))
+        .then(|| ProjectBrowserEntryRef {
+            source_id: target.source_id.clone(),
+            entry_key: key.clone(),
+        })
+    }
+
     pub(super) fn package_export_allowed(&self, entries: &[ProjectBrowserEntryRef]) -> bool {
         let Some(first) = entries.first() else {
             return false;
@@ -317,6 +347,7 @@ impl ProjectBrowser {
             vec![target.clone()]
         };
         let package_import_enabled = self.package_import_destination(&target).is_some();
+        let create_enabled = self.creation_destination(&target).is_some();
         let package_export_enabled = self.package_export_allowed(&self.context_entries);
         let (import_enabled, rename_enabled, delete_enabled) = self
             .sources
@@ -349,6 +380,19 @@ impl ProjectBrowser {
         let mut delete_item = ContextMenuItem::new("删除");
         delete_item.id = self.context_delete;
         self.context_menu.clear_items();
+        let children = ["创建蓝图", "创建 UI", "创建场景", "创建预构建"]
+            .into_iter()
+            .zip(self.context_create_items)
+            .map(|(label, id)| {
+                let mut item = ContextMenuItem::new(label);
+                item.id = id;
+                item.enabled = create_enabled;
+                item
+            });
+        let mut create = ContextMenuItem::new("创建").with_children(children);
+        create.id = self.context_create;
+        create.enabled = create_enabled;
+        self.context_menu.add_item(create);
         if import_enabled {
             self.context_menu.add_item(import_item);
         }

@@ -95,8 +95,8 @@ use eui::{
 #[cfg(target_arch = "wasm32")]
 use eui::{ListItem, ListItemId, ListView, Modal, TextInput};
 use eui_components::{
-    ActivityBar, ProjectBrowser, ProjectBrowserAction, ProjectBrowserEntryRef,
-    ProjectExplorerAction, Workbench, WorkbenchRegion, WorkbenchStylePatch,
+    ActivityBar, ProjectBrowser, ProjectBrowserAction, ProjectBrowserAssetTemplate,
+    ProjectBrowserEntryRef, ProjectExplorerAction, Workbench, WorkbenchRegion, WorkbenchStylePatch,
     register_declarative_factories,
 };
 use eui_winit::{
@@ -662,6 +662,29 @@ impl CellEditor {
 
     fn handle_browser_action(&mut self, action: ProjectBrowserAction) {
         match action {
+            ProjectBrowserAction::CreateAsset {
+                destination,
+                template,
+            } => {
+                let command = match template {
+                    ProjectBrowserAssetTemplate::Blueprint => CellEditorCommand::NewBlueprint,
+                    ProjectBrowserAssetTemplate::Ui => CellEditorCommand::NewUi,
+                    ProjectBrowserAssetTemplate::Scene => CellEditorCommand::NewScene,
+                    ProjectBrowserAssetTemplate::Prefab => CellEditorCommand::NewPrefab,
+                };
+                let context = CellEditorCommandContext {
+                    destination: Some(destination),
+                    ..CellEditorCommandContext::default()
+                };
+                if self.command_enabled(command, &context) {
+                    let execution =
+                        self.commands
+                            .execute(command, context, &mut self.project_controller);
+                    if let CellEditorCommandExecution::Completed(outcome) = execution {
+                        self.apply_project_outcome(outcome);
+                    }
+                }
+            }
             ProjectBrowserAction::ImportPackage { destination } => {
                 if self.package_picker.is_pending() {
                     return;

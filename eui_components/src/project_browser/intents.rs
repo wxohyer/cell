@@ -24,6 +24,7 @@ impl EntryGesture {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ContextCommand {
+    Create(ProjectBrowserAssetTemplate),
     Import3d,
     ImportPackage,
     ExportPackage,
@@ -33,6 +34,7 @@ pub(super) enum ContextCommand {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum BrowserIntent {
+    LocationContextRequested(ProjectBrowserLocation),
     CancelRename,
     SubmitRename {
         target: ProjectBrowserEntryRef,
@@ -63,6 +65,11 @@ pub(super) enum BrowserIntent {
 impl ProjectBrowser {
     /// Decode widget IDs and values without changing browser state.
     pub(super) fn intent_from_ui(&self, action: &UiAction) -> Option<BrowserIntent> {
+        if action.source == self.id && action.kind == UiActionKind::ContextRequested {
+            let location = self.state.current_location.as_ref()?;
+            return (selection_key(&action.value)? == location.entry_key)
+                .then(|| BrowserIntent::LocationContextRequested(location.clone()));
+        }
         if action.source == self.breadcrumb.id() && action.kind == UiActionKind::Activated {
             let key = selection_key(&action.value)?;
             // Resolve only against the current path, never a stale positional index.
@@ -95,7 +102,21 @@ impl ProjectBrowser {
                 } => Some(*id),
                 _ => None,
             };
-            let command = if selected == Some(self.context_import_3d) {
+            let create = self
+                .context_create_items
+                .iter()
+                .position(|id| Some(*id) == selected)
+                .map(|index| {
+                    [
+                        ProjectBrowserAssetTemplate::Blueprint,
+                        ProjectBrowserAssetTemplate::Ui,
+                        ProjectBrowserAssetTemplate::Scene,
+                        ProjectBrowserAssetTemplate::Prefab,
+                    ][index]
+                });
+            let command = if let Some(template) = create {
+                Some(ContextCommand::Create(template))
+            } else if selected == Some(self.context_import_3d) {
                 Some(ContextCommand::Import3d)
             } else if selected == Some(self.context_import_package) {
                 Some(ContextCommand::ImportPackage)

@@ -45,6 +45,8 @@
   未加载或失效时保留类型图标。`visible_asset_entries` 仅返回 Asset View 可见范围和一行预取条目，
   隐藏时为空；宿主用 `set_image_thumbnail` 安装图片，并用 `retain_image_thumbnails` 同步当前缓存快照、
   清理过期 Arc。读取授权、项目/资源/版本身份及缓存预算由宿主负责，组件不读取项目字节。
+  右键“创建”子菜单提供蓝图、UI、场景和预构建的纯语义请求；目录作为创建目标，资源使用其父目录，
+  Asset View 空白处使用当前目录。只读来源禁用创建，执行前重新验证来源与目录；资源正文由宿主的正式项目命令创建。
 - `ProjectExplorer`：现有 v1 项目树组件，作为 Project Browser 的迁移与兼容基础；它不能在应用中
   与 Project Browser 并列成为第二份项目状态所有者；
   宿主可配置有界外部投放区域与允许资源 key，释放时重新命中并输出 `DropOnTarget`；

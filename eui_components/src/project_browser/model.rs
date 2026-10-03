@@ -148,6 +148,10 @@ impl Default for ProjectBrowserState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProjectBrowserAction {
+    CreateAsset {
+        destination: ProjectBrowserEntryRef,
+        template: ProjectBrowserAssetTemplate,
+    },
     Explorer {
         source_id: String,
         action: ProjectExplorerAction,
@@ -165,6 +169,15 @@ pub enum ProjectBrowserAction {
         maximized: bool,
     },
     StateChanged,
+}
+
+/// Resource creation intent; document defaults and persistence belong to the host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectBrowserAssetTemplate {
+    Blueprint,
+    Ui,
+    Scene,
+    Prefab,
 }
 
 #[derive(Clone, Debug, Error, Eq, PartialEq)]

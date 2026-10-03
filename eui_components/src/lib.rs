@@ -51,10 +51,11 @@ pub use inspector_alignment::{
 };
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
-    ProjectBrowser, ProjectBrowserAction, ProjectBrowserDropTarget, ProjectBrowserDropTargetError,
-    ProjectBrowserEntryRef, ProjectBrowserLocation, ProjectBrowserModelError, ProjectBrowserSource,
-    ProjectBrowserSourceCapabilities, ProjectBrowserSourceModel, ProjectBrowserSourceOrigin,
-    ProjectBrowserState, ProjectBrowserStyle, ProjectBrowserStylePatch, ProjectBrowserViewMode,
+    ProjectBrowser, ProjectBrowserAction, ProjectBrowserAssetTemplate, ProjectBrowserDropTarget,
+    ProjectBrowserDropTargetError, ProjectBrowserEntryRef, ProjectBrowserLocation,
+    ProjectBrowserModelError, ProjectBrowserSource, ProjectBrowserSourceCapabilities,
+    ProjectBrowserSourceModel, ProjectBrowserSourceOrigin, ProjectBrowserState,
+    ProjectBrowserStyle, ProjectBrowserStylePatch, ProjectBrowserViewMode,
 };
 pub use project_explorer::{
     ProjectExplorer, ProjectExplorerAction, ProjectExplorerCapabilities,

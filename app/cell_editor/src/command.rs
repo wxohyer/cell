@@ -40,6 +40,7 @@ pub enum CellEditorCommand {
     NewBlueprint,
     NewUi,
     NewScene,
+    NewPrefab,
     ImportImages,
     ImportGaussian,
     Undo,
@@ -83,6 +84,7 @@ impl CellEditorCommand {
             Self::NewBlueprint => "file.new-blueprint",
             Self::NewUi => "file.new-ui",
             Self::NewScene => "file.new-scene",
+            Self::NewPrefab => "file.new-prefab",
             Self::ImportImages => "file.import-images",
             Self::ImportGaussian => "file.import-gaussian",
             Self::Undo => "edit.undo",
@@ -126,6 +128,7 @@ impl CellEditorCommand {
             Self::NewBlueprint => "创建蓝图",
             Self::NewUi => "创建 UI",
             Self::NewScene => "创建场景",
+            Self::NewPrefab => "创建预构建",
             Self::ImportImages => "导入图片",
             Self::ImportGaussian => "导入高斯模型",
             Self::Undo => "撤销",
@@ -180,6 +183,7 @@ impl CellEditorCommand {
             | Self::Rename
             | Self::ImportImages
             | Self::ImportGaussian
+            | Self::NewPrefab
             | Self::SceneHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
@@ -216,6 +220,7 @@ impl CellEditorCommand {
             | Self::ResumeProject
             | Self::StopProject
             | Self::ImportImages
+            | Self::NewPrefab
             | Self::CreateCheckpoint
             | Self::SetMainEntrypoint
             | Self::ClearMainEntrypoint
@@ -248,6 +253,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::NewBlueprint,
     CellEditorCommand::NewUi,
     CellEditorCommand::NewScene,
+    CellEditorCommand::NewPrefab,
     CellEditorCommand::ImportImages,
     CellEditorCommand::ImportGaussian,
 ];
@@ -443,6 +449,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::NewBlueprint
             | CellEditorCommand::NewUi
             | CellEditorCommand::NewScene
+            | CellEditorCommand::NewPrefab
             | CellEditorCommand::ImportImages
             | CellEditorCommand::ImportGaussian => project.can_modify_project(),
             CellEditorCommand::SetMainEntrypoint => {
@@ -529,6 +536,9 @@ impl CellEditorCommandRegistry {
             }
             CellEditorCommand::NewScene => {
                 project.create_asset(context.destination.as_ref(), ProjectAssetTemplate::Scene)
+            }
+            CellEditorCommand::NewPrefab => {
+                project.create_asset(context.destination.as_ref(), ProjectAssetTemplate::Prefab)
             }
             CellEditorCommand::Undo => project.handle("project", ProjectExplorerAction::Undo),
             CellEditorCommand::Redo => project.handle("project", ProjectExplorerAction::Redo),

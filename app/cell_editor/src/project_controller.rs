@@ -189,6 +189,7 @@ pub enum ProjectAssetTemplate {
     Blueprint,
     Ui,
     Scene,
+    Prefab,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2432,6 +2433,9 @@ impl ProjectController {
                 ("New UI", ".eui", AssetKind::Custom("ui".into()), "创建 UI")
             }
             ProjectAssetTemplate::Scene => ("New Scene", ".scene", AssetKind::Scene, "创建场景"),
+            ProjectAssetTemplate::Prefab => {
+                ("New Prefab", ".prefab", AssetKind::Prefab, "创建预构建")
+            }
         };
         let name = self.unique_child_name(&parent_key, stem, extension);
         self.execute(

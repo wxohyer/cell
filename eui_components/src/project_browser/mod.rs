@@ -40,10 +40,10 @@ use asset_view::{ProjectAssetThumbnail, ProjectAssetView};
 pub use dragging::{ProjectBrowserDropTarget, ProjectBrowserDropTargetError};
 use model::SourceData;
 pub use model::{
-    ProjectBrowserAction, ProjectBrowserEntryRef, ProjectBrowserLocation, ProjectBrowserModelError,
-    ProjectBrowserSource, ProjectBrowserSourceCapabilities, ProjectBrowserSourceModel,
-    ProjectBrowserSourceOrigin, ProjectBrowserState, ProjectBrowserStyle, ProjectBrowserStylePatch,
-    ProjectBrowserViewMode,
+    ProjectBrowserAction, ProjectBrowserAssetTemplate, ProjectBrowserEntryRef,
+    ProjectBrowserLocation, ProjectBrowserModelError, ProjectBrowserSource,
+    ProjectBrowserSourceCapabilities, ProjectBrowserSourceModel, ProjectBrowserSourceOrigin,
+    ProjectBrowserState, ProjectBrowserStyle, ProjectBrowserStylePatch, ProjectBrowserViewMode,
 };
 use render::{toolbar_icon, toolbar_icon_bounds};
 use resizing::SourceSplitterDrag;
@@ -82,6 +82,8 @@ pub struct ProjectBrowser {
     rename_pane: BrowserPane,
     pending_delete: Option<ProjectBrowserEntryRef>,
     context_menu: ContextMenu,
+    context_create: MenuItemId,
+    context_create_items: [MenuItemId; 4],
     context_import_3d: MenuItemId,
     context_import_package: MenuItemId,
     context_export_package: MenuItemId,
@@ -119,6 +121,8 @@ impl ProjectBrowser {
         let mut asset_scroll = ScrollView::with_content(Box::new(ProjectAssetView::new(style)));
         configure_scroll_style(&mut asset_scroll, &Theme::default());
         let mut context_menu = ContextMenu::themed();
+        let context_create = Uuid::new_v4();
+        let context_create_items = std::array::from_fn(|_| Uuid::new_v4());
         let context_import_3d = context_menu.add_item(ContextMenuItem::new("导入 3D 资源…"));
         let context_import_package = context_menu.add_item(ContextMenuItem::new("导入资源包…"));
         let context_export_package = context_menu.add_item(ContextMenuItem::new("导出资源包…"));
@@ -152,6 +156,8 @@ impl ProjectBrowser {
             rename_pane: BrowserPane::Assets,
             pending_delete: None,
             context_menu,
+            context_create,
+            context_create_items,
             context_import_3d,
             context_import_package,
             context_export_package,
@@ -485,6 +491,30 @@ impl Widget for ProjectBrowser {
             return;
         }
         if self.handle_drag_event(ctx, event) {
+            return;
+        }
+        if matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target)
+            && let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.button == PointerButton::Secondary
+            && pointer.kind == PointerEventKind::Down
+            && self.state.asset_view_visible
+            && rect_contains(self.asset_scroll.viewport_rect(), pointer.position)
+            && self
+                .asset_view()
+                .item_at(pointer.position + self.asset_scroll.scroll_offset())
+                .is_none()
+            && let Some(location) = &self.state.current_location
+        {
+            self.context_pointer = Some(pointer.position);
+            ctx.emit_action_value(
+                UiActionKind::ContextRequested,
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text(location.entry_key.clone())),
+                },
+            );
+            ctx.request_layout();
+            ctx.stop_propagation();
             return;
         }
         if ctx.phase() == UiEventPhase::Capture {

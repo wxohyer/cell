@@ -1,9 +1,12 @@
-//! EUI shell; all controls change transient preview state, never authored project assets.
+//! Native EUI experiment shell. All controls change temporary preview state.
 use crate::{
+    catalog::{self, AssetCatalog},
     input::{TraceCamera, TraceScene},
     job::RenderJob,
-    prepare::{self, PreparedScene},
-    tracer::TraceSettings,
+    loader::{EnvironmentSource, LoadRequest, LoadedScene, ModelSource},
+    prepare::PreparedScene,
+    stage::{LightingPreset, StageKind, StageOptions},
+    tracer::{TraceImage, TraceSettings},
 };
 use eui::{
     DeclarativeUi, FontAtlas, ThemeDefinition, UiAction, UiActionKind, UiActionValue, UiFrame,
@@ -16,6 +19,7 @@ use eui_winit::{EuiApplication, FrameOutput, HostWaker, UiGpuFrame};
 use math::{Vec2, Vec3};
 use std::{
     collections::BTreeMap,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -24,25 +28,65 @@ use std::{
     time::Instant,
 };
 
-type Prepared = Result<(TraceScene, Arc<PreparedScene>), String>;
 #[derive(Clone)]
-enum Source {
-    Scene(TraceScene),
-    OpenGlb,
-    Hdr(TraceScene),
+struct AppliedChoices {
+    model: String,
+    environment: String,
+    stage: StageOptions,
 }
 struct Loading {
-    receiver: Receiver<(u64, Prepared)>,
+    receiver: Receiver<(u64, Result<LoadedScene, String>)>,
     cancel: Arc<AtomicBool>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DenoiseTag {
+    generation: u64,
+    epoch: u32,
+    snapshot: u64,
+}
+struct DenoiseWork {
+    tag: DenoiseTag,
+    receiver: Receiver<Result<TraceImage, String>>,
+    cancel: Arc<AtomicBool>,
+}
+
+struct DenoiseRequest {
+    image: TraceImage,
+    cancel: Arc<AtomicBool>,
+    response: mpsc::Sender<Result<TraceImage, String>>,
+    wake: Option<HostWaker>,
+}
+fn denoise_worker() -> mpsc::SyncSender<DenoiseRequest> {
+    let (send, receive) = mpsc::sync_channel::<DenoiseRequest>(1);
+    std::thread::spawn(move || {
+        while let Ok(request) = receive.recv() {
+            let result = crate::denoise::denoise(&request.image, &request.cancel);
+            let _ = request.response.send(result);
+            if let Some(w) = request.wake {
+                w();
+            }
+        }
+    });
+    send
 }
 
 pub struct RaytraceApp {
     ui: DeclarativeUi,
     viewport: WidgetId,
     pending_ui: bool,
+    catalog: AssetCatalog,
+    applied_choices: Option<AppliedChoices>,
+    material_controls_dirty: bool,
+    base: Option<Arc<TraceScene>>,
     source: Option<TraceScene>,
     prepared: Option<Arc<PreparedScene>>,
-    next_source: Option<Source>,
+    selected_model: String,
+    loaded_model: String,
+    selected_environment: String,
+    custom_model: Option<PathBuf>,
+    custom_environment: Option<PathBuf>,
+    stage: StageOptions,
+    next_source: Option<LoadRequest>,
     loading: Option<Loading>,
     generation: u64,
     job: Option<RenderJob>,
@@ -51,8 +95,10 @@ pub struct RaytraceApp {
     settings: TraceSettings,
     resolution: u32,
     target_spp: u32,
+    frame_budget: u32,
     exposure: f32,
     material_parameters: [f32; 2],
+    material_overrides: Vec<(usize, f32, f32)>,
     paused: bool,
     wake: Option<HostWaker>,
     started: Instant,
@@ -60,6 +106,11 @@ pub struct RaytraceApp {
     export_requested: Option<(u64, u64)>,
     export_result: Option<Receiver<Result<String, String>>>,
     fatal: bool,
+    denoise_enabled: bool,
+    denoise_sender: mpsc::SyncSender<DenoiseRequest>,
+    denoise_work: Option<DenoiseWork>,
+    denoised: Option<(DenoiseTag, Arc<TraceImage>)>,
+    denoise_failed: Option<DenoiseTag>,
 }
 impl RaytraceApp {
     fn set_text(&mut self, key: &str, value: impl Into<String>) {
@@ -72,26 +123,262 @@ impl RaytraceApp {
     fn status(&mut self, text: impl Into<String>) {
         self.set_text("lab.status", text);
     }
-    fn queue_source(&mut self, source: Source) {
+    fn select(&mut self, name: &str, options: Option<Vec<eui::SelectOption>>, value: &str) {
+        let Some(id) = self.ui.output().id(name) else {
+            return;
+        };
+        self.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |w| {
+                if let Some(select) = w.as_any_mut().downcast_mut::<eui::AutoComplete>() {
+                    if let Some(options) = options {
+                        let label = options
+                            .iter()
+                            .find(|o| o.value() == value)
+                            .map(|o| o.label().to_owned())
+                            .unwrap_or_default();
+                        select.set_options(
+                            options
+                                .into_iter()
+                                .map(|o| {
+                                    eui::AutoCompleteOption::new(o.value(), o.label())
+                                        .with_secondary(if name == "model" { "GLB" } else { "HDR" })
+                                })
+                                .collect(),
+                        );
+                        select.set_text(label);
+                        select.set_open(false);
+                    }
+                } else if let Some(select) = w.as_any_mut().downcast_mut::<eui::Select>() {
+                    if let Some(options) = options {
+                        select.set_option_items(options);
+                    }
+                    select.set_value(Some(value));
+                }
+            });
+        self.pending_ui = true;
+    }
+    fn filter_assets(&mut self, name: &str, query: &str) {
+        let query = query.trim().to_lowercase();
+        let mut options: Vec<(String, String)> = if name == "model" {
+            let mut v = vec![
+                ("cornell".into(), "Cornell Box".into()),
+                ("materials".into(), "材质球".into()),
+            ];
+            v.extend(
+                self.catalog
+                    .models
+                    .iter()
+                    .map(|a| (a.key.clone(), a.label.clone())),
+            );
+            v
+        } else {
+            let mut v = vec![
+                ("original".into(), "模型 / 内置环境".into()),
+                ("none".into(), "无环境光".into()),
+            ];
+            v.extend(
+                self.catalog
+                    .environments
+                    .iter()
+                    .map(|a| (a.key.clone(), a.label.clone())),
+            );
+            v
+        };
+        options.retain(|(key, label)| {
+            query.is_empty()
+                || key.to_lowercase().contains(&query)
+                || label.to_lowercase().contains(&query)
+        });
+        if let Some(id) = self.ui.output().id(name) {
+            self.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(select) = w.as_any_mut().downcast_mut::<eui::AutoComplete>() {
+                        select.set_options(
+                            options
+                                .into_iter()
+                                .map(|(key, label)| eui::AutoCompleteOption::new(key, label))
+                                .collect(),
+                        );
+                        select.set_open(true);
+                    }
+                });
+        }
+        self.pending_ui = true;
+    }
+    fn populate_catalog(&mut self) {
+        let mut models = vec![
+            eui::SelectOption::new("cornell", "Cornell Box"),
+            eui::SelectOption::new("materials", "材质球"),
+        ];
+        models.extend(
+            self.catalog
+                .models
+                .iter()
+                .map(|a| eui::SelectOption::new(&a.key, &a.label)),
+        );
+        if let Some(p) = &self.custom_model {
+            models.push(eui::SelectOption::new(
+                "custom",
+                format!(
+                    "本地 · {}",
+                    p.file_stem().unwrap_or_default().to_string_lossy()
+                ),
+            ));
+        }
+        self.select("model", Some(models), &self.selected_model.clone());
+        let mut env = vec![
+            eui::SelectOption::new("original", "模型 / 内置环境"),
+            eui::SelectOption::new("none", "无环境光"),
+        ];
+        env.extend(
+            self.catalog
+                .environments
+                .iter()
+                .map(|a| eui::SelectOption::new(&a.key, &a.label)),
+        );
+        if let Some(p) = &self.custom_environment {
+            env.push(eui::SelectOption::new(
+                "custom",
+                format!(
+                    "本地 · {}",
+                    p.file_stem().unwrap_or_default().to_string_lossy()
+                ),
+            ));
+        }
+        self.select(
+            "environment-map",
+            Some(env),
+            &self.selected_environment.clone(),
+        );
+    }
+    fn sync_view_controls(&mut self) {
+        self.select("resolution", None, &self.resolution.to_string());
+        self.select("stage", None, self.stage.stage.key());
+        self.select(
+            "lighting",
+            None,
+            if self.stage.lighting == LightingPreset::Model {
+                "original"
+            } else {
+                self.stage.lighting.key()
+            },
+        );
+        self.select(
+            "background",
+            None,
+            match self.settings.background_mode {
+                1 => "white",
+                2 => "gray",
+                3 => "black",
+                4 => "transparent",
+                _ => "environment",
+            },
+        );
+        if let Some(id) = self.ui.output().id("fov") {
+            let fov = self.camera.fov_y;
+            self.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(s) = w.as_any_mut().downcast_mut::<eui::Slider>() {
+                        s.set_value(fov);
+                    }
+                });
+        }
+        if let Some(id) = self.ui.output().id("denoise") {
+            let enabled = self.denoise_enabled;
+            self.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(s) = w.as_any_mut().downcast_mut::<eui::Checkbox>() {
+                        s.set_checked(enabled);
+                    }
+                });
+        }
+        self.pending_ui = true;
+    }
+    fn model_source(&self) -> Result<ModelSource, String> {
+        if self.loaded_model == self.selected_model {
+            if let Some(base) = &self.base {
+                return Ok(ModelSource::Existing(base.clone()));
+            }
+        }
+        match self.selected_model.as_str() {
+            "cornell" => Ok(ModelSource::Cornell),
+            "materials" => Ok(ModelSource::Materials),
+            "custom" => self
+                .custom_model
+                .clone()
+                .map(ModelSource::File)
+                .ok_or("尚未选择本地模型".into()),
+            key => self
+                .catalog
+                .models
+                .iter()
+                .find(|a| a.key == key)
+                .map(|a| ModelSource::File(a.path.clone()))
+                .ok_or("模型不在当前资源目录".into()),
+        }
+    }
+    fn environment_source(&self) -> Result<EnvironmentSource, String> {
+        match self.selected_environment.as_str() {
+            "original" => Ok(EnvironmentSource::Original),
+            "none" => Ok(EnvironmentSource::None),
+            "custom" => self
+                .custom_environment
+                .clone()
+                .map(EnvironmentSource::File)
+                .ok_or("尚未选择本地环境".into()),
+            key => self
+                .catalog
+                .environments
+                .iter()
+                .find(|a| a.key == key)
+                .map(|a| EnvironmentSource::File(a.path.clone()))
+                .ok_or("环境不在当前资源目录".into()),
+        }
+    }
+    fn reload_scene(&mut self) {
+        match (self.model_source(), self.environment_source()) {
+            (Ok(model), Ok(environment)) => self.queue_source(LoadRequest {
+                model,
+                environment,
+                stage: self.stage,
+            }),
+            (Err(e), _) | (_, Err(e)) => self.status(e),
+        }
+    }
+    fn retire_denoise(&mut self) {
+        if let Some(w) = &self.denoise_work {
+            w.cancel.store(true, Ordering::Release);
+        }
+        self.denoised = None;
+        self.denoise_failed = None;
+    }
+    fn queue_source(&mut self, request: LoadRequest) {
+        self.retire_denoise();
         self.export_requested = None;
         self.generation += 1;
+        if !matches!(request.model, ModelSource::Existing(_)) {
+            self.material_overrides.clear();
+        }
         if let Some(load) = &self.loading {
             load.cancel.store(true, Ordering::Release);
         }
         if let Some(job) = &mut self.job {
             job.paused = true;
         }
-        self.next_source = Some(source);
-        self.status("正在准备场景…");
+        self.next_source = Some(request);
+        self.status("正在准备模型与环境…");
         self.fatal = false;
         self.start_load();
     }
-    #[cfg(not(target_arch = "wasm32"))]
     fn start_load(&mut self) {
         if self.loading.is_some() {
             return;
         }
-        let Some(source) = self.next_source.take() else {
+        let Some(request) = self.next_source.take() else {
             return;
         };
         let (tx, receiver) = mpsc::channel();
@@ -100,37 +387,7 @@ impl RaytraceApp {
         let stop = cancel.clone();
         let wake = self.wake.clone();
         std::thread::spawn(move || {
-            let result = (|| {
-                let scene = match source {
-                    Source::Scene(scene) => scene,
-                    Source::OpenGlb => {
-                        let path = rfd::FileDialog::new()
-                            .add_filter("GLB", &["glb"])
-                            .pick_file()
-                            .ok_or("已取消文件选择")?;
-                        let bytes = read_bounded(&path, 64 * 1024 * 1024)?;
-                        pollster::block_on(crate::adapters::import_glb_with_cancel(
-                            &bytes,
-                            &|| stop.load(Ordering::Acquire),
-                        ))?
-                    }
-                    Source::Hdr(mut scene) => {
-                        let path = rfd::FileDialog::new()
-                            .add_filter("Radiance HDR", &["hdr"])
-                            .pick_file()
-                            .ok_or("已取消文件选择")?;
-                        let bytes = read_bounded(&path, 64 * 1024 * 1024)?;
-                        scene.environment = crate::adapters::import_hdr(&bytes)?;
-                        scene
-                    }
-                };
-                if stop.load(Ordering::Acquire) {
-                    return Err("场景准备已取消".into());
-                }
-                let prepared =
-                    prepare::prepare_with_cancel(&scene, &|| stop.load(Ordering::Acquire))?;
-                Ok((scene, Arc::new(prepared)))
-            })();
+            let result = crate::loader::load(request, &|| stop.load(Ordering::Acquire));
             let _ = tx.send((generation, result));
             if let Some(w) = wake {
                 w();
@@ -138,18 +395,12 @@ impl RaytraceApp {
         });
         self.loading = Some(Loading { receiver, cancel });
     }
-    #[cfg(target_arch = "wasm32")]
-    fn start_load(&mut self) {
-        self.next_source = None;
-        self.status("当前试炼的文件/CPU worker 宿主仅支持 Native");
-    }
-
-    fn pump(&mut self) {
+    fn pump_load(&mut self) {
         let loaded = self
             .loading
             .as_ref()
             .and_then(|l| match l.receiver.try_recv() {
-                Ok(result) => Some(result),
+                Ok(r) => Some(r),
                 Err(mpsc::TryRecvError::Empty) => None,
                 Err(mpsc::TryRecvError::Disconnected) => Some((
                     self.generation,
@@ -160,30 +411,90 @@ impl RaytraceApp {
             self.loading = None;
             if generation == self.generation {
                 match result {
-                    Ok((scene, prepared)) => {
-                        self.camera = prepared.default_camera;
-                        self.set_text("lab.scene", &scene.name);
+                    Ok(loaded) => {
+                        if loaded.keep_camera {
+                            if let Some(old) = &self.prepared {
+                                for i in 0..3 {
+                                    let delta = old.origin[i] - loaded.prepared.origin[i];
+                                    self.camera.position[i] =
+                                        (self.camera.position[i] as f64 + delta) as f32;
+                                    self.camera.target[i] =
+                                        (self.camera.target[i] as f64 + delta) as f32;
+                                }
+                            }
+                        } else {
+                            self.camera = loaded.prepared.default_camera;
+                        }
+                        if let Some(path) = loaded.model_path {
+                            self.custom_model = Some(path);
+                        }
+                        if let Some(path) = loaded.environment_path {
+                            self.custom_environment = Some(path);
+                            if self.selected_environment == "dialog" {
+                                self.selected_environment = "custom".into();
+                            }
+                        }
+                        let label = self
+                            .catalog
+                            .models
+                            .iter()
+                            .find(|a| a.key == self.selected_model)
+                            .map(|a| a.label.clone())
+                            .unwrap_or_else(|| loaded.scene.name.clone());
+                        self.set_text("lab.scene", label);
                         self.set_text(
                             "lab.geometry",
                             format!(
-                                "{} 个网格 · {} 个实例",
-                                scene.meshes.len(),
-                                scene.instances.len()
+                                "{} 网格 · {} 三角形",
+                                loaded.scene.meshes.len(),
+                                loaded.prepared.triangles.len()
                             ),
                         );
-                        let diagnostics = scene.diagnostics.join("；");
-                        self.source = Some(scene);
-                        self.prepared = Some(prepared);
+                        for note in &loaded.prepared.diagnostics {
+                            eprintln!("Raytrace: {note}");
+                        }
+                        self.base = Some(loaded.base);
+                        self.source = Some(loaded.scene);
+                        self.prepared = Some(loaded.prepared);
+                        self.loaded_model = self.selected_model.clone();
+                        self.applied_choices = Some(AppliedChoices {
+                            model: self.selected_model.clone(),
+                            environment: self.selected_environment.clone(),
+                            stage: self.stage,
+                        });
+                        if self.material_controls_dirty {
+                            self.material_overrides.clear();
+                            if let Some(scene) = &mut self.source {
+                                for (index, m) in scene.materials.iter_mut().enumerate() {
+                                    if m.name.to_lowercase().contains("sphere") {
+                                        m.metallic = self.material_parameters[0];
+                                        m.roughness = self.material_parameters[1];
+                                        self.material_overrides.push((
+                                            index,
+                                            m.metallic,
+                                            m.roughness,
+                                        ));
+                                    }
+                                }
+                            }
+                            self.material_controls_dirty = false;
+                        }
                         self.job = None;
+                        self.last_navigation = None;
                         self.started = Instant::now();
                         self.paused = false;
-                        self.status(if diagnostics.is_empty() {
-                            "场景准备完成 · 正在创建 GPU 资源".into()
-                        } else {
-                            diagnostics
-                        });
+                        self.populate_catalog();
+                        self.sync_view_controls();
+                        self.status("场景已准备 · 正在渲染首帧");
                     }
                     Err(e) => {
+                        if let Some(applied) = self.applied_choices.clone() {
+                            self.selected_model = applied.model;
+                            self.selected_environment = applied.environment;
+                            self.stage = applied.stage;
+                            self.populate_catalog();
+                            self.sync_view_controls();
+                        }
                         self.status(e);
                         if let Some(j) = &mut self.job {
                             j.paused = self.paused;
@@ -193,17 +504,129 @@ impl RaytraceApp {
             }
             self.start_load();
         }
+    }
+    fn current_tag(&self) -> Option<DenoiseTag> {
+        let job = self.job.as_ref()?;
+        let image = job.image.as_ref()?;
+        (image.epoch == job.tracer.epoch()).then_some(DenoiseTag {
+            generation: self.generation,
+            epoch: image.epoch,
+            snapshot: job.snapshot_serial,
+        })
+    }
+    fn pump_denoise(&mut self) {
+        if let Some(work) = &self.denoise_work {
+            if Some(work.tag) != self.current_tag() || !self.denoise_enabled {
+                work.cancel.store(true, Ordering::Release);
+            }
+        }
+        let result = self
+            .denoise_work
+            .as_ref()
+            .and_then(|w| match w.receiver.try_recv() {
+                Ok(r) => Some((w.tag, r)),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some((w.tag, Err("降噪任务意外退出".into())))
+                }
+            });
+        if let Some((tag, result)) = result {
+            self.denoise_work = None;
+            if self.denoise_enabled && Some(tag) == self.current_tag() {
+                match result {
+                    Ok(image) => {
+                        let image = Arc::new(image);
+                        if let Some(job) = &mut self.job {
+                            match if !job.active() {
+                                job.tracer.queue_denoised_image(image.clone())
+                            } else {
+                                Ok(())
+                            } {
+                                Ok(()) => {
+                                    self.denoised = Some((tag, image));
+                                    self.status("降噪完成 · 正在更新预览");
+                                }
+                                Err(e) => {
+                                    self.denoise_failed = Some(tag);
+                                    self.status(e);
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.denoise_failed = Some(tag);
+                        self.status(format!("降噪未完成：{e}"));
+                    }
+                }
+            }
+        }
+        if !self.denoise_enabled
+            || self.denoise_work.is_some()
+            || self.loading.is_some()
+            || self.last_navigation.is_some()
+        {
+            return;
+        }
+        let Some(tag) = self.current_tag() else {
+            return;
+        };
+        if self.denoised.as_ref().is_some_and(|(t, _)| *t == tag)
+            || self.denoise_failed == Some(tag)
+        {
+            return;
+        }
+        let Some(job) = &self.job else {
+            return;
+        };
+        if !(job.is_complete() || job.paused || job.cancelled || self.export_requested.is_some())
+            || job.settings.debug_mode != 0
+        {
+            return;
+        }
+        let Some(image) = job.image.clone().filter(|i| i.min_spp() > 0) else {
+            return;
+        };
+        let (tx, receiver) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        if self
+            .denoise_sender
+            .try_send(DenoiseRequest {
+                image,
+                cancel: cancel.clone(),
+                response: tx,
+                wake: self.wake.clone(),
+            })
+            .is_err()
+        {
+            self.denoise_failed = Some(tag);
+            self.status("降噪 worker 不可用");
+            return;
+        }
+        self.denoise_work = Some(DenoiseWork {
+            tag,
+            receiver,
+            cancel,
+        });
+        self.status("正在降噪 · 可继续调整视角");
+    }
+    fn pump(&mut self) {
+        self.pump_load();
         let navigating = self
             .last_navigation
-            .is_some_and(|t| t.elapsed().as_millis() < 180);
+            .is_some_and(|t| t.elapsed().as_millis() < 250);
+        if self.last_navigation.is_some() && !navigating {
+            self.last_navigation = None;
+        }
         let render_size = if navigating {
-            self.resolution.min(256)
+            self.resolution.min(128)
         } else {
             self.resolution
         };
-        if self.job.as_ref().is_some_and(|j| j.width != render_size) {
-            self.job = None;
-            self.export_requested = None;
+        let mut settings = self.settings;
+        if navigating {
+            settings.max_bounces = settings.max_bounces.min(3);
+            settings.diffuse_bounces = settings.diffuse_bounces.min(3);
+            settings.glossy_bounces = settings.glossy_bounces.min(3);
         }
         if self.job.is_none() && !self.fatal {
             if let (Some(prepared), Some(domain)) = (&self.prepared, &self.domain) {
@@ -215,11 +638,17 @@ impl RaytraceApp {
                     render_size,
                     self.target_spp,
                 ) {
-                    Ok(mut job) => {
-                        job.settings = self.settings;
-                        job.paused = self.paused;
-                        job.set_waker(self.wake.clone());
-                        self.job = Some(job);
+                    Ok(mut j) => {
+                        j.settings = settings;
+                        j.paused = self.paused;
+                        j.tile_pixels = self.frame_budget;
+                        j.set_waker(self.wake.clone());
+                        if !self.material_overrides.is_empty() {
+                            if let Err(e) = j.set_material_factors(&self.material_overrides) {
+                                self.status(e);
+                            }
+                        }
+                        self.job = Some(j);
                     }
                     Err(e) => {
                         self.fatal = true;
@@ -228,40 +657,54 @@ impl RaytraceApp {
                 }
             }
         }
-        let mut result = None;
-        if !self.fatal {
-            if let Some(job) = &mut self.job {
-                result = Some(job.advance());
+        if let Some(j) = &mut self.job {
+            if !j.cancelled {
+                j.set_view(self.camera, settings, (render_size, render_size));
             }
+            j.paused = self.paused || self.loading.is_some() || self.next_source.is_some();
+            j.target_spp = self.target_spp;
+            j.tile_pixels = self.frame_budget;
         }
+        let result = if self.fatal {
+            None
+        } else {
+            self.job.as_mut().map(RenderJob::advance)
+        };
         match result {
             Some(Err(e)) => {
                 self.fatal = true;
                 self.status(format!("渲染停止：{e}"));
             }
             Some(Ok(true)) => {
-                if let Some(job) = &self.job {
-                    let spp = job.image.as_ref().map(|i| i.min_spp()).unwrap_or(0);
-                    let mean = job.image.as_ref().map(|i| i.mean_spp()).unwrap_or(0.);
-                    let complete = job.is_complete();
-                    let message = if job.cancelled {
-                        "已取消 · 保留已完成预览，重置可重新开始"
-                    } else if complete {
-                        "渲染完成 · 可调整曝光或导出 PNG"
-                    } else if job.paused {
+                if let Some(j) = &self.job {
+                    let spp = j.completed_spp();
+                    let actual_size = (j.width, j.height);
+                    let complete = j.is_complete();
+                    let message = if j.cancelled {
+                        "已取消 · 保留完整预览"
+                    } else if j.paused {
                         "已暂停 · 保留已有采样"
+                    } else if navigating {
+                        "交互预览 · 停止操作后细化"
+                    } else if complete {
+                        "渲染完成 · 可导出 PNG"
                     } else {
-                        "正在采样 · 可暂停或调整参数"
+                        "正在采样"
                     };
                     self.set_text("lab.spp", format!("{spp} / {} SPP", self.target_spp));
                     self.set_text(
                         "lab.elapsed",
                         format!(
-                            "平均 {mean:.1} SPP · {:.1} 秒",
+                            "{} × {} · {:.1} 秒",
+                            actual_size.0,
+                            actual_size.1,
                             self.started.elapsed().as_secs_f32()
                         ),
                     );
-                    self.status(message);
+                    if self.denoise_work.is_none() {
+                        self.status(message);
+                    }
+                    self.pending_ui = true;
                 }
             }
             _ => {}
@@ -275,11 +718,9 @@ impl RaytraceApp {
         if invalid > 0 && !self.fatal {
             self.fatal = true;
             self.export_requested = None;
-            if let Some(j) = &mut self.job {
-                j.cancel();
-            }
-            self.status(format!("渲染停止：检测到 {invalid} 个无效数值样本"));
+            self.status(format!("渲染停止：{invalid} 个无效样本"));
         }
+        self.pump_denoise();
         if self.export_requested.is_some_and(|(generation, serial)| {
             generation == self.generation
                 && self
@@ -287,36 +728,77 @@ impl RaytraceApp {
                     .as_ref()
                     .is_some_and(|j| j.snapshot_serial >= serial && j.image.is_some())
         }) {
-            self.export_requested = None;
-            self.save_image();
+            // If denoising is enabled, the exported image must be the completed current snapshot.
+            if !self.denoise_enabled
+                || self
+                    .job
+                    .as_ref()
+                    .and_then(|j| j.image.as_ref())
+                    .is_some_and(|i| i.debug_mode != 0 || i.min_spp() == 0)
+                || self.current_tag().is_some_and(|tag| {
+                    self.denoised.as_ref().is_some_and(|(t, _)| *t == tag)
+                        || self.denoise_failed == Some(tag)
+                })
+            {
+                self.export_requested = None;
+                self.save_image();
+            }
         }
         if let Some(result) = self.export_result.as_ref().and_then(|r| r.try_recv().ok()) {
             self.export_result = None;
             self.status(match result {
-                Ok(path) => format!("已导出：{path}"),
+                Ok(p) => format!("已导出：{p}"),
                 Err(e) => e,
             });
         }
         self.set_text("lab.pause", if self.paused { "继续" } else { "暂停" });
     }
     fn reset_job(&mut self) {
+        self.retire_denoise();
         self.export_requested = None;
         self.fatal = false;
         self.started = Instant::now();
-        if let Some(job) = &mut self.job {
-            job.reset(self.camera, self.settings);
-            job.paused = self.paused;
+        if let Some(j) = &mut self.job {
+            j.reset(self.camera, self.settings);
+            j.paused = self.paused || self.loading.is_some() || self.next_source.is_some();
         }
         self.set_text("lab.spp", format!("0 / {} SPP", self.target_spp));
     }
+    fn preset(&mut self, key: &str) {
+        self.selected_model = key.into();
+        self.selected_environment = "original".into();
+        self.stage = StageOptions::default();
+        self.settings.background_mode = 0;
+        self.loaded_model.clear();
+        self.populate_catalog();
+        self.sync_view_controls();
+        self.reload_scene();
+    }
     fn execute(&mut self, command: &str) {
         match command {
-            "cornell" => self.queue_source(Source::Scene(TraceScene::cornell_box())),
-            "spheres" => self.queue_source(Source::Scene(TraceScene::material_spheres())),
-            "open" => self.queue_source(Source::OpenGlb),
+            "cornell" => self.preset("cornell"),
+            "spheres" => self.preset("materials"),
+            "open" => {
+                self.selected_model = "custom".into();
+                self.loaded_model.clear();
+                let environment = self
+                    .environment_source()
+                    .unwrap_or(EnvironmentSource::Original);
+                self.queue_source(LoadRequest {
+                    model: ModelSource::Dialog,
+                    environment,
+                    stage: self.stage,
+                });
+            }
             "hdr" => {
-                if let Some(scene) = &self.source {
-                    self.queue_source(Source::Hdr(scene.clone()));
+                if let Some(base) = &self.base {
+                    let model = ModelSource::Existing(base.clone());
+                    self.selected_environment = "dialog".into();
+                    self.queue_source(LoadRequest {
+                        model,
+                        environment: EnvironmentSource::Dialog,
+                        stage: self.stage,
+                    });
                 }
             }
             "pause" => {
@@ -329,6 +811,18 @@ impl RaytraceApp {
                 }
             }
             "cancel" => {
+                if self.loading.is_some() || self.next_source.is_some() {
+                    if let Some(applied) = self.applied_choices.clone() {
+                        self.selected_model = applied.model;
+                        self.selected_environment = applied.environment;
+                        self.stage = applied.stage;
+                        self.populate_catalog();
+                        self.sync_view_controls();
+                    }
+                }
+                self.last_navigation = None;
+                self.export_requested = None;
+                self.retire_denoise();
                 self.generation += 1;
                 self.next_source = None;
                 if let Some(l) = &self.loading {
@@ -337,31 +831,49 @@ impl RaytraceApp {
                 if let Some(j) = &mut self.job {
                     j.cancel();
                 }
-                self.status("已取消 · 保留已完成预览，重置可重新开始");
+                self.status("已取消 · 保留完整预览");
             }
-            "reset" => {
-                if let Some(s) = &self.prepared {
-                    self.camera = s.default_camera;
+            "reset" | "fit-view" => {
+                if let Some(p) = &self.prepared {
+                    self.camera = p.default_camera;
                 }
+                self.last_navigation = None;
                 self.paused = false;
+                self.sync_view_controls();
                 self.reset_job();
             }
             "export" => {
                 if self.export_result.is_none() {
                     if let Some(j) = &mut self.job {
-                        self.export_requested = Some((self.generation, j.snapshot()));
-                    } else {
-                        self.export_requested = None;
-                        self.status("场景尚未准备完成");
+                        if j.tracer.has_presentation() {
+                            self.export_requested = Some((self.generation, j.snapshot()));
+                        } else {
+                            self.status("首帧尚未完成，请稍后导出");
+                        }
                     }
                 }
             }
             _ => {}
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
     fn save_image(&mut self) {
-        let Some(image) = self.job.as_ref().and_then(|j| j.image.clone()) else {
+        let image = if self.denoise_enabled {
+            self.current_tag().and_then(|tag| {
+                self.denoised
+                    .as_ref()
+                    .filter(|(t, _)| *t == tag)
+                    .map(|(_, i)| i.clone())
+            })
+        } else {
+            None
+        };
+        let image = image.or_else(|| {
+            self.job
+                .as_ref()
+                .and_then(|j| j.image.clone())
+                .map(Arc::new)
+        });
+        let Some(image) = image else {
             return;
         };
         let exposure = self.exposure;
@@ -391,14 +903,16 @@ impl RaytraceApp {
             }
         });
     }
-    #[cfg(target_arch = "wasm32")]
-    fn save_image(&mut self) {
-        self.status("当前 PNG 文件宿主仅支持 Native");
-    }
     fn adjust(&mut self, action: &UiAction) {
         let control = [
+            "model",
+            "environment-map",
+            "stage",
+            "lighting",
+            "background",
             "samples",
             "resolution",
+            "frame-budget",
             "diagnostic",
             "exposure",
             "bounces",
@@ -406,72 +920,161 @@ impl RaytraceApp {
             "rotation",
             "metallic",
             "roughness",
+            "fov",
+            "denoise",
         ]
         .into_iter()
         .find(|name| self.ui.output().id(name) == Some(action.source));
-        let id = |name| control == Some(name);
+        if action.kind == UiActionKind::Closed
+            && matches!(control, Some("model" | "environment-map"))
+        {
+            self.populate_catalog();
+            return;
+        }
+        if let UiActionValue::Text(text) = &action.value {
+            if action.kind == UiActionKind::ValueChanged {
+                if let Some(name @ ("model" | "environment-map")) = control {
+                    self.filter_assets(name, text);
+                }
+            }
+            return;
+        }
         if let UiActionValue::Selection {
             key: Some(UiSelectionKey::Text(v)),
             ..
         } = &action.value
         {
-            if action.kind == UiActionKind::SelectionChanged {
-                if id("samples") {
+            if action.kind != UiActionKind::SelectionChanged {
+                return;
+            }
+            match control {
+                Some("model") => {
+                    self.selected_model = v.clone();
+                    self.populate_catalog();
+                    self.material_overrides.clear();
+                    self.reload_scene();
+                }
+                Some("environment-map") => {
+                    self.selected_environment = v.clone();
+                    self.populate_catalog();
+                    self.reload_scene();
+                }
+                Some("stage") => {
+                    if let Some(stage) = StageKind::from_key(v) {
+                        self.stage.stage = stage;
+                        self.reload_scene();
+                    }
+                }
+                Some("lighting") => {
+                    if let Some(light) =
+                        LightingPreset::from_key(if v == "original" { "model" } else { v })
+                    {
+                        self.stage.lighting = light;
+                        self.reload_scene();
+                    }
+                }
+                Some("background") => {
+                    self.settings.background_mode = match v.as_str() {
+                        "white" => 1,
+                        "gray" => 2,
+                        "black" => 3,
+                        "transparent" => 4,
+                        _ => 0,
+                    };
+                    self.reset_job();
+                }
+                Some("samples") => {
                     self.target_spp = v.parse().unwrap_or(64);
                     if let Some(j) = &mut self.job {
                         j.target_spp = self.target_spp;
                     }
-                } else if id("diagnostic") {
+                }
+                Some("resolution") => {
+                    self.resolution = v.parse().unwrap_or(512);
+                    self.reset_job();
+                }
+                Some("frame-budget") => {
+                    self.frame_budget = v.parse().unwrap_or(262144);
+                }
+                Some("diagnostic") => {
                     self.settings.debug_mode = v.parse().unwrap_or(0);
                     self.reset_job();
-                } else if id("resolution") {
-                    self.resolution = v.parse().unwrap_or(512);
-                    self.export_requested = None;
-                    self.job = None;
-                    self.fatal = false;
                 }
+                _ => {}
             }
+            return;
         }
-        if let UiActionValue::Number(v) = action.value {
-            if !v.is_finite() {
-                return;
-            }
-            if id("exposure") {
-                self.exposure = v as f32;
-                self.set_text("lab.exposure", format!("{v:+.1} EV"));
-                self.pending_ui = true;
-                return;
-            }
-            if id("bounces") {
-                self.settings.max_bounces = (v.round() as u32).clamp(1, 12);
-                self.settings.diffuse_bounces = self.settings.max_bounces;
-                self.settings.glossy_bounces = self.settings.max_bounces;
-                self.set_text("lab.bounces", format!("{} 次", self.settings.max_bounces));
-            } else if id("environment") {
-                self.settings.environment_intensity = v as f32;
-            } else if id("rotation") {
-                self.settings.environment_rotation = (v as f32).to_radians();
-            } else if id("metallic") || id("roughness") {
-                let metallic = id("metallic");
-                self.material_parameters[if metallic { 0 } else { 1 }] = v as f32;
-                if let Some(mut scene) = self.source.clone() {
-                    if scene.name.contains("材质") || scene.name.to_lowercase().contains("sphere")
-                    {
-                        for material in &mut scene.materials {
-                            if material.name.to_lowercase().contains("sphere") {
-                                material.metallic = self.material_parameters[0];
-                                material.roughness = self.material_parameters[1];
-                            }
-                        }
-                        self.queue_source(Source::Scene(scene));
+        if let UiActionValue::Bool(enabled) = action.value {
+            if control == Some("denoise") {
+                self.denoise_enabled = enabled;
+                self.retire_denoise();
+                if !enabled {
+                    if let Some(j) = &mut self.job {
+                        j.restore_raw_presentation();
                     }
                 }
-                return;
-            } else {
+                self.status(if enabled {
+                    "停止交互后进行 OIDN 降噪"
+                } else {
+                    "显示原始采样"
+                });
+            }
+            return;
+        }
+        let UiActionValue::Number(v) = action.value else {
+            return;
+        };
+        if !v.is_finite() {
+            return;
+        }
+        match control {
+            Some("exposure") => {
+                self.exposure = v as f32;
+                self.set_text("lab.exposure", format!("{v:+.1} EV"));
                 return;
             }
-            self.reset_job();
+            Some("bounces") => {
+                self.settings.max_bounces = (v.round() as u32).clamp(1, 32);
+                self.settings.diffuse_bounces = self.settings.max_bounces;
+                self.settings.glossy_bounces = self.settings.max_bounces;
+            }
+            Some("environment") => self.settings.environment_intensity = v as f32,
+            Some("rotation") => self.settings.environment_rotation = (v as f32).to_radians(),
+            Some("fov") => self.camera.fov_y = (v as f32).clamp(20., 90.),
+            Some("metallic") | Some("roughness") => {
+                self.material_parameters[usize::from(control == Some("roughness"))] = v as f32;
+                if self.loading.is_some() {
+                    self.material_controls_dirty = true;
+                    return;
+                }
+                if let Some(scene) = &mut self.source {
+                    self.material_overrides.clear();
+                    for (i, material) in scene.materials.iter_mut().enumerate() {
+                        if material.name.to_lowercase().contains("sphere") {
+                            material.metallic = self.material_parameters[0];
+                            material.roughness = self.material_parameters[1];
+                            self.material_overrides.push((
+                                i,
+                                material.metallic,
+                                material.roughness,
+                            ));
+                        }
+                    }
+                    if self.material_overrides.is_empty() {
+                        return;
+                    }
+                    if let Some(j) = &mut self.job {
+                        if let Err(e) = j.set_material_factors(&self.material_overrides) {
+                            self.status(e);
+                            return;
+                        }
+                    }
+                }
+            }
+            _ => return,
         }
+        self.last_navigation = Some(Instant::now());
+        self.reset_job();
     }
     fn navigate(&mut self, intent: ViewportIntent) {
         let c = &mut self.camera;
@@ -520,23 +1123,63 @@ impl EuiApplication for RaytraceApp {
         )
         .expect("Raytrace UI");
         let viewport = ui.output().id("viewport").expect("viewport");
+        let catalog =
+            AssetCatalog::scan(catalog::default_root()).unwrap_or_else(|e| AssetCatalog {
+                root: catalog::default_root(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![e],
+            });
+        let selected_model = catalog
+            .models
+            .iter()
+            .find(|a| a.key.ends_with("/Perseverance.glb"))
+            .map(|a| a.key.clone())
+            .unwrap_or("materials".into());
+        let selected_environment = catalog
+            .environments
+            .iter()
+            .find(|a| a.key.to_lowercase().contains("aristea_wreck"))
+            .map(|a| a.key.clone())
+            .unwrap_or("original".into());
+        let denoise_enabled = crate::denoise::available();
         let mut app = Self {
             ui,
             viewport,
             pending_ui: true,
+            catalog,
+            applied_choices: None,
+            material_controls_dirty: false,
+            base: None,
             source: None,
             prepared: None,
+            selected_model,
+            loaded_model: String::new(),
+            selected_environment,
+            custom_model: None,
+            custom_environment: None,
+            stage: StageOptions {
+                stage: StageKind::None,
+                lighting: LightingPreset::LightBox,
+            },
             next_source: None,
             loading: None,
             generation: 0,
             job: None,
             domain: None,
             camera: TraceCamera::default(),
-            settings: TraceSettings::default(),
-            resolution: 512,
-            target_spp: 64,
+            settings: TraceSettings {
+                background_mode: 1,
+                ..Default::default()
+            },
+            resolution: 768,
+            target_spp: if denoise_enabled { 16 } else { 64 },
+            frame_budget: 262144,
             exposure: 0.,
             material_parameters: [0.8, 0.25],
+            material_overrides: vec![],
             paused: false,
             wake: None,
             started: Instant::now(),
@@ -544,12 +1187,19 @@ impl EuiApplication for RaytraceApp {
             export_requested: None,
             export_result: None,
             fatal: false,
+            denoise_enabled,
+            denoise_sender: denoise_worker(),
+            denoise_work: None,
+            denoised: None,
+            denoise_failed: None,
         };
-        app.set_text("lab.scene", "Cornell Box");
-        app.set_text("lab.spp", "0 / 64 SPP");
+        app.set_text("lab.scene", "正在读取资源目录…");
+        app.set_text("lab.spp", format!("0 / {} SPP", app.target_spp));
         app.set_text("lab.exposure", "0 EV");
-        app.set_text("lab.bounces", "6 次");
-        app.queue_source(Source::Scene(TraceScene::cornell_box()));
+        app.populate_catalog();
+        app.select("samples", None, &app.target_spp.to_string());
+        app.sync_view_controls();
+        app.reload_scene();
         app
     }
     fn runtime(&self) -> &UiRuntime {
@@ -599,7 +1249,12 @@ impl EuiApplication for RaytraceApp {
     fn needs_continuous_redraw(&self) -> bool {
         self.pending_ui
             || self.loading.is_some()
-            || (!self.fatal && self.job.as_ref().is_some_and(|j| j.active()))
+            || self.last_navigation.is_some()
+            || (!self.fatal
+                && self
+                    .job
+                    .as_ref()
+                    .is_some_and(|j| j.active() || j.tracer.has_pending_denoise()))
     }
     fn encode_gpu_frame(&mut self, frame: &mut UiGpuFrame<'_>) {
         if self
@@ -608,6 +1263,7 @@ impl EuiApplication for RaytraceApp {
             .is_some_and(|j| !Arc::ptr_eq(&j.domain, frame.context.device_resources()))
         {
             self.job = None;
+            self.retire_denoise();
             self.export_requested = None;
             self.fatal = false;
         }
@@ -626,10 +1282,14 @@ impl EuiApplication for RaytraceApp {
             )
         });
         if let (Some((image, size)), Some(job)) = (image, &mut self.job) {
-            let scale = frame.scale_factor.min(2048.0 / size.x.max(size.y).max(1.0));
+            // Keep the existing external image during reset/upload until a whole new frame is ready.
+            if !job.tracer.has_presentation() {
+                return;
+            }
+            let scale = frame.scale_factor.min(2048. / size.x.max(size.y).max(1.));
             let output_size = (
-                (size.x * scale).round().max(1.0) as u32,
-                (size.y * scale).round().max(1.0) as u32,
+                (size.x * scale).round().max(1.) as u32,
+                (size.y * scale).round().max(1.) as u32,
             );
             let target = match frame.images.get(image) {
                 Some(t) if t.size() == output_size => Ok(t.clone()),
@@ -659,19 +1319,13 @@ impl EuiApplication for RaytraceApp {
         }
     }
 }
-#[cfg(not(target_arch = "wasm32"))]
-fn read_bounded(path: &std::path::Path, max: u64) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    if file.metadata().map_err(|e| e.to_string())?.len() > max {
-        return Err(format!("文件超过 {} MiB 限制", max / 1024 / 1024));
+impl Drop for RaytraceApp {
+    fn drop(&mut self) {
+        if let Some(l) = &self.loading {
+            l.cancel.store(true, Ordering::Release);
+        }
+        if let Some(d) = &self.denoise_work {
+            d.cancel.store(true, Ordering::Release);
+        }
     }
-    let mut bytes = Vec::new();
-    file.take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > max {
-        return Err("文件读取超过预算".into());
-    }
-    Ok(bytes)
 }

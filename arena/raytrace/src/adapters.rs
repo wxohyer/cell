@@ -311,27 +311,62 @@ pub fn from_model_with_cancel(
     }
     add_model_lights(&model.document, &mut result)?;
     if let Some(bounds) = projection.bounds {
-        let center: [f64; 3] = std::array::from_fn(|i| (bounds.min[i] + bounds.max[i]) * 0.5);
-        let radius = (0..3)
-            .map(|i| (bounds.max[i] - bounds.min[i]).powi(2))
-            .sum::<f64>()
-            .sqrt()
-            .max(0.01)
-            * 0.5;
+        let extent: [f64; 3] = std::array::from_fn(|i| bounds.max[i] - bounds.min[i]);
+        if bounds
+            .min
+            .iter()
+            .chain(bounds.max.iter())
+            .any(|v| !v.is_finite())
+            || extent.iter().any(|v| !v.is_finite() || *v < 0.)
+        {
+            return Err("invalid model bounds for default camera fitting".into());
+        }
+        let center: [f64; 3] = std::array::from_fn(|i| bounds.min[i] + extent[i] * 0.5);
+        let direction: [f64; 3] = [1.5, 0.85, 2.8];
+        let length = direction.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let back = direction.map(|v| v / length);
+        let horizontal_length = (back[0] * back[0] + back[2] * back[2]).sqrt();
+        let right = [
+            back[2] / horizontal_length,
+            0.,
+            -back[0] / horizontal_length,
+        ];
+        let up = [
+            back[1] * right[2] - back[2] * right[1],
+            back[2] * right[0] - back[0] * right[2],
+            back[0] * right[1] - back[1] * right[0],
+        ];
+        let tangent = 20.0f64.to_radians().tan();
+        let mut distance = 0.0f64;
+        // Square default viewport: fit all model AABB corners in both camera axes.
+        // This keeps the current viewing direction without a bounding-sphere margin
+        // that leaves elongated models unnecessarily small. Stage bounds are not used.
+        for corner in 0..8 {
+            let delta: [f64; 3] = std::array::from_fn(|i| {
+                if corner & (1 << i) == 0 {
+                    -extent[i] * 0.5
+                } else {
+                    extent[i] * 0.5
+                }
+            });
+            let dot = |axis: [f64; 3]| (0..3).map(|i| delta[i] * axis[i]).sum::<f64>();
+            distance = distance.max(dot(back) + dot(right).abs() / tangent);
+            distance = distance.max(dot(back) + dot(up).abs() / tangent);
+        }
+        distance = (distance * 1.1).max(1e-4);
+        let position: [f32; 3] = std::array::from_fn(|i| (center[i] + back[i] * distance) as f32);
+        if position.iter().any(|v| !v.is_finite()) {
+            return Err("fitted model camera exceeds f32 range".into());
+        }
         result.default_camera = TraceCamera {
-            position: [
-                (center[0] + radius * 1.5) as f32,
-                (center[1] + radius * 0.85) as f32,
-                (center[2] + radius * 2.8) as f32,
-            ],
+            position,
             target: center.map(|x| x as f32),
             up: [0., 1., 0.],
             fov_y: 40.,
         };
     }
     result.diagnostics.push(
-        "Static self-contained source: no animation, skinning, glass, Blend or MatCap conversion."
-            .into(),
+        "Static self-contained source: no animation, skinning, glass or MatCap conversion.".into(),
     );
     Ok(result)
 }
@@ -378,12 +413,14 @@ fn adapt_material(
         alpha_cutoff: match c.alpha {
             AlphaMode::Opaque => None,
             AlphaMode::Mask { cutoff } => Some(cutoff as f32),
-            AlphaMode::Blend => {
-                return Err("Alpha Blend is unsupported; it is not glass transmission".into());
-            }
+            AlphaMode::Blend => None,
         },
+        alpha_blend: matches!(c.alpha, AlphaMode::Blend),
         ..Default::default()
     };
+    if m.alpha_blend {
+        scene.diagnostics.push("Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.".into());
+    }
     for binding in &c.textures {
         if cancelled() {
             return Err("texture adaptation cancelled".into());

@@ -64,6 +64,8 @@ pub struct TraceMaterial {
     pub normal_scale: f32,
     pub double_sided: bool,
     pub alpha_cutoff: Option<f32>,
+    /// Stochastic alpha coverage, never dielectric transmission. Mutually exclusive with Mask.
+    pub alpha_blend: bool,
     /// BaseColor, MetallicRoughness, Normal, Emissive. AO intentionally not multiplied.
     pub maps: [Option<TraceTextureBinding>; 4],
 }
@@ -78,6 +80,7 @@ impl Default for TraceMaterial {
             normal_scale: 1.,
             double_sided: false,
             alpha_cutoff: None,
+            alpha_blend: false,
             maps: std::array::from_fn(|_| None),
         }
     }

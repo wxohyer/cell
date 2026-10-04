@@ -2516,10 +2516,12 @@ dependencies = [
  "eui_components",
  "eui_winit",
  "image",
+ "libloading",
  "math",
  "pollster",
  "render",
  "rfd",
+ "serde_json",
  "wgpu",
 ]
 

@@ -9,6 +9,7 @@ use render::core::{
         ResourceInfo, ResourceLease,
     },
 };
+use std::collections::BTreeMap;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -26,6 +27,8 @@ pub struct TraceSettings {
     pub environment_intensity: f32,
     /// 0 beauty, 1 world shading normals, 2 scene-relative depth.
     pub debug_mode: u32,
+    /// Camera background: 0 environment, 1 white, 2 linear 18% grey, 3 black, 4 transparent.
+    pub background_mode: u32,
 }
 impl Default for TraceSettings {
     fn default() -> Self {
@@ -38,6 +41,7 @@ impl Default for TraceSettings {
             environment_rotation: 0.0,
             environment_intensity: 1.0,
             debug_mode: 0,
+            background_mode: 0,
         }
     }
 }
@@ -52,11 +56,18 @@ pub struct TraceTile {
 pub struct TraceImage {
     pub width: u32,
     pub height: u32,
-    /// Linear HDR averages, before exposure or display mapping.
+    /// Working-camera/settings epoch, retained by derived CPU image processing.
+    pub epoch: u32,
+    /// Linear HDR averages, before exposure or display mapping; w is camera coverage.
     pub pixels: Vec<[f32; 4]>,
+    /// First-sample, unjittered camera guides. Missing/background normals are [0, 0, 0].
+    pub albedo: Option<Vec<[f32; 3]>>,
+    pub normals: Option<Vec<[f32; 3]>>,
     pub samples: Vec<u32>,
+    /// Sum of per-pixel saturating eight-bit invalid-sample counters.
     pub invalid_samples: u64,
     pub debug_mode: u32,
+    pub background_mode: u32,
 }
 impl TraceImage {
     pub fn min_spp(&self) -> u32 {
@@ -74,13 +85,28 @@ impl TraceImage {
         let scale = 2.0f32.powf(exposure.clamp(-20.0, 20.0));
         let mut rgba = Vec::with_capacity(self.pixels.len() * 4);
         for p in &self.pixels {
+            let composite = self.debug_mode == 0 && self.background_mode != 0;
+            let coverage = if composite { p[3].clamp(0.0, 1.0) } else { 1.0 };
+            let background = match self.background_mode {
+                1 => 1.0,
+                2 => 0.18,
+                _ => 0.0,
+            };
             for value in &p[..3] {
-                let x = (value * scale).max(0.0);
-                let linear = if self.debug_mode == 0 {
+                let foreground = if coverage > 0.0 {
+                    value / coverage
+                } else {
+                    0.0
+                };
+                let x = (foreground * scale).max(0.0);
+                let mut linear = if self.debug_mode == 0 {
                     ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)).clamp(0.0, 1.0)
                 } else {
                     value.clamp(0.0, 1.0)
                 };
+                if composite && self.background_mode != 4 {
+                    linear = coverage * linear + (1.0 - coverage) * background;
+                }
                 let encoded = if linear <= 0.0031308 {
                     12.92 * linear
                 } else {
@@ -88,7 +114,11 @@ impl TraceImage {
                 };
                 rgba.push((encoded * 255.0 + 0.5) as u8);
             }
-            rgba.push(255);
+            rgba.push(if composite && self.background_mode == 4 {
+                (coverage * 255.0 + 0.5) as u8
+            } else {
+                255
+            });
         }
         rgba
     }
@@ -112,6 +142,7 @@ pub struct ReadbackTicket {
     pub generation: u64,
     epoch: u32,
     debug_mode: u32,
+    background_mode: u32,
 }
 impl ReadbackTicket {
     pub fn signal(&self) -> Arc<GpuReadbackSignal> {
@@ -134,6 +165,8 @@ impl ReadbackTicket {
         let view = self.buffer.slice(..).get_mapped_range();
         let mut pixels = Vec::with_capacity((self.width * self.height) as usize);
         let mut samples = Vec::with_capacity(pixels.capacity());
+        let mut albedo = (self.debug_mode == 0).then(|| Vec::with_capacity(pixels.capacity()));
+        let mut normals = (self.debug_mode == 0).then(|| Vec::with_capacity(pixels.capacity()));
         let mut invalid_samples = 0;
         for bytes in view.chunks_exact(std::mem::size_of::<Pixel>()) {
             let p = bytemuck::pod_read_unaligned::<Pixel>(bytes);
@@ -143,10 +176,33 @@ impl ReadbackTicket {
                 0
             };
             let scale = if count > 0 { 1.0 / count as f32 } else { 0.0 };
-            pixels.push([p.sum[0] * scale, p.sum[1] * scale, p.sum[2] * scale, 1.0]);
+            pixels.push([
+                p.sum[0] * scale,
+                p.sum[1] * scale,
+                p.sum[2] * scale,
+                p.sum[3] * scale,
+            ]);
             samples.push(count);
+            if let Some(albedo) = &mut albedo {
+                albedo.push(if count > 0 {
+                    [
+                        (p.count[2] & 255) as f32 / 255.0,
+                        ((p.count[2] >> 8) & 255) as f32 / 255.0,
+                        ((p.count[2] >> 16) & 255) as f32 / 255.0,
+                    ]
+                } else {
+                    [0.0; 3]
+                });
+            }
+            if let Some(normals) = &mut normals {
+                normals.push(if count > 0 {
+                    decode_guide_normal(p.count[3])
+                } else {
+                    [0.0; 3]
+                });
+            }
             if p.count[1] == self.epoch {
-                invalid_samples += p.count[2] as u64;
+                invalid_samples += (p.count[2] >> 24) as u64;
             }
         }
         drop(view);
@@ -154,12 +210,41 @@ impl ReadbackTicket {
         Some(Ok(TraceImage {
             width: self.width,
             height: self.height,
+            epoch: self.epoch,
             pixels,
+            albedo,
+            normals,
             samples,
             invalid_samples,
             debug_mode: self.debug_mode,
+            background_mode: self.background_mode,
         }))
     }
+}
+/// Matches WGSL's octahedral encoding with each axis in 1..=65535. Zero remains an
+/// unambiguous missing-normal sentinel; the folded lower hemisphere retains negative z.
+fn decode_guide_normal(packed: u32) -> [f32; 3] {
+    if packed == 0 {
+        return [0.0; 3];
+    }
+    let qx = packed & 0xffff;
+    let qy = packed >> 16;
+    if qx == 0 || qy == 0 {
+        return [0.0; 3];
+    }
+    let x = ((qx - 1) as f32 / 65534.0) * 2.0 - 1.0;
+    let y = ((qy - 1) as f32 / 65534.0) * 2.0 - 1.0;
+    let z = 1.0 - x.abs() - y.abs();
+    let normal = if z < 0.0 {
+        [
+            (1.0 - y.abs()) * if x < 0.0 { -1.0 } else { 1.0 },
+            (1.0 - x.abs()) * if y < 0.0 { -1.0 } else { 1.0 },
+            z,
+        ]
+    } else {
+        [x, y, z]
+    };
+    unit(normal).unwrap_or([0.0; 3])
 }
 struct MapGuard {
     result: Arc<Mutex<Option<Result<(), String>>>>,
@@ -242,6 +327,34 @@ struct UploadReceipt {
     end: u64,
     state: Arc<std::sync::atomic::AtomicU8>,
 }
+#[derive(Clone, Copy)]
+struct PresentationMetadata {
+    width: u32,
+    height: u32,
+    epoch: u32,
+    debug_mode: u32,
+    background_mode: u32,
+}
+struct PublicationReceipt {
+    metadata: PresentationMetadata,
+    state: Arc<std::sync::atomic::AtomicU8>,
+    cancelled: bool,
+    denoise_serial: Option<u64>,
+}
+struct DenoiseUpload {
+    image: Arc<TraceImage>,
+    serial: u64,
+    uploaded_pixels: usize,
+}
+struct DenoiseCopyReceipt {
+    serial: u64,
+    end_pixel: usize,
+    state: Arc<std::sync::atomic::AtomicU8>,
+}
+struct MaterialPatchReceipt {
+    patches: Vec<(usize, [f32; 4])>,
+    state: Arc<std::sync::atomic::AtomicU8>,
+}
 struct UploadGuard(Arc<std::sync::atomic::AtomicU8>);
 impl Drop for UploadGuard {
     fn drop(&mut self) {
@@ -258,6 +371,15 @@ pub struct PathTracer {
     scene: Arc<PreparedScene>,
     scene_buffers: Vec<ManagedBuffer>,
     accumulation: ManagedBuffer,
+    presentation_front: ManagedBuffer,
+    presentation_back: ManagedBuffer,
+    presentation: Option<PresentationMetadata>,
+    pending_publication: Option<PublicationReceipt>,
+    pending_denoise: Option<DenoiseUpload>,
+    denoise_copy_receipt: Option<DenoiseCopyReceipt>,
+    next_denoise_serial: u64,
+    pending_material_patches: BTreeMap<usize, [f32; 4]>,
+    material_patch_receipt: Option<MaterialPatchReceipt>,
     trace_pipeline: wgpu::ComputePipeline,
     trace_layout: wgpu::BindGroupLayout,
     resolve_shader: wgpu::ShaderModule,
@@ -338,6 +460,22 @@ impl PathTracer {
             ResourceClass::ViewTarget,
             "raytrace HDR accumulation",
         )?;
+        let presentation_front = allocate_buffer(
+            &domain,
+            &consumer,
+            std::mem::size_of::<Pixel>() as u64,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            ResourceClass::ViewTarget,
+            "raytrace complete presentation front",
+        )?;
+        let presentation_back = allocate_buffer(
+            &domain,
+            &consumer,
+            std::mem::size_of::<Pixel>() as u64,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            ResourceClass::ViewTarget,
+            "raytrace complete presentation back",
+        )?;
         let device = domain.device();
         let mut bindings = vec![buffer_layout(
             0,
@@ -397,6 +535,15 @@ impl PathTracer {
             scene,
             scene_buffers,
             accumulation,
+            presentation_front,
+            presentation_back,
+            presentation: None,
+            pending_publication: None,
+            pending_denoise: None,
+            denoise_copy_receipt: None,
+            next_denoise_serial: 1,
+            pending_material_patches: BTreeMap::new(),
+            material_patch_receipt: None,
             trace_pipeline,
             trace_layout,
             resolve_shader,
@@ -417,13 +564,471 @@ impl PathTracer {
     pub fn epoch(&self) -> u32 {
         self.epoch
     }
+    /// Reuses immutable scene buffers and pipelines. A smaller working image retains capacity.
+    /// The previous completed front image stays visible until a new complete sweep is published.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
+        if (width, height) == (self.width, self.height) {
+            return Ok(());
+        }
+        if width == 0 || height == 0 || width > 8192 || height > 8192 {
+            return Err("Tracing dimensions must be 1–8192".into());
+        }
+        let bytes = width as u64 * height as u64 * std::mem::size_of::<Pixel>() as u64;
+        if bytes
+            > self
+                .domain
+                .device()
+                .limits()
+                .max_storage_buffer_binding_size as u64
+        {
+            return Err(
+                "Accumulation exceeds device storage binding limit; reduce resolution".into(),
+            );
+        }
+        if bytes > self.accumulation.buffer.size() {
+            let replacement = allocate_buffer(
+                &self.domain,
+                &self.consumer,
+                bytes,
+                wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+                ResourceClass::ViewTarget,
+                "raytrace resized HDR accumulation",
+            )?;
+            self.accumulation = replacement;
+        }
+        self.width = width;
+        self.height = height;
+        self.reset();
+        Ok(())
+    }
+    pub fn has_presentation(&self) -> bool {
+        self.presentation.is_some()
+    }
+    pub fn presentation_size(&self) -> Option<(u32, u32)> {
+        self.presentation.map(|p| (p.width, p.height))
+    }
+    pub fn publication_pending(&self) -> bool {
+        self.pending_publication.is_some()
+    }
+    /// Stops a queued publication from replacing the front image, while still draining its GPU
+    /// completion. Working samples remain available for a requested readback or later resume.
+    pub fn discard_pending_publication(&mut self) {
+        self.pending_denoise = None;
+        if let Some(receipt) = &mut self.pending_publication {
+            receipt.cancelled = true;
+        }
+    }
+    /// Publishes only GPU-completed whole sweeps. A stale/abandoned copy never changes the front.
+    pub fn poll_publication(&mut self) -> bool {
+        self.poll_denoise_copy();
+        let Some(receipt) = &self.pending_publication else {
+            return false;
+        };
+        let completion = receipt.state.load(Ordering::Acquire);
+        if completion == 0 {
+            return false;
+        }
+        let receipt = self.pending_publication.take().unwrap();
+        if completion == 1
+            && receipt.denoise_serial.is_some_and(|serial| {
+                self.pending_denoise
+                    .as_ref()
+                    .is_some_and(|upload| upload.serial == serial)
+            })
+        {
+            self.pending_denoise = None;
+        }
+        if completion != 1
+            || receipt.cancelled
+            || receipt.metadata.epoch != self.epoch
+            || (receipt.metadata.width, receipt.metadata.height) != (self.width, self.height)
+        {
+            return false;
+        }
+        std::mem::swap(&mut self.presentation_front, &mut self.presentation_back);
+        self.presentation = Some(receipt.metadata);
+        true
+    }
+    /// Hosts call this only after encoding an entire sweep for one camera/settings/size epoch.
+    /// Copy and sampling share queue order; the front swaps only after the actual copy completes.
+    /// Returns false while an earlier publication is in flight, without discarding its receipt.
+    pub fn encode_publish(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+    ) -> Result<bool, String> {
+        // Explicit raw presentation wins over queued derived pixels. A prior GPU copy must
+        // still finish/abandon before its shared back buffer can be reused.
+        self.retire_denoise();
+        if !self.poll_denoise_copy() {
+            return Ok(false);
+        }
+        if self.pending_publication.is_some() {
+            return Ok(false);
+        }
+        let Some((_, settings)) = self.configuration else {
+            return Ok(false);
+        };
+        if !pins.belongs_to(self.domain.budget()) {
+            return Err("Raytrace frame belongs to another device".into());
+        }
+        let bytes = self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64;
+        if self.presentation_back.buffer.size() < bytes {
+            self.presentation_back = allocate_buffer(
+                &self.domain,
+                &self.consumer,
+                bytes,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                ResourceClass::ViewTarget,
+                "raytrace resized presentation back",
+            )?;
+        }
+        pins.retain_resource(&self.accumulation.lease)
+            .map_err(|e| e.to_string())?;
+        pins.retain_resource(&self.presentation_back.lease)
+            .map_err(|e| e.to_string())?;
+        encoder.copy_buffer_to_buffer(
+            &self.accumulation.buffer,
+            0,
+            &self.presentation_back.buffer,
+            0,
+            bytes,
+        );
+        let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let guard = UploadGuard(state.clone());
+        encoder.on_submitted_work_done(move || {
+            guard.0.store(1, Ordering::Release);
+        });
+        self.pending_publication = Some(PublicationReceipt {
+            metadata: PresentationMetadata {
+                width: self.width,
+                height: self.height,
+                epoch: self.epoch,
+                debug_mode: settings.debug_mode,
+                background_mode: settings.background_mode,
+            },
+            state,
+            cancelled: false,
+            denoise_serial: None,
+        });
+        Ok(true)
+    }
     /// Invalidates pixels lazily in the shader. A dropped encoder cannot lose a required clear.
     pub fn reset(&mut self) {
+        self.retire_denoise();
         self.epoch = self.epoch.checked_add(1).expect("raytrace epoch exhausted");
         self.configuration = None;
     }
     pub fn preparation_progress(&self) -> (u64, u64) {
         (self.uploaded, self.upload_total)
+    }
+    fn retire_denoise(&mut self) {
+        self.pending_denoise = None;
+        if let Some(receipt) = &mut self.pending_publication
+            && receipt.denoise_serial.is_some()
+        {
+            receipt.cancelled = true;
+        }
+    }
+    /// The composition root additionally checks its scene generation and snapshot serial.
+    /// Pixel validation/packing is deferred to bounded chunks, not a whole-image UI-thread pass.
+    pub fn queue_denoised_image(&mut self, image: Arc<TraceImage>) -> Result<(), String> {
+        let Some((_, settings)) = self.configuration else {
+            return Err("No current tracing snapshot accepts a denoised image".into());
+        };
+        let count = self.width as usize * self.height as usize;
+        if image.epoch != self.epoch
+            || (image.width, image.height) != (self.width, self.height)
+            || image.debug_mode != settings.debug_mode
+            || image.debug_mode != 0
+            || image.background_mode != settings.background_mode
+            || image.pixels.len() != count
+            || image.samples.len() != count
+            || image.invalid_samples != 0
+        {
+            return Err(
+                "Denoised image is stale, incomplete, diagnostic, or belongs to another target"
+                    .into(),
+            );
+        }
+        let serial = self.next_denoise_serial;
+        self.next_denoise_serial = serial
+            .checked_add(1)
+            .ok_or("Denoised image serial exhausted")?;
+        self.retire_denoise();
+        self.pending_denoise = Some(DenoiseUpload {
+            image,
+            serial,
+            uploaded_pixels: 0,
+        });
+        Ok(())
+    }
+    pub fn has_pending_denoise(&self) -> bool {
+        self.pending_denoise.is_some()
+            || self.denoise_copy_receipt.is_some()
+            || self
+                .pending_publication
+                .as_ref()
+                .is_some_and(|p| p.denoise_serial.is_some())
+    }
+    fn poll_denoise_copy(&mut self) -> bool {
+        let Some(receipt) = &self.denoise_copy_receipt else {
+            return true;
+        };
+        let completion = receipt.state.load(Ordering::Acquire);
+        if completion == 0 {
+            return false;
+        }
+        let receipt = self.denoise_copy_receipt.take().unwrap();
+        if completion == 1
+            && let Some(upload) = &mut self.pending_denoise
+            && upload.serial == receipt.serial
+            && upload.image.epoch == self.epoch
+        {
+            upload.uploaded_pixels = receipt.end_pixel;
+        }
+        true
+    }
+    /// Uploads at most 4 MiB of derived HDR pixels to the unpublished back buffer. True means
+    /// the final copy and publication receipt were encoded; only poll_publication swaps front.
+    /// False may mean bounded progress or waiting for an earlier owned encoder to drain.
+    pub fn encode_denoised_image(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        budget: &mut FrameResourceBudget,
+    ) -> Result<bool, String> {
+        if !self.poll_denoise_copy() || self.pending_publication.is_some() {
+            return Ok(false);
+        }
+        let Some(upload) = &self.pending_denoise else {
+            return Ok(false);
+        };
+        if upload.image.epoch != self.epoch
+            || (upload.image.width, upload.image.height) != (self.width, self.height)
+        {
+            self.retire_denoise();
+            return Ok(false);
+        }
+        if !pins.belongs_to(self.domain.budget()) {
+            return Err("Raytrace frame belongs to another device".into());
+        }
+        let total_pixels = upload.image.pixels.len();
+        let first_pixel = upload.uploaded_pixels;
+        let count = ((budget
+            .upload_remaining()
+            .min(budget.cpu_prepare_remaining())
+            .min(4 * 1024 * 1024)
+            / std::mem::size_of::<Pixel>() as u64) as usize)
+            .min(total_pixels - first_pixel);
+        if count == 0 {
+            return Ok(false);
+        }
+        let image = upload.image.clone();
+        let serial = upload.serial;
+        let mut packed = Vec::with_capacity(count);
+        for index in first_pixel..first_pixel + count {
+            let mean = image.pixels[index];
+            let samples = image.samples[index];
+            if samples == 0
+                || samples > 16_777_216
+                || mean.iter().any(|v| !v.is_finite() || *v < 0.0)
+                || mean[3] > 1.000001
+            {
+                self.retire_denoise();
+                return Err("Denoised HDR chunk contains invalid pixels or sample counts".into());
+            }
+            let sum = [
+                mean[0] * samples as f32,
+                mean[1] * samples as f32,
+                mean[2] * samples as f32,
+                mean[3].min(1.0) * samples as f32,
+            ];
+            if sum.iter().any(|v| !v.is_finite()) {
+                self.retire_denoise();
+                return Err("Denoised HDR accumulation overflow".into());
+            }
+            packed.push(Pixel {
+                sum,
+                count: [samples, self.epoch, 0, 0],
+            });
+        }
+        let total_bytes = total_pixels as u64 * std::mem::size_of::<Pixel>() as u64;
+        if self.presentation_back.buffer.size() < total_bytes {
+            self.presentation_back = allocate_buffer(
+                &self.domain,
+                &self.consumer,
+                total_bytes,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                ResourceClass::ViewTarget,
+                "raytrace denoised presentation back",
+            )?;
+        }
+        let bytes = bytemuck::cast_slice(&packed);
+        budget
+            .reserve_dynamic_upload(bytes.len() as u64)
+            .map_err(|e| e.to_string())?;
+        budget
+            .report_cpu_prepared(bytes.len() as u64)
+            .map_err(|e| e.to_string())?;
+        let allocation = lease(
+            &self.domain,
+            &self.consumer,
+            ResourceClass::Upload,
+            bytes.len() as u64,
+        )?;
+        let staging = self
+            .domain
+            .device()
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("raytrace denoised HDR chunk"),
+                contents: bytes,
+                usage: wgpu::BufferUsages::COPY_SRC,
+            });
+        pins.retain_resource(&allocation)
+            .map_err(|e| e.to_string())?;
+        pins.retain_resource(&self.presentation_back.lease)
+            .map_err(|e| e.to_string())?;
+        encoder.copy_buffer_to_buffer(
+            &staging,
+            0,
+            &self.presentation_back.buffer,
+            first_pixel as u64 * std::mem::size_of::<Pixel>() as u64,
+            bytes.len() as u64,
+        );
+        let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let guard = UploadGuard(state.clone());
+        encoder.on_submitted_work_done(move || {
+            guard.0.store(1, Ordering::Release);
+        });
+        let end_pixel = first_pixel + count;
+        self.denoise_copy_receipt = Some(DenoiseCopyReceipt {
+            serial,
+            end_pixel,
+            state: state.clone(),
+        });
+        let finished = end_pixel == total_pixels;
+        if finished {
+            self.pending_publication = Some(PublicationReceipt {
+                metadata: PresentationMetadata {
+                    width: image.width,
+                    height: image.height,
+                    epoch: image.epoch,
+                    debug_mode: image.debug_mode,
+                    background_mode: image.background_mode,
+                },
+                state,
+                cancelled: false,
+                denoise_serial: Some(serial),
+            });
+        }
+        Ok(finished)
+    }
+    /// Coalesces scratch preview MR edits. The host resets sampling once for its accepted draft.
+    /// Normal scale, alpha cutoff, emission, geometry, BVH and immutable resources stay intact.
+    pub fn queue_material_factors(&mut self, updates: &[(usize, f32, f32)]) -> Result<(), String> {
+        for &(index, metallic, roughness) in updates {
+            if index >= self.scene.materials.len()
+                || !metallic.is_finite()
+                || !roughness.is_finite()
+                || !(0.0..=1.0).contains(&metallic)
+                || !(0.0..=1.0).contains(&roughness)
+            {
+                return Err(
+                    "Material preview factors require a valid index and finite 0–1 values".into(),
+                );
+            }
+        }
+        for &(index, metallic, roughness) in updates {
+            let mut factors = self.scene.materials[index].factors;
+            factors[0] = metallic;
+            factors[1] = roughness;
+            self.pending_material_patches.insert(index, factors);
+        }
+        Ok(())
+    }
+    fn encode_material_patches(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        budget: &mut FrameResourceBudget,
+    ) -> Result<bool, String> {
+        if let Some(receipt) = &self.material_patch_receipt {
+            match receipt.state.load(Ordering::Acquire) {
+                0 => return Ok(false),
+                1 => {
+                    for (index, factors) in &receipt.patches {
+                        // A queued newer slider value survives an older successful completion.
+                        if self.pending_material_patches.get(index) == Some(factors) {
+                            self.pending_material_patches.remove(index);
+                        }
+                    }
+                }
+                _ => {} // An abandoned encoder did not apply its copies; retain latest requests.
+            }
+            self.material_patch_receipt = None;
+        }
+        if self.pending_material_patches.is_empty() {
+            return Ok(true);
+        }
+        let count = ((budget
+            .upload_remaining()
+            .min(budget.cpu_prepare_remaining())
+            / 16) as usize)
+            .min(self.pending_material_patches.len());
+        if count == 0 {
+            return Ok(false);
+        }
+        let patches: Vec<_> = self
+            .pending_material_patches
+            .iter()
+            .take(count)
+            .map(|(&index, &factors)| (index, factors))
+            .collect();
+        let values: Vec<_> = patches.iter().map(|(_, factors)| *factors).collect();
+        let bytes = bytemuck::cast_slice(&values);
+        budget
+            .reserve_dynamic_upload(bytes.len() as u64)
+            .map_err(|e| e.to_string())?;
+        budget
+            .report_cpu_prepared(bytes.len() as u64)
+            .map_err(|e| e.to_string())?;
+        let allocation = lease(
+            &self.domain,
+            &self.consumer,
+            ResourceClass::Upload,
+            bytes.len() as u64,
+        )?;
+        let staging = self
+            .domain
+            .device()
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("raytrace coalesced material factors"),
+                contents: bytes,
+                usage: wgpu::BufferUsages::COPY_SRC,
+            });
+        pins.retain_resource(&allocation)
+            .map_err(|e| e.to_string())?;
+        for (source, (index, _)) in patches.iter().enumerate() {
+            let destination = 16 * (self.scene.record_offsets[2] as u64 + *index as u64 * 20 + 2);
+            encoder.copy_buffer_to_buffer(
+                &staging,
+                source as u64 * 16,
+                &self.scene_buffers[1].buffer,
+                destination,
+                16,
+            );
+        }
+        let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let guard = UploadGuard(state.clone());
+        encoder.on_submitted_work_done(move || {
+            guard.0.store(1, Ordering::Release);
+        });
+        let all_encoded = count == self.pending_material_patches.len();
+        self.material_patch_receipt = Some(MaterialPatchReceipt { patches, state });
+        Ok(all_encoded)
     }
     pub fn device_resources(&self) -> &Arc<DeviceResources> {
         &self.domain
@@ -528,6 +1133,9 @@ impl PathTracer {
         if !self.advance_upload(encoder, pins, budget)? {
             return Ok(false);
         }
+        if !self.encode_material_patches(encoder, pins, budget)? {
+            return Ok(false);
+        }
         if tile.count == 0
             || tile.start >= self.width * self.height
             || tile.count > self.width * self.height - tile.start
@@ -553,6 +1161,7 @@ impl PathTracer {
             || !settings.environment_intensity.is_finite()
             || settings.environment_intensity < 0.0
             || settings.debug_mode > 2
+            || settings.background_mode > 4
         {
             return Err("Invalid tracing settings".into());
         }
@@ -636,7 +1245,7 @@ impl PathTracer {
                     .position(|light| light.meta[0] == 4)
                     .unwrap_or(self.scene.lights.len()) as u32,
                 settings.debug_mode,
-                0,
+                settings.background_mode,
             ],
             record_offsets: self.scene.record_offsets,
         };
@@ -719,7 +1328,11 @@ impl PathTracer {
         if output_size.0 == 0 || output_size.1 == 0 {
             return Err("Display target dimensions must be nonzero".into());
         }
-        self.pin(pins)?;
+        if !pins.belongs_to(self.domain.budget()) {
+            return Err("Raytrace frame belongs to another device".into());
+        }
+        pins.retain_resource(&self.presentation_front.lease)
+            .map_err(|e| e.to_string())?;
         let device = self.domain.device();
         if self.resolve_pipeline.as_ref().is_none_or(|p| p.0 != format) {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -754,12 +1367,24 @@ impl PathTracer {
             });
             self.resolve_pipeline = Some((format, pipeline));
         }
+        let front = self.presentation.unwrap_or(PresentationMetadata {
+            width: self.width,
+            height: self.height,
+            epoch: 0,
+            debug_mode: 0,
+            background_mode: 0,
+        });
         let params = DisplayUniform {
-            image: [self.width, self.height, self.epoch, 0],
+            image: [
+                front.width,
+                front.height,
+                front.epoch,
+                u32::from(self.presentation.is_some()),
+            ],
             display: [
                 2f32.powf(exposure.clamp(-20., 20.)),
-                self.configuration.map_or(0, |(_, s)| s.debug_mode) as f32,
-                0.,
+                front.debug_mode as f32,
+                front.background_mode as f32,
                 0.,
             ],
             output: [output_size.0, output_size.1, 0, 0],
@@ -778,7 +1403,7 @@ impl PathTracer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: self.accumulation.buffer.as_entire_binding(),
+                        resource: self.presentation_front.buffer.as_entire_binding(),
                     },
                 ],
             });
@@ -846,6 +1471,7 @@ impl PathTracer {
             generation: NEXT_READBACK.fetch_add(1, Ordering::Relaxed),
             epoch: self.epoch,
             debug_mode: self.configuration.map_or(0, |(_, s)| s.debug_mode),
+            background_mode: self.configuration.map_or(0, |(_, s)| s.background_mode),
         })
     }
 }

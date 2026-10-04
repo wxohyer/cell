@@ -47,7 +47,7 @@ pub struct GpuTextureBinding {
 pub struct GpuMaterial {
     pub base_color: [f32; 4],
     pub emission: [f32; 4],
-    /// metallic, perceptual roughness, normal scale, cutoff (-1 opaque)
+    /// metallic, perceptual roughness, normal scale, cutoff (-1 opaque, -2 stochastic Blend)
     pub factors: [f32; 4],
     /// double sided, unused,unused,unused
     pub flags: [u32; 4],
@@ -98,7 +98,7 @@ pub struct PreparedScene {
 
 const MAX_TRIANGLES: usize = 200_000;
 const MAX_INSTANCES: usize = 65_536;
-const MAX_TEXELS: usize = 4_194_304;
+const MAX_TEXELS: usize = 8_388_608;
 const MAX_LIGHTS: usize = 200_000;
 const MAX_ANALYTIC_LIGHTS: usize = 256;
 const MAX_STORAGE_BYTES: usize = 128 * 1024 * 1024;
@@ -190,6 +190,7 @@ pub fn prepare_with_cancel(
                 .all(|v| v.is_finite() && *v >= 0. && *v <= 1e8)
             || !material.normal_scale.is_finite()
             || material.normal_scale < 0.
+            || (material.alpha_blend && material.alpha_cutoff.is_some())
             || material
                 .alpha_cutoff
                 .is_some_and(|v| !v.is_finite() || !(0. ..=1.).contains(&v))
@@ -203,7 +204,11 @@ pub fn prepare_with_cancel(
                 material.metallic,
                 material.roughness,
                 material.normal_scale,
-                material.alpha_cutoff.unwrap_or(-1.),
+                if material.alpha_blend {
+                    -2.
+                } else {
+                    material.alpha_cutoff.unwrap_or(-1.)
+                },
             ],
             flags: [material.double_sided as u32, 0, 0, 0],
             maps: [GpuTextureBinding::zeroed(); 4],
@@ -296,6 +301,7 @@ pub fn prepare_with_cancel(
         out.materials.push(gpu);
     }
     let mut mesh_ranges = Vec::new();
+    let mut degenerate_triangles = 0usize;
     for mesh in &scene.meshes {
         check()?;
         let g = &mesh.geometry;
@@ -353,6 +359,7 @@ pub fn prepare_with_cancel(
         }
         let start = out.triangles.len();
         let mut items = Vec::with_capacity(g.indices.len() / 3);
+        let mut skipped_degenerate = 0usize;
         for (i, ix) in g.indices.chunks_exact(3).enumerate() {
             if i % 1024 == 0 {
                 check()?;
@@ -365,14 +372,15 @@ pub fn prepare_with_cancel(
                 g.positions[ix[1] as usize],
                 g.positions[ix[2] as usize],
             ];
-            let face = cross(sub(p[1], p[0]), sub(p[2], p[0]));
-            if len(face) < 1e-12 {
-                return Err(format!(
-                    "triangle area below the first-version local precision threshold in {}",
-                    mesh.name
-                ));
-            }
-            let face = unit(face);
+            // Quantized sources can contain repeated or exactly collinear positions. Those
+            // triangles have no surface to trace, but do not invalidate the rest of a model.
+            // Compute differences and cross product in f64, then normalize after scaling:
+            // an arbitrary absolute area threshold would erase valid small geometry that an
+            // instance transform can subsequently magnify.
+            let Some(face) = geometric_normal(p) else {
+                skipped_degenerate += 1;
+                continue;
+            };
             let mut tri = GpuTriangle::zeroed();
             let mut bounds = Bounds::empty();
             for j in 0..3 {
@@ -399,10 +407,22 @@ pub fn prepare_with_cancel(
             }
             items.push((bounds, tri));
         }
+        if items.is_empty() {
+            return Err(format!(
+                "mesh {} contains no traceable triangles after filtering {} zero-area triangles",
+                mesh.name, skipped_degenerate
+            ));
+        }
+        degenerate_triangles += skipped_degenerate;
         let root = build_bvh(&mut out.nodes, &mut items, start as u32, 0, &check)?;
         let bounds = items.iter().fold(Bounds::empty(), |b, (v, _)| b.union(*v));
         out.triangles.extend(items.into_iter().map(|(_, t)| t));
         mesh_ranges.push((root, start, out.triangles.len(), bounds));
+    }
+    if degenerate_triangles != 0 {
+        out.diagnostics.push(format!(
+            "Filtered {degenerate_triangles} strictly zero-area triangles (repeated/collinear positions); finite nonzero triangles are retained. Source geometry is unchanged."
+        ));
     }
     // Choose one fixed origin from the author scene, never from the observing camera.
     let mut min = [f64::INFINITY; 3];
@@ -723,6 +743,10 @@ fn pack_environment(
         total += w;
     }
     if total == 0. {
+        // A valid black HDR has no light energy. Keep a well-formed fallback CDF, but
+        // disable its effective intensity so direct-light sampling does not waste
+        // half its samples on this empty environment when scene lights are present.
+        out.env_intensity = 0.;
         for (i, w) in weights.iter_mut().enumerate() {
             let y = i / env.width as usize;
             *w = (std::f64::consts::PI * y as f64 / env.height as f64).cos()
@@ -844,6 +868,23 @@ pub(crate) fn len(v: [f32; 3]) -> f32 {
 pub(crate) fn unit(v: [f32; 3]) -> [f32; 3] {
     let n = len(v);
     v.map(|x| x / n)
+}
+fn geometric_normal(p: [[f32; 3]; 3]) -> Option<[f32; 3]> {
+    let a: [f64; 3] = std::array::from_fn(|i| p[1][i] as f64 - p[0][i] as f64);
+    let b: [f64; 3] = std::array::from_fn(|i| p[2][i] as f64 - p[0][i] as f64);
+    let cross = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    let scale = cross.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
+    if scale == 0. {
+        return None;
+    }
+    // Positions were checked finite and bounded before this calculation.
+    let scaled = cross.map(|v| v / scale);
+    let length = scaled.iter().map(|v| v * v).sum::<f64>().sqrt();
+    Some(scaled.map(|v| (v / length) as f32))
 }
 pub(crate) fn point64(m: Matrix4, p: [f32; 3]) -> [f64; 3] {
     std::array::from_fn(|r| {

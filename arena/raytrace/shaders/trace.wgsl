@@ -53,7 +53,7 @@ fn load_light(index:u32)->Light {
 const PI:f32=3.141592653589793;
 const FAR:f32=1e30;
 const NONE:u32=0xffffffffu;
-struct Ray { origin:vec3<f32>, direction:vec3<f32> }
+struct Ray { origin:vec3<f32>, direction:vec3<f32>, alpha_seed:u32 }
 struct Hit { distance:f32, bary:vec2<f32>, triangle:u32, instance:u32, light:u32, kind:u32 }
 struct Surface { position:vec3<f32>, geometric:vec3<f32>, normal:vec3<f32>, base:vec3<f32>, emission:vec3<f32>, metallic:f32, roughness:f32 }
 struct Bsdf { value:vec3<f32>, pdf:f32 }
@@ -62,7 +62,15 @@ struct LightSample { direction:vec3<f32>, radiance:vec3<f32>, distance:f32, pdf:
 fn hash(v:u32)->u32 { var x=v; x^=x>>16u; x*=0x7feb352du; x^=x>>15u; x*=0x846ca68bu; return x^(x>>16u); }
 fn random(state:ptr<function,u32>)->f32 { *state=hash(*state+0x9e3779b9u); return f32(*state>>8u)*(1.0/16777216.0); }
 fn luminance(c:vec3<f32>)->f32 { return dot(c,vec3<f32>(0.2126,0.7152,0.0722)); }
-fn safe_normalize(v:vec3<f32>)->vec3<f32> { return v*inverseSqrt(max(dot(v,v),1e-30)); }
+fn safe_normalize(v:vec3<f32>)->vec3<f32> {
+    // Scaling before the dot product preserves tiny normals and avoids squared overflow.
+    let exponent=bitcast<vec3<u32>>(v)&vec3<u32>(0x7f800000u);
+    if any(exponent==vec3<u32>(0x7f800000u)) {return vec3<f32>(0.0);}
+    let scale=max(max(abs(v.x),abs(v.y)),abs(v.z));
+    if scale==0.0 {return vec3<f32>(0.0);}
+    let scaled=v/scale;
+    return scaled*inverseSqrt(dot(scaled,scaled));
+}
 fn point(rows:array<vec4<f32>,3>,v:vec3<f32>)->vec3<f32> { let q=vec4<f32>(v,1.0); return vec3<f32>(dot(rows[0],q),dot(rows[1],q),dot(rows[2],q)); }
 fn vector(rows:array<vec4<f32>,3>,v:vec3<f32>)->vec3<f32> { return vec3<f32>(dot(rows[0].xyz,v),dot(rows[1].xyz,v),dot(rows[2].xyz,v)); }
 fn miss(distance:f32)->Hit { return Hit(distance,vec2<f32>(0.0),0u,0u,NONE,0u); }
@@ -98,79 +106,157 @@ fn opacity(t:Triangle,m:Material,bary:vec2<f32>)->f32 {
     let w=vec3<f32>(1.0-bary.x-bary.y,bary.x,bary.y);
     return m.base_color.w*(t.colors[0].w*w.x+t.colors[1].w*w.y+t.colors[2].w*w.z)*texture_sample(m.maps[0],t,bary).w;
 }
-fn box_hit(ray:Ray,node:BvhNode,maximum:f32)->bool {
+// Returns the unchanged ray parameter at box entry, or -1 for a miss.
+fn box_near(ray:Ray,node:BvhNode,maximum:f32)->f32 {
     var near=0.0; var far=maximum;
     for(var axis=0u;axis<3u;axis++) {
         let d=ray.direction[axis]; let o=ray.origin[axis];
-        if abs(d)<1e-20 { if o<node.minimum[axis] || o>node.maximum[axis] {return false;} }
-        else { let a=(node.minimum[axis]-o)/d; let b=(node.maximum[axis]-o)/d; near=max(near,min(a,b)); far=min(far,max(a,b)); if near>far {return false;} }
+        if abs(d)<1e-20 { if o<node.minimum[axis] || o>node.maximum[axis] {return -1.0;} }
+        else { let a=(node.minimum[axis]-o)/d; let b=(node.maximum[axis]-o)/d; near=max(near,min(a,b)); far=min(far,max(a,b)); if near>far {return -1.0;} }
     }
-    return far>=near;
+    if far<near {return -1.0;}
+    return near;
 }
-fn triangle_hit(ray:Ray,triangle:Triangle,maximum:f32)->vec3<f32> {
-    let e1=triangle.positions[1].xyz-triangle.positions[0].xyz;
-    let e2=triangle.positions[2].xyz-triangle.positions[0].xyz;
-    let q=cross(ray.direction,e2); let determinant=dot(e1,q);
+struct TraversalEntry { node:u32, near:f32 }
+fn push_children(ray:Ray,node:BvhNode,maximum:f32,stack:ptr<function,array<TraversalEntry,64>>,count:ptr<function,u32>) {
+    let left=TraversalEntry(node.links.x,box_near(ray,load_node(node.links.x),maximum));
+    let right=TraversalEntry(node.links.y,box_near(ray,load_node(node.links.y),maximum));
+    // Far child first: the nearer child is popped next and can tighten the hit distance.
+    var first=left;var second=right;
+    if left.near>right.near {first=right;second=left;}
+    if second.near>=0.0 {(*stack)[*count]=second;*count+=1u;}
+    if first.near>=0.0 {(*stack)[*count]=first;*count+=1u;}
+}
+struct VisibilityMaterial { alpha_mode:f32, double_sided:u32 }
+fn load_visibility_material(index:u32)->VisibilityMaterial {
+    // Only the factors/flags records are needed until an alpha-tested hit is found.
+    let offset=p.record_offsets.z+index*20u;
+    return VisibilityMaterial(bitcast<vec4<f32>>(records[offset+2u]).w,records[offset+3u].x);
+}
+fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f32> {
+    // Opaque traversal never loads normals, tangents, UVs or vertex colors.
+    let p0=triangles[triangle_index].positions[0].xyz;
+    let e1=triangles[triangle_index].positions[1].xyz-p0;
+    let e2=triangles[triangle_index].positions[2].xyz-p0;
+    let normal=cross(e1,e2);
+    if double_sided==0u && dot(normal,ray.direction)>=0.0 {return vec3<f32>(-1.0);}
+    let q=cross(ray.direction,e2);let determinant=dot(e1,q);
     // Preserve world t in the unnormalized local ray; use a scale-relative parallel test.
-    if abs(determinant)<=1e-7*length(cross(e1,e2))*length(ray.direction) {return vec3<f32>(-1.0);}
-    let inverse=1.0/determinant; let delta=ray.origin-triangle.positions[0].xyz;
-    let u=dot(delta,q)*inverse; if u<0.0 || u>1.0 {return vec3<f32>(-1.0);}
-    let r=cross(delta,e1); let v=dot(ray.direction,r)*inverse;
+    if abs(determinant)<=1e-7*length(normal)*length(ray.direction) {return vec3<f32>(-1.0);}
+    let inverse=1.0/determinant;let delta=ray.origin-p0;
+    let u=dot(delta,q)*inverse;if u<0.0 || u>1.0 {return vec3<f32>(-1.0);}
+    let r=cross(delta,e1);let v=dot(ray.direction,r)*inverse;
     if v<0.0 || u+v>1.0 {return vec3<f32>(-1.0);}
     let distance=dot(e2,r)*inverse;
     if distance<=0.0 || distance>=maximum {return vec3<f32>(-1.0);}
     return vec3<f32>(distance,u,v);
 }
+// Share the exact sidedness and alpha decision for nearest and shadow rays.
+fn accepted_triangle(ray:Ray,triangle_index:u32,material_index:u32,visibility:VisibilityMaterial,maximum:f32,instance_index:u32)->vec3<f32> {
+    let candidate=triangle_hit(ray,triangle_index,maximum,visibility.double_sided);
+    if candidate.x>0.0 && (visibility.alpha_mode>=0.0 || visibility.alpha_mode==-2.0) {
+        // Defer the large value loads and texture sampling to confirmed Mask/Blend hits.
+        let tri=triangles[triangle_index];let material=load_material(material_index);
+        if visibility.alpha_mode>=0.0 {
+            if opacity(tri,material,candidate.yz)<visibility.alpha_mode {return vec3<f32>(-1.0);}
+        } else {
+            // Stable per query/primitive, independent between layers and BVH traversal order.
+            let seed=hash(ray.alpha_seed^hash(triangle_index^0x68bc21ebu)^hash(instance_index^0x02e5be93u));
+            let threshold=f32(seed>>8u)*(1.0/16777216.0);
+            if threshold>=clamp(opacity(tri,material,candidate.yz),0.0,1.0) {return vec3<f32>(-1.0);}
+        }
+    }
+    return candidate;
+}
 fn trace_blas(ray:Ray,instance_index:u32,current:Hit)->Hit {
-    let inst=load_instance(instance_index); let material=load_material(inst.header.y);
-    let local=Ray(point(inst.inverse,ray.origin),vector(inst.inverse,ray.direction));
-    var hit=current; var stack:array<u32,64>; stack[0]=inst.header.x; var count=1u;
+    let inst=load_instance(instance_index);
+    let local=Ray(point(inst.inverse,ray.origin),vector(inst.inverse,ray.direction),ray.alpha_seed);
+    let near=box_near(local,load_node(inst.header.x),current.distance);
+    if near<0.0 {return current;}
+    let visibility=load_visibility_material(inst.header.y);
+    var hit=current;var stack:array<TraversalEntry,64>;stack[0]=TraversalEntry(inst.header.x,near);var count=1u;
     loop {
-        if count==0u {break;} count--; let node=load_node(stack[count]);
-        if !box_hit(local,node,hit.distance) {continue;}
+        if count==0u {break;}count--;let entry=stack[count];
+        if entry.near>hit.distance {continue;}let node=load_node(entry.node);
         if node.links.w>0u {
             for(var i=0u;i<node.links.w;i++) {
-                let index=node.links.z+i; let tri=triangles[index];
-                let normal=cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz);
-                if material.flags.x==0u && dot(normal,local.direction)>=0.0 {continue;}
-                let candidate=triangle_hit(local,tri,hit.distance);
-                if candidate.x>0.0 {
-                    if material.factors.w>=0.0 && opacity(tri,material,candidate.yz)<material.factors.w {continue;}
-                    hit=Hit(candidate.x,candidate.yz,index,instance_index,NONE,1u);
-                }
+                let index=node.links.z+i;let candidate=accepted_triangle(local,index,inst.header.y,visibility,hit.distance,instance_index);
+                if candidate.x>0.0 {hit=Hit(candidate.x,candidate.yz,index,instance_index,NONE,1u);}
             }
-        } else {
-            // CPU preparation rejects depths above 48; two-child DFS fits this stack.
-            stack[count]=node.links.x; stack[count+1u]=node.links.y; count+=2u;
+        } else {push_children(local,node,hit.distance,&stack,&count);}
+    }
+    return hit;
+}
+fn shadow_blas(ray:Ray,instance_index:u32,maximum:f32)->bool {
+    let inst=load_instance(instance_index);
+    let local=Ray(point(inst.inverse,ray.origin),vector(inst.inverse,ray.direction),ray.alpha_seed);
+    let near=box_near(local,load_node(inst.header.x),maximum);
+    if near<0.0 {return false;}
+    let visibility=load_visibility_material(inst.header.y);
+    var stack:array<TraversalEntry,64>;stack[0]=TraversalEntry(inst.header.x,near);var count=1u;
+    loop {
+        if count==0u {break;}count--;let node=load_node(stack[count].node);
+        if node.links.w>0u {
+            for(var i=0u;i<node.links.w;i++) {
+                if accepted_triangle(local,node.links.z+i,inst.header.y,visibility,maximum,instance_index).x>0.0 {return true;}
+            }
+        } else {push_children(local,node,maximum,&stack,&count);}
+    }
+    return false;
+}
+fn rectangle_hit(ray:Ray,light:Light,maximum:f32)->vec3<f32> {
+    let u=light.p1.xyz;let v=light.p2.xyz;let n=cross(u,v);let denominator=dot(n,ray.direction);
+    if abs(denominator)<1e-12 {return vec3<f32>(-1.0);}
+    let distance=dot(light.p0.xyz-ray.origin,n)/denominator;
+    if distance<=0.0 || distance>=maximum {return vec3<f32>(-1.0);}
+    let delta=ray.origin+distance*ray.direction-light.p0.xyz;
+    let uu=dot(u,u);let uv=dot(u,v);let vv=dot(v,v);let divisor=uu*vv-uv*uv;
+    let a=(dot(delta,u)*vv-dot(delta,v)*uv)/divisor;
+    let b=(dot(delta,v)*uu-dot(delta,u)*uv)/divisor;
+    if a>=0.0 && a<=1.0 && b>=0.0 && b<=1.0 {return vec3<f32>(distance,a,b);}
+    return vec3<f32>(-1.0);
+}
+fn trace_scene(ray:Ray,maximum:f32,include_lights:bool)->Hit {
+    var hit=miss(maximum);
+    if p.misc.w>0u {
+        let near=box_near(ray,load_node(p.misc.y),maximum);
+        var stack:array<TraversalEntry,64>;var count=0u;
+        if near>=0.0 {stack[0]=TraversalEntry(p.misc.y,near);count=1u;}
+        loop {
+            if count==0u {break;}count--;let entry=stack[count];
+            if entry.near>hit.distance {continue;}let node=load_node(entry.node);
+            if node.links.w>0u {for(var i=0u;i<node.links.w;i++){hit=trace_blas(ray,node.links.z+i,hit);}}
+            else {push_children(ray,node,hit.distance,&stack,&count);}
+        }
+    }
+    // Studio analytic lights illuminate and appear in reflections, but do not cover the camera.
+    // Emissive mesh visibility is unchanged; shadow_scene still treats rectangles as blockers.
+    if include_lights {
+        for(var i=0u;i<p.state.y;i++) {
+            let light=load_light(i);if light.header.x!=3u {continue;}
+            let candidate=rectangle_hit(ray,light,hit.distance);
+            if candidate.x>0.0 {hit=Hit(candidate.x,candidate.yz,0u,0u,i,2u);}
         }
     }
     return hit;
 }
-fn trace_scene(ray:Ray,maximum:f32)->Hit {
-    var hit=miss(maximum);
-    if p.misc.w>0u {
-        var stack:array<u32,64>; stack[0]=p.misc.y; var count=1u;
-        loop {
-            if count==0u {break;} count--; let node=load_node(stack[count]);
-            if !box_hit(ray,node,hit.distance) {continue;}
-            if node.links.w>0u {for(var i=0u;i<node.links.w;i++){hit=trace_blas(ray,node.links.z+i,hit);}}
-            else {stack[count]=node.links.x;stack[count+1u]=node.links.y;count+=2u;}
-        }
-    }
-    // Analytic rectangles must also be visible to camera and secondary rays, not NEE only.
+fn shadow_scene(ray:Ray,maximum:f32)->bool {
+    // Visibility only: never find the closest blocker or construct its shaded surface.
     for(var i=0u;i<p.state.y;i++) {
-        let light=load_light(i); if light.header.x!=3u {continue;}
-        let u=light.p1.xyz; let v=light.p2.xyz; let n=cross(u,v); let denominator=dot(n,ray.direction);
-        if abs(denominator)<1e-12 {continue;}
-        let distance=dot(light.p0.xyz-ray.origin,n)/denominator;
-        if distance<=0.0 || distance>=hit.distance {continue;}
-        let delta=ray.origin+distance*ray.direction-light.p0.xyz;
-        let uu=dot(u,u); let uv=dot(u,v); let vv=dot(v,v); let divisor=uu*vv-uv*uv;
-        let a=(dot(delta,u)*vv-dot(delta,v)*uv)/divisor;
-        let b=(dot(delta,v)*uu-dot(delta,u)*uv)/divisor;
-        if a>=0.0 && a<=1.0 && b>=0.0 && b<=1.0 {hit=Hit(distance,vec2<f32>(a,b),0u,0u,i,2u);}
+        let light=load_light(i);if light.header.x!=3u {continue;}
+        if rectangle_hit(ray,light,maximum).x>0.0 {return true;}
     }
-    return hit;
+    if p.misc.w==0u {return false;}
+    let near=box_near(ray,load_node(p.misc.y),maximum);
+    if near<0.0 {return false;}
+    var stack:array<TraversalEntry,64>;stack[0]=TraversalEntry(p.misc.y,near);var count=1u;
+    loop {
+        if count==0u {break;}count--;let node=load_node(stack[count].node);
+        if node.links.w>0u {
+            for(var i=0u;i<node.links.w;i++) {if shadow_blas(ray,node.links.z+i,maximum) {return true;}}
+        } else {push_children(ray,node,maximum,&stack,&count);}
+    }
+    return false;
 }
 fn surface(hit:Hit,ray:Ray)->Surface {
     let triangle=triangles[hit.triangle]; let inst=load_instance(hit.instance); let m=load_material(inst.header.y);
@@ -246,7 +332,13 @@ fn environment_pixel_pdf(index:u32)->f32 {
     return mass/solid_angle;
 }
 fn environment_pdf(direction:vec3<f32>)->f32 {return environment_pixel_pdf(environment_index(direction));}
-fn environment_probability()->f32 {return select(0.5,1.0,p.misc.z==0u);}
+fn environment_probability()->f32 {
+    // CPU preparation sets effective intensity to zero for an all-black HDR.
+    // With no lights keep a valid environment-only distribution, even in a dark scene.
+    if p.misc.z==0u {return 1.0;}
+    if p.environment.z<=0.0 {return 0.0;}
+    return 0.5;
+}
 fn sample_environment(rng:ptr<function,u32>)->LightSample {
     let value=random(rng);var lo=0u;var hi=p.env.y*p.env.z;
     loop {if lo>=hi {break;}let mid=lo+(hi-lo)/2u;if texels[p.env.x+mid].w<=value {lo=mid+1u;}else{hi=mid;}}
@@ -286,6 +378,9 @@ fn sample_light(position:vec3<f32>,rng:ptr<function,u32>)->LightSample {
         normal=safe_normalize(vector(inst.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));
         double_sided=m.flags.x!=0u;emission=m.emission.xyz*texture_sample(m.maps[3],tri,bary).xyz;
         if m.factors.w>=0.0 && opacity(tri,m,bary)<m.factors.w {emission=vec3<f32>(0.0);}
+        // NEE samples the full triangle area; include expected emitter coverage here.
+        // BSDF-hit emission is already selected by accepted_triangle and is not scaled again.
+        if m.factors.w==-2.0 {emission*=clamp(opacity(tri,m,bary),0.0,1.0);}
     }
     let delta=light_position-position;let distance=length(delta);let direction=delta/max(distance,1e-20);var cosine=dot(normal,-direction);
     if double_sided {cosine=abs(cosine);}
@@ -313,12 +408,14 @@ fn emissive_pdf(hit:Hit,ray:Ray)->f32 {
     }
     return 0.0;
 }
-fn integrate(initial:Ray,rng:ptr<function,u32>)->vec3<f32> {
+fn integrate(initial:Ray,rng:ptr<function,u32>)->vec4<f32> {
     var ray=initial;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);var previous_pdf=0.0;
     var diffuse_depth=0u;var glossy_depth=0u;
     for(var depth=0u;depth<p.settings.y;depth++) {
-        let hit=trace_scene(ray,FAR);
+        let hit=trace_scene(ray,FAR,depth>0u);
         if hit.kind==0u {
+            // Display background only affects camera visibility; all secondary rays retain HDR lighting.
+            if depth==0u && p.state.w!=0u {return vec4<f32>(0.0);}
             var weight=1.0;if depth>0u {weight=power_heuristic(previous_pdf,environment_probability()*environment_pdf(ray.direction));}
             radiance+=throughput*environment_radiance(ray.direction)*weight;break;
         }
@@ -337,9 +434,9 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->vec3<f32> {
             let b=evaluate_bsdf(s,wo,direct.direction,allow_diffuse,allow_glossy);
             if b.pdf>0.0 && dot(s.normal,direct.direction)>0.0 {
                 let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-                let shadow=Ray(s.position+s.geometric*epsilon,direct.direction);
-                let blocker=trace_scene(shadow,max(0.0,direct.distance-2.0*epsilon));
-                if blocker.kind==0u {var weight=1.0;if direct.delta==0u && depth+1u<p.settings.y {weight=power_heuristic(direct.pdf,b.pdf);}radiance+=throughput*b.value*direct.radiance*(dot(s.normal,direct.direction)*weight/direct.pdf);}
+                let shadow=Ray(s.position+s.geometric*epsilon,direct.direction,hash(*rng^hash(depth)^0xa511e9b3u));
+                let blocked=shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon));
+                if !blocked {var weight=1.0;if direct.delta==0u && depth+1u<p.settings.y {weight=power_heuristic(direct.pdf,b.pdf);}radiance+=throughput*b.value*direct.radiance*(dot(s.normal,direct.direction)*weight/direct.pdf);}
             }
         }
         if depth+1u>=p.settings.y {break;}
@@ -351,32 +448,66 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->vec3<f32> {
         let b=evaluate_bsdf(s,wo,wi,allow_diffuse,allow_glossy);
         if b.pdf<=0.0 {break;}
         throughput*=b.value*(max(dot(s.normal,wi),0.0)/b.pdf);previous_pdf=b.pdf;
-        if !all(throughput<vec3<f32>(1e25)) || !all(throughput>=vec3<f32>(0.0)) {return vec3<f32>(-1.0);}
+        if !all(throughput<vec3<f32>(1e25)) || !all(throughput>=vec3<f32>(0.0)) {return vec4<f32>(-1.0);}
         if depth+1u>=p.misc.x {let probability=clamp(max(max(throughput.x,throughput.y),throughput.z),0.05,0.95);if random(rng)>=probability {break;}throughput/=probability;}
         let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-        ray=Ray(s.position+s.geometric*epsilon,safe_normalize(wi));
+        ray=Ray(s.position+s.geometric*epsilon,safe_normalize(wi),hash(*rng^hash(depth)^0x63d83595u));
     }
-    return radiance;
+    return vec4<f32>(radiance,1.0);
+}
+// Auxiliary denoising data shares the two previously unused count words. It never
+// participates in radiance estimation: count.z = invalid:u8 | linear albedo RGB8,
+// count.w = octahedral normal (two u16 in 1..65535), with zero reserved for no surface.
+fn pack_guide_normal(value:vec3<f32>)->u32 {
+    let n=safe_normalize(value);let l1=abs(n.x)+abs(n.y)+abs(n.z);
+    if l1==0.0 {return 0u;}
+    var oct=n.xy/l1;
+    if n.z<0.0 {
+        let signs=select(vec2<f32>(1.0),vec2<f32>(-1.0),oct<vec2<f32>(0.0));
+        oct=(vec2<f32>(1.0)-abs(oct.yx))*signs;
+    }
+    let q=vec2<u32>(round(clamp(oct*0.5+vec2<f32>(0.5),vec2<f32>(0.0),vec2<f32>(1.0))*65534.0))+vec2<u32>(1u);
+    return q.x|(q.y<<16u);
+}
+fn primary_guides(index:u32,seed:u32)->vec2<u32> {
+    let xy=vec2<f32>(f32(index%p.image.x)+0.5,f32(index/p.image.x)+0.5);
+    let screen=xy/vec2<f32>(p.image.xy)*2.0-vec2<f32>(1.0);
+    let direction=safe_normalize(p.forward.xyz+screen.x*p.right.xyz-screen.y*p.up.xyz);
+    // A distinct domain gives Blend layers stable coverage without advancing path RNG.
+    let ray=Ray(p.origin.xyz,direction,hash(seed^0x8da6b343u));
+    let hit=trace_scene(ray,FAR,false);
+    if hit.kind!=1u {return vec2<u32>(0u);}
+    let s=surface(hit,ray);
+    let albedo=vec3<u32>(round(clamp(s.base,vec3<f32>(0.0),vec3<f32>(1.0))*255.0));
+    return vec2<u32>(albedo.x|(albedo.y<<8u)|(albedo.z<<16u),pack_guide_normal(s.normal));
 }
 @compute @workgroup_size(64) fn trace_main(@builtin(global_invocation_id) id:vec3<u32>) {
     if id.x>=p.image.w {return;}let index=p.image.z+id.x;if index>=p.image.x*p.image.y {return;}
     var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u));}
     if pixel.count.x>=16777216u {return;}
     var rng=hash(index^hash(pixel.count.x)^hash(p.settings.x));
+    if pixel.count.x==0u && p.state.z==0u {
+        let guides=primary_guides(index,rng);
+        pixel.count.z=guides.x;pixel.count.w=guides.y;
+    }
     let xy=vec2<f32>(f32(index%p.image.x)+random(&rng),f32(index/p.image.x)+random(&rng));
     let screen=xy/vec2<f32>(p.image.xy)*2.0-vec2<f32>(1.0);
     let direction=safe_normalize(p.forward.xyz+screen.x*p.right.xyz-screen.y*p.up.xyz);
-    let ray=Ray(p.origin.xyz,direction);var value:vec3<f32>;
+    // Derive coverage seeds without consuming the opaque path's sampling sequence.
+    let ray=Ray(p.origin.xyz,direction,hash(rng^0x9e3779b9u));var value:vec4<f32>;
     if p.state.z==0u {value=integrate(ray,&rng);}
     else {
-        let hit=trace_scene(ray,FAR);value=vec3<f32>(0.0);
+        let hit=trace_scene(ray,FAR,false);value=vec4<f32>(0.0,0.0,0.0,1.0);
         if hit.kind!=0u {
             if p.state.z==1u {
                 var normal:vec3<f32>;if hit.kind==1u {normal=surface(hit,ray).normal;}else{let light=load_light(hit.light);normal=safe_normalize(cross(light.p1.xyz,light.p2.xyz));if dot(normal,direction)>0.0 {normal=-normal;}}
-                value=normal*0.5+vec3<f32>(0.5);
-            } else {value=vec3<f32>(1.0-exp(-hit.distance/p.forward.w));}
+                value=vec4<f32>(normal*0.5+vec3<f32>(0.5),1.0);
+            } else {value=vec4<f32>(vec3<f32>(1.0-exp(-hit.distance/p.forward.w)),1.0);}
         }
     }
-    if all(value>=vec3<f32>(0.0)) && all(value<vec3<f32>(1e25)) {pixel.sum+=vec4<f32>(value,0.0);}else{pixel.count.z++;}
+    if all(value>=vec4<f32>(0.0)) && all(value<vec4<f32>(1e25)) {pixel.sum+=value;}else{
+        let invalid=min((pixel.count.z>>24u)+1u,255u);
+        pixel.count.z=(pixel.count.z&0x00ffffffu)|(invalid<<24u);
+    }
     pixel.count.x++;pixels[index]=pixel;
 }

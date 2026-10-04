@@ -9,7 +9,11 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 async fn run() -> anyhow::Result<()> {
     use anyhow::{Context, bail};
-    use raytrace::{input::TraceScene, job::RenderJob, prepare};
+    use raytrace::{
+        job::RenderJob,
+        loader::{self, EnvironmentSource, LoadRequest, ModelSource},
+        stage::{LightingPreset, StageKind, StageOptions},
+    };
     use render::core::device_resources::DeviceResources;
     use std::{
         path::PathBuf,
@@ -19,7 +23,7 @@ async fn run() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "raytrace headless\n  --scene cornell|materials  --glb FILE  --hdr FILE\n  --size 512  --spp 64  --tile 16384  --seed 1  --bounces 6\n  --debug beauty|normal|depth  --exposure 0  --out captures/raytrace.png  --timeout 900\nAll output is derived preview data; source assets are read only."
+            "raytrace headless\n  --scene cornell|materials  --glb FILE  --hdr FILE\n  --size 512  --spp 64  --tile 262144  --seed 1  --bounces 6\n  --stage none|floor|pedestal --lighting original|none|studio|light-box\n  --background environment|white|gray|black|transparent --denoise true|false\n  --debug beauty|normal|depth  --exposure 0  --out captures/raytrace.png  --timeout 900\nAll output is derived preview data; source assets are read only."
         );
         return Ok(());
     }
@@ -39,6 +43,10 @@ async fn run() -> anyhow::Result<()> {
                 "--debug",
                 "--out",
                 "--timeout",
+                "--stage",
+                "--lighting",
+                "--background",
+                "--denoise",
             ]
             .contains(&pair[0].as_str())
         {
@@ -51,7 +59,7 @@ async fn run() -> anyhow::Result<()> {
     let get = |key, default| *options.get(key).unwrap_or(&default);
     let size: u32 = get("--size", "512").parse()?;
     let spp: u32 = get("--spp", "64").parse()?;
-    let tile: u32 = get("--tile", "16384").parse()?;
+    let tile: u32 = get("--tile", "262144").parse()?;
     let seed: u32 = get("--seed", "1").parse()?;
     let bounces: u32 = get("--bounces", "6").parse()?;
     let exposure: f32 = get("--exposure", "0").parse()?;
@@ -59,7 +67,7 @@ async fn run() -> anyhow::Result<()> {
     if !(16..=2048).contains(&size)
         || !(1..=65536).contains(&spp)
         || tile == 0
-        || tile > 65536
+        || tile > 1_048_576
         || !(1..=32).contains(&bounces)
         || !exposure.is_finite()
         || !(-20.0..=20.0).contains(&exposure)
@@ -68,26 +76,41 @@ async fn run() -> anyhow::Result<()> {
         bail!("Invalid bounded render settings");
     }
     let started = Instant::now();
-    let mut scene = if let Some(path) = options.get("--glb") {
-        let bytes = read_bounded(path, 64 * 1024 * 1024)?;
-        raytrace::adapters::import_glb(&bytes)
-            .await
-            .map_err(anyhow::Error::msg)?
+    let model = if let Some(path) = options.get("--glb") {
+        ModelSource::File(PathBuf::from(path))
     } else {
         match get("--scene", "cornell") {
-            "cornell" => TraceScene::cornell_box(),
-            "materials" => TraceScene::material_spheres(),
+            "cornell" => ModelSource::Cornell,
+            "materials" => ModelSource::Materials,
             name => bail!("Unknown scene: {name}"),
         }
     };
-    if let Some(path) = options.get("--hdr") {
-        scene.environment = raytrace::adapters::import_hdr(&read_bounded(path, 64 * 1024 * 1024)?)
-            .map_err(anyhow::Error::msg)?;
-    }
-    for diagnostic in &scene.diagnostics {
+    let environment = options
+        .get("--hdr")
+        .map(|p| EnvironmentSource::File(PathBuf::from(p)))
+        .unwrap_or(EnvironmentSource::Original);
+    let stage = StageKind::from_key(get("--stage", "none")).context("Invalid stage")?;
+    let light_key = get("--lighting", "original");
+    let lighting = LightingPreset::from_key(if light_key == "original" {
+        "model"
+    } else {
+        light_key
+    })
+    .context("Invalid lighting")?;
+    let loaded = loader::load(
+        LoadRequest {
+            model,
+            environment,
+            stage: StageOptions { stage, lighting },
+        },
+        &|| false,
+    )
+    .map_err(anyhow::Error::msg)?;
+    let scene = loaded.scene;
+    let prepared = loaded.prepared;
+    for diagnostic in &prepared.diagnostics {
         eprintln!("Scene: {diagnostic}");
     }
-    let prepared = Arc::new(prepare::prepare(&scene).map_err(anyhow::Error::msg)?);
     let instance = Arc::new(wgpu::Instance::new(
         wgpu::InstanceDescriptor::new_without_display_handle(),
     ));
@@ -124,6 +147,15 @@ async fn run() -> anyhow::Result<()> {
         "depth" => 2,
         mode => bail!("Unknown diagnostic mode: {mode}"),
     };
+    job.presentation_enabled = false;
+    job.settings.background_mode = match get("--background", "environment") {
+        "environment" => 0,
+        "white" => 1,
+        "gray" => 2,
+        "black" => 3,
+        "transparent" => 4,
+        mode => bail!("Unknown background: {mode}"),
+    };
     job.settings.seed = seed;
     job.settings.max_bounces = bounces;
     job.settings.diffuse_bounces = bounces;
@@ -157,6 +189,15 @@ async fn run() -> anyhow::Result<()> {
         bail!("GPU validation: {error}");
     }
     let image = job.image.as_ref().context("missing completed output")?;
+    let denoised = match get("--denoise", "false") {
+        "false" => None,
+        "true" => Some(
+            raytrace::denoise::denoise(image, &std::sync::atomic::AtomicBool::new(false))
+                .map_err(anyhow::Error::msg)?,
+        ),
+        v => bail!("Invalid --denoise value: {v}"),
+    };
+    let image = denoised.as_ref().unwrap_or(image);
     anyhow::ensure!(
         image.invalid_samples == 0,
         "{} invalid shader samples",
@@ -188,14 +229,4 @@ async fn run() -> anyhow::Result<()> {
         started.elapsed().as_secs_f64()
     );
     Ok(())
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn read_bounded(path: &str, max: u64) -> anyhow::Result<Vec<u8>> {
-    use std::io::Read;
-    let file = std::fs::File::open(path)?;
-    anyhow::ensure!(file.metadata()?.len() <= max, "File exceeds byte budget");
-    let mut bytes = Vec::new();
-    file.take(max + 1).read_to_end(&mut bytes)?;
-    anyhow::ensure!(bytes.len() as u64 <= max, "File exceeds byte budget");
-    Ok(bytes)
 }

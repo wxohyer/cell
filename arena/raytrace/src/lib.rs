@@ -2,9 +2,18 @@
 pub mod adapters;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod app;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod asset_prep;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod catalog;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod denoise;
 pub mod input;
 pub mod job;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod loader;
 pub mod prepare;
+pub mod stage;
 pub mod tracer;
 
 pub fn run() -> anyhow::Result<()> {

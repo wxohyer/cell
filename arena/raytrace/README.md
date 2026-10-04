@@ -1,93 +1,129 @@
 # Raytrace · 独立路径追踪实验
 
-Rust + wgpu Compute / WGSL，界面使用 EUI 与 eui_components。正式 Cell 模块保持不变；
-本目录是独立 Cargo workspace，通过 path 复用已有模块。输入资产只读，所有参数均为临时预览状态。
+Rust + wgpu Compute / WGSL，界面使用 EUI / eui_components。本目录为独立 Cargo workspace，
+通过 path 复用正式模块；不修改正式 Cell 模块或源资产，所有控制项都是临时预览状态。
 
-- [批准的设计](design.md)
-- [three-gpu-pathtracer / Cycles 源码参考](source-analysis.md)
+- [设计](design.md) · [上游源码参考](source-analysis.md)
+- [GLB 预览转换器](tools/gltf-prep/README.md) · [OIDN 与许可证说明](tools/oidn-notice.md)
 
 ## 运行
 
-在 Cell 根目录执行，使用根 `rust-toolchain.toml` 的 Rust 1.90.0：
+从 Cell 根目录运行，使用锁定的 Rust 1.90.0 / wgpu 29.0.4：
 
 ```bash
-# 首次构建前确认 LFS 字体等资源完整
 python3 scripts/check_environment.py
 
-# 交互界面
+# 压缩 GLB / WebP / 缺切线等来源的预览转换需要 Node.js 22+
+npm ci --prefix arena/raytrace/tools/gltf-prep --no-audit --no-fund
+
+# 可选：下载并校验官方 OIDN 2.5.1 Apple Silicon 包，只放到本实验 target/
+arena/raytrace/scripts/setup-denoise.sh
+
 cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin raytrace
 
-# 无窗口出图（与 GUI 共用核心）
+# macOS 本地应用包：arena/raytrace/target/Raytrace.app
+arena/raytrace/scripts/bundle-macos.sh
+```
+
+默认只读资源目录为 `/Volumes/App/Github/3d-demo-data`；可用 `RAYTRACE_ASSETS_OVERRIDE`
+指定另一目录。默认优先打开 NASA Perseverance Rover，使用 Aristea HDR、柔光箱和白色背景。
+该目录不可用时仍可使用内置场景和文件选择器。共享 Rust 依赖没有升级；实验 lockfile 独立维护。
+
+OIDN 优先查找 `RAYTRACE_OIDN_LIBRARY` 指定路径和本实验的官方缓存，也可只读复用已安装
+Blender 的 OIDN。没有可用库时默认关闭降噪，原始路径追踪仍能运行；安装后重启应用。
+文件转换的 Node 可由 `RAYTRACE_NODE` 指定，另兼容 macOS 常见安装路径。
+
+## 控制面板
+
+| 分组 | 实际功能 |
+| --- | --- |
+| Model | 本地 GLB 搜索选择、文件打开、Cornell Box、材质球 |
+| Path Tracer | 16/64/256/1024 SPP、256/512/768/1024 输出、反弹上限、像素批次预算、降噪、法线/深度诊断 |
+| Camera | 相机视场角、适应模型；视口旋转、平移、缩放 |
+| Backdrop | HDR 搜索选择与文件打开；无舞台/地面/展台；环境/白/灰/黑/透明背景；模型灯光/无解析灯/摄影棚/柔光箱；环境强度、旋转、曝光 |
+| Material | 材质球金属度与粗糙度，只更新对应材质参数 |
+
+模型和环境输入框支持键入名称筛选、方向键和 Enter 选择，长列表分页滚动显示。
+透明背景导出带Alpha的PNG；其他背景输出不透明PNG。背景颜色只影响相机可见背景，不替换照明环境；“无解析灯”仍保留 HDR 与模型自发光。
+
+### 交互与渐进显示
+
+- 拖动/连续调参时使用 128px、最多3次反弹的完整预览；停下250ms后恢复指定质量。
+- 改相机和采样尺寸复用已上传场景与管线。金属度/粗糙度每个材质仅更新16字节，不重建BVH。
+- 只发布完整图像：工作累积与前后展示缓冲分离，GPU确认完成后换图。新视角准备期间保留上一完整画面。
+- 低清转正式分辨率时先积累4 SPP再替换旧预览（目标低于4时遵守目标）。
+- OIDN在结束采样/暂停后的快照上异步运行，复用CPU worker；拖动期间不逐帧降噪。过期结果不会覆盖新视角。
+- 曝光变化只重做显示，不清空样本。取消不会因自动恢复分辨率而自行重启。
+
+SPP是每像素样本数，不是FPS。进度在完整GPU采样轮完成后更新；完整读回用于初始诊断、
+定期检查、最终输出和显式导出，避免每8 SPP传回整张图。PNG导出当前快照，低清预览/取消后的
+快照可能小于设定的最终分辨率，以状态栏的实际采样尺寸为准。
+
+## 无窗口出图
+
+GUI和CLI使用同一个 `RenderJob` 与积分核心，CLI不创建隐藏窗口、不分配大展示缓冲：
+
+```bash
 cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
   --scene cornell --size 512 --spp 64 --out arena/raytrace/captures/cornell.png
 
 cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
-  --scene materials --size 512 --spp 256 --out arena/raytrace/captures/materials.png
-
-# 只读 GLB 与 Radiance HDR 环境
-cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
-  --glb /absolute/model.glb --hdr /absolute/studio.hdr --spp 64 \
-  --out arena/raytrace/captures/model.png
+  --glb /Volumes/App/Github/3d-demo-data/models/nasa-m2020/Perseverance.glb \
+  --hdr /Volumes/App/Github/3d-demo-data/hdri/aristea_wreck_puresky_1k.hdr \
+  --lighting light-box --background white --stage none \
+  --size 768 --spp 16 --denoise true --out arena/raytrace/captures/rover.png
 ```
 
-CLI 的 `--help` 列出分辨率、样本数、tile 大小、seed、反弹次数、曝光、超时和输出参数。
-共享依赖锁定为根 lockfile 已有版本；实验自己的 lockfile 不会自动随根文件更新。
-macOS 可执行 `arena/raytrace/scripts/bundle-macos.sh`，生成本地 `target/Raytrace.app`。
+`--help` 列出 seed、tile、超时、曝光、诊断等参数。CLI默认不降噪；`--denoise true`显式请求OIDN。
+输出PNG为显示映射后的sRGB，`TraceImage.pixels`保留线性HDR及独立coverage。
 
-## 当前实现
+## 核心能力与资源适配
 
-- 静态三角网格、CPU 二叉 BLAS/TLAS、共享几何实例、镜像/非均匀变换、固定场景原点。
-- Lambert + GGX 可见法线采样、金属度/粗糙度 PBR；BaseColor、MR、Normal、Emissive 贴图，UV0–3、UV 变换、wrap、最近/双线性过滤。
-- Opaque 与 Alpha Mask，所有射线共享 Mask 求交；不额外叠加 AO 贴图。
-- 点光、方向光、聚光、矩形光、发光三角形；光源分布、HDR 重要性采样、NEE/MIS、Russian roulette。
-- 单内核有界 tile、每像素确定性随机流、f32 HDR 累积；显示曝光与累积独立。可切换世界法线/深度诊断。
-- 内置 Cornell Box、金属度/粗糙度材质球；规范 Cell 资源适配、自包含 GLB 和 HDR 导入。
-- EUI 场景选择、相机导航、采样/光照参数、暂停/继续/取消、PNG 导出。相机导航时暂用较低分辨率，停止后重新积累正式尺寸。
-- `RenderJob` 自己提交有限批次、异步完成与读回；GPU 完成后推进下一批。已有设备域上的后台任务可由 HostWaker 驱动，无需 surface 绘制回调。
-- CPU 准备只有一个 worker，取消时保留最新请求；过期结果不替换当前场景。CLI 不创建隐藏窗口。
+- 静态三角形、共享网格BLAS/实例TLAS、近先遍历和阴影any-hit。
+- Lambert + GGX VNDF、Metallic-Roughness、四类PBR贴图、UV0–3/变换/wrap、LOD0最近/双线性过滤。
+- Opaque、Mask及随机Alpha Blend覆盖；Blend不是玻璃折射。
+- 点光、方向光、聚光、矩形光、自发光网格、HDR；NEE/MIS与Russian roulette。全黑HDR不占有效灯光采样概率。
+- 解析灯对相机不可见，反射/间接路径与阴影仍考虑灯；作者自发光网格仍可见。
+- 4个storage buffer，兼容当前EUI设备限制，无硬件ray-query、bindless或浮点原子前提。
+- OIDN辅助albedo/normal放入像素保留位，保持32字节Pixel；无效样本计数为每像素8位饱和计数。
 
-SPP 状态来自读回的 GPU 每像素计数；不是 FPS。PNG 是曝光与 ACES 拟合映射后的 sRGB 图，
-`TraceImage.pixels` 保留显示前的线性 HDR。当前不提供 EXR 或光照烘焙输出。
+来源转换在独立Node进程执行：解压Draco/meshopt，解码量化属性，WebP转PNG，为法线贴图生成
+MikkTSpace切线，并按预览预算缩小纹理。默认最大边512px；不会修改材质Alpha模式来规避不支持项。
+原始资源只读，内容校验缓存仅在 `target/asset-cache/`，不随仓库分发；遵守源目录各模型的许可。
 
-## 模块与复用边界
+该资源目录包含78个GLB、21个外部glTF和68个HDR。菜单只显示通过静态格式预检的GLB/HDR；
+选择时仍做完整解析、预算与几何校验。NASA Rover原始199307个三角形中的62个严格零面积面被
+过滤并记录诊断，其余199245个面保留；有限小面不按固定面积阈值删除。
+
+## 模块边界
 
 | 文件 | 职责 |
 | --- | --- |
-| [input.rs](src/input.rs) | 冻结的 CPU 场景/相机/材质/灯光输入 |
-| [adapters.rs](src/adapters.rs) | 复用 cell_3d_tools、规范 CPU 解码与 SceneRenderSource；不发布 Project 资产 |
-| [prepare.rs](src/prepare.rs) | 有界校验、可取消 BVH 构建、GPU 数据布局、灯光/HDR 分布 |
-| [tracer.rs](src/tracer.rs) | 设备域、分块上传、计算、显示映射、非阻塞读回 |
-| [job.rs](src/job.rs) | GUI/CLI 共用作业泵；提交、完成、重置、取消、快照 |
-| [app.rs](src/app.rs) | EUI 组合与临时预览参数 |
-| [headless.rs](src/bin/headless.rs) | 离屏 CLI 宿主与派生图片输出 |
+| [input.rs](src/input.rs)、[adapters.rs](src/adapters.rs) | 冻结CPU输入、规范Cell资源与已有导入器适配 |
+| [catalog.rs](src/catalog.rs)、[asset_prep.rs](src/asset_prep.rs)、[loader.rs](src/loader.rs) | 只读目录、缓存转换、可取消CPU加载 |
+| [stage.rs](src/stage.rs)、[prepare.rs](src/prepare.rs) | 临时舞台/灯组、有界BVH与GPU数据准备 |
+| [tracer.rs](src/tracer.rs)、[job.rs](src/job.rs) | 设备资源、采样、完整帧发布、预算、回读、取消 |
+| [denoise.rs](src/denoise.rs)、[app.rs](src/app.rs) | Native降噪worker、EUI组合与临时参数 |
 
-核心不读取 Widget 或文件路径，不自行创建 Device。GPU 资源使用正式 render 的 DeviceResources、
-consumer lease 和 FramePins 记账；已提交任务完成前保留资源。显示通过 ExternalImageTarget 合成，按原图比例居中适配视口。场景数据打包为 4 个 storage buffer，
-兼容当前 EUI Host 的 downlevel device limits。每个 job 的上传预算独立；尚未接入所有 UI/后台 producer 的统一帧配额仲裁。
+GPU资源使用 `DeviceResources`、consumer lease和FramePins记账；提交完成前保留租约。
+每作业上传有界，尚未做所有UI/后台生产者的统一帧配额仲裁。CPU准备、图像转换与编码在worker上执行。
 
-## 明确限制
+## 验证与限制
 
-- 首先支持 Native/Metal。GPU 核心已通过 wasm32 编译；浏览器宿主尚未接入，当前 UI 文件选择/CPU worker 宿主为 Native。
-- 不依赖硬件 ray query、bindless、浮点原子或 GPU timestamp。显示耗时包含 CPU、提交、GPU 与读回。
-- 自包含 GLB 最大 64 MiB；拒绝外部依赖、动画/蒙皮、Alpha Blend、Unlit、MatCap 及无法表示的扩展。
-- 准备阶段限制 20 万三角形、65536 实例、4096 材质、累计 4194304 纹理/HDR texel、256 个解析灯；GPU 还需满足实际设备绑定与预算。
-- 贴图目前只采 LOD0。法线贴图需有效的法线、切线和对应 UV；不支持时明确报错。
-- 玻璃、体积、动态场景、降噪、自动适应采样、UV 展开/烘焙、正式项目预览服务和可选 feature 提取留待后续阶段。
-- 与 Blender 的匹配、复杂 GLB 和 WebGPU 浏览器效果尚需独立验收。首版的运行结果不代表所有材质或大型场景均已验证。
+2026-10-04，Apple M4 / Metal：
 
-## 验证记录
+- Native构建/全目标检查、wasm32核心编译、局部文档与格式检查通过。
+- 实际运行了参考Rover网页的拖动、缩放、环境/灯组切换及降噪开关，确认其完整低清预览和后处理流程。
+- 本地Rover、Ingenuity实际导入与渲染；窗口检查了模型搜索选择、舞台、背景和布光切换、相机拖动。
+- 一次同机端到端对照：旧版Cornell 512²/64 SPP约13.1秒，新版约10.5秒；只作本次运行证据，非稳定性能保证。
+- Rover 768²/16 SPP加guided OIDN的离屏运行约5.1秒（含CPU准备、GPU、读回及降噪）。多窗口并发会影响时间。
+- 未新增或运行Rust测试套件。全库文档检查仍有其它既有验收文档的缺失日志链接。
 
-2026-10-03，Apple M4 / Metal：
+明确限制：Native/Metal优先；wasm仅核心编译，未接入浏览器宿主。外部glTF/动画/蒙皮、玻璃与
+复杂材质扩展、烘焙、正式Project预览服务、wavefront优化尚未接入。当前目录选择器会排除已知不支持格式。
+纹理只采LOD0；预览缩图会损失纹理细节。OIDN中心射线guides与beauty抖动AA并非完全相同滤波，
+使用 `cleanAux=false`，复杂细边/透明覆盖仍需更多对照，不能宣称与参考渲染器完全等价。
 
-| 层次 | 结果 |
-| --- | --- |
-| 环境 | `check_environment.py` 通过，锁定工具链与 LFS 资源完整 |
-| 编译 | Native binaries、`cargo check --all-targets`、wasm32 `--lib` 通过；共享依赖版本无漂移 |
-| GPU | 64²/1 SPP 首光、512²/64 SPP Cornell Box与材质球、256²法线诊断、双材质 GLB 256²/32 SPP实际生成 PNG；管线验证与无效样本检查通过 |
-| Native GUI | 实际窗口完成采样；检查保持比例显示、重置、暂停、曝光不重采样、继续、取消与 Save Panel 导出 |
-| 文档 | 本目录链接/位置/空白检查和 rustfmt 通过；全库 check_docs 仍报告其它两份既有验收文档的 20 个缺失日志链接 |
-| 未验收 | Rust 测试套件未运行；浏览器、Blender 数值对照、大型/复杂 GLB、所有灯型与材质组合未逐项验收 |
-
-本地生成物在忽略目录 `captures/`：`cornell-64.png`、`materials-64.png`、`glb-cube.png`、
-`normals.png`、`gui-export.png`。它们是本机运行结果，不随源码分发。多窗口并发会影响耗时，
-本轮时间只记录端到端完成，不作为独占 GPU 性能基线。
+预算仍明确生效：GLB64MiB、20万输入三角形、65536实例、4096材质、累计8388608 texture/HDR texel、
+单HDR4194304像素、256解析灯；GPU还受实际设备绑定与共享驻留限额约束。
+生成物与运行日志位于忽略目录 `captures/oct04/`；缓存/下载库/Node依赖均未纳入源码资产。

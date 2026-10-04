@@ -74,3 +74,13 @@ Mesh/Curve 参数候选通过 `ParametricPreparation` 构造临时的不可变 S
 Line 使用世界定位、近裁剪和固定逻辑像素宽度，正常深度测试，编辑与运行共用 renderer；
 其屏幕距离 picker 与渲染共用裁剪投影，闭合缝也参与拾取。选择高亮只改变编辑颜色。
 Tube 和八种 Mesh 进入正式 PBR 几何缓存；源身份明确区分 Model 与 Generated。
+
+
+## 场景预览相机快照
+
+`ScenePreview::capture_editor_view` 只导出最后成功呈现帧的 `EditorViewSnapshot`，
+等待中的相机导航和几何候选不会覆盖它。快照包含实际观察姿态（包括“从此相机查看”的
+roll）、透视 FOV、正交高度、裁剪范围、轨道中心/距离和逻辑视口尺寸；没有 Serde 实现。
+`RunCameraPlan::from_source` 统一预览入口：未指定主相机时需要显式编辑快照，已有普通
+Camera 同样采用后备视角；显式失效主引用或与冻结来源不匹配的计划返回错误。
+后备视角只属于运行内存，导航修改 observer，不修改作品或历史。

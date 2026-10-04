@@ -70,6 +70,18 @@ impl RuntimeScenePresentation {
             self.dirty = true;
         }
     }
+    pub fn install_camera_plan(
+        &mut self,
+        plan: scene_editor_frontend::scene_camera::RunCameraPlan,
+    ) {
+        if let scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(seed) = plan {
+            self.observer = seed.observer();
+        }
+        self.view.set_camera_plan(plan);
+        self.retire_input();
+        self.retry_render();
+        self.dirty = true;
+    }
     /// View-only identity lease, independent of the GPU first-frame fit token.
     pub fn bind_owner(&mut self, owner: Option<OwnerHandle>) -> bool {
         if self.input_owner == owner {
@@ -195,6 +207,7 @@ impl RuntimeScenePresentation {
         self.dirty |= changed;
         Ok(changed)
     }
+    #[cfg(test)]
     pub fn fit(
         &mut self,
         bounds: Option<cell_3d::projection::WorldBounds>,
@@ -209,6 +222,10 @@ impl RuntimeScenePresentation {
     }
     pub fn needs_frame(&self) -> bool {
         !self.render_failed && (self.dirty || self.view.cpu_preparation_pending())
+    }
+    #[cfg(test)]
+    pub fn camera_plan(&self) -> Option<scene_editor_frontend::scene_camera::RunCameraPlan> {
+        self.view.camera_plan()
     }
     pub fn encode(
         &mut self,
@@ -234,6 +251,7 @@ impl RuntimeScenePresentation {
     /// no further Scene frame will be encoded. Submitted pins retain themselves.
     pub fn clear(&mut self) -> ExternalImageId {
         self.view.clear();
+        self.view.clear_camera_plan();
         self.retire_input();
         self.input_owner = None;
         self.render_failed = false;

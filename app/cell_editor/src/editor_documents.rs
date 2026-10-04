@@ -1020,6 +1020,22 @@ impl EditorDocuments {
             _ => None,
         }
     }
+    pub(crate) fn active_scene_view_snapshot(
+        &self,
+        source: &scene_editor::SceneResourceSnapshot,
+    ) -> Result<scene_editor_frontend::scene_camera::EditorViewSnapshot, String> {
+        match &self
+            .records
+            .get(self.active.as_ref().ok_or("当前没有场景视图")?)
+            .ok_or("场景视图已关闭")?
+            .surface
+        {
+            Surface::Scene(SceneDocumentView { preview, .. }) => {
+                preview.capture_editor_view_for(source)
+            }
+            _ => Err("当前没有场景视图".into()),
+        }
+    }
     /// View preference only. The caller forwards returned demand to the disposable resource loader.
     pub(crate) fn active_scene_display_demand(&self) -> Option<cell_3d::display::ResourceDemand> {
         let Surface::Scene(SceneDocumentView { preview, .. }) =

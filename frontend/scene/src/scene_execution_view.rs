@@ -18,6 +18,7 @@ use std::sync::Arc;
 pub struct SceneExecutionView {
     gpu: Option<RuntimeGpu>,
     initialization_deferred: bool,
+    camera_plan: Option<scene_view::scene_camera::RunCameraPlan>,
 }
 struct RuntimeGpu {
     domain: Arc<render::DeviceResources>,
@@ -286,6 +287,19 @@ impl render::three_d::SceneRenderSource for CompositeResources<'_> {
 }
 
 impl SceneExecutionView {
+    pub fn set_camera_plan(&mut self, plan: scene_view::scene_camera::RunCameraPlan) {
+        self.camera_plan = Some(plan);
+        if let Some(gpu) = &mut self.gpu {
+            gpu.rendered = None;
+        }
+    }
+    pub fn camera_plan(&self) -> Option<scene_view::scene_camera::RunCameraPlan> {
+        self.camera_plan
+    }
+    pub fn clear_camera_plan(&mut self) {
+        self.camera_plan = None;
+    }
+
     pub fn clear(&mut self) {
         self.gpu = None;
         self.initialization_deferred = false;
@@ -360,6 +374,19 @@ impl SceneExecutionView {
         bounds: Rect,
         session: &SceneExecutionSession,
     ) -> Result<(), String> {
+        if self.camera_plan.is_none() {
+            if let Some(snapshot) = session.render_snapshot() {
+                let seed = scene_view::scene_camera::EditorViewSnapshot::from_observer(
+                    session.observer,
+                    bounds.size(),
+                )?;
+                self.set_camera_plan(scene_view::scene_camera::RunCameraPlan::from_source(
+                    &snapshot.source.scene,
+                    snapshot.projection,
+                    Some(seed),
+                )?);
+            }
+        }
         self.encode_source(frame, image, bounds, session, session.observer)
     }
 
@@ -564,7 +591,8 @@ impl SceneExecutionView {
                 .min(frame.context.device().limits().max_texture_dimension_2d),
             StaticViewLimits::default(),
         )?;
-        let camera_pose = runtime_camera(
+        let plan = self.camera_plan.ok_or("运行视图未安装相机计划")?;
+        let camera_pose = plan.resolve_pose(
             &source.scene,
             projection,
             observer,
@@ -696,6 +724,7 @@ impl SceneExecutionView {
     }
 }
 
+#[cfg(test)]
 fn runtime_camera(
     scene: &cell_3d::document::SceneDocument,
     projection: &cell_3d::projection::SceneProjection,

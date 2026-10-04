@@ -1,0 +1,21 @@
+    Checking render v0.1.0 (/Volumes/App/Cell/render)
+    Checking eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+    Checking effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
+    Checking scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/blueprint)
+    Checking asset_preview v0.1.0 (/Volumes/App/Cell/frontend/asset_preview)
+    Checking scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+warning: method `fit` is never used
+   --> app/cell_editor/src/runtime_scene_surface.rs:210:12
+    |
+ 34 | impl RuntimeScenePresentation {
+    | ----------------------------- method in this implementation
+...
+210 |     pub fn fit(
+    |            ^^^
+    |
+    = note: `#[warn(dead_code)]` on by default
+
+warning: `cell_editor` (lib) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.22s

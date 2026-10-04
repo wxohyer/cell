@@ -1,0 +1,20 @@
+    Checking naga v30.0.1
+    Checking wgpu-types v30.0.1
+    Checking cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Checking eui v0.1.0 (/Volumes/App/Cell/eui)
+    Checking eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+    Checking editor_ui_shared v0.1.0 (/Volumes/App/Cell/frontend/shared)
+    Checking editor_resources v0.1.0 (/Volumes/App/Cell/editor/resources)
+    Checking cell_3d_tools v0.1.0 (/Volumes/App/Cell/three_d_tools)
+    Checking wgpu-naga-bridge v30.0.1
+    Checking wgpu-hal v30.0.1
+    Checking scene_editor v0.1.0 (/Volumes/App/Cell/editor/scene)
+    Checking wgpu-core-deps-wasm v30.0.1
+    Checking wgpu-core v30.0.1
+    Checking wgpu v30.0.1
+    Checking render v0.1.0 (/Volumes/App/Cell/render)
+    Checking eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+    Checking effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
+    Checking scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+    Checking scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.70s

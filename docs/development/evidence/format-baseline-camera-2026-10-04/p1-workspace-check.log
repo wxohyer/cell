@@ -1,0 +1,42 @@
+    Checking render v0.1.0 (/Volumes/App/Cell/render)
+warning: unused import: `super::*`
+  --> db/src/project_settings.rs:94:9
+   |
+94 |     use super::*;
+   |         ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` on by default
+
+warning: `db` (lib test) generated 1 warning (run `cargo fix --lib -p db --tests` to apply 1 suggestion)
+    Checking eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+    Checking effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
+    Checking eui_control v0.1.0 (/Volumes/App/Cell/eui_control)
+    Checking altas v0.1.0 (/Volumes/App/Cell/arena/altas)
+    Checking sdf v0.1.0 (/Volumes/App/Cell/arena/sdf)
+    Checking scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/blueprint)
+    Checking gaussian_splatting v0.1.0 (/Volumes/App/Cell/arena/gaussian_splatting)
+    Checking ui_showcase v0.1.0 (/Volumes/App/Cell/examples/eui/ui_showcase)
+    Checking widgets v0.1.0 (/Volumes/App/Cell/examples/eui/widgets)
+    Checking layout v0.1.0 (/Volumes/App/Cell/examples/eui/layout)
+    Checking animation_showcase v0.1.0 (/Volumes/App/Cell/examples/animation)
+    Checking cell_eui_console v0.1.0 (/Volumes/App/Cell/arena/cell_eui_console)
+    Checking eui_workbench v0.1.0 (/Volumes/App/Cell/examples/eui/workbench)
+    Checking asset_preview v0.1.0 (/Volumes/App/Cell/frontend/asset_preview)
+    Checking scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+warning: unused `std::result::Result` that must be used
+    --> app/cell_editor/src/ui/application_run_tests.rs:1813:5
+     |
+1813 |     observer.rotate(Vec2::new(30., -20.));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+1813 |     let _ = observer.rotate(Vec2::new(30., -20.));
+     |     +++++++
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 56.72s

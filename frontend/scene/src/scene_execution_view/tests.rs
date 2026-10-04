@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[test]
-fn runtime_camera_uses_explicit_author_component_and_rejects_missing_main() {
+fn runtime_camera_uses_explicit_author_component_and_falls_back_without_main() {
     let mut ids = SystemIdGenerator;
     let mut scene = SceneDocument::new_light_camera("camera");
     let entity = scene.create_entity(&mut ids, None, "Main").unwrap();
@@ -37,9 +37,10 @@ fn runtime_camera_uses_explicit_author_component_and_rejects_missing_main() {
         ..Default::default()
     };
     let viewport = Vec2::new(200., 100.);
+    let fallback = runtime_camera(&scene, &projection, OrbitCamera::default(), viewport).unwrap();
     assert_eq!(
-        runtime_camera(&scene, &projection, OrbitCamera::default(), viewport),
-        Err("请先设置主相机".into())
+        fallback.scene,
+        OrbitCamera::default().camera(viewport).unwrap()
     );
     scene.set_main_camera(Some(component)).unwrap();
     let authored = runtime_camera(&scene, &projection, OrbitCamera::default(), viewport).unwrap();
@@ -1265,6 +1266,16 @@ fn host_frame_source(
             .unwrap();
     }
     let size = Vec2::splat(edge as f32);
+    if runtime.camera_plan().is_none() {
+        if let Some(snapshot) = source.render_snapshot() {
+            let seed = scene_view::scene_camera::EditorViewSnapshot::from_observer(observer, size)?;
+            runtime.set_camera_plan(scene_view::scene_camera::RunCameraPlan::from_source(
+                &snapshot.source.scene,
+                snapshot.projection,
+                Some(seed),
+            )?);
+        }
+    }
     runtime.encode_source(
         &mut UiGpuFrame {
             context: ctx,
@@ -1725,7 +1736,91 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
     if let Ok(path) = std::env::var("CELL_RUNTIME_PARAMETRIC_CAPTURE") {
         std::fs::write(path, &pixels).unwrap();
     }
+    // An ordinary Camera exists, but no author main is selected. The explicit editor seed
+    // carries its optical pose into the new run without serializing or mutating that camera.
+    let mut fallback_source = source.as_ref().clone();
+    fallback_source.scene.set_main_camera(None).unwrap();
+    let optics = &fallback_source.projection.cameras[0];
+    let pose = scene_view::scene_camera::authored_pose(optics, Vec2::splat(256.)).unwrap();
+    let observer = OrbitCamera::from_view_pose(
+        pose.eye,
+        CameraBasis {
+            right: pose.right,
+            up: pose.up,
+            back: pose.scene.forward.map(|v| -v),
+        },
+        5.,
+        render::three_d::CameraProjection::Perspective,
+        optics.field_of_view.to_radians(),
+        optics.orthographic_height,
+        optics.near,
+        optics.far,
+    )
+    .unwrap();
+    let seed =
+        scene_view::scene_camera::EditorViewSnapshot::from_observer(observer, Vec2::splat(256.))
+            .unwrap();
+    let fallback_source = Arc::new(fallback_source);
+    let fallback_author = fallback_source.scene.clone();
+    let mut fallback_session = SceneExecutionSession::default();
+    let ticket = fallback_session
+        .start(SceneExecutionStart {
+            source: fallback_source.clone(),
+            observer: seed.observer(),
+            options: Default::default(),
+        })
+        .unwrap();
+    fallback_session
+        .complete_preparation(ticket.run_id, Ok(fallback_source.clone()))
+        .unwrap();
     view.clear();
+    view.set_camera_plan(
+        scene_view::scene_camera::RunCameraPlan::from_source(
+            &fallback_source.scene,
+            &fallback_source.projection,
+            Some(seed),
+        )
+        .unwrap(),
+    );
+    let mut fallback_pixels = None;
+    for _ in 0..100 {
+        let (frame, _) = host_frame(
+            &ctx,
+            ui.external_images_mut(),
+            &mut view,
+            &fallback_session,
+            image,
+            256,
+            Default::default(),
+        )
+        .unwrap();
+        if frame.as_ref().is_some_and(|p| !p.is_empty()) {
+            fallback_pixels = frame;
+            break;
+        }
+    }
+    let fallback_pixels = fallback_pixels.expect("editor fallback must produce actual GPU pixels");
+    let fallback_lit = fallback_pixels
+        .chunks_exact(4)
+        .filter(|p| p[0].max(p[1]).max(p[2]) > 90)
+        .count();
+    assert!(
+        fallback_lit > 300,
+        "fallback must show generated Meshes; lit={fallback_lit}"
+    );
+    let differing = pixels
+        .iter()
+        .zip(&fallback_pixels)
+        .filter(|(a, b)| a.abs_diff(**b) > 2)
+        .count();
+    assert!(
+        differing < 100,
+        "inherited optics must retain first-frame appearance; differing channels={differing}"
+    );
+    assert_eq!(fallback_source.scene, fallback_author);
+    assert_eq!(fallback_session.source().unwrap().scene, fallback_author);
+    view.clear();
+    view.clear_camera_plan();
     drop(ui);
     ctx.device()
         .poll(wgpu::PollType::Wait {

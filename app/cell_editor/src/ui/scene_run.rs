@@ -183,11 +183,21 @@ impl CellEditor {
             return Err("上一轮运行资源正在结束，请稍后重试".into());
         }
         let source = self.project_controller.scene_execution_source()?;
-        scene_editor_frontend::resolve_source_main_camera(&source.scene, &source.projection)?;
-        let observer = self
-            .editor_documents
-            .active_scene_observer()
+        let seed = if source.scene.main_camera.is_none() {
+            Some(self.editor_documents.active_scene_view_snapshot(&source)?)
+        } else {
+            None
+        };
+        let plan = scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
+            &source.scene,
+            &source.projection,
+            seed,
+        )?;
+        let observer = seed
+            .map(|seed| seed.observer())
+            .or_else(|| self.editor_documents.active_scene_observer())
             .ok_or("当前没有场景视图")?;
+        self.scene_run.view.set_camera_plan(plan);
         self.scene_ui.cancel_for_execution();
         self.editor_documents.cancel_scene_gestures();
         self.editor_documents.suspend_gpu_preparation();
@@ -269,6 +279,7 @@ impl CellEditor {
         let _ = self.scene_run.session.control(SceneExecutionControl::Stop);
         self.scene_run.next_read = None;
         self.scene_run.view.clear();
+        self.scene_run.view.clear_camera_plan();
         self.project_controller
             .set_scene_payload_loading_suspended(false);
         self.suspend_covered_overlays(false);
@@ -582,7 +593,7 @@ mod tests {
     }
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn new_scene_run_requires_explicit_main_camera_before_suspending_editor() {
+    fn new_scene_run_waits_for_presented_editor_camera_before_suspending_editor() {
         let (_temporary, mut app, _) = super::super::blueprint_tests::fixture();
         let asset = super::super::blueprint_tests::create_asset(
             &mut app,
@@ -595,7 +606,10 @@ mod tests {
             .unwrap()
             .scene
             .clone();
-        assert_eq!(app.start_scene_run(), Err("请先设置主相机".into()));
+        assert_eq!(
+            app.start_scene_run(),
+            Err("场景尚未呈现有效编辑视角".into())
+        );
         assert!(!app.scene_run.active());
         assert_eq!(
             app.project_controller.scene_snapshot().unwrap().scene,

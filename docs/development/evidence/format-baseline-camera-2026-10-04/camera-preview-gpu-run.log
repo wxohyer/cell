@@ -1,0 +1,10 @@
+   Compiling scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.65s
+     Running unittests src/lib.rs (target/debug/deps/scene_editor_frontend-50aa8874bbc9abf6)
+
+running 1 test
+test scene_execution_view::tests::parametric_runtime_main_camera_produces_visible_pixels_without_author_changes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 5.13s
+

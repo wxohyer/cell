@@ -11,16 +11,144 @@ pub struct ViewCameraPose {
     pub up: [f64; 3],
 }
 
+/// Complete disposable observation state captured from an actually displayed editor frame.
+/// Intentionally has no serialization implementation and no place in author documents.
+/// ```compile_fail
+/// let snapshot = scene_view::scene_camera::EditorViewSnapshot::from_observer(
+///     render::three_d::OrbitCamera::default(), math::Vec2::splat(512.)).unwrap();
+/// serde_json::to_string(&snapshot).unwrap();
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EditorViewSnapshot {
+    observer: OrbitCamera,
+    navigation_reference: OrbitCamera,
+    pub logical_size: Vec2,
+    pub observing_camera: Option<cell_3d::document::SceneComponentId>,
+}
+impl EditorViewSnapshot {
+    /// Explicit seed for headless callers. GUI callers use ScenePreview::capture_editor_view.
+    pub fn from_observer(observer: OrbitCamera, logical_size: Vec2) -> Result<Self, String> {
+        observer.camera(logical_size).map_err(|e| e.to_string())?;
+        let observer = observer.frozen_for_run(0.).map_err(|e| e.to_string())?;
+        Ok(Self {
+            observer,
+            navigation_reference: observer,
+            logical_size,
+            observing_camera: None,
+        })
+    }
+    pub fn observer(self) -> OrbitCamera {
+        self.observer
+    }
+    pub fn navigation_reference(self) -> OrbitCamera {
+        self.navigation_reference
+    }
+    pub(crate) fn from_presented(
+        observer: OrbitCamera,
+        observing_camera: Option<cell_3d::document::SceneComponentId>,
+        projection: &cell_3d::projection::SceneProjection,
+        logical_size: Vec2,
+        minimum_far: f64,
+    ) -> Result<Self, String> {
+        let Some(id) = observing_camera else {
+            // Freeze the actual clip volume used by the displayed guides too.
+            observer
+                .camera_with_minimum_far(logical_size, minimum_far)
+                .map_err(|e| e.to_string())?;
+            let frozen = observer
+                .frozen_for_run(minimum_far)
+                .map_err(|e| e.to_string())?;
+            return Ok(Self {
+                observer: frozen,
+                navigation_reference: frozen,
+                logical_size,
+                observing_camera: None,
+            });
+        };
+        let camera = projection
+            .cameras
+            .iter()
+            .find(|c| c.component == cell_3d::projection::ProjectedComponentId::Author(id))
+            .ok_or("编辑观察相机不在已呈现场景中")?;
+        let pose = authored_pose(camera, logical_size)?;
+        let navigation_reference = observer
+            .frozen_for_run(minimum_far)
+            .map_err(|e| e.to_string())?;
+        let observer = OrbitCamera::from_view_pose(
+            pose.eye,
+            render::three_d::CameraBasis {
+                right: pose.right,
+                up: pose.up,
+                back: pose.scene.forward.map(|v| -v),
+            },
+            observer.distance(),
+            match camera.projection {
+                CameraProjection::Perspective => render::three_d::CameraProjection::Perspective,
+                CameraProjection::Orthographic => render::three_d::CameraProjection::Orthographic,
+            },
+            camera.field_of_view.to_radians(),
+            camera.orthographic_height,
+            camera.near,
+            camera.far,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Self {
+            observer,
+            navigation_reference,
+            logical_size,
+            observing_camera: Some(id),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RunCameraPlan {
+    Authored(cell_3d::document::SceneComponentId),
+    EditorFallback(EditorViewSnapshot),
+}
+impl RunCameraPlan {
+    pub fn from_source(
+        scene: &cell_3d::document::SceneDocument,
+        projection: &cell_3d::projection::SceneProjection,
+        editor_view: Option<EditorViewSnapshot>,
+    ) -> Result<Self, String> {
+        if resolve_source_main_camera(scene, projection)?.is_some() {
+            Ok(Self::Authored(scene.main_camera.expect("validated main")))
+        } else {
+            editor_view
+                .map(Self::EditorFallback)
+                .ok_or_else(|| "场景未设置主相机，且没有可用的编辑视角快照".into())
+        }
+    }
+    pub fn resolve_pose(
+        self,
+        scene: &cell_3d::document::SceneDocument,
+        projection: &cell_3d::projection::SceneProjection,
+        observer: OrbitCamera,
+        viewport: Vec2,
+    ) -> Result<ViewCameraPose, String> {
+        match self {
+            Self::Authored(id) if scene.main_camera == Some(id) => authored_pose(
+                resolve_main_camera(scene, projection)?.ok_or("运行主相机计划失效")?,
+                viewport,
+            ),
+            Self::EditorFallback(_) if scene.main_camera.is_none() => {
+                orbit_pose(observer, viewport, 0.)
+            }
+            _ => Err("运行相机计划与冻结场景不匹配".into()),
+        }
+    }
+}
+
 /// Resolve the fixed main-camera identity against the current runtime projection.
 /// Runtime activity overrides belong to the projection, not the frozen author state.
 pub fn resolve_main_camera<'a>(
     scene: &cell_3d::document::SceneDocument,
     projection: &'a cell_3d::projection::SceneProjection,
 ) -> Result<Option<&'a ProjectedCamera>, String> {
-    if scene.schema_version < cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
+    let Some(main) = scene.main_camera else {
         return Ok(None);
-    }
-    let main = scene.main_camera.ok_or("请先设置主相机")?;
+    };
     let component = scene
         .components
         .get(&main)
@@ -315,5 +443,173 @@ mod eligibility_tests {
         assert!(resolve_main_camera(&scene, &projection).unwrap().is_some());
         projection.cameras[0].entity = ProjectedEntityId::Author(ids.generate());
         assert!(resolve_main_camera(&scene, &projection).is_err());
+    }
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+    use cell_3d::{document::*, projection::*};
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    fn ndc(pose: ViewCameraPose, world: [f64; 3]) -> [f64; 3] {
+        let p: [f64; 4] = [
+            world[0] - pose.scene.origin[0],
+            world[1] - pose.scene.origin[1],
+            world[2] - pose.scene.origin[2],
+            1.,
+        ];
+        let clip: [f64; 4] = std::array::from_fn(|r| {
+            (0..4)
+                .map(|i| pose.scene.view_projection[i][r] as f64 * p[i])
+                .sum()
+        });
+        [clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]]
+    }
+    #[test]
+    fn ordinary_editor_snapshot_retains_standard_view_pivot_bounds_and_discards_inertia() {
+        let size = Vec2::new(800., 600.);
+        let mut observer = OrbitCamera::default();
+        observer
+            .fit(
+                Some(WorldBounds {
+                    min: [900., 0., -4.],
+                    max: [1100., 20., 4.],
+                }),
+                size,
+            )
+            .unwrap();
+        observer.set_standard_view(render::three_d::StandardView::Top);
+        let before = observer.camera_with_minimum_far(size, 1234.).unwrap();
+        let seed = EditorViewSnapshot::from_presented(
+            observer,
+            None,
+            &SceneProjection::default(),
+            size,
+            1234.,
+        )
+        .unwrap();
+        assert_eq!(seed.observer().focus(), observer.focus());
+        assert_eq!(seed.observer().distance(), observer.distance());
+        assert_eq!(seed.observer().standard_view(), observer.standard_view());
+        assert_eq!(seed.observer().camera(size).unwrap(), before);
+        assert_eq!(seed.navigation_reference(), seed.observer());
+    }
+    #[test]
+    fn observed_rolled_optics_have_identical_first_frame_and_navigable_seed() {
+        let mut ids = SequenceIdGenerator::new(94001);
+        let id = ids.generate();
+        let mut camera = ProjectedCamera {
+            component: ProjectedComponentId::Author(id),
+            entity: ProjectedEntityId::Author(ids.generate()),
+            projection: CameraProjection::Perspective,
+            field_of_view: 73.,
+            orthographic_height: 17.,
+            near: 0.7,
+            far: 731.,
+            world: math::core::Affine3d::from_scale_rotation_translation(
+                [2., 3., 4.],
+                [
+                    0.,
+                    0.,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                ],
+                [1e9, 12., 45.],
+            ),
+        };
+        for projection in [
+            CameraProjection::Perspective,
+            CameraProjection::Orthographic,
+        ] {
+            camera.projection = projection;
+            let scene_projection = SceneProjection {
+                cameras: vec![camera.clone()],
+                ..Default::default()
+            };
+            let size = Vec2::new(1200., 800.);
+            let authored = authored_pose(&camera, size).unwrap();
+            let seed = EditorViewSnapshot::from_presented(
+                OrbitCamera::default(),
+                Some(id),
+                &scene_projection,
+                size,
+                1e4,
+            )
+            .unwrap();
+            assert_eq!(seed.observing_camera, Some(id));
+            assert!((seed.observer().field_of_view() - 73f64.to_radians()).abs() < 1e-12);
+            assert_eq!(seed.observer().clip_range(0.), (0.7, 731.));
+            if projection == CameraProjection::Orthographic {
+                assert!((seed.observer().visible_height() - 17.).abs() < 1e-10);
+            }
+            let actual = orbit_pose(seed.observer(), size, 0.).unwrap();
+            assert_eq!(actual.eye, authored.eye);
+            assert_eq!(actual.right, authored.right);
+            assert_eq!(actual.up, authored.up);
+            for p in [[1e9, 12., 40.], [1e9 + 2., 13., 24.]] {
+                for (a, b) in ndc(authored, p).iter().zip(ndc(actual, p)) {
+                    assert!((a - b).abs() < 2e-6, "{a} != {b}");
+                }
+            }
+            let mut observer = seed.observer();
+            observer.pan(Vec2::new(20., 10.), size).unwrap();
+            observer.zoom(5.).unwrap();
+            assert_ne!(observer.focus(), seed.observer().focus());
+            let before = observer.basis();
+            observer.rotate(Vec2::new(12., 3.)).unwrap();
+            assert_ne!(observer.basis(), before);
+            assert_eq!(observer.projection(), seed.observer().projection());
+        }
+    }
+    #[test]
+    fn no_main_uses_explicit_editor_seed_even_with_ordinary_cameras_and_rejects_mismatch() {
+        let mut ids = SequenceIdGenerator::new(96001);
+        let mut scene = SceneDocument::new_parametric("Fallback");
+        let size = Vec2::splat(512.);
+        let seed = EditorViewSnapshot::from_observer(OrbitCamera::default(), size).unwrap();
+        assert_eq!(
+            RunCameraPlan::from_source(&scene, &SceneProjection::default(), Some(seed)).unwrap(),
+            RunCameraPlan::EditorFallback(seed)
+        );
+        assert!(RunCameraPlan::from_source(&scene, &SceneProjection::default(), None).is_err());
+        let e = scene
+            .create_entity(&mut ids, None, "Ordinary Camera")
+            .unwrap();
+        let c = scene
+            .add_component(
+                &mut ids,
+                e,
+                SceneCamera::perspective_default().into_component(),
+            )
+            .unwrap();
+        let projection = SceneProjection {
+            cameras: vec![ProjectedCamera {
+                component: ProjectedComponentId::Author(c),
+                entity: ProjectedEntityId::Author(e),
+                projection: CameraProjection::Perspective,
+                field_of_view: 60.,
+                orthographic_height: 10.,
+                near: 0.1,
+                far: 100.,
+                world: math::core::Affine3d::IDENTITY,
+            }],
+            ..Default::default()
+        };
+        let plan = RunCameraPlan::from_source(&scene, &projection, Some(seed)).unwrap();
+        assert_eq!(plan, RunCameraPlan::EditorFallback(seed));
+        scene.set_main_camera(Some(c)).unwrap();
+        assert_eq!(
+            RunCameraPlan::from_source(&scene, &projection, Some(seed)).unwrap(),
+            RunCameraPlan::Authored(c)
+        );
+        assert!(
+            plan.resolve_pose(&scene, &projection, seed.observer(), size)
+                .is_err()
+        );
+        assert!(
+            RunCameraPlan::from_source(&scene, &SceneProjection::default(), Some(seed)).is_err()
+        );
+        scene.entities.get_mut(&e).unwrap().active = false;
+        assert!(RunCameraPlan::from_source(&scene, &projection, Some(seed)).is_err());
     }
 }

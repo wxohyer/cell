@@ -184,6 +184,7 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
     let snapshot = Arc::new(snapshot);
     let authored = snapshot.scene.clone();
     let mut preview = ScenePreview::default();
+    assert!(preview.capture_editor_view().is_err());
     let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
     let images = ui.external_images_mut();
     let image = ExternalImageId::new();
@@ -310,6 +311,14 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
         bright > 1000,
         "real generated surface must appear beyond thin grid/gizmo lines, bright ROI pixels={bright}"
     );
+    let captured_view = preview.capture_editor_view().unwrap();
+    assert_eq!(
+        preview.capture_editor_view_for(&snapshot).unwrap(),
+        captured_view
+    );
+    let mut foreign = snapshot.as_ref().clone();
+    foreign.scene_asset = cell_id::IdGeneratorExt::generate(&mut SequenceIdGenerator::new(777111));
+    assert!(preview.capture_editor_view_for(&foreign).is_err());
     let frame = preview.gpu.as_ref().unwrap().presented_frame.unwrap();
     let helpers = crate::scene_helpers::ProjectedHelpers::new(
         &snapshot.scene,
@@ -364,6 +373,8 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
             .is_none()
     );
     preview.orbit.rotate(Vec2::new(120., 80.)).unwrap();
+    assert_eq!(preview.capture_editor_view().unwrap(), captured_view);
+    assert_ne!(preview.orbit, captured_view.observer());
     let resized = Vec2::new(512., 384.);
     let remap = |point: Vec2| Vec2::new(point.x * 2., point.y * 1.5);
     assert_eq!(

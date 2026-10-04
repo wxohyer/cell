@@ -1644,8 +1644,7 @@ fn install_scene_preview_camera(app: &mut CellEditor) -> cell_3d::document::Scen
 }
 
 #[test]
-fn scene_behavior_preview_rejects_missing_or_disabled_camera_without_black_surface_or_author_writes()
- {
+fn scene_behavior_preview_waits_for_presented_view_and_rejects_disabled_explicit_camera() {
     let (_temp, mut app, _, _) = ui_main();
     let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
     open(&mut app, scene);
@@ -1668,7 +1667,7 @@ fn scene_behavior_preview_rejects_missing_or_disabled_camera_without_black_surfa
         let expected = if disabled {
             "主相机已禁用或不在当前场景中"
         } else {
-            "请先设置主相机"
+            "场景尚未呈现有效编辑视角"
         };
         assert_eq!(
             app.start_scene_behavior_preview(scene),
@@ -1709,6 +1708,7 @@ fn scene_behavior_preview_validates_frozen_camera_before_ready_or_exclusive_layo
         super::ui_behavior_test::RunPurpose::ScenePreview(scene),
         None,
         false,
+        None,
     )
     .unwrap();
     ready.recv_timeout(Duration::from_secs(30)).unwrap();
@@ -1718,7 +1718,7 @@ fn scene_behavior_preview_validates_frozen_camera_before_ready_or_exclusive_layo
     assert!(
         app.application_run_ui
             .status
-            .contains("场景预览准备失败：请先设置主相机"),
+            .contains("场景预览准备失败：场景未设置主相机，且没有可用的编辑视角快照"),
         "{}",
         app.application_run_ui.status
     );
@@ -1800,6 +1800,59 @@ fn scene_render_failure_is_visible_once_and_survives_pause_without_author_writes
     );
     assert_eq!(author(&session, ui), before);
     assert_eq!(session.history_state().unwrap(), history);
+}
+
+#[test]
+fn scene_behavior_preview_without_main_uses_frozen_view_even_with_other_camera_and_preserves_author()
+ {
+    use scene_editor_frontend::scene_camera::{EditorViewSnapshot, RunCameraPlan};
+    let (_temp, mut app, _, _) = ui_main();
+    let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
+    open(&mut app, scene);
+    let mut observer = render::three_d::OrbitCamera::default();
+    observer.rotate(Vec2::new(30., -20.)).unwrap();
+    let seed = EditorViewSnapshot::from_observer(observer, SIZE).unwrap();
+    for ordinary_camera in [false, true] {
+        if ordinary_camera {
+            let outcome = app.project_controller.scene_submit_edit(
+                scene_editor::SceneEditRequest::CreateCamera {
+                    parent: None,
+                    name: "非主相机".into(),
+                    camera: cell_3d::document::SceneCamera::perspective_default(),
+                    transform: Default::default(),
+                },
+                "创建非主相机",
+                true,
+            );
+            settle(&mut app, Some(outcome));
+        }
+        let session = port(&app);
+        let before = author(&session, scene);
+        let history = session.history_state().unwrap();
+        let ready = completion(&mut app);
+        app.start_application_target(
+            super::ui_behavior_test::RunPurpose::ScenePreview(scene),
+            None,
+            false,
+            Some(seed),
+        )
+        .unwrap();
+        ready.recv_timeout(Duration::from_secs(30)).unwrap();
+        frame(&mut app);
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        assert_eq!(
+            live.scene_presentation.camera_plan(),
+            Some(RunCameraPlan::EditorFallback(seed))
+        );
+        assert_eq!(live.scene_presentation.observer(), seed.observer());
+        drop(shared);
+        app.stop_application_run();
+        frame(&mut app);
+        assert!(app.application_run_ui.scene_camera_seed.is_none());
+        assert_eq!(author(&session, scene), before);
+        assert_eq!(session.history_state().unwrap(), history);
+    }
 }
 
 #[test]

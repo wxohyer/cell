@@ -76,6 +76,10 @@ pub struct OrbitCamera {
     pan_inertia: PanInertia,
     projection: CameraProjection,
     standard: Option<StandardView>,
+    inherited_basis: Option<CameraBasis>,
+    field_of_view: f64,
+    inherited_clip: Option<(f64, f64)>,
+    orthographic_height_per_distance: Option<f64>,
 }
 impl Default for OrbitCamera {
     fn default() -> Self {
@@ -89,10 +93,99 @@ impl Default for OrbitCamera {
             pan_inertia: PanInertia::default(),
             projection: CameraProjection::Perspective,
             standard: None,
+            inherited_basis: None,
+            field_of_view: FOV,
+            inherited_clip: None,
+            orthographic_height_per_distance: None,
         }
     }
 }
 impl OrbitCamera {
+    /// Create a disposable observer from a displayed optical pose. No author data is modified.
+    pub fn from_view_pose(
+        eye: [f64; 3],
+        basis: CameraBasis,
+        distance: f64,
+        projection: CameraProjection,
+        field_of_view: f64,
+        visible_height: f64,
+        near: f64,
+        far: f64,
+    ) -> Result<Self, StaticRenderError> {
+        if !eye
+            .iter()
+            .chain(basis.right.iter())
+            .chain(basis.up.iter())
+            .chain(basis.back.iter())
+            .all(|v| v.is_finite())
+            || !distance.is_finite()
+            || !(MIN_DISTANCE..=MAX_DISTANCE).contains(&distance)
+            || !field_of_view.is_finite()
+            || !(0.01..std::f64::consts::PI - 0.01).contains(&field_of_view)
+            || !visible_height.is_finite()
+            || visible_height <= 0.
+            || !near.is_finite()
+            || !far.is_finite()
+            || near <= 0.
+            || far <= near
+        {
+            return Err(StaticRenderError::NonFinite);
+        }
+        let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+        if [basis.right, basis.up, basis.back]
+            .iter()
+            .any(|v| (dot(*v, *v) - 1.).abs() > 1e-6)
+            || dot(basis.right, basis.up).abs() > 1e-6
+            || dot(basis.right, basis.back).abs() > 1e-6
+            || dot(basis.up, basis.back).abs() > 1e-6
+        {
+            return Err(StaticRenderError::NonFinite);
+        }
+        let mut result = Self::default();
+        result.distance = distance;
+        result.focus = std::array::from_fn(|i| eye[i] - basis.back[i] * distance);
+        result.scene_center = result.focus;
+        result.projection = projection;
+        result.field_of_view = field_of_view;
+        result.orthographic_height_per_distance = if projection == CameraProjection::Orthographic {
+            Some(visible_height / distance)
+        } else {
+            None
+        };
+        result.inherited_basis = Some(basis);
+        result.inherited_clip = Some((near, far));
+        Ok(result)
+    }
+    /// Freeze the displayed clip policy and discard input inertia while retaining exact
+    /// pivot, bounds and standard-view metadata for a new disposable run.
+    pub fn frozen_for_run(self, minimum_far: f64) -> Result<Self, StaticRenderError> {
+        if !minimum_far.is_finite() || !(0. ..=1e12).contains(&minimum_far) {
+            return Err(StaticRenderError::NonFinite);
+        }
+        let mut result = self;
+        result.inherited_clip = Some(self.clip_range(minimum_far));
+        result.pan_inertia.cancel();
+        Ok(result)
+    }
+    pub fn field_of_view(&self) -> f64 {
+        self.field_of_view
+    }
+    pub fn clip_range(&self, minimum_far: f64) -> (f64, f64) {
+        if let Some((near, far)) = self.inherited_clip {
+            return (near, far.max(minimum_far));
+        }
+        let near = (self.distance * 1e-4).max(1e-5);
+        let center_offset: [f64; 3] = std::array::from_fn(|i| self.scene_center[i] - self.focus[i]);
+        let center_distance = center_offset[0]
+            .hypot(center_offset[1])
+            .hypot(center_offset[2]);
+        (
+            near,
+            (center_distance + self.distance + self.scene_radius * 4.)
+                .max(near * 10.)
+                .max(minimum_far),
+        )
+    }
     pub fn focus(&self) -> [f64; 3] {
         self.focus
     }
@@ -108,6 +201,7 @@ impl OrbitCamera {
     }
     pub fn set_standard_view(&mut self, view: StandardView) {
         self.pan_inertia.cancel();
+        self.inherited_basis = None;
         (self.yaw, self.pitch) = view.angles();
         self.standard = Some(view);
         self.projection = CameraProjection::Orthographic;
@@ -121,9 +215,17 @@ impl OrbitCamera {
         };
     }
     pub fn visible_height(&self) -> f64 {
-        self.distance * 2. * (FOV * 0.5).tan()
+        if self.projection == CameraProjection::Orthographic {
+            if let Some(scale) = self.orthographic_height_per_distance {
+                return self.distance * scale;
+            }
+        }
+        self.distance * 2. * (self.field_of_view * 0.5).tan()
     }
     pub fn basis(&self) -> CameraBasis {
+        if let Some(basis) = self.inherited_basis {
+            return basis;
+        }
         if let Some(view) = self.standard {
             let (right, up, back) = match view {
                 StandardView::Top => ([1., 0., 0.], [0., 0., -1.], [0., 1., 0.]),
@@ -168,11 +270,12 @@ impl OrbitCamera {
         let focus = std::array::from_fn(|i| bounds.min[i] * 0.5 + bounds.max[i] * 0.5);
         let extent: [f64; 3] = std::array::from_fn(|i| (bounds.max[i] - bounds.min[i]) * 0.5);
         let radius = extent[0].hypot(extent[1]).hypot(extent[2]).max(1e-4);
-        let angle = (FOV * 0.5).min(((FOV * 0.5).tan() * aspect).atan());
+        let angle =
+            (self.field_of_view * 0.5).min(((self.field_of_view * 0.5).tan() * aspect).atan());
         let distance = radius
             / match self.projection {
                 CameraProjection::Perspective => angle.sin(),
-                CameraProjection::Orthographic => (FOV * 0.5).tan() * aspect.min(1.),
+                CameraProjection::Orthographic => (self.field_of_view * 0.5).tan() * aspect.min(1.),
             }
             * 1.15;
         if !distance.is_finite() || distance > MAX_DISTANCE {
@@ -192,6 +295,26 @@ impl OrbitCamera {
             return Ok(());
         }
         self.standard = None;
+        if let Some(mut basis) = self.inherited_basis {
+            let rotate = |v: [f64; 3], axis: [f64; 3], angle: f64| {
+                let (s, c) = angle.sin_cos();
+                let dot = (0..3).map(|i| v[i] * axis[i]).sum::<f64>();
+                let cross = [
+                    axis[1] * v[2] - axis[2] * v[1],
+                    axis[2] * v[0] - axis[0] * v[2],
+                    axis[0] * v[1] - axis[1] * v[0],
+                ];
+                std::array::from_fn(|i| v[i] * c + cross[i] * s + axis[i] * dot * (1. - c))
+            };
+            let yaw = -f64::from(delta.x) * 0.008;
+            basis.right = rotate(basis.right, basis.up, yaw);
+            basis.back = rotate(basis.back, basis.up, yaw);
+            let pitch = -f64::from(delta.y) * 0.008;
+            basis.up = rotate(basis.up, basis.right, pitch);
+            basis.back = rotate(basis.back, basis.right, pitch);
+            self.inherited_basis = Some(basis);
+            return Ok(());
+        }
         self.projection = CameraProjection::Perspective;
         self.yaw = (self.yaw - f64::from(delta.x) * 0.008).rem_euclid(std::f64::consts::TAU);
         self.pitch = (self.pitch + f64::from(delta.y) * 0.008).clamp(
@@ -280,14 +403,9 @@ impl OrbitCamera {
             up,
             back: offset,
         } = self.basis();
-        let near = (self.distance * 1e-4).max(1e-5) as f32;
-        let center_offset: [f64; 3] = std::array::from_fn(|i| self.scene_center[i] - self.focus[i]);
-        let center_distance = center_offset[0]
-            .hypot(center_offset[1])
-            .hypot(center_offset[2]);
-        let far = (center_distance + self.distance + self.scene_radius * 4.)
-            .max(near as f64 * 10.)
-            .max(minimum_far) as f32;
+        let (near, far) = self.clip_range(minimum_far);
+        let near = near as f32;
+        let far = far as f32;
         if !far.is_finite() {
             return Err(StaticRenderError::NonFinite);
         }
@@ -300,7 +418,9 @@ impl OrbitCamera {
             Vec4::new(0., 0., -self.distance as f32, 1.),
         );
         let projection = match self.projection {
-            CameraProjection::Perspective => Mat4::perspective_rh(FOV as f32, aspect, near, far),
+            CameraProjection::Perspective => {
+                Mat4::perspective_rh(self.field_of_view as f32, aspect, near, far)
+            }
             CameraProjection::Orthographic => {
                 let half_height = (self.visible_height() * 0.5) as f32;
                 Mat4::orthographic_rh(

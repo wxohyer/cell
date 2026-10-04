@@ -104,6 +104,7 @@ struct PresentedFrame {
     camera: StaticCamera,
     logical_size: Vec2,
     focus: [f64; 3],
+    editor_view: crate::scene_camera::EditorViewSnapshot,
 }
 impl PresentedFrame {
     fn map_point(self, viewport: Vec2, point: Vec2) -> Result<Vec2, String> {
@@ -168,6 +169,30 @@ pub struct ParameterPreview {
     pub kind: SceneComponentKind,
 }
 impl ScenePreview {
+    /// Capture the last successfully encoded complete image, never a pending navigation request.
+    pub fn capture_editor_view(&self) -> Result<crate::scene_camera::EditorViewSnapshot, String> {
+        self.gpu
+            .as_ref()
+            .and_then(|gpu| gpu.presented_frame)
+            .map(|frame| frame.editor_view)
+            .ok_or_else(|| "场景尚未呈现有效编辑视角".into())
+    }
+
+    /// Bind capture to the selected document identity while retaining its last displayed revision.
+    pub fn capture_editor_view_for(
+        &self,
+        source: &SceneResourceSnapshot,
+    ) -> Result<crate::scene_camera::EditorViewSnapshot, String> {
+        let presented = self
+            .gpu
+            .as_ref()
+            .and_then(|gpu| gpu.presented_source.as_ref())
+            .ok_or("场景尚未呈现有效编辑视角")?;
+        if presented.project != source.project || presented.scene_asset != source.scene_asset {
+            return Err("已呈现编辑视角不属于当前场景".into());
+        }
+        self.capture_editor_view()
+    }
     pub fn set_parameter_preview(&mut self, candidate: Option<ParameterPreview>) {
         self.parameter_preview = candidate;
     }
@@ -1093,6 +1118,13 @@ impl ScenePreview {
             size,
             (environment.fade_distance * 1.2).min(1e12),
         )?;
+        let editor_view = crate::scene_camera::EditorViewSnapshot::from_presented(
+            self.orbit,
+            self.observing_camera,
+            &display_projection,
+            size,
+            (environment.fade_distance * 1.2).min(1e12),
+        )?;
         let camera = camera_pose.scene;
         let width = (size.x * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
         let height = (size.y * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
@@ -1274,6 +1306,7 @@ impl ScenePreview {
                 camera,
                 logical_size: size,
                 focus: self.orbit.focus(),
+                editor_view,
             });
             self.picker.retain_for_projection(&gpu.presented_projection);
         }

@@ -1,0 +1,13 @@
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+   Compiling eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
+   Compiling scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.86s
+     Running unittests src/lib.rs (target/debug/deps/scene_editor_frontend-50aa8874bbc9abf6)
+
+running 1 test
+test scene_execution_view::tests::runtime_camera_uses_explicit_author_component_and_falls_back_without_main ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+

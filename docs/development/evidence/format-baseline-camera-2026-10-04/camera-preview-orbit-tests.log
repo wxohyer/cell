@@ -1,0 +1,14 @@
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.52s
+     Running unittests src/lib.rs (target/debug/deps/render-a57d50ca0c13b061)
+
+running 6 tests
+test three_d::orbit::tests::inertial_pan_continues_after_release_and_decays_to_rest ... ok
+test three_d::orbit::tests::controls_remain_finite_and_bad_inputs_leave_camera_unchanged ... ok
+test three_d::orbit::tests::pan_then_rotate_keeps_original_scene_inside_far_plane ... ok
+test three_d::orbit::tests::fit_rebases_large_world_and_keeps_all_corners_inside_both_aspects ... ok
+test three_d::orbit::tests::six_standard_views_have_exact_basis_and_continuous_projection_scale ... ok
+test three_d::orbit::tests::large_orthographic_camera_supports_grid_inverse_and_parallel_rays ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 137 filtered out; finished in 0.00s
+

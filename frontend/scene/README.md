@@ -139,12 +139,17 @@ logical TimeSample, a runtime sample epoch, the primary frozen resource snapshot
 additional frozen resource layers. `RuntimeSceneRenderSource` adapts a borrowed state
 without owning another evaluator. The opaque `SceneRunId` is a transient rendering token;
 the application associates it with the real Run/Owner/generation. The free Orbit
-observer remains view state; new-format Scene runs require an explicit author main
-Camera and render through its current runtime projection.
-Scene preview checks that camera before freezing and again before installing the runtime body.
+observer remains view state. All schema versions share `RunCameraPlan`: valid author main
+Camera wins; absent main Camera requires an explicit frozen `EditorViewSnapshot`, even if
+ordinary Camera components exist. An invalid explicit main reference remains an error.
+Scene preview checks eligibility before freezing and again before installing the runtime body.
 The initial author check follows entity/ancestor activity even while a render cache is catching up;
-runtime rendering follows the current projection's activity overrides. Missing or disabled cameras
-leave the editor visible. Draw failures retain the first diagnostic on the runtime surface and in
+runtime rendering follows the current projection's activity overrides. The fallback keeps the
+last displayed editor pose, roll, projection optics and clip range; initialization never fits it.
+`SceneExecutionView::set_camera_plan` installs the plan before `encode_source`; Stop separately
+clears the plan. The retained `encode(session)` entry treats its explicit start observer as a
+headless seed. A source without a plan cannot fall back to an accidental default observer.
+Draw failures retain the first diagnostic on the runtime surface and in
 output, pause the run, and wait for explicit resume instead of retrying every frame.
 `SceneExecutionView::encode_source` reuses the original static, Effect and Gaussian renderer
 within the Host's shared GPU frame budget. Existing `encode(session)` callers remain supported.

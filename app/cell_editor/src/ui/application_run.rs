@@ -181,18 +181,33 @@ impl CellEditor {
             return Err("场景预览目标已过期".into());
         }
         let source = self.project_controller.scene_execution_source()?;
-        scene_editor_frontend::resolve_source_main_camera(&source.scene, &source.projection)?;
+        let seed = if source.scene.main_camera.is_none() {
+            Some(self.editor_documents.active_scene_view_snapshot(&source)?)
+        } else {
+            None
+        };
+        scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
+            &source.scene,
+            &source.projection,
+            seed,
+        )?;
         self.start_application_target(
             super::ui_behavior_test::RunPurpose::ScenePreview(asset),
             None,
             false,
+            seed,
         )
     }
     pub(super) fn start_application_run_debug(&mut self) -> Result<(), String> {
         self.start_application_run_with_debug(true)
     }
     pub(super) fn start_application_run_with_debug(&mut self, debug: bool) -> Result<(), String> {
-        self.start_application_target(super::ui_behavior_test::RunPurpose::Project, None, debug)
+        self.start_application_target(
+            super::ui_behavior_test::RunPurpose::Project,
+            None,
+            debug,
+            None,
+        )
     }
     pub(super) fn start_application_graph(
         &mut self,
@@ -218,6 +233,7 @@ impl CellEditor {
             super::ui_behavior_test::RunPurpose::GraphTrial(graph),
             None,
             debug,
+            None,
         )
     }
 
@@ -226,6 +242,7 @@ impl CellEditor {
             super::ui_behavior_test::RunPurpose::UiTest(asset),
             None,
             false,
+            None,
         )
     }
     pub(super) fn start_application_event_once(
@@ -237,6 +254,7 @@ impl CellEditor {
             super::ui_behavior_test::RunPurpose::EventOnce(graph),
             Some(node),
             false,
+            None,
         )
     }
     pub(super) fn application_graph_target(
@@ -263,6 +281,7 @@ impl CellEditor {
         purpose: super::ui_behavior_test::RunPurpose,
         explicit_entry: Option<blueprint_editor::NodeId>,
         debug_on_start: bool,
+        editor_view: Option<scene_editor_frontend::scene_camera::EditorViewSnapshot>,
     ) -> Result<(), String> {
         use crate::application_run_control::RunPurpose;
         let graph = match purpose {
@@ -387,6 +406,7 @@ impl CellEditor {
         self.application_run_ui.purpose = purpose;
         self.application_run_ui.diagnostic_cursor = 0;
         self.application_run_ui.scene_preview = scene_preview;
+        self.application_run_ui.scene_camera_seed = editor_view;
         let context = cell_storage::OperationContext::default()
             .with_priority(cell_storage::OperationPriority::High);
         let token = context.cancellation.clone();
@@ -493,10 +513,11 @@ impl CellEditor {
                         Some(cache),
                     )
                     .await?;
-                    if scene_preview.is_some() {
-                        scene_editor_frontend::resolve_source_main_camera(
+                    if prepared.entry == crate::run_compile::RunEntryKind::Scene {
+                        scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
                             &scene.source.scene,
                             &scene.source.projection,
+                            editor_view,
                         )?;
                     }
                     prepared.scenes.insert(key, Arc::new(scene));
@@ -595,6 +616,7 @@ impl CellEditor {
         }
         self.application_run_ui.bound_session_generation = None;
         self.application_run_ui.scene_preview = None;
+        self.application_run_ui.scene_camera_seed = None;
         self.application_run_ui.waiting_scene_presentation = false;
         self.application_run_ui.status = if self.ui_behavior_test_asset().is_some() {
             "界面测试已停止 · 记录已保留"
@@ -1097,6 +1119,20 @@ impl CellEditor {
         generation: u64,
         debug_on_start: bool,
     ) -> Result<(), String> {
+        let mut scene_presentation =
+            crate::runtime_scene_surface::RuntimeScenePresentation::default();
+        if input.entry == crate::run_compile::RunEntryKind::Scene {
+            let scene = input
+                .scenes
+                .get(&input.frozen.root)
+                .ok_or("运行根场景未准备")?;
+            let plan = scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
+                &scene.source.scene,
+                &scene.source.projection,
+                self.application_run_ui.scene_camera_seed,
+            )?;
+            scene_presentation.install_camera_plan(plan);
+        }
         let mut registry = eui::WidgetFactoryRegistry::default();
         eui_components::register_declarative_factories(&mut registry)
             .map_err(|error| error.to_string())?;
@@ -1205,7 +1241,7 @@ impl CellEditor {
         *self.application_run_ui.shared.borrow_mut() = Some(LiveApplicationUi {
             run,
             host,
-            scene_presentation: Default::default(),
+            scene_presentation,
             scene_presentation_owner: None,
             bounds,
             regions: BTreeMap::new(),
@@ -1296,14 +1332,21 @@ impl CellEditor {
             }
         };
         if live.scene_presentation_owner != Some(owner) {
-            if let Err(error) = live.scene_presentation.arrange(live.bounds).and_then(|_| {
-                let bounds =
+            let initialized = live.scene_presentation.arrange(live.bounds).and_then(|_| {
+                let snapshot =
                     scene_editor_frontend::scene_execution::SceneRenderSource::render_snapshot(
                         &source,
                     )
-                    .and_then(|snapshot| snapshot.projection.bounds);
-                live.scene_presentation.fit(bounds)
-            }) {
+                    .ok_or("运行场景尚未就绪")?;
+                let plan = scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
+                    &snapshot.source.scene,
+                    snapshot.projection,
+                    self.application_run_ui.scene_camera_seed,
+                )?;
+                live.scene_presentation.install_camera_plan(plan);
+                Ok(())
+            });
+            if let Err(error) = initialized {
                 retain_scene_render_failure(
                     &mut self.run_output,
                     &mut self.application_run_ui.visible_diagnostic,

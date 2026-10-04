@@ -413,7 +413,9 @@ impl TextureAtlas {
             .context("timed out waiting for atlas map_async result")?
             .context("mapping atlas readback buffer failed")?;
 
-        let data = buffer_slice.get_mapped_range();
+        let data = buffer_slice
+            .get_mapped_range()
+            .context("accessing atlas GPU readback range failed")?;
         let mut pixels = vec![0u8; (row_bytes * page.size.1) as usize];
 
         for row in 0..page.size.1 as usize {

@@ -254,7 +254,11 @@ impl<'a> Harness<'a> {
             })
             .expect("grid readback timed out");
         rx.recv_async().await.unwrap().unwrap();
-        let rgba = buffer.slice(..).get_mapped_range().to_vec();
+        let rgba = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped")
+            .to_vec();
         buffer.unmap();
         if environment.sky {
             assert!(rgba.chunks_exact(4).all(|p| p[3] == 255));

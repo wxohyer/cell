@@ -86,7 +86,11 @@ async fn read_pixels(ctx: &RenderContext<'_>, gpu: &UiMeshRenderer) -> Vec<u8> {
         })
         .unwrap();
     rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
-    let result = readback.slice(..).get_mapped_range().to_vec();
+    let result = readback
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped")
+        .to_vec();
     readback.unmap();
     assert!(validation.pop().await.is_none());
     result

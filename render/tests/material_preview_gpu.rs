@@ -448,7 +448,11 @@ async fn read_pixels(
         .await
         .expect("GPU map callback dropped")
         .expect("GPU map failed");
-    let rgba = buffer.slice(..).get_mapped_range().to_vec();
+    let rgba = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped")
+        .to_vec();
     buffer.unmap();
     assert!(
         rgba.chunks_exact(4).all(|p| p[3] == 255),

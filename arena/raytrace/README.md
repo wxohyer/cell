@@ -8,7 +8,7 @@ Rust + wgpu Compute / WGSL，界面使用 EUI / eui_components。本目录为独
 
 ## 运行
 
-从 Cell 根目录运行，使用锁定的 Rust 1.90.0 / wgpu 29.0.4：
+从 Cell 根目录运行，使用 Cargo manifest 与锁文件指定的 Rust / wgpu 版本：
 
 ```bash
 python3 scripts/check_environment.py
@@ -27,7 +27,7 @@ arena/raytrace/scripts/bundle-macos.sh
 
 默认只读资源目录为 `/Volumes/App/Github/3d-demo-data`；可用 `RAYTRACE_ASSETS_OVERRIDE`
 指定另一目录。默认优先打开 NASA Perseverance Rover，使用 Aristea HDR、柔光箱和白色背景。
-该目录不可用时仍可使用内置场景和文件选择器。共享 Rust 依赖没有升级；实验 lockfile 独立维护。
+该目录不可用时仍可使用内置场景和文件选择器。实验 lockfile 独立维护，与主工作区保持同一 wgpu 版本。
 
 OIDN 优先查找 `RAYTRACE_OIDN_LIBRARY` 指定路径和本实验的官方缓存，也可只读复用已安装
 Blender 的 OIDN。没有可用库时默认关闭降噪，原始路径追踪仍能运行；安装后重启应用。

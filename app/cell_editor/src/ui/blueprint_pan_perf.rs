@@ -257,6 +257,7 @@ fn blueprint_pan_performance() {
             queue,
             None,
             Some(wgpu::SurfaceConfiguration {
+                color_space: wgpu::SurfaceColorSpace::Auto,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: FORMAT,
                 width: WIDTH,

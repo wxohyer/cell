@@ -51,6 +51,7 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
         .map_err(BootstrapError::CreateSurface)?;
 
     let adapter_options = RequestAdapterOptions {
+        apply_limit_buckets: false,
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: Some(&surface),
         force_fallback_adapter: false,
@@ -59,6 +60,7 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
         Ok(adapter) => adapter,
         Err(_) => instance
             .request_adapter(&RequestAdapterOptions {
+                apply_limit_buckets: false,
                 force_fallback_adapter: true,
                 ..adapter_options
             })
@@ -115,6 +117,7 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
         .ok_or(BootstrapError::SurfaceAlphaMode)?;
 
     let config = SurfaceConfiguration {
+        color_space: wgpu::SurfaceColorSpace::Auto,
         usage: TextureUsages::RENDER_ATTACHMENT,
         format,
         width: size.width.max(1),

@@ -116,7 +116,13 @@ impl GpuProbe {
             }
             std::thread::yield_now();
         }
-        let mapped = self.readback.slice(..).get_mapped_range();
+        let mapped = match self.readback.slice(..).get_mapped_range() {
+            Ok(mapped) => mapped,
+            Err(error) => {
+                self.readback.unmap();
+                return Err(format!("timestamp readback range failed: {error}"));
+            }
+        };
         let begin = u64::from_le_bytes(mapped[0..8].try_into().unwrap());
         let end = u64::from_le_bytes(mapped[8..16].try_into().unwrap());
         drop(mapped);

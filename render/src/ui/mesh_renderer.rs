@@ -411,7 +411,7 @@ impl UiMeshRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[GpuVertex::desc()],
+                buffers: &[Some(GpuVertex::desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -438,7 +438,7 @@ impl UiMeshRenderer {
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_main"),
-                    buffers: &[GpuVertex::desc()],
+                    buffers: &[Some(GpuVertex::desc())],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -502,7 +502,7 @@ impl UiMeshRenderer {
             vertex: wgpu::VertexState {
                 module: &wireframe_shader,
                 entry_point: Some("vs_main"),
-                buffers: &[GpuVertex::desc()],
+                buffers: &[Some(GpuVertex::desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -562,7 +562,7 @@ impl UiMeshRenderer {
                 vertex: wgpu::VertexState {
                     module: &overlay_shader,
                     entry_point: Some("vs_main"),
-                    buffers: &[GpuVertex::desc()],
+                    buffers: &[Some(GpuVertex::desc())],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -1681,7 +1681,7 @@ impl UiMeshRenderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.render_to_view_with_grid(ctx, &view, clear_color, grid);
-        output.present();
+        ctx.queue().present(output);
         Ok(())
     }
 

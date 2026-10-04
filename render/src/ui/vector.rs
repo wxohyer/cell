@@ -294,11 +294,11 @@ impl VectorRenderer {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: 12,
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Unorm8x4],
-                }],
+                })],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -1231,7 +1231,10 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .unwrap()
             .unwrap();
-        let data = buffer.slice(..).get_mapped_range();
+        let data = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped");
         let pixels = data
             .chunks_exact(stride as usize)
             .flat_map(|row| {

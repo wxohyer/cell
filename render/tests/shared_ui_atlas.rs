@@ -82,7 +82,11 @@ fn pixels(ctx: &RenderContext, renderer: &UiMeshRenderer) -> Vec<u8> {
         })
         .unwrap();
     rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap();
-    let pixels = buffer.slice(..).get_mapped_range().to_vec();
+    let pixels = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped")
+        .to_vec();
     buffer.unmap();
     pixels
 }

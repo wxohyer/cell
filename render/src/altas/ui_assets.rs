@@ -118,11 +118,13 @@ async fn request_device() -> anyhow::Result<Option<(wgpu::Device, wgpu::Queue)>>
 
     let request_variants = [
         wgpu::RequestAdapterOptions {
+            apply_limit_buckets: false,
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
             compatible_surface: None,
         },
         wgpu::RequestAdapterOptions {
+            apply_limit_buckets: false,
             power_preference: wgpu::PowerPreference::LowPower,
             force_fallback_adapter: false,
             compatible_surface: None,

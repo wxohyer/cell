@@ -580,7 +580,13 @@ impl GpuState {
         Ok(camera)
     }
     fn read_pixels(&mut self) -> Result<ImageRaster, String> {
-        let pixels: Arc<[u8]> = self.readback.slice(..).get_mapped_range().to_vec().into();
+        let pixels: Arc<[u8]> = match self.readback.slice(..).get_mapped_range() {
+            Ok(mapped) => mapped.to_vec().into(),
+            Err(error) => {
+                self.readback.unmap();
+                return Err(format!("无法访问缩略图 GPU 读回范围：{error}"));
+            }
+        };
         self.readback.unmap();
         if pixels.len() as u64 != READBACK_BYTES || !pixels.chunks_exact(4).all(|p| p[3] == 255) {
             return Err("缩略图 GPU 输出不满足不透明 RGBA 合同".into());

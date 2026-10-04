@@ -44,7 +44,10 @@ pub(super) fn capture(
         })
         .unwrap();
     rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
-    let mapped = buffer.slice(..).get_mapped_range();
+    let mapped = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped");
     let pixels: Vec<u8> = mapped
         .chunks_exact(row_bytes as usize)
         .flat_map(|row| row[..(width * 4) as usize].iter().copied())

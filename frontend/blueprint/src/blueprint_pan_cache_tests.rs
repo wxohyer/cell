@@ -395,7 +395,11 @@ mod gpu {
             })
             .unwrap();
         rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
-        let rgba = buffer.slice(..).get_mapped_range().to_vec();
+        let rgba = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped")
+            .to_vec();
         buffer.unmap();
         assert!(validation.pop().await.is_none(), "GPU validation failed");
         rgba

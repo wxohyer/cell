@@ -296,7 +296,11 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
     rx.recv_timeout(std::time::Duration::from_secs(10))
         .unwrap()
         .unwrap();
-    let bytes = buffer.slice(..).get_mapped_range().to_vec();
+    let bytes = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped")
+        .to_vec();
     buffer.unmap();
     let bright = (88..168)
         .flat_map(|y| (88..168).map(move |x| (y * 256 + x) * 4))

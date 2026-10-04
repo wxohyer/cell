@@ -27,6 +27,7 @@ impl OffscreenRenderer {
         ));
         let adapter = match instance
             .request_adapter(&RequestAdapterOptions {
+                apply_limit_buckets: false,
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: None,
                 force_fallback_adapter: false,
@@ -36,6 +37,7 @@ impl OffscreenRenderer {
             Ok(adapter) => adapter,
             Err(_) => instance
                 .request_adapter(&RequestAdapterOptions {
+                    apply_limit_buckets: false,
                     force_fallback_adapter: true,
                     ..RequestAdapterOptions::default()
                 })

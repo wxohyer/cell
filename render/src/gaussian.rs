@@ -1629,7 +1629,11 @@ mod tests {
             })
             .unwrap();
         rx.recv_async().await.unwrap().unwrap();
-        let pixels = buffer.slice(..).get_mapped_range().to_vec();
+        let pixels = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped")
+            .to_vec();
         buffer.unmap();
         pixels
     }

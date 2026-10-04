@@ -2602,7 +2602,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             });
         }
         self.readback_was_pending |= self.submitted_readback_pending();
-        output.present();
+        context.queue().present(output);
         self.upload_completion_generation = completed_generation;
         log::debug!(target: "cell_host_trace", "window={:?} present result=Ok", self.window.id());
         let stats = HostFrameStats {

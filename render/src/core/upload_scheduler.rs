@@ -1774,7 +1774,11 @@ mod tests {
             });
         wait(domain);
         receiver.recv().unwrap().unwrap();
-        let bytes = readback.slice(..).get_mapped_range().to_vec();
+        let bytes = readback
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped")
+            .to_vec();
         readback.unmap();
         bytes
     }
@@ -1946,7 +1950,10 @@ mod tests {
                 });
             wait(&domain);
             receiver.recv().unwrap().unwrap();
-            let mapped = buffer.slice(..).get_mapped_range();
+            let mapped = buffer
+                .slice(..)
+                .get_mapped_range()
+                .expect("GPU readback range must be mapped");
             let actual: Vec<u8> = mapped
                 .chunks_exact(stride as usize)
                 .flat_map(|row| row[..width as usize * 4].iter().copied())

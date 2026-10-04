@@ -47,6 +47,7 @@ pub(super) fn capture_workbench_page_gpu(app: &mut CellEditor, prefix: &str, des
             queue,
             None,
             Some(wgpu::SurfaceConfiguration {
+                color_space: wgpu::SurfaceColorSpace::Auto,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: FORMAT,
                 width: WIDTH,
@@ -398,7 +399,10 @@ async fn capture_with_input(
     rx.recv_timeout(Duration::from_secs(20))
         .expect("GPU map callback missing")
         .expect("GPU mapping failed");
-    let mapped = readback.slice(..).get_mapped_range();
+    let mapped = readback
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped");
     let mut rgba = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
     for row in mapped
         .chunks_exact(padded_row as usize)
@@ -772,6 +776,7 @@ fn capture_scene_viewport_environment_gpu() {
             queue,
             None,
             Some(wgpu::SurfaceConfiguration {
+                color_space: wgpu::SurfaceColorSpace::Auto,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: FORMAT,
                 width: WIDTH,
@@ -1037,6 +1042,7 @@ fn capture_full_cell_editor_blueprint_gpu() {
             queue,
             None,
             Some(wgpu::SurfaceConfiguration {
+                color_space: wgpu::SurfaceColorSpace::Auto,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: FORMAT,
                 width: WIDTH,
@@ -1278,6 +1284,7 @@ fn capture_blueprint_fusion_drag_gpu() {
             queue,
             None,
             Some(wgpu::SurfaceConfiguration {
+                color_space: wgpu::SurfaceColorSpace::Auto,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: FORMAT,
                 width: WIDTH,
@@ -1430,6 +1437,7 @@ fn capture_scene_selection_and_hover_gpu() {
             queue,
             None,
             Some(wgpu::SurfaceConfiguration {
+                color_space: wgpu::SurfaceColorSpace::Auto,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: FORMAT,
                 width: WIDTH,

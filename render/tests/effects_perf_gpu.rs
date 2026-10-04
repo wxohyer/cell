@@ -326,7 +326,10 @@ async fn benchmark() {
         let wall_ms = start.elapsed().as_secs_f64() * 1000.;
         let gpu_ms = if let (Some(buffer), Some(receiver)) = (&readback, receiver) {
             receiver.recv_async().await.unwrap().unwrap();
-            let data = buffer.slice(..).get_mapped_range();
+            let data = buffer
+                .slice(..)
+                .get_mapped_range()
+                .expect("GPU readback range must be mapped");
             let begin = u64::from_le_bytes(data[0..8].try_into().unwrap());
             let end = u64::from_le_bytes(data[8..16].try_into().unwrap());
             if frame_index < 3 || frame_index == WARM {
@@ -529,7 +532,10 @@ async fn visible_pixels(
         })
         .unwrap();
     rx.recv_async().await.unwrap().unwrap();
-    let pixels = buffer.slice(..).get_mapped_range();
+    let pixels = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped");
     let count = pixels
         .chunks_exact(8)
         .filter(|p| p[..6].iter().any(|b| *b != 0))

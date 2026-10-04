@@ -1,0 +1,33 @@
+{
+  "Cargo.lock": {
+    "naga": "30.0.1",
+    "naga-types": "30.0.1",
+    "wgpu": "30.0.1",
+    "wgpu-core": "30.0.1",
+    "wgpu-core-deps-apple": "30.0.1",
+    "wgpu-core-deps-emscripten": "30.0.1",
+    "wgpu-core-deps-wasm": "30.0.1",
+    "wgpu-core-deps-windows-linux-android": "30.0.1",
+    "wgpu-hal": "30.0.1",
+    "wgpu-naga-bridge": "30.0.1",
+    "wgpu-types": "30.0.1"
+  },
+  "arena/raytrace/Cargo.lock": {
+    "naga": "30.0.1",
+    "naga-types": "30.0.1",
+    "wgpu": "30.0.1",
+    "wgpu-core": "30.0.1",
+    "wgpu-core-deps-apple": "30.0.1",
+    "wgpu-core-deps-emscripten": "30.0.1",
+    "wgpu-core-deps-wasm": "30.0.1",
+    "wgpu-core-deps-windows-linux-android": "30.0.1",
+    "wgpu-hal": "30.0.1",
+    "wgpu-naga-bridge": "30.0.1",
+    "wgpu-types": "30.0.1"
+  },
+  "web": {
+    "file": "app/cell_editor/dist/cell_editor-325b3fa7f58b354b_bg.wasm",
+    "bytes": 183459336,
+    "sha256": "42b01edf81725f9ea92dd4c7e192056e1b2946d78654af941b217b4b12677f5d"
+  }
+}

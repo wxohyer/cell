@@ -116,7 +116,10 @@ async fn capture() -> anyhow::Result<()> {
         })?;
         rx.recv_timeout(std::time::Duration::from_secs(30))??;
         let elapsed = start.elapsed().as_secs_f64() * 1000.;
-        let mapped = buffer.slice(..).get_mapped_range();
+        let mapped = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped");
         let rgba: Vec<u8> = mapped
             .chunks(stride as usize)
             .flat_map(|row| row[..(width * 4) as usize].iter().copied())

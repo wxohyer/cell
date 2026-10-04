@@ -747,7 +747,11 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
             recv.recv_timeout(std::time::Duration::from_secs(20))
                 .unwrap()
                 .unwrap();
-            let bytes = buffer.slice(..).get_mapped_range().to_vec();
+            let bytes = buffer
+                .slice(..)
+                .get_mapped_range()
+                .expect("GPU readback range must be mapped")
+                .to_vec();
             buffer.unmap();
             if !settle_uploads.get() || !preview.gpu_resources_pending_for_test() {
                 return Ok(bytes);

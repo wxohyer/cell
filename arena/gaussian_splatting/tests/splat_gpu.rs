@@ -246,7 +246,11 @@ async fn read(ctx: &RenderContext<'_>, buffer: wgpu::Buffer) -> Vec<u8> {
     })
     .await
     .expect("Gaussian GPU map failed");
-    let bytes = buffer.slice(..).get_mapped_range().to_vec();
+    let bytes = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped")
+        .to_vec();
     buffer.unmap();
     bytes
 }

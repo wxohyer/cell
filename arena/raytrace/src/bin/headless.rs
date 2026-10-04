@@ -116,6 +116,7 @@ async fn run() -> anyhow::Result<()> {
     ));
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
+            apply_limit_buckets: false,
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
         })

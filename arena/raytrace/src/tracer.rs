@@ -162,7 +162,13 @@ impl ReadbackTicket {
         if let Err(e) = result {
             return Some(Err(e));
         }
-        let view = self.buffer.slice(..).get_mapped_range();
+        let view = match self.buffer.slice(..).get_mapped_range() {
+            Ok(view) => view,
+            Err(error) => {
+                self.buffer.unmap();
+                return Some(Err(format!("trace readback range failed: {error}")));
+            }
+        };
         let mut pixels = Vec::with_capacity((self.width * self.height) as usize);
         let mut samples = Vec::with_capacity(pixels.capacity());
         let mut albedo = (self.debug_mode == 0).then(|| Vec::with_capacity(pixels.capacity()));

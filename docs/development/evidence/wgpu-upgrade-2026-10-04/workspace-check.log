@@ -1,0 +1,28 @@
+    Checking render v0.1.0 (/Volumes/App/Cell/render)
+warning: unused import: `super::*`
+  --> db/src/project_settings.rs:94:9
+   |
+94 |     use super::*;
+   |         ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` on by default
+
+warning: `db` (lib test) generated 1 warning (run `cargo fix --lib -p db --tests` to apply 1 suggestion)
+    Checking eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+    Checking effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
+    Checking eui_control v0.1.0 (/Volumes/App/Cell/eui_control)
+    Checking altas v0.1.0 (/Volumes/App/Cell/arena/altas)
+    Checking sdf v0.1.0 (/Volumes/App/Cell/arena/sdf)
+    Checking scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/blueprint)
+    Checking gaussian_splatting v0.1.0 (/Volumes/App/Cell/arena/gaussian_splatting)
+    Checking ui_showcase v0.1.0 (/Volumes/App/Cell/examples/eui/ui_showcase)
+    Checking layout v0.1.0 (/Volumes/App/Cell/examples/eui/layout)
+    Checking cell_eui_console v0.1.0 (/Volumes/App/Cell/arena/cell_eui_console)
+    Checking widgets v0.1.0 (/Volumes/App/Cell/examples/eui/widgets)
+    Checking animation_showcase v0.1.0 (/Volumes/App/Cell/examples/animation)
+    Checking eui_workbench v0.1.0 (/Volumes/App/Cell/examples/eui/workbench)
+    Checking scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+    Checking asset_preview v0.1.0 (/Volumes/App/Cell/frontend/asset_preview)
+    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 45.04s

@@ -1354,7 +1354,11 @@ fn host_frame_source(
             .recv_timeout(std::time::Duration::from_secs(20))
             .unwrap()
             .unwrap();
-        let pixels = buffer.slice(..).get_mapped_range().to_vec();
+        let pixels = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped")
+            .to_vec();
         buffer.unmap();
         Some(pixels)
     } else {

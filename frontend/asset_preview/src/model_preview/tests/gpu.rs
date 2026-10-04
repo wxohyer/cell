@@ -261,7 +261,11 @@ fn pixels(
         .recv_timeout(std::time::Duration::from_secs(20))
         .unwrap()
         .unwrap();
-    let bytes = buffer.slice(..).get_mapped_range().to_vec();
+    let bytes = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped")
+        .to_vec();
     buffer.unmap();
     assert!(bytes.chunks_exact(4).all(|p| p[3] == 255));
     (target, bytes)

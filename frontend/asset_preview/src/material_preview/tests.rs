@@ -279,7 +279,11 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
             .recv_timeout(std::time::Duration::from_secs(15))
             .unwrap()
             .unwrap();
-        let pixels = buffer.slice(..).get_mapped_range().to_vec();
+        let pixels = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped")
+            .to_vec();
         buffer.unmap();
         assert!(pixels.chunks_exact(4).all(|p| p[3] == 255));
         (target, pixels)

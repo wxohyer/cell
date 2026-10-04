@@ -259,7 +259,7 @@ fn create_pipeline(
             module: &shader,
             entry_point: Some("vs_main"),
             compilation_options: Default::default(),
-            buffers: &[wgpu::VertexBufferLayout {
+            buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: if storage { 16 } else { 64 },
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: if storage {
@@ -267,7 +267,7 @@ fn create_pipeline(
                 } else {
                     &attributes
                 },
-            }],
+            })],
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,

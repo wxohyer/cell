@@ -1,0 +1,19 @@
+    Updating crates.io index
+    Updating bit-set v0.9.1 -> v0.10.0
+    Removing foldhash v0.1.5
+    Removing gpu-descriptor v0.3.2
+    Removing gpu-descriptor-types v0.2.0
+    Removing hashbrown v0.15.5
+    Removing hexf-parse v0.2.1
+    Updating naga v29.0.4 -> v30.0.1
+      Adding naga-types v30.0.1
+    Updating wgpu v29.0.4 -> v30.0.1
+    Updating wgpu-core v29.0.4 -> v30.0.1
+    Updating wgpu-core-deps-apple v29.0.4 -> v30.0.1
+    Updating wgpu-core-deps-emscripten v29.0.4 -> v30.0.1
+    Updating wgpu-core-deps-wasm v29.0.4 -> v30.0.1
+    Updating wgpu-core-deps-windows-linux-android v29.0.4 -> v30.0.1
+    Updating wgpu-hal v29.0.4 -> v30.0.1
+    Updating wgpu-naga-bridge v29.0.4 -> v30.0.1
+    Updating wgpu-types v29.0.4 -> v30.0.1
+note: pass `--verbose` to see 71 unchanged dependencies behind latest

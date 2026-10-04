@@ -104,6 +104,7 @@ async fn capture(
     let mut pixels: Vec<u8> = readback
         .slice(..)
         .get_mapped_range()
+        .expect("GPU readback range must be mapped")
         .chunks_exact(row_bytes as usize)
         .flat_map(|row| row[..(WIDTH * 4) as usize].iter().copied())
         .collect();
@@ -274,6 +275,7 @@ fn check_layer_format(format: wgpu::TextureFormat) {
             queue,
             None,
             Some(wgpu::SurfaceConfiguration {
+                color_space: wgpu::SurfaceColorSpace::Auto,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format,
                 width: WIDTH,

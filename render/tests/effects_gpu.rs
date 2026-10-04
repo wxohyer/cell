@@ -308,7 +308,11 @@ async fn pixels_in_domain(
         })
         .unwrap();
     rx.recv_async().await.unwrap().unwrap();
-    let bytes = buffer.slice(..).get_mapped_range().to_vec();
+    let bytes = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped")
+        .to_vec();
     buffer.unmap();
     bytes
         .chunks_exact(8)

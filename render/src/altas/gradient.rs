@@ -241,21 +241,25 @@ async fn select_adapter() -> anyhow::Result<Option<wgpu::Adapter>> {
 
     let request_variants = [
         wgpu::RequestAdapterOptions {
+            apply_limit_buckets: false,
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
             compatible_surface: None,
         },
         wgpu::RequestAdapterOptions {
+            apply_limit_buckets: false,
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: true,
             compatible_surface: None,
         },
         wgpu::RequestAdapterOptions {
+            apply_limit_buckets: false,
             power_preference: wgpu::PowerPreference::LowPower,
             force_fallback_adapter: false,
             compatible_surface: None,
         },
         wgpu::RequestAdapterOptions {
+            apply_limit_buckets: false,
             power_preference: wgpu::PowerPreference::LowPower,
             force_fallback_adapter: true,
             compatible_surface: None,
@@ -414,7 +418,9 @@ async fn generate_gradient(
     map_result.context("map_async returned error")?;
 
     let image = {
-        let data = buffer_slice.get_mapped_range();
+        let data = buffer_slice
+            .get_mapped_range()
+            .context("accessing gradient GPU readback range failed")?;
         let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
 
         for y in 0..size.1 as usize {

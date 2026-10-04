@@ -106,7 +106,7 @@ storage binding、indirect、时间戳等计算，不能按操作系统名称硬
 | Constrained | 较低分辨率、可见几何/纹理和灯光预算、较低 SH 阶数 | 允许减少效果；必需语义不能用无提示空画面替代 |
 | Experimental | Deferred、GPU-driven 高级路径、硬件光追/离线积累 | 独立能力和验收，不能变成 Mac/Web 必需依赖 |
 
-锁定依赖是 wgpu 29.0.4。该版本源码将 ray query、mesh shader 标为实验原生能力；
+GPU 能力以 Cargo 锁定的 wgpu 及实际 DeviceProfile 为准；ray query、mesh shader 仍须显式能力探测和独立验收。
 ray query 的实现平台列表为 Vulkan，不应因为 Mac 硬件有相关能力便承诺当前 Metal 路径可用。
 WebGL2 是另一套受限档案，当前不能计为完整三维 fallback。后续 GPU 能力变化重新核实，
 不为开启实验效果顺带升级全工作区依赖。

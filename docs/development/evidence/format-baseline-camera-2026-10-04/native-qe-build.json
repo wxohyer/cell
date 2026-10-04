@@ -1,0 +1,20 @@
+{
+  "source_head": "171111e6b936aa177385f726031643b50180fde6",
+  "source_dirty": true,
+  "profile": "debug",
+  "built_at_utc": "2026-10-04T14:50:38.349240+00:00",
+  "startup_environment": {},
+  "schema_version": 1,
+  "managed_by": "cell.package_macos_app",
+  "source_path": "/Volumes/App/worktrees/format-baseline/Cell",
+  "bundle_id": "dev.cell.cell-editor.baseline-1",
+  "executable": "cell_editor_desktop",
+  "source_binary_sha256": "3469234882099849d6a2799ae6bd7f4990188b0a23406c06162370e781f79c03",
+  "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+  "signing": "ad-hoc",
+  "verified_main_implementation_commit": "b56b9398",
+  "source_file_sha256": {
+    "math/src/camera_navigation.rs": "2e6bfe31f97fb6a24053fcdd0f84dfe70e250c0d595d19762d75feb7b234f9d0",
+    "app/cell_editor/src/runtime_camera_input.rs": "edf83079c0dd90ea03031a92b4b01d7328e54725ea5d719e67c0b946555c70f7"
+  }
+}

@@ -1,0 +1,96 @@
+    Checking uuid v1.26.0
+    Checking serde_json v1.0.151
+    Checking math v0.1.0 (/Volumes/App/Cell/math)
+    Checking chrono v0.4.45
+    Checking image v0.25.10
+    Checking winit v0.30.13
+    Checking url v2.5.8
+    Checking wgpu-types v30.0.1
+    Checking naga v30.0.1
+    Checking cell_graphics v0.1.0 (/Volumes/App/Cell/graphics)
+    Checking animation v0.1.0 (/Volumes/App/Cell/animation)
+    Checking gltf-json v1.4.1
+    Checking cell_id v0.1.0 (/Volumes/App/Cell/id)
+    Checking wgpu-naga-bridge v30.0.1
+    Checking cell_permission v0.1.0 (/Volumes/App/Cell/permission)
+    Checking blueprint_definition v0.1.0 (/Volumes/App/Cell/blueprint_definition)
+    Checking cell_semantics v0.1.0 (/Volumes/App/Cell/semantics)
+    Checking cell_icons v0.1.0 (/Volumes/App/Cell/icons)
+    Checking gltf v1.4.1
+    Checking wgpu-hal v30.0.1
+    Checking db v0.1.0 (/Volumes/App/Cell/db)
+    Checking cell_core v0.1.0 (/Volumes/App/Cell/core)
+    Checking blueprint v0.1.0 (/Volumes/App/Cell/blueprint)
+    Checking wgpu-core-deps-wasm v30.0.1
+    Checking cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Checking input v0.1.0 (/Volumes/App/Cell/input)
+    Checking cell_runtime v0.1.0 (/Volumes/App/Cell/runtime)
+    Checking wgpu-core v30.0.1
+    Checking eui v0.1.0 (/Volumes/App/Cell/eui)
+    Checking cell_project v0.1.0 (/Volumes/App/Cell/project)
+    Checking cell_3d_tools v0.1.0 (/Volumes/App/Cell/three_d_tools)
+    Checking wgpu v30.0.1
+    Checking eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+warning: `cell_project` (lib) generated 6 warnings
+    Checking blueprint_editor v0.1.0 (/Volumes/App/Cell/editor/blueprint)
+    Checking editor_resources v0.1.0 (/Volumes/App/Cell/editor/resources)
+    Checking editor_ui_shared v0.1.0 (/Volumes/App/Cell/frontend/shared)
+    Checking eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
+    Checking render v0.1.0 (/Volumes/App/Cell/render)
+    Checking scene_editor v0.1.0 (/Volumes/App/Cell/editor/scene)
+    Checking ui_editor v0.1.0 (/Volumes/App/Cell/editor/ui)
+    Checking resource_browser v0.1.0 (/Volumes/App/Cell/frontend/resource_browser)
+    Checking ui_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/ui)
+    Checking eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+    Checking effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
+    Checking scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/blueprint)
+    Checking asset_preview v0.1.0 (/Volumes/App/Cell/frontend/asset_preview)
+    Checking scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 49s

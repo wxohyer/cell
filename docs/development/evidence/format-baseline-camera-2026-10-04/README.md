@@ -42,3 +42,15 @@
 Web 可视浏览器工具返回 `browser security check unavailable`，表示无法核实管理员浏览器策略；没有改用其他浏览器绕过。
 以上为最初阶段阻断记录。继续实施后 IAB 访问已恢复，[本轮 Web 可视验收](web-visual-acceptance.md)通过实际创建、Inspector、预演、暂停与刷新重开；Native 绑定转为持续超时，仍未完成实际新窗口验收。持续键盘移动也未列为 GUI 通过。
 已完成的自动测试、实际 GPU 测试、浏览器存储测试与构建结果分别记录，不将它们等同于人工窗口或视觉验收。
+
+## Native 验收完成与 Q/E 修复
+
+后续同一 QA 应用访问恢复，[Native 窗口验收](native-visual-acceptance.md)完成正式新建项目、
+Mesh 创建、无主相机预览、Orbit 拖动、Inspector 控制器替换、PlanarMove/Fly 的 WASD/QE
+持续输入、暂停恢复、实际粘贴确认以及正常退出后的冷启动重开。上述超时与授权限制保留为
+阶段历史，不再是本轮 Native 验收阻断。
+
+用户反馈 Q/E 不起作用后，`b56b9398` 同时修复 Input 的 PlanarMove Q/E 映射、导航竖直分量
+与持续更新判断。Planar 沿 world_up 升降，Fly 沿局部 up 升降；回归先失败后通过。
+本轮 math 95 项、Input 2 项、运行视口 10 项通过，App wasm、fmt 与文档检查通过。
+Native 逐项长按验证和截图独立记录；停止后 Scene 字节不变，运行状态不写入作品。

@@ -1,0 +1,106 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 16s
+     Running unittests src/lib.rs (target/debug/deps/math-11dc6e3f68b700e8)
+
+running 95 tests
+test algorithm::boolean2d::geometry::tests::disjoint_collinear_segments_do_not_intersect ... ok
+test algorithm::boolean2d::geometry::tests::collinear_segments_report_their_overlap_midpoint ... ok
+test algorithm::boolean2d::tests::offset_square_outwards ... ok
+test algorithm::boolean2d::tests::union_of_disjoint_polygons_keeps_both ... ok
+test algorithm::discrete::tests::sample_bezier_returns_requested_steps ... ok
+test algorithm::distance::tests::point_plane_distance ... ok
+test algorithm::discrete::tests::sample_polyline_generates_points ... ok
+test algorithm::distance::tests::point_segment_distance_2d ... ok
+test algorithm::distance::tests::segment_to_segment_distance_handles_both_degenerate ... ok
+test algorithm::distance::tests::segment_to_segment_distance_handles_degenerate_a ... ok
+test algorithm::distance::tests::segment_to_segment_distance_handles_degenerate_b ... ok
+test algorithm::distance::tests::segment_to_segment_distance_handles_skew ... ok
+test algorithm::intersect::tests::ray_plane_hits_forward_direction ... ok
+test algorithm::intersect::tests::segment_segment_intersection_detects_crossing ... ok
+test camera_navigation::tests::bounded_time_cancel_and_orthographic_zoom_do_not_dolly ... ok
+test camera_navigation::tests::exact_trs_rejects_shear_and_invalid_updates_are_atomic ... ok
+test camera_navigation::tests::fly_vertical_motion_follows_local_up_and_orbit_ignores_movement ... ok
+test camera_navigation::tests::constant_motion_and_orbit_inertia_are_consistent_at_thirty_and_sixty_hz ... ok
+test camera_navigation::tests::initial_roll_and_outside_pitch_are_retained_until_inward_look ... ok
+test camera_navigation::tests::planar_three_axis_diagonal_is_normalized_and_horizontal_stays_in_plane ... ok
+test camera_navigation::tests::planar_vertical_motion_uses_world_up_and_preserves_rotated_pose ... ok
+test camera_navigation::tests::planar_vertical_start_uses_stable_horizontal_basis_and_diagonal_equal_speed ... ok
+test color::color32::tests::color_macros_work_in_tests ... ok
+test camera_navigation::tests::planar_vertical_release_smoothing_and_cancel_are_frame_rate_consistent ... ok
+test color::color32::tests::argb_roundtrip_and_conversions ... ok
+test color::color32::tests::parse_hex_literal_variants ... ok
+test color::color32::tests::parse_hex_literal_rejects_invalid_values ... ok
+test color::color32::tests::rgba_roundtrip ... ok
+test color::color32::tests::with_alpha_updates_alpha_channel ... ok
+test color::hsva::tests::additive_roundtrip ... ok
+test color::hsva::tests::hsva_roundtrip ... ok
+test color::hsva_gamma::tests::gamma_conversions_are_inverse ... ok
+test color::rgba::tests::additive_color_preserved ... ok
+test color::rgba::tests::roundtrip_between_color32_and_rgba ... ok
+test core::affine3d::tests::camera_relative_conversion_preserves_small_offsets_at_large_origins ... ok
+test core::affine3d::tests::hierarchy_composition_preserves_shear_and_order ... ok
+test core::affine3d::tests::scale_rotation_translation_have_column_major_order ... ok
+test core::affine3d::tests::reflection_and_nonfinite_gpu_projection_are_explicit ... ok
+test core::box2d::tests::aabb_from_points_computes_bounds ... ok
+test core::box2d::tests::contains_point_checks_range ... ok
+test core::inertia::tests::invalid_time_does_not_poison_the_velocity ... ok
+test core::box3d::tests::aabb_from_points_computes_bounds ... ok
+test core::inertia::tests::release_has_a_soft_frame_rate_independent_tail ... ok
+test core::mat3::tests::mat3_identity_mul_vec ... ok
+test core::mat3::tests::mat3_inverse_returns_identity ... ok
+test core::mat4::tests::inverse_distinguishes_small_pivots_singular_and_unrepresentable_results ... ok
+test core::mat3::tests::mat3_pretty_string_matches_expected_layout ... ok
+test core::mat4::tests::mat4_compose_decompose_roundtrip ... ok
+test core::mat4::tests::mat4_identity_transforms_point ... ok
+test core::mat4::tests::mat4_inverse_and_transform_trait ... ok
+test core::mat4::tests::mat4_inverse_rejects_non_finite_input ... ok
+test core::mat4::tests::mat4_look_at_rh_matches_reference ... ok
+test core::mat4::tests::mat4_look_to_rh_maps_camera_basis ... ok
+test core::mat4::tests::mat4_pretty_string_matches_expected_layout ... ok
+test core::mat4::tests::orthographic_depth_and_large_inverse_roundtrip ... ok
+test core::mat4::tests::perspective_rh_maps_depth_to_0_to_1_range ... ok
+test core::quaternion::tests::quat_axis_angle_rotation ... ok
+test core::quaternion::tests::quat_slerp_midpoint_is_between_inputs ... ok
+test core::quaternion::tests::quat_transform_trait_rotates_vector ... ok
+test core::quaternion::tests::quat_yaw_pitch_roll_matches_axis_angle ... ok
+test core::quaternion::tests::xyz_mixed_angles_match_composition_and_roundtrip_in_both_precisions ... ok
+test core::util::tests::degrees_and_radians_roundtrip ... ok
+test core::util::tests::ping_pong_stays_within_range ... ok
+test core::util::tests::smoothstep_matches_reference ... ok
+test core::vec2::tests::vec2_arithmetic ... ok
+test core::vec3::tests::vec3_cross_matches_expected ... ok
+test geometry::curve::bezier::tests::bezier_3d_support ... ok
+test geometry::curve::bezier::tests::bezier_point_matches_midpoint ... ok
+test geometry::curve::bezier::tests::bezier_tangent_is_derivative ... ok
+test geometry::curve::bspline::tests::bspline_derivative_matches_forward_difference ... ok
+test geometry::curve::bspline::tests::bspline_linear_matches_lerp ... ok
+test geometry::curve::catmull_rom::tests::catmull_rom_handles_coincident_control_points ... ok
+test geometry::curve::catmull_rom::tests::catmull_rom_passes_through_middle_points ... ok
+test geometry::curve::catmull_rom::tests::catmull_rom_tangent_matches_finite_difference ... ok
+test geometry::curve::line2::tests::line2_direction_matches_known_result ... ok
+test geometry::curve::line2::tests::line2_distance_to_point_matches_known_projection ... ok
+test geometry::curve::line2::tests::line2_length_matches_known_result ... ok
+test geometry::curve::line3::tests::line3_direction_matches_known_result ... ok
+test geometry::curve::line3::tests::line3_distance_to_point_matches_known_projection ... ok
+test geometry::curve::line3::tests::line3_length_matches_known_result ... ok
+test geometry::curve::polygon2d::tests::area_and_perimeter_of_square ... ok
+test geometry::curve::polygon2d::tests::bounding_box_matches_vertices ... ok
+test geometry::curve::polygon3d::tests::bounding_box_exists ... ok
+test geometry::curve::polygon3d::tests::triangle_area_matches_cross_product ... ok
+test geometry::curve::r#loop::tests::loop_closes_automatically ... ok
+test geometry::curve::rational_f64::tests::degree_three_weight_one_matches_bezier ... ok
+test geometry::curve::rational_f64::tests::invalid_knots_are_error_not_panic ... ok
+test geometry::curve::rational_f64::tests::weighted_quarter_circle_is_exact ... ok
+test path::tests::quadratic_path_contour_closed ... ok
+test shape2d::corner_radii::tests::corner_radii_normalization_limits_pairs ... ok
+test path::tests::open_path_preserves_points ... ok
+test shape2d::rect::tests::rect_construction ... ok
+test shape2d::rounded_rect::tests::rounded_rect_path_handles_mixed_radii ... ok
+test path::tests::invalid_numbers_and_command_budgets_fail_without_subdivision ... ok
+test path::tests::output_budget_is_shared_across_curves_and_contours ... ok
+
+test result: ok. 95 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

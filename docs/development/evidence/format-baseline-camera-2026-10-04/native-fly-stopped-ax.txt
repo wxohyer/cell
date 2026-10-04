@@ -1,0 +1,123 @@
+Window: "Cell Editor", App: Cell Editor.
+0 standard window Cell Editor, Secondary Actions: Raise
+	1 container
+		2 tab group (settable) Activity Bar, Value: scene-hierarchy-view
+		3 tab group (settable) Scene Hierarchy
+			4 outline
+				5 row (selectable) 方盒, Secondary Actions: Pick
+				6 row (selected) 轨道相机, Secondary Actions: Pick
+		7 tab group (settable) New Scene.scene
+			8 tab (settable, boolean) New Scene.scene, Value: on
+			9 button 导入模型
+			10 button 取消导入
+			11 button 创建实体
+			12 button (disabled) 放置 Prefab
+			13 button 适应场景
+			14 button Edit Fast
+			15 button Edit Preview
+			16 button 刷新
+			17 button 删除选中
+			18 button (disabled) 保存场景
+			19 button (disabled) 片段：无
+			20 button 预演动画
+			21 button 暂停预演
+			22 button 后一帧
+			23 button 前一帧
+			24 button 停止预演
+			25 button 导入特效
+			26 button 特效绑定
+			27 slider (settable) 0
+			28 text (settable) 帧 0 · 0.000/0.00s
+			29 pop up button (settable) 1×
+			30 checkbox (settable, boolean) 循环, Value: on
+			31 button 显示/隐藏设置
+			32 button 找回显示设置
+			33 button 重置位置
+			34 button 平移
+			35 button 旋转
+			36 button 缩放
+			37 button 通用变换
+			38 button (disabled) 缩放视图
+			39 button (disabled) 平移视图
+			40 button (disabled) 显示网格
+			41 button (disabled) 相机视角
+			42 button 后视图
+			43 button 左视图
+			44 button 底视图
+			45 button 顶视图
+			46 button 右视图
+			47 button 前视图
+			48 button 透视
+		49 tab group (settable) 属性
+			50 tab (settable, boolean) 属性, Value: on
+			51 tab group (settable) 场景属性
+				52 button (disabled) 添加组件
+				53 container
+					54 button ⋯
+					55 text (settable) 组件参数
+					56 text (settable) 投影
+					57 pop up button (settable) 透视
+					58 text (settable) 垂直视场角
+					59 stepper (settable) 60
+					60 text (settable) 近裁剪
+					61 stepper (settable) 0.1
+					62 text (settable) 远裁剪
+					63 stepper (settable) 1000
+					64 button 从此相机查看
+					65 button (disabled) 当前主相机
+				66 container
+					67 button ⋯
+					68 checkbox (settable, boolean) 启用控制器, Value: on
+					69 button 替换控制器类型
+					70 text (settable) 最小俯仰角
+					71 stepper (settable) -89
+					72 text (settable) 最大俯仰角
+					73 stepper (settable) 89
+					74 text (settable) 移动速度
+					75 stepper (settable) 1
+					76 text (settable) 加速倍率
+					77 stepper (settable) 4
+					78 text (settable) 世界上方 X
+					79 stepper (settable) 0
+					80 text (settable) 世界上方 Y
+					81 stepper (settable) 1
+					82 text (settable) 世界上方 Z
+					83 stepper (settable) 0
+					84 text (settable) 观察灵敏度
+					85 stepper (settable) 0.15
+					86 text (settable) 平滑时间
+					87 stepper (settable) 0.1
+					88 text (settable) 初始姿态来自 Transform；操作场景预览时控制运行相机。
+		89 tab group (settable) PROJECT
+			90 tab (settable, boolean) PROJECT, Value: on
+			91 tab (settable, boolean) 调试, Value: off
+			92 tab (settable, boolean) 输出, Value: off
+			93 container Project Browser
+				94 container (settable) Breadcrumb, Value: NativeCameraQA-2026-10-04 / Scenes
+					95 button NativeCameraQA-2026-10-04
+					96 button Scenes, Help: Current location
+				97 outline
+					98 row (selectable) NativeCameraQA-2026-10-04, Secondary Actions: Pick
+						99 row (selectable) Assets, Secondary Actions: Pick
+						100 row (selectable) Blueprints, Secondary Actions: Pick
+						101 row (selectable) Documents, Secondary Actions: Pick
+						102 row (selectable) Prefabs, Secondary Actions: Pick
+						103 row (selected) Scenes, Secondary Actions: Pick
+						104 row (selectable) UI, Secondary Actions: Pick
+				105 list Asset View
+					106 container (selected) New Scene.scene, Help: Scene · Clean · Scene, Secondary Actions: Pick
+		107 button 场景
+		108 button 逻辑
+		109 button 场景预演
+		110 button (disabled) 暂停
+		111 button (disabled) 终止
+	112 close button
+	113 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	114 minimize button
+115 menu bar
+	116 Cell Editor
+	117 文件
+	118 编辑
+	119 运行
+	120 视图
+	121 帮助

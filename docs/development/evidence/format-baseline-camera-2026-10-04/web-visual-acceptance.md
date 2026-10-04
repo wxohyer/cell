@@ -34,3 +34,7 @@ GUI 工具粘贴后曾观察到数值恢复到前值；同一流程的正式输�
 持续按住 WASD/QE 的移动尚未做 GUI 验收：公开浏览器按键接口只提供短按，本轮短按 W 没有观察到可辨识移动；raw CDP 输入命令被工具明确拒绝，没有使用页面事件注入或其它通道绕过。该部分既有意图、数学与 GPU 回归仍是独立自动证据。
 
 Native 包已经按同一代码重新构建并签名验证通过：[构建日志](continue-native-package.log)。Native 电脑工具初始窗口可读，之后按路径、Bundle ID 绑定和窗口查询持续返回 `Computer Use server error -10005: timeoutReached`；重置会话后仍超时。旧阶段进程采样显示主线程在 AppKit 等待事件，尚无证据认定 Cell 崩溃或卡死。已请用户手动退出刚启动的空验收窗口；未完成新 Native 进程的交互或保存重开验证，也未改用其他 UI 控制通道绕过。
+
+后续 Native 访问恢复，[Native 实际窗口记录](native-visual-acceptance.md)补齐新建、三种控制器运行、
+持续 WASD/QE、数值粘贴确认、暂停恢复与正常退出重开。此处保留 Web 阶段当时的限制与结果；
+Native 的通过不冒充 Web 工具 paste 或 Web 长按已经重新验收。

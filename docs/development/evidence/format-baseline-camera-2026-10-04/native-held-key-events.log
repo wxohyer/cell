@@ -1,0 +1,44 @@
+== native-fly-a-fixed.log ==
+target_pid=17671 key=a hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-fly-d-fixed.log ==
+target_pid=17671 key=d hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-fly-e-fixed.log ==
+target_pid=17671 key=e hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-fly-q-fixed.log ==
+target_pid=17671 key=q hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-fly-s-fixed.log ==
+target_pid=17671 key=s hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-fly-w-fixed.log ==
+target_pid=17671 key=w hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-planar-a-fixed.log ==
+target_pid=17671 key=a hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-planar-d-fixed.log ==
+target_pid=17671 key=d hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-planar-e-fixed.log ==
+target_pid=17671 key=e hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-planar-q-fixed.log ==
+target_pid=17671 key=q hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-planar-s-fixed.log ==
+target_pid=17671 key=s hold_seconds=0.8 automatic_release=true
+key_released=true
+== native-planar-w-fixed.log ==
+target_pid=17671 key=w hold_seconds=0.8 automatic_release=true
+key_released=true
+
+== paused Q ==
+target_pid=17671 key=q hold_seconds=0.8 automatic_release=true
+key_released=true
+
+== old package Q ==
+target_pid=12462 key=q hold_seconds=0.8 automatic_release=true
+key_released=true

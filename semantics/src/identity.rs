@@ -8,7 +8,7 @@ use crate::SemanticName;
 
 cell_id::define_id!(pub struct SemanticSessionId("semsession"));
 
-/// Validated path used while a domain is migrating legacy local identifiers.
+/// Validated structural address scoped to a document identity.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct SemanticPath(String);

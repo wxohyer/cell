@@ -357,55 +357,56 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 if !limited_text(slot, 256) {
                     return Err(invalid("invalid import binding slot"));
                 }
-                let target =
-                    match target {
-                        ImportAssetTarget::Candidate { key, pinned } => {
-                            let mut identity = *identities
-                                .get(key)
-                                .ok_or_else(|| invalid("binding references an absent candidate"))?;
-                            if !pinned {
-                                identity.revision = None;
-                            }
-                            identity
+                let target = match target {
+                    ImportAssetTarget::Candidate { key, pinned } => {
+                        let mut identity = *identities
+                            .get(key)
+                            .ok_or_else(|| invalid("binding references an absent candidate"))?;
+                        if !pinned {
+                            identity.revision = None;
                         }
-                        ImportAssetTarget::Existing(identity) => {
-                            let record =
-                                self.state.catalog.assets.get(&identity.asset).ok_or_else(
-                                    || invalid("binding references an inactive asset"),
-                                )?;
-                            if identity.revision.is_some_and(|revision| {
-                                !self
-                                    .state
-                                    .catalog
-                                    .revisions
-                                    .get(&revision)
-                                    .is_some_and(|r| r.asset_id == record.id)
-                            }) {
-                                return Err(invalid(
-                                    "existing binding revision has a wrong owner or is absent",
-                                ));
-                            }
-                            *identity
+                        identity
+                    }
+                    ImportAssetTarget::Existing(identity) => {
+                        let record = self
+                            .state
+                            .catalog
+                            .assets
+                            .get(&identity.asset)
+                            .ok_or_else(|| invalid("binding references an inactive asset"))?;
+                        if identity.revision.is_some_and(|revision| {
+                            !self
+                                .state
+                                .catalog
+                                .revisions
+                                .get(&revision)
+                                .is_some_and(|r| r.asset_id == record.id)
+                        }) {
+                            return Err(invalid(
+                                "existing binding revision has a wrong owner or is absent",
+                            ));
                         }
-                        ImportAssetTarget::CandidateRevision {
-                            key,
-                            source_revision,
-                        } => {
-                            if graph.package_project.is_none() {
-                                return Err(invalid(
-                                    "exact candidate history requires a verified version-2 package",
-                                ));
-                            }
-                            let source = graph
-                                .package_sources
-                                .get(key)
-                                .ok_or_else(|| invalid("exact package candidate source missing"))?;
-                            package_identities.remap(ImportAssetIdentity {
-                                asset: source.asset,
-                                revision: Some(*source_revision),
-                            })?
+                        *identity
+                    }
+                    ImportAssetTarget::CandidateRevision {
+                        key,
+                        source_revision,
+                    } => {
+                        if graph.package_project.is_none() {
+                            return Err(invalid(
+                                "exact candidate history requires a verified current resource package source project",
+                            ));
                         }
-                    };
+                        let source = graph
+                            .package_sources
+                            .get(key)
+                            .ok_or_else(|| invalid("exact package candidate source missing"))?;
+                        package_identities.remap(ImportAssetIdentity {
+                            asset: source.asset,
+                            revision: Some(*source_revision),
+                        })?
+                    }
+                };
                 bindings.insert(slot.clone(), target);
             }
             let mut roles = BTreeSet::new();

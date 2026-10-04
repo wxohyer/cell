@@ -1,18 +1,74 @@
-//! Session regressions use a tiny authorized-style snapshot with animated attachment and FX.
+//! Read-only renderer regressions use a tiny authorized-style snapshot with animated attachment and FX.
 use super::*;
-use crate::scene_execution::{SceneExecutionControl, SceneExecutionOptions, SceneExecutionStart};
+use crate::scene_execution::{SceneRenderSnapshot, SceneRenderSource};
 use cell_3d::animation::{
     AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
 };
 use cell_3d::{asset::*, document::*, effects::*, projection::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use scene_editor::SceneResourceSnapshot;
+use scene_view::runtime_overrides::RuntimeSceneState;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// A test Host holds the current runtime and exposes only an immutable rendering sample.
+/// No preparation tickets, compatibility controls or second simulation state are involved.
+struct RenderFixture {
+    run: SceneRunId,
+    state: Option<RuntimeSceneState>,
+    observer: OrbitCamera,
+}
+impl RenderFixture {
+    fn new(source: Arc<SceneResourceSnapshot>, observer: OrbitCamera) -> Self {
+        Self {
+            run: SceneRunId::new().unwrap(),
+            state: Some(
+                RuntimeSceneState::new_with_options(source, BTreeMap::new(), true).unwrap(),
+            ),
+            observer,
+        }
+    }
+    fn runtime(&mut self) -> &mut RuntimeSceneState {
+        self.state
+            .as_mut()
+            .expect("test Host has an active runtime")
+    }
+    fn retire(&mut self) {
+        self.state = None;
+    }
+    fn source(&self) -> Option<&Arc<SceneResourceSnapshot>> {
+        self.state.as_ref().map(RuntimeSceneState::source)
+    }
+    fn projection(&self) -> Option<&SceneProjection> {
+        self.state.as_ref().map(RuntimeSceneState::projection)
+    }
+    fn sample(&self) -> Option<cell_3d::runtime::TimeSample> {
+        self.state.as_ref().map(RuntimeSceneState::sample)
+    }
+    fn effect_inputs(&self) -> Vec<render::effects::EffectRenderInput<'_>> {
+        self.state
+            .as_ref()
+            .map_or_else(Vec::new, RuntimeSceneState::effect_inputs)
+    }
+}
+impl SceneRenderSource for RenderFixture {
+    fn render_snapshot(&self) -> Option<SceneRenderSnapshot<'_>> {
+        let state = self.state.as_ref()?;
+        Some(SceneRenderSnapshot {
+            run: self.run,
+            source: state.source(),
+            additional_sources: Vec::new(),
+            projection: state.projection(),
+            sample: state.sample(),
+            sample_epoch: state.sample_epoch(),
+            effect_inputs: state.effect_inputs(),
+        })
+    }
+}
+
 #[test]
-fn runtime_camera_uses_explicit_author_component_and_falls_back_without_main() {
+fn camera_plan_requires_explicit_seed_without_main_and_validates_authored_camera() {
     let mut ids = SystemIdGenerator;
     let mut scene = SceneDocument::new("camera");
     let entity = scene.create_entity(&mut ids, None, "Main").unwrap();
@@ -37,25 +93,30 @@ fn runtime_camera_uses_explicit_author_component_and_falls_back_without_main() {
         ..Default::default()
     };
     let viewport = Vec2::new(200., 100.);
-    let fallback = runtime_camera(&scene, &projection, OrbitCamera::default(), viewport).unwrap();
+    use scene_view::scene_camera::{EditorViewSnapshot, RunCameraPlan};
+    let observer = OrbitCamera::default();
+    let seed = EditorViewSnapshot::from_observer(observer, viewport).unwrap();
+    assert!(RunCameraPlan::from_source(&scene, &projection, None).is_err());
+    let fallback = RunCameraPlan::from_source(&scene, &projection, Some(seed))
+        .unwrap()
+        .resolve_pose(&scene, &projection, observer, viewport)
+        .unwrap();
     assert_eq!(
         fallback.scene,
         OrbitCamera::default().camera(viewport).unwrap()
     );
     scene.set_main_camera(Some(component)).unwrap();
-    let authored = runtime_camera(&scene, &projection, OrbitCamera::default(), viewport).unwrap();
+    let authored = RunCameraPlan::from_source(&scene, &projection, Some(seed))
+        .unwrap()
+        .resolve_pose(&scene, &projection, observer, viewport)
+        .unwrap();
     let observer = OrbitCamera::default().camera(viewport).unwrap();
     assert_ne!(authored.scene.view_projection, observer.view_projection);
     assert_eq!(authored.scene.origin, [0.; 3]);
     assert_eq!(authored.eye, [0.; 3]);
     assert_eq!(authored.up, [0., 1., 0.]);
     assert_eq!(
-        runtime_camera(
-            &scene,
-            &SceneProjection::default(),
-            OrbitCamera::default(),
-            viewport
-        ),
+        RunCameraPlan::from_source(&scene, &SceneProjection::default(), Some(seed)),
         Err("主相机已禁用或不在当前场景中".into())
     );
 }
@@ -428,7 +489,7 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
             wgpu::InstanceDescriptor::new_without_display_handle(),
         ));
         let adapter = instance.request_adapter(&Default::default()).await.unwrap();
-        eprintln!("Runtime session GPU {:?}", adapter.get_info());
+        eprintln!("Runtime rendering GPU {:?}", adapter.get_info());
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 required_limits: wgpu::Limits::downlevel_defaults()
@@ -462,25 +523,16 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     .unwrap();
     let source = Arc::new(f.snapshot);
     let authored = source.scene.clone();
-    let mut session = SceneExecutionSession::default();
-    let start = |session: &mut SceneExecutionSession| {
-        let ticket = session
-            .start(SceneExecutionStart {
-                source: source.clone(),
-                observer: Default::default(),
-                options: SceneExecutionOptions::default(),
-            })
-            .unwrap();
-        session
-            .complete_preparation(ticket.run_id, Ok(source.clone()))
-            .unwrap();
-        session.advance(0.5).unwrap();
-        let fit_bounds = session.projection().unwrap().bounds;
-        session.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
-        session.control(SceneExecutionControl::Pause).unwrap();
-        ticket.run_id
+    let start = |host: &mut RenderFixture| {
+        *host = RenderFixture::new(source.clone(), Default::default());
+        host.runtime().advance(0.5).unwrap();
+        let fit_bounds = host.projection().unwrap().bounds;
+        host.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
+        host.runtime().pause();
+        host.run
     };
-    let first_run = start(&mut session);
+    let mut host = RenderFixture::new(source.clone(), Default::default());
+    let first_run = start(&mut host);
     let mut runtime = SceneExecutionView::default();
     let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
     let images = ui.external_images_mut();
@@ -492,7 +544,7 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     };
     // The configured 4 KiB limit cannot silently pay the cold renderer's 16,484-byte defaults.
     assert!(
-        host_frame(&ctx, images, &mut runtime, &session, image, 256, low_limits)
+        host_frame(&ctx, images, &mut runtime, &host, image, 256, low_limits)
             .unwrap_err()
             .contains("initialization")
     );
@@ -504,17 +556,7 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     init_source.animations.clear();
     init_source.effects.clear();
     let init_source = Arc::new(init_source);
-    let mut init_session = SceneExecutionSession::default();
-    let init_ticket = init_session
-        .start(SceneExecutionStart {
-            source: init_source.clone(),
-            observer: Default::default(),
-            options: Default::default(),
-        })
-        .unwrap();
-    init_session
-        .complete_preparation(init_ticket.run_id, Ok(init_source))
-        .unwrap();
+    let mut init_host = RenderFixture::new(init_source.clone(), Default::default());
     let mut initialized = false;
     let mut initialization_bytes = 0;
     for _ in 0..16 {
@@ -522,7 +564,7 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
             &ctx,
             images,
             &mut runtime,
-            &init_session,
+            &init_host,
             image,
             256,
             Default::default(),
@@ -536,12 +578,13 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     }
     assert!(initialized);
     assert!(initialization_bytes >= 16_484 + 274_416);
-    init_session.stop();
+    init_host.retire();
+    runtime.clear_camera_plan();
     host_frame(
         &ctx,
         images,
         &mut runtime,
-        &init_session,
+        &init_host,
         image,
         256,
         Default::default(),
@@ -549,7 +592,7 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     .unwrap();
     assert!(runtime.gpu.is_none());
     let (initial_pixels, initial_work) =
-        host_frame(&ctx, images, &mut runtime, &session, image, 256, low_limits).unwrap();
+        host_frame(&ctx, images, &mut runtime, &host, image, 256, low_limits).unwrap();
     assert!(initial_pixels.is_none());
     assert_eq!(initial_work.cpu_prepared_bytes, 88);
     assert!(runtime.cpu_preparation_pending());
@@ -560,11 +603,11 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         .renderer
         .streamed_status()
         .cpu_packed_source_bytes;
-    session.control(SceneExecutionControl::Resume).unwrap();
+    host.runtime().resume();
     for _ in 0..2 {
-        session.advance(0.1).unwrap();
+        host.runtime().advance(0.1).unwrap();
         let (pixels, work) =
-            host_frame(&ctx, images, &mut runtime, &session, image, 256, low_limits).unwrap();
+            host_frame(&ctx, images, &mut runtime, &host, image, 256, low_limits).unwrap();
         assert!(pixels.is_none());
         assert_eq!(
             work.cpu_prepared_bytes, 88,
@@ -581,14 +624,14 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
             packed_capacity
         );
     }
-    session.control(SceneExecutionControl::Pause).unwrap();
-    let fit_bounds = session.projection().unwrap().bounds;
-    session.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
+    host.runtime().pause();
+    let fit_bounds = host.projection().unwrap().bounds;
+    host.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
     let frame_limits = std::cell::Cell::new(low_limits);
     let last_work = std::cell::Cell::new(None);
     let replace_target = std::cell::Cell::new(false);
     let mut frame = |runtime: &mut SceneExecutionView,
-                     session: &SceneExecutionSession,
+                     host: &RenderFixture,
                      edge: u32|
      -> Result<Vec<u8>, String> {
         for _ in 0..128 {
@@ -597,15 +640,8 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
                     .create_target(image, edge, edge, wgpu::TextureFormat::Rgba8UnormSrgb)
                     .unwrap();
             }
-            let (pixels, work) = host_frame(
-                &ctx,
-                images,
-                runtime,
-                session,
-                image,
-                edge,
-                frame_limits.get(),
-            )?;
+            let (pixels, work) =
+                host_frame(&ctx, images, runtime, host, image, edge, frame_limits.get())?;
             last_work.set(Some(work));
             if let Some(pixels) = pixels {
                 return Ok(pixels);
@@ -613,7 +649,29 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         }
         Err("runtime streamed resources did not become drawable within 128 host frames".into())
     };
-    let first = frame(&mut runtime, &session, 256).unwrap();
+    // Area-light sampling enlarged the current camera uniforms. The original 4 KiB
+    // streaming allowance must reject a complete mechanical frame rather than overrun it.
+    let error = frame(&mut runtime, &host, 256).unwrap_err();
+    assert!(error.contains("动态上传超过单帧预算"));
+    let gpu = runtime.gpu.as_ref().unwrap();
+    let mechanical_upload = gpu
+        .renderer
+        .estimated_dynamic_upload_bytes(&gpu.view, None, None)
+        .unwrap();
+    assert!(mechanical_upload > low_limits.upload_bytes);
+    // Explicitly admit the measured mechanical cost plus the same 4 KiB streaming/FX
+    // allowance. CPU packing stays at 88 bytes per frame throughout this experiment.
+    let drawable_limits = FrameResourceLimits {
+        upload_bytes: mechanical_upload + low_limits.upload_bytes,
+        ..low_limits
+    };
+    frame_limits.set(drawable_limits);
+    let first = frame(&mut runtime, &host, 256).unwrap();
+    let first_work = last_work.get().unwrap();
+    assert!(
+        first_work.dynamic_upload_reserved_bytes + first_work.scheduled_upload_bytes
+            <= drawable_limits.upload_bytes
+    );
     frame_limits.set(FrameResourceLimits::default());
     assert_eq!(
         runtime.resolved_plan().unwrap().actual.lighting,
@@ -642,31 +700,31 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     );
     // An unrelated UI redraw of an unchanged paused view reuses the image, with no producer
     // uploads; camera changes still redraw. Replacing the backing target invalidates that cache.
-    let same = frame(&mut runtime, &session, 256).unwrap();
+    let same = frame(&mut runtime, &host, 256).unwrap();
     assert_eq!(same, first);
     let idle = last_work.get().unwrap();
     assert_eq!(idle.cpu_prepared_bytes, 0);
     assert_eq!(idle.dynamic_upload_reserved_bytes, 0);
     assert_eq!(idle.scheduled_upload_bytes, 0);
     replace_target.set(true);
-    let recreated = frame(&mut runtime, &session, 256).unwrap();
+    let recreated = frame(&mut runtime, &host, 256).unwrap();
     assert_eq!(
         recreated, first,
         "same-sized replacement target must be repainted"
     );
     assert!(last_work.get().unwrap().dynamic_upload_reserved_bytes > 0);
-    let frozen = session.sample();
-    let projection = session.projection().cloned();
-    let particles = session.effect_inputs()[0].frame.clone();
+    let frozen = host.sample();
+    let projection = host.projection().cloned();
+    let particles = host.effect_inputs()[0].frame.clone();
     let graph = runtime.gpu.as_ref().unwrap().view.graph_signature();
     assert!(graph.is_some());
     for _ in 0..3 {
-        session.observer.rotate(Vec2::new(20., 8.)).unwrap();
-        assert!(!session.advance(2.).unwrap());
-        let redraw = frame(&mut runtime, &session, 256).unwrap();
+        host.observer.rotate(Vec2::new(20., 8.)).unwrap();
+        assert!(!host.runtime().advance(2.).unwrap());
+        let redraw = frame(&mut runtime, &host, 256).unwrap();
         assert_ne!(redraw, first);
         assert!(last_work.get().unwrap().dynamic_upload_reserved_bytes > 0);
-        let repeated = frame(&mut runtime, &session, 256).unwrap();
+        let repeated = frame(&mut runtime, &host, 256).unwrap();
         assert_eq!(repeated, redraw);
         assert_eq!(last_work.get().unwrap().dynamic_upload_reserved_bytes, 0);
         let gpu = runtime.gpu.as_ref().unwrap();
@@ -675,11 +733,11 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         assert_eq!(gpu.view.stats().gizmo_draw_calls, 0);
         assert_eq!(gpu.view.stats().highlight_draw_calls, 0);
         assert_eq!(gpu.view.stats().environment_draw_calls, 0);
-        assert_eq!(session.sample(), frozen);
-        assert_eq!(session.projection(), projection.as_ref());
-        assert_eq!(session.effect_inputs()[0].frame, &particles);
+        assert_eq!(host.sample(), frozen);
+        assert_eq!(host.projection(), projection.as_ref());
+        assert_eq!(host.effect_inputs()[0].frame, &particles);
     }
-    frame(&mut runtime, &session, 512).unwrap();
+    frame(&mut runtime, &host, 512).unwrap();
     assert_eq!(
         runtime
             .gpu
@@ -691,9 +749,9 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         initial
     );
     assert_ne!(runtime.gpu.as_ref().unwrap().view.graph_signature(), graph);
-    session.control(SceneExecutionControl::Resume).unwrap();
-    session.advance(0.1).unwrap();
-    frame(&mut runtime, &session, 256).unwrap();
+    host.runtime().resume();
+    host.runtime().advance(0.1).unwrap();
+    frame(&mut runtime, &host, 256).unwrap();
     assert_eq!(
         runtime
             .gpu
@@ -711,10 +769,11 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         runtime.gpu.as_ref().unwrap().view.graph_pass_names()
     );
     let old_run = runtime.gpu.as_ref().unwrap().run;
-    session.stop();
-    let second_run = start(&mut session);
+    host.retire();
+    runtime.clear_camera_plan();
+    let second_run = start(&mut host);
     assert_ne!(first_run, second_run);
-    frame(&mut runtime, &session, 256).unwrap();
+    frame(&mut runtime, &host, 256).unwrap();
     assert_ne!(runtime.gpu.as_ref().unwrap().run, old_run);
     assert_eq!(
         runtime
@@ -729,7 +788,8 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     assert_eq!(source.scene, authored);
     assert!(source.author_dirty);
     assert!(!runtime.resolved_plan().unwrap().actual.editor_overlay);
-    session.stop();
+    host.retire();
+    runtime.clear_camera_plan();
 
     // An authored Point rig must not be silently replaced by studio lights or acquire fake shadows.
     let mut point_scene = (*source).clone();
@@ -759,21 +819,12 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     .unwrap();
     let point_scene = Arc::new(point_scene);
     let point_author = point_scene.scene.clone();
-    let ticket = session
-        .start(SceneExecutionStart {
-            source: point_scene.clone(),
-            observer: Default::default(),
-            options: Default::default(),
-        })
-        .unwrap();
-    session
-        .complete_preparation(ticket.run_id, Ok(point_scene.clone()))
-        .unwrap();
-    session.advance(0.5).unwrap();
-    session.control(SceneExecutionControl::Pause).unwrap();
-    let fit_bounds = session.projection().unwrap().bounds;
-    session.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
-    frame(&mut runtime, &session, 256).unwrap();
+    host = RenderFixture::new(point_scene.clone(), Default::default());
+    host.runtime().advance(0.5).unwrap();
+    host.runtime().pause();
+    let fit_bounds = host.projection().unwrap().bounds;
+    host.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
+    frame(&mut runtime, &host, 256).unwrap();
     assert_eq!(
         runtime.resolved_plan().unwrap().actual.lighting,
         cell_3d::display::LightingSource::Scene
@@ -789,7 +840,8 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         0
     );
     assert_eq!(point_scene.scene, point_author);
-    session.stop();
+    host.retire();
+    runtime.clear_camera_plan();
 
     // Even when the device cache is warm, descriptor-only input must not draw missing payloads.
     // A new ready batch reveals geometry/FX at the existing paused logical sample.
@@ -805,26 +857,17 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     partial.blocks.clear();
     partial.prepared = Default::default();
     let partial = Arc::new(partial);
-    let ticket = session
-        .start(SceneExecutionStart {
-            source: partial.clone(),
-            observer: Default::default(),
-            options: Default::default(),
-        })
-        .unwrap();
-    session
-        .complete_preparation(ticket.run_id, Ok(partial))
-        .unwrap();
-    session.advance(0.5).unwrap();
-    session.control(SceneExecutionControl::Pause).unwrap();
-    let fit_bounds = session.projection().unwrap().bounds;
-    session.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
-    let pending_pixels = frame(&mut runtime, &session, 256).unwrap();
+    host = RenderFixture::new(partial.clone(), Default::default());
+    host.runtime().advance(0.5).unwrap();
+    host.runtime().pause();
+    let fit_bounds = host.projection().unwrap().bounds;
+    host.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
+    let pending_pixels = frame(&mut runtime, &host, 256).unwrap();
     assert_eq!(runtime.gpu.as_ref().unwrap().renderer.stats().draws, 0);
-    assert!(session.effect_inputs().is_empty());
-    let frozen_sample = session.sample();
-    let frozen_pose = session.projection().cloned();
-    let frozen_observer = session.observer;
+    assert!(host.effect_inputs().is_empty());
+    let frozen_sample = host.sample();
+    let frozen_pose = host.projection().cloned();
+    let frozen_observer = host.observer;
     let mut ready = (*source).clone();
     ready.readiness = ready
         .current_versions
@@ -833,8 +876,8 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         .map(|v| (v, Ready))
         .collect();
     ready.residency_generation = 1;
-    assert!(session.update_resources(Arc::new(ready)).unwrap());
-    let ready_pixels = frame(&mut runtime, &session, 256).unwrap();
+    assert!(host.runtime().update_resources(Arc::new(ready)).unwrap());
+    let ready_pixels = frame(&mut runtime, &host, 256).unwrap();
     assert_ne!(ready_pixels, pending_pixels);
     assert_eq!(runtime.gpu.as_ref().unwrap().renderer.stats().draws, 1);
     assert_eq!(
@@ -847,13 +890,13 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
             .update_generation,
         2
     );
-    assert_eq!(session.effect_inputs().len(), 1);
-    assert_eq!(session.sample(), frozen_sample);
-    assert_eq!(session.projection(), frozen_pose.as_ref());
-    assert_eq!(session.observer, frozen_observer);
+    assert_eq!(host.effect_inputs().len(), 1);
+    assert_eq!(host.sample(), frozen_sample);
+    assert_eq!(host.projection(), frozen_pose.as_ref());
+    assert_eq!(host.observer, frozen_observer);
     assert_eq!(runtime.gpu.as_ref().unwrap().residency, Some(1));
-    session.observer.rotate(Vec2::new(7., 3.)).unwrap();
-    frame(&mut runtime, &session, 256).unwrap();
+    host.observer.rotate(Vec2::new(7., 3.)).unwrap();
+    frame(&mut runtime, &host, 256).unwrap();
     assert_eq!(
         runtime
             .gpu
@@ -864,21 +907,45 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
             .update_generation,
         2
     );
-    session.stop();
-    assert!(frame(&mut runtime, &session, 256).unwrap().is_empty());
+    host.retire();
+    runtime.clear_camera_plan();
+    assert!(frame(&mut runtime, &host, 256).unwrap().is_empty());
     drop(frame);
     assert!(runtime.gpu.is_none());
     assert!(images.get(image).is_none());
     assert_eq!(ctx.device_resources().budget().stats().submitted_frames, 0);
 
-    // Close the runtime and unregister its UI output before submitting the encoded frame.
-    // Only tracked pins may keep those allocations charged until actual GPU completion.
-    start(&mut session);
+    // Prepare a drawable target through the current progressive Host boundary first.
+    // A single cold encode is not a readiness receipt; then encode a camera redraw and
+    // retire the output before submission to check tracked allocation pins.
+    start(&mut host);
+    let mut ready = false;
+    for _ in 0..128 {
+        let (pixels, _) = host_frame(
+            &ctx,
+            images,
+            &mut runtime,
+            &host,
+            image,
+            256,
+            Default::default(),
+        )
+        .unwrap();
+        if pixels.is_some_and(|pixels| !pixels.is_empty()) {
+            ready = true;
+            break;
+        }
+    }
+    assert!(
+        ready,
+        "unsubmitted-frame retirement needs a real drawable target"
+    );
+    host.observer.rotate(Vec2::new(1., 0.)).unwrap();
     let mut encoder = ctx.device().create_command_encoder(&Default::default());
     let mut pins = ctx.device_resources().new_frame().unwrap();
     let mut frame_resources = render::core::frame_resources::FrameResourceBudget::default();
     runtime
-        .encode(
+        .encode_source(
             &mut UiGpuFrame {
                 resources: &mut frame_resources,
                 context: &ctx,
@@ -891,7 +958,8 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
             },
             image,
             Rect::from_min_max(Vec2::ZERO, Vec2::splat(256.)),
-            &session,
+            &host,
+            host.observer,
         )
         .unwrap();
     let targets = || {
@@ -907,7 +975,8 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     assert!(allocated_targets > 0);
     runtime.clear();
     images.unregister(image);
-    session.stop();
+    host.retire();
+    runtime.clear_camera_plan();
     assert_eq!(
         targets(),
         allocated_targets,
@@ -940,15 +1009,39 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     );
     assert_eq!(ctx.device_resources().budget().stats().submitted_frames, 0);
 
-    // A rejected whole-frame commit must not mark its candidate accepted. Raising the allowance
-    // on a later explicit redraw retries the same paused source, with no seek/restart required.
-    start(&mut session);
-    let frozen = session.sample();
+    // A rejected whole-frame redraw must not mark its output accepted. Raising the allowance
+    // on a later explicit redraw retries the same paused pose, with no seek/restart required.
+    start(&mut host);
+    let mut drawable = false;
+    for _ in 0..128 {
+        let (pixels, _) = host_frame(
+            &ctx,
+            images,
+            &mut runtime,
+            &host,
+            image,
+            256,
+            Default::default(),
+        )
+        .unwrap();
+        if pixels.is_some_and(|pixels| !pixels.is_empty()) {
+            drawable = true;
+            break;
+        }
+    }
+    assert!(drawable);
+    let accepted_output = runtime.gpu.as_ref().unwrap().rendered;
+    let entity = *source.scene.entities.keys().next().unwrap();
+    let target = ProjectedEntityId::Author(entity);
+    let mut changed = host.runtime().get_transform(target).unwrap();
+    changed.translation[0] += 1.;
+    host.runtime().set_transform(target, changed).unwrap();
+    let frozen = host.sample();
     let error = host_frame(
         &ctx,
         images,
         &mut runtime,
-        &session,
+        &host,
         image,
         256,
         FrameResourceLimits {
@@ -957,15 +1050,23 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         },
     )
     .unwrap_err();
-    assert!(error.contains("whole frame allowance"));
-    assert!(runtime.gpu.as_ref().unwrap().sample.is_none());
+    assert!(error.contains("动态上传超过单帧预算"), "{error}");
+    assert_eq!(
+        runtime.gpu.as_ref().unwrap().rendered,
+        accepted_output,
+        "rejected pose cannot replace the prior complete output key"
+    );
+    assert!(
+        images.get(image).is_some(),
+        "rejected commit retains the last complete output"
+    );
     let mut accepted = false;
     for _ in 0..16 {
         let (pixels, _) = host_frame(
             &ctx,
             images,
             &mut runtime,
-            &session,
+            &host,
             image,
             256,
             Default::default(),
@@ -977,14 +1078,20 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         }
     }
     assert!(accepted);
+    assert_ne!(
+        runtime.gpu.as_ref().unwrap().rendered,
+        accepted_output,
+        "raising the frame allowance must present the pending pose"
+    );
     assert_eq!(runtime.gpu.as_ref().unwrap().renderer.stats().draws, 1);
-    assert_eq!(session.sample(), frozen);
-    session.stop();
+    assert_eq!(host.sample(), frozen);
+    host.retire();
+    runtime.clear_camera_plan();
     host_frame(
         &ctx,
         images,
         &mut runtime,
-        &session,
+        &host,
         image,
         256,
         Default::default(),
@@ -993,17 +1100,36 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     assert!(images.get(image).is_none());
 
     // An earlier producer consuming this frame's allowance is a transient admission delay,
-    // never a simulation error or an automatic Pause. Keep the candidate and use the next frame.
-    start(&mut session);
-    session.control(SceneExecutionControl::Resume).unwrap();
-    session.advance(0.25).unwrap();
-    let before_busy = session.sample();
+    // never a simulation error or an automatic Pause. Begin with resident resources so this
+    // proves frame-budget deferral, rather than conflating it with a new Run's resource wait.
+    start(&mut host);
+    let mut drawable = false;
+    for _ in 0..128 {
+        let (pixels, _) = host_frame(
+            &ctx,
+            images,
+            &mut runtime,
+            &host,
+            image,
+            256,
+            Default::default(),
+        )
+        .unwrap();
+        if pixels.is_some_and(|pixels| !pixels.is_empty()) {
+            drawable = true;
+            break;
+        }
+    }
+    assert!(drawable);
+    host.runtime().resume();
+    host.runtime().advance(0.25).unwrap();
+    let before_busy = host.sample();
     let normal_limits = FrameResourceLimits::default();
     let (busy_pixels, _) = host_frame_with_reserved(
         &ctx,
         images,
         &mut runtime,
-        &session,
+        &host,
         image,
         256,
         normal_limits,
@@ -1011,59 +1137,39 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     )
     .unwrap();
     assert!(busy_pixels.is_none());
-    assert_eq!(
-        session.state(),
-        crate::scene_execution::SceneExecutionState::Running
-    );
-    assert_eq!(session.sample(), before_busy);
+    assert!(host.state.as_ref().unwrap().is_playing());
+    assert_eq!(host.sample(), before_busy);
     assert!(
-        runtime
+        !runtime
             .gpu
             .as_ref()
             .unwrap()
             .renderer
             .streamed_status()
-            .pending
+            .pending,
+        "resource residency must be complete before testing a frame admission delay"
     );
+    assert!(runtime.gpu.as_ref().unwrap().deferred_frame);
     assert!(runtime.budget_deferred());
-    session.advance(0.1).unwrap();
-    assert!(session.sample().unwrap().seconds() > before_busy.unwrap().seconds());
-    let advanced = session.sample();
+    host.runtime().advance(0.1).unwrap();
+    assert!(host.sample().unwrap().seconds() > before_busy.unwrap().seconds());
+    let advanced = host.sample();
     let mut resumed = false;
     for _ in 0..16 {
-        let (pixels, _) = host_frame(
-            &ctx,
-            images,
-            &mut runtime,
-            &session,
-            image,
-            256,
-            normal_limits,
-        )
-        .unwrap();
+        let (pixels, _) =
+            host_frame(&ctx, images, &mut runtime, &host, image, 256, normal_limits).unwrap();
         if pixels.is_some() {
             resumed = true;
             break;
         }
     }
     assert!(resumed);
-    assert_eq!(
-        session.state(),
-        crate::scene_execution::SceneExecutionState::Running
-    );
-    assert_eq!(session.sample(), advanced);
+    assert!(host.state.as_ref().unwrap().is_playing());
+    assert_eq!(host.sample(), advanced);
     assert!(!runtime.budget_deferred());
-    session.stop();
-    host_frame(
-        &ctx,
-        images,
-        &mut runtime,
-        &session,
-        image,
-        256,
-        normal_limits,
-    )
-    .unwrap();
+    host.retire();
+    runtime.clear_camera_plan();
+    host_frame(&ctx, images, &mut runtime, &host, image, 256, normal_limits).unwrap();
 
     // Twenty real GPU lifecycles share only bounded device caches. Completed frame targets,
     // private instance buffers and scoped consumers must not accumulate after Stop.
@@ -1073,15 +1179,15 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     uploads.collect_unused();
     let baseline = ctx.device_resources().budget().stats();
     for cycle in 0..20 {
-        start(&mut session);
-        let frozen = session.sample();
+        start(&mut host);
+        let frozen = host.sample();
         let mut displayed = false;
         for _ in 0..128 {
             let (pixels, _) = host_frame(
                 &ctx,
                 images,
                 &mut runtime,
-                &session,
+                &host,
                 image,
                 256,
                 Default::default(),
@@ -1096,13 +1202,14 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
             displayed,
             "cycle {cycle} must publish a complete runtime image"
         );
-        assert_eq!(session.sample(), frozen);
-        session.stop();
+        assert_eq!(host.sample(), frozen);
+        host.retire();
+        runtime.clear_camera_plan();
         host_frame(
             &ctx,
             images,
             &mut runtime,
-            &session,
+            &host,
             image,
             256,
             Default::default(),
@@ -1187,7 +1294,7 @@ fn host_frame(
     ctx: &render::RenderContext,
     images: &mut render::ui::external_image::ExternalImageRegistry,
     runtime: &mut SceneExecutionView,
-    session: &SceneExecutionSession,
+    host: &RenderFixture,
     image: ExternalImageId,
     edge: u32,
     limits: render::core::frame_resources::FrameResourceLimits,
@@ -1198,13 +1305,13 @@ fn host_frame(
     ),
     String,
 > {
-    host_frame_with_reserved(ctx, images, runtime, session, image, edge, limits, 0)
+    host_frame_with_reserved(ctx, images, runtime, host, image, edge, limits, 0)
 }
 fn host_frame_with_reserved(
     ctx: &render::RenderContext,
     images: &mut render::ui::external_image::ExternalImageRegistry,
     runtime: &mut SceneExecutionView,
-    session: &SceneExecutionSession,
+    host: &RenderFixture,
     image: ExternalImageId,
     edge: u32,
     limits: render::core::frame_resources::FrameResourceLimits,
@@ -1220,8 +1327,8 @@ fn host_frame_with_reserved(
         ctx,
         images,
         runtime,
-        session,
-        session.observer,
+        host,
+        host.observer,
         image,
         edge,
         limits,
@@ -1378,13 +1485,13 @@ fn host_frame_source(
 fn readonly_render_epoch_updates_paused_projection_without_advancing_the_producer() {
     use crate::scene_execution::{SceneRenderSnapshot, SceneRenderSource};
     struct ReadonlyProjection<'a> {
-        session: &'a SceneExecutionSession,
+        host: &'a RenderFixture,
         projection: SceneProjection,
         epoch: u64,
     }
     impl SceneRenderSource for ReadonlyProjection<'_> {
         fn render_snapshot(&self) -> Option<SceneRenderSnapshot<'_>> {
-            let mut snapshot = self.session.render_snapshot()?;
+            let mut snapshot = self.host.render_snapshot()?;
             snapshot.projection = &self.projection;
             snapshot.sample_epoch = self.epoch;
             Some(snapshot)
@@ -1408,27 +1515,17 @@ fn readonly_render_epoch_updates_paused_projection_without_advancing_the_produce
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let source = Arc::new(fixture(true, true).snapshot);
     let author = source.scene.clone();
-    let mut session = SceneExecutionSession::default();
-    let ticket = session
-        .start(SceneExecutionStart {
-            source: source.clone(),
-            observer: OrbitCamera::default(),
-            options: SceneExecutionOptions::default(),
-        })
-        .unwrap();
-    session
-        .complete_preparation(ticket.run_id, Ok(source.clone()))
-        .unwrap();
-    session.advance(0.5).unwrap();
-    session.control(SceneExecutionControl::Pause).unwrap();
-    let sample = session.sample();
+    let mut host = RenderFixture::new(source.clone(), OrbitCamera::default());
+    host.runtime().advance(0.5).unwrap();
+    host.runtime().pause();
+    let sample = host.sample();
     let mut observer = OrbitCamera::default();
     observer
-        .fit(session.projection().unwrap().bounds, Vec2::splat(256.))
+        .fit(host.projection().unwrap().bounds, Vec2::splat(256.))
         .unwrap();
     let mut projection = ReadonlyProjection {
-        projection: session.projection().unwrap().clone(),
-        session: &session,
+        projection: host.projection().unwrap().clone(),
+        host: &host,
         epoch: 1,
     };
     let mut view = SceneExecutionView::default();
@@ -1518,7 +1615,7 @@ fn readonly_render_epoch_updates_paused_projection_without_advancing_the_produce
             .update_generation,
         latest
     );
-    assert_eq!(session.sample(), sample);
+    assert_eq!(host.sample(), sample);
     assert_eq!(source.scene, author);
     view.clear();
     drop(ui);
@@ -1686,17 +1783,7 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
         .unwrap();
     let source = Arc::new(snapshot);
     let author = source.scene.clone();
-    let mut session = SceneExecutionSession::default();
-    let ticket = session
-        .start(SceneExecutionStart {
-            source: source.clone(),
-            observer: OrbitCamera::default(),
-            options: Default::default(),
-        })
-        .unwrap();
-    session
-        .complete_preparation(ticket.run_id, Ok(source.clone()))
-        .unwrap();
+    let host = RenderFixture::new(source.clone(), OrbitCamera::default());
     let mut view = SceneExecutionView::default();
     let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
     let image = ExternalImageId::new();
@@ -1706,7 +1793,7 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
             &ctx,
             ui.external_images_mut(),
             &mut view,
-            &session,
+            &host,
             image,
             256,
             Default::default(),
@@ -1728,7 +1815,7 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
     );
     assert!(view.gpu.as_ref().unwrap().view.stats().draw_calls >= 1);
     assert_eq!(source.scene, author);
-    assert_eq!(session.source().unwrap().scene, author);
+    assert_eq!(host.source().unwrap().scene, author);
     if let Ok(path) = std::env::var("CELL_RUNTIME_PARAMETRIC_CAPTURE") {
         std::fs::write(path, &pixels).unwrap();
     }
@@ -1758,17 +1845,7 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
             .unwrap();
     let fallback_source = Arc::new(fallback_source);
     let fallback_author = fallback_source.scene.clone();
-    let mut fallback_session = SceneExecutionSession::default();
-    let ticket = fallback_session
-        .start(SceneExecutionStart {
-            source: fallback_source.clone(),
-            observer: seed.observer(),
-            options: Default::default(),
-        })
-        .unwrap();
-    fallback_session
-        .complete_preparation(ticket.run_id, Ok(fallback_source.clone()))
-        .unwrap();
+    let fallback_host = RenderFixture::new(fallback_source.clone(), seed.observer());
     view.clear();
     view.set_camera_plan(
         scene_view::scene_camera::RunCameraPlan::from_source(
@@ -1784,7 +1861,7 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
             &ctx,
             ui.external_images_mut(),
             &mut view,
-            &fallback_session,
+            &fallback_host,
             image,
             256,
             Default::default(),
@@ -1814,7 +1891,7 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
         "inherited optics must retain first-frame appearance; differing channels={differing}"
     );
     assert_eq!(fallback_source.scene, fallback_author);
-    assert_eq!(fallback_session.source().unwrap().scene, fallback_author);
+    assert_eq!(fallback_host.source().unwrap().scene, fallback_author);
     view.clear();
     view.clear_camera_plan();
     drop(ui);
@@ -1828,11 +1905,9 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
 }
 
 #[test]
-fn one_public_view_rebinds_auto_plans_between_authored_and_fallback_runs_without_recapturing_same_run()
- {
-    use scene_view::scene_camera::RunCameraPlan;
+fn explicit_host_plans_rebind_between_authored_and_fallback_runs_and_freeze_through_reset() {
+    use scene_view::scene_camera::{EditorViewSnapshot, RunCameraPlan};
     let mut view = SceneExecutionView::default();
-    let mut session = SceneExecutionSession::default();
     let viewport = Vec2::new(600., 300.);
     let mut authored_ids = Vec::new();
     for main in [true, false, true, false] {
@@ -1865,57 +1940,49 @@ fn one_public_view_rebinds_auto_plans_between_authored_and_fallback_runs_without
         }
         let source = Arc::new(f.snapshot);
         let author = source.scene.clone();
-        let observer = OrbitCamera::default();
-        let ticket = session
-            .start(SceneExecutionStart {
-                source: source.clone(),
-                observer,
-                options: Default::default(),
-            })
-            .unwrap();
-        session
-            .complete_preparation(ticket.run_id, Ok(source.clone()))
-            .unwrap();
-        view.ensure_session_camera_plan(&session, viewport).unwrap();
-        let plan = view.camera_plan().unwrap();
-        assert_eq!(
-            view.camera_plan_origin,
-            Some(CameraPlanOrigin::Session(ticket.run_id))
-        );
+        let mut runtime = RenderFixture::new(source.clone(), OrbitCamera::default());
+        let seed = EditorViewSnapshot::from_observer(runtime.observer, viewport).unwrap();
+        let plan =
+            RunCameraPlan::from_source(&source.scene, runtime.projection().unwrap(), Some(seed))
+                .unwrap();
+        view.set_camera_plan(plan);
         if main {
             assert_eq!(plan, RunCameraPlan::Authored(*authored_ids.last().unwrap()));
         } else {
             assert!(matches!(plan, RunCameraPlan::EditorFallback(_)));
         }
-        let snapshot = session.render_snapshot().unwrap();
         plan.resolve_pose(
             &source.scene,
-            snapshot.projection,
-            session.observer,
+            runtime.projection().unwrap(),
+            runtime.observer,
             viewport,
         )
         .unwrap();
-        session.observer.rotate(Vec2::new(20., 10.)).unwrap();
+        runtime.observer.rotate(Vec2::new(20., 10.)).unwrap();
         view.clear();
-        view.ensure_session_camera_plan(&session, Vec2::new(900., 300.))
-            .unwrap();
         assert_eq!(
             view.camera_plan(),
             Some(plan),
-            "GPU reset/resize never recaptures the current Run seed"
+            "GPU reset never recaptures the current Run seed"
         );
+        plan.resolve_pose(
+            &source.scene,
+            runtime.projection().unwrap(),
+            runtime.observer,
+            Vec2::new(900., 300.),
+        )
+        .unwrap();
         assert_eq!(source.scene, author);
-        session.stop();
+        runtime.retire();
         view.clear();
+        view.clear_camera_plan();
+        assert!(view.camera_plan().is_none());
     }
-    assert_ne!(
-        authored_ids[0], authored_ids[1],
-        "independent Runs own independent author Camera identities"
-    );
+    assert_ne!(authored_ids[0], authored_ids[1]);
 }
 
 #[test]
-fn device_reset_preserves_explicit_host_plan_and_clear_camera_plan_retires_its_owner() {
+fn device_reset_preserves_explicit_host_plan_and_stop_retires_it() {
     use scene_view::scene_camera::{EditorViewSnapshot, RunCameraPlan};
     let mut view = SceneExecutionView::default();
     let mut observer = OrbitCamera::default();
@@ -1926,34 +1993,12 @@ fn device_reset_preserves_explicit_host_plan_and_clear_camera_plan_retires_its_o
     view.set_camera_plan(explicit);
     view.clear();
     assert_eq!(view.camera_plan(), Some(explicit));
-    let mut session = SceneExecutionSession::default();
-    let source = Arc::new(fixture(false, false).snapshot);
-    let ticket = session
-        .start(SceneExecutionStart {
-            source: source.clone(),
-            observer: Default::default(),
-            options: Default::default(),
-        })
-        .unwrap();
-    session
-        .complete_preparation(ticket.run_id, Ok(source))
-        .unwrap();
-    view.ensure_session_camera_plan(&session, Vec2::new(400., 200.))
-        .unwrap();
-    assert_eq!(
-        view.camera_plan(),
-        Some(explicit),
-        "the public Session facade cannot overwrite a Host-owned plan"
-    );
-    assert_eq!(view.camera_plan_origin, Some(CameraPlanOrigin::Explicit));
     view.clear_camera_plan();
     assert_eq!(view.camera_plan(), None);
-    assert_eq!(view.camera_plan_origin, None);
-    view.ensure_session_camera_plan(&session, Vec2::new(400., 200.))
-        .unwrap();
-    assert_ne!(view.camera_plan(), Some(explicit));
+    view.clear();
     assert_eq!(
-        view.camera_plan_origin,
-        Some(CameraPlanOrigin::Session(ticket.run_id))
+        view.camera_plan(),
+        None,
+        "device reset cannot invent a camera plan after Stop"
     );
 }

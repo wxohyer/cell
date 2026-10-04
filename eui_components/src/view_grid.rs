@@ -1045,11 +1045,6 @@ impl WorkbenchViewGrid {
         }
     }
 
-    /// Restores a snapshot through the validated, atomic Result API.
-    pub fn restore(&mut self, state: &WorkbenchViewGridState) -> bool {
-        self.try_restore(state).is_ok()
-    }
-
     /// Validates the full snapshot before moving any existing view content.
     /// Missing groups are created; unknown or omitted views are rejected.
     pub fn try_restore(
@@ -3112,7 +3107,7 @@ mod tests {
         assert_eq!(split.axis, ViewSplitAxis::Vertical);
 
         grid.set_split_in_group("split", false);
-        assert!(grid.restore(&state));
+        grid.try_restore(&state).unwrap();
         assert!(grid.split_in_group_state("split").unwrap().visible);
         assert_eq!(grid.snapshot(), state);
     }
@@ -3260,14 +3255,14 @@ mod tests {
         let state = grid.snapshot();
         grid.move_view("b", "right", 0);
 
-        assert!(grid.restore(&state));
+        grid.try_restore(&state).unwrap();
         assert_eq!(grid.group_view_keys("main").unwrap(), vec!["a", "b"]);
         assert_eq!(grid.is_group_locked("right"), Some(true));
         assert_eq!(grid.snapshot(), state);
     }
 
     #[test]
-    fn legacy_layout_json_defaults_second_stage_fields() {
+    fn current_layout_json_defaults_optional_view_preferences() {
         let json = r#"{
           "layout":{"Group":{"group":"main"}},
           "groups":[{"key":"main","active_view":"a","view_order":["a"],"locked":false}],
@@ -3275,8 +3270,16 @@ mod tests {
         }"#;
         let state: WorkbenchViewGridState = serde_json::from_str(json).unwrap();
         assert!(state.maximized_group.is_none());
+        assert!(state.expanded_group.is_none());
+        assert!(state.expanded_restore.is_none());
         assert!(state.groups[0].pinned_views.is_empty());
+        assert!(state.groups[0].preview_view.is_none());
         assert!(state.groups[0].split_views.is_empty());
+        let serialized = serde_json::to_string(&state).unwrap();
+        assert_eq!(
+            serde_json::from_str::<WorkbenchViewGridState>(&serialized).unwrap(),
+            state
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Disposable runtime rendering, independent of authoring widgets and execution time advancement.
 use crate::{
-    scene_execution::{SceneExecutionSession, SceneRenderSource, SceneRunId},
+    scene_execution::{SceneRenderSource, SceneRunId},
     scene_preview::SnapshotSource,
 };
 use cell_graphics::paint_image::ExternalImageId;
@@ -19,12 +19,6 @@ pub struct SceneExecutionView {
     gpu: Option<RuntimeGpu>,
     initialization_deferred: bool,
     camera_plan: Option<scene_view::scene_camera::RunCameraPlan>,
-    camera_plan_origin: Option<CameraPlanOrigin>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CameraPlanOrigin {
-    Explicit,
-    Session(SceneRunId),
 }
 struct RuntimeGpu {
     domain: Arc<render::DeviceResources>,
@@ -295,7 +289,6 @@ impl render::three_d::SceneRenderSource for CompositeResources<'_> {
 impl SceneExecutionView {
     pub fn set_camera_plan(&mut self, plan: scene_view::scene_camera::RunCameraPlan) {
         self.camera_plan = Some(plan);
-        self.camera_plan_origin = Some(CameraPlanOrigin::Explicit);
         if let Some(gpu) = &mut self.gpu {
             gpu.rendered = None;
         }
@@ -305,7 +298,6 @@ impl SceneExecutionView {
     }
     pub fn clear_camera_plan(&mut self) {
         self.camera_plan = None;
-        self.camera_plan_origin = None;
         if let Some(gpu) = &mut self.gpu {
             gpu.rendered = None;
         }
@@ -378,58 +370,6 @@ impl SceneExecutionView {
     pub fn shadow_status(&self) -> Option<DirectionalShadowStatus> {
         self.gpu.as_ref().map(|gpu| gpu.view.shadow_status())
     }
-    pub fn encode(
-        &mut self,
-        frame: &mut UiGpuFrame<'_>,
-        image: ExternalImageId,
-        bounds: Rect,
-        session: &SceneExecutionSession,
-    ) -> Result<(), String> {
-        self.ensure_session_camera_plan(session, bounds.size())?;
-        self.encode_source(frame, image, bounds, session, session.observer)
-    }
-
-    /// The public Session facade owns an automatic plan for exactly one Run.
-    /// Device/target resets keep that frozen seed; an explicit Host plan has a separate owner.
-    fn ensure_session_camera_plan(
-        &mut self,
-        session: &SceneExecutionSession,
-        viewport: Vec2,
-    ) -> Result<(), String> {
-        if self.camera_plan_origin == Some(CameraPlanOrigin::Explicit) {
-            return Ok(());
-        }
-        let Some(snapshot) = session.render_snapshot() else {
-            self.clear_camera_plan();
-            return Ok(());
-        };
-        if self.camera_plan.is_some()
-            && self.camera_plan_origin == Some(CameraPlanOrigin::Session(snapshot.run))
-        {
-            return Ok(());
-        }
-        self.clear_camera_plan();
-        // A hidden viewport waits for its first actual size; it cannot capture a valid frustum.
-        if viewport.x <= 0. || viewport.y <= 0. {
-            return Ok(());
-        }
-        let seed = scene_view::scene_camera::EditorViewSnapshot::from_observer(
-            session.observer,
-            viewport,
-        )?;
-        let plan = scene_view::scene_camera::RunCameraPlan::from_source(
-            &snapshot.source.scene,
-            snapshot.projection,
-            Some(seed),
-        )?;
-        self.camera_plan = Some(plan);
-        self.camera_plan_origin = Some(CameraPlanOrigin::Session(snapshot.run));
-        if let Some(gpu) = &mut self.gpu {
-            gpu.rendered = None;
-        }
-        Ok(())
-    }
-
     /// Encode only the supplied immutable runtime projection. Camera changes do
     /// not resample animation/FX or read author documents through a Session.
     pub fn encode_source(
@@ -761,20 +701,6 @@ impl SceneExecutionView {
             gpu.deferred_frame = false;
         }
         result
-    }
-}
-
-#[cfg(test)]
-fn runtime_camera(
-    scene: &cell_3d::document::SceneDocument,
-    projection: &cell_3d::projection::SceneProjection,
-    observer: OrbitCamera,
-    viewport: Vec2,
-) -> Result<scene_view::scene_camera::ViewCameraPose, String> {
-    if let Some(authored) = scene_view::scene_camera::resolve_main_camera(scene, projection)? {
-        scene_view::scene_camera::authored_pose(authored, viewport)
-    } else {
-        scene_view::scene_camera::orbit_pose(observer, viewport, 0.)
     }
 }
 

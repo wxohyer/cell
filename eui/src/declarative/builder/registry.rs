@@ -947,7 +947,6 @@ impl WidgetFactoryRegistry {
                 "step",
                 "disabled",
                 "read-only",
-                "readonly",
                 "error",
                 "bind"
             ],
@@ -973,7 +972,6 @@ impl WidgetFactoryRegistry {
                 "multiline",
                 "disabled",
                 "read-only",
-                "readonly",
                 "password",
                 "submit-on-blur",
                 "error",

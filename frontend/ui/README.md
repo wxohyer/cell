@@ -41,10 +41,9 @@ The Host's TitleBar presents grouped mode, save/history and zoom/fit tools plus 
 `activate_titlebar_mode` preserve the original preview interaction/clipboard
 lifecycle; `toolbar_state` projects the original save capability and canvas-size
 label. Typed `UiAuthorToolbarAction::{Save, ZoomOut, ZoomIn, CycleCanvasSize}` enters
-`activate_titlebar_action`, reusing the existing author action indices and state.
+`activate_titlebar_action`, using the current document state.
 Saving still queues one revision-bound `UiAuthorAction::Save`; zoom and canvas-size
-changes remain view operations. The retained `author_toolbar` factories are
-compatibility presentation only and are not mounted by the formal document.
+changes remain view operations. These tools are mounted only in the Host TitleBar.
 `document::UiDocument` owns the applied author revision and is the sole installer
 of its preview body/font patch. Sidebar rebinding and tab activation reuse that
 preview; dropping the document releases it even if sidebar handles remain.
@@ -79,7 +78,7 @@ Label 字号、有限字重、字体族、对齐及颜色；Button 类型、启�
 
 每行标出默认/主题、CSS、此控件字面值、主题 token 或混合来源。文字/token 编辑和有限枚举选择
 保留作者原始值；占位文字、静态提示的空格不被修剪。重置只删除该控件属性覆盖，重新使用作者
-stylesheet 与主题优先级，不修改共享 CSS。旧 readonly 在明确修改/重置时与 read-only 一起原子规范化。
+stylesheet 与主题优先级，不修改共享 CSS。只读字段只使用当前 `read-only`，不转换历史别名。
 多选只显示共通能力；一次修改进入 `UiAuthorAction::SetProperties` 和正式 `ui.properties_set`，
 整批纯校验、一次事务/历史。无效候选不改作者；现有 Busy、冻结基线、错误保留和显式重新确认继续适用。
 

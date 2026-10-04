@@ -661,13 +661,6 @@ impl LogBody {
         changed
     }
 
-    pub fn set_viewport(&mut self, viewport: Rect) {
-        if self.viewport != viewport {
-            self.viewport = viewport;
-            self.dirty = true;
-        }
-    }
-
     pub fn filtered_count(&self) -> usize {
         self.store.visible_indices.len()
     }
@@ -712,11 +705,6 @@ impl LogBody {
             })
             .collect::<Vec<_>>();
         (!lines.is_empty()).then(|| lines.join("\n"))
-    }
-
-    #[cfg(test)]
-    fn visible_rows(&self) -> impl Iterator<Item = (usize, &LogEntry)> {
-        self.visible_rows_in(self.viewport)
     }
 
     fn visible_rows_in(&self, viewport: Rect) -> impl Iterator<Item = (usize, &LogEntry)> {
@@ -1083,12 +1071,6 @@ impl LogView {
                 self.restore_scroll_anchor(anchor);
             }
         }
-    }
-
-    /// Compatibility hook for older external ScrollView integrations. The
-    /// internal LogBody now derives its visible range from the renderer clip.
-    pub fn set_viewport(&mut self, viewport: Rect) {
-        self.body_mut_preserving_layout().set_viewport(viewport);
     }
 
     pub fn filtered_count(&self) -> usize {
@@ -1709,14 +1691,11 @@ mod tests {
         let mut view = LogView::new();
         view.set_rows((0..2_048).map(row));
         view.layout(Vec2::ZERO, Vec2::new(900.0, 64_000.0));
-        view.set_viewport(Rect::from_min_max(
-            Vec2::new(0.0, 620.0),
-            Vec2::new(900.0, 1_220.0),
-        ));
+        let viewport = Rect::from_min_max(Vec2::new(0.0, 620.0), Vec2::new(900.0, 1_220.0));
 
         assert_eq!(view.filtered_count(), 2_048);
         let viewport_rows = (600.0 / view.style().row_height).ceil() as usize + 4;
-        assert!(view.body().visible_rows().count() <= viewport_rows);
+        assert!(view.body().visible_rows_in(viewport).count() <= viewport_rows);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Reversible, typed property edits for an accepted Schema-3 layout document.
+//! Reversible, typed property edits for an accepted current-baseline layout document.
 //!
 //! This is the first R1 building block. It records the old and new value once so a
 //! caller can install or undo the same edit without reconstructing a full document

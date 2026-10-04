@@ -6,7 +6,6 @@ use editor_ui_shared::{
 };
 
 pub mod author_preview;
-mod author_toolbar;
 pub mod document;
 pub mod hierarchy;
 pub mod hierarchy_intent;

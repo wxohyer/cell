@@ -1476,7 +1476,7 @@ impl Builder<'_> {
         if bool_attribute(element, "disabled")?.unwrap_or(false) {
             input.set_enabled(false);
         }
-        if read_only_attribute(element)?.unwrap_or(false) {
+        if bool_attribute(element, "read-only")?.unwrap_or(false) {
             input.set_read_only(true);
         }
         if let Some(error) = element.attribute("error") {
@@ -1542,7 +1542,7 @@ impl Builder<'_> {
         if bool_attribute(element, "disabled")?.unwrap_or(false) {
             input.set_enabled(false);
         }
-        if read_only_attribute(element)?.unwrap_or(false) {
+        if bool_attribute(element, "read-only")?.unwrap_or(false) {
             input.set_read_only(true);
         }
         input.set_password(bool_attribute(element, "password")?.unwrap_or(false));
@@ -2746,18 +2746,6 @@ impl Builder<'_> {
     }
 }
 
-fn read_only_attribute(element: &UiElement) -> Result<Option<bool>, DeclarativeError> {
-    let canonical = bool_attribute(element, "read-only")?;
-    let alias = bool_attribute(element, "readonly")?;
-    if canonical.is_some() && alias.is_some() && canonical != alias {
-        return Err(build_error(
-            element,
-            "conflicting read-only and readonly attributes",
-        ));
-    }
-    Ok(canonical.or(alias))
-}
-
 #[cfg(test)]
 mod author_parameter_tests {
     use super::*;
@@ -2767,18 +2755,29 @@ mod author_parameter_tests {
     }
 
     #[test]
-    fn read_only_aliases_agree_and_password_is_real() {
-        for spelling in ["read-only", "readonly"] {
+    fn current_read_only_parameters_and_password_are_real() {
+        let registry = WidgetFactoryRegistry::new();
+        for tag in ["TextInput", "InputNumber"] {
+            let descriptor = registry.descriptor(tag).unwrap();
+            assert!(descriptor.properties.iter().any(|name| name == "read-only"));
+            assert!(!descriptor.properties.iter().any(|name| name == "readonly"));
+        }
+        for value in [false, true] {
             let mut output = build(&format!(
-                "<TextInput {spelling}=\"true\" password=\"true\" submit-on-blur=\"true\"/>"
+                "<TextInput read-only=\"{value}\" password=\"true\" submit-on-blur=\"true\"/>"
             ))
             .unwrap();
             let root = output.take_root();
             let input = root.as_any().downcast_ref::<TextInput>().unwrap();
-            assert!(input.is_read_only() && input.is_password());
+            assert_eq!(input.is_read_only(), value);
+            assert!(input.is_password());
+            let mut output = build(&format!("<InputNumber read-only=\"{value}\"/>")).unwrap();
+            let root = output.take_root();
+            let input = root.as_any().downcast_ref::<InputNumber>().unwrap();
+            assert_eq!(input.is_read_only(), value);
         }
-        assert!(build("<TextInput read-only=\"true\" readonly=\"false\"/>").is_err());
-        assert!(build("<InputNumber read-only=\"true\" readonly=\"false\"/>").is_err());
+        assert!(build("<TextInput read-only=\"maybe\"/>").is_err());
+        assert!(build("<InputNumber read-only=\"maybe\"/>").is_err());
         assert!(build("<TextInput password=\"maybe\"/>").is_err());
     }
 
@@ -2831,6 +2830,7 @@ mod author_parameter_tests {
             }
         }
         assert!(build("<Button type=\"fake\"/>").is_err());
+        assert!(build("<Button type=\"default\"/>").is_err());
         assert!(build("<Label text-align=\"justify\"/>").is_err());
         assert!(build("<Label font-weight=\"900\"/>").is_err());
         let mut output = build(r##"<TextInput disabled="true" background="#ff0000" background-disabled="#112233" text-disabled="#445566" font-weight="600"/>"##).unwrap();

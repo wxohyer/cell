@@ -203,7 +203,7 @@ ProjectSession + SceneProjectAdapter / PrefabProjectAdapter
         ↓ 权威文档、Diff、Revision、History、保存
 SceneLoadPlan / SceneResourceSnapshot
         ↓ 授权资源版本、完整投影、payload 就绪度
-ScenePreview 或 SceneExecutionSession
+ScenePreview 或 ApplicationRun 的 RuntimeSceneState
         ↓ 临时变换、动画/Effect 采样、相机与显示选项
 render::StaticSceneRenderer / EffectRenderer / GaussianRenderer
 ```

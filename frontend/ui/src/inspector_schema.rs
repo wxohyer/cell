@@ -688,13 +688,7 @@ fn attribute_fields(
                 values.clear();
                 break;
             }
-            let own = node.attributes.get(definition.key).or_else(|| {
-                if definition.key == "read-only" {
-                    node.attributes.get("readonly")
-                } else {
-                    None
-                }
-            });
+            let own = node.attributes.get(definition.key);
             let css = if supported_styles.iter().any(|key| key == definition.key) {
                 styles
                     .as_ref()

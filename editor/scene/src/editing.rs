@@ -1250,7 +1250,7 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             target: binding,
             value,
         } => {
-            // A no-op is checked on an isolated image; target ownership and v2 remain required.
+            // A no-op is checked on an isolated image; target ownership and the current Scene contract remain required.
             let mut candidate = scene.clone();
             if !crate::material_editing::apply(&mut candidate, &binding, value)
                 .map_err(adapter_error)?

@@ -340,7 +340,7 @@ fn package_roundtrip_animated_pbr_dependencies_preview_undo_save_reopen() {
                             .map(|b| (b.role.clone(), (b.blob, b.len)))
                             .collect::<BTreeMap<_, _>>()
                     };
-                    // This fixture packages unchanged generated resources. Package v2 may
+                    // This fixture packages unchanged generated resources. The current resource package may
                     // reuse an identity only after proving all canonical content/aux roles match.
                     assert_eq!(
                         roles(exact),

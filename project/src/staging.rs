@@ -127,8 +127,8 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             }) || copy.is_some_and(|copy| {
                 // A clean initial document is virtual until its first author edit or save:
                 // there is no committed revision whose bytes should be materialized at
-                // Content/<asset>. Migration may nevertheless persist that document in the
-                // session state so the upgraded schema is visible immediately.
+                // Content/<asset>. A changed clean working copy still needs materializing
+                // when a save or history transition changes its accepted bytes.
                 !copy.dirty
                     && before_state
                         .working_copies

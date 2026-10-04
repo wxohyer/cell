@@ -2,8 +2,10 @@
 
 场景运行使用当前 ProjectSession 已确认的作者快照，包括已确认但尚未保存的修改。
 启动取消未确认的 Inspector / Gizmo Draft，不执行保存，也不复制一套作品历史。
-`SceneExecutionSession` 拥有独立 run_id、逻辑时钟、Animator、特效采样及观察相机；
-`SceneExecutionView` 负责设备资源和绘制；Widget 只转发设备无关控制意图。
+`ApplicationRun` 冻结来源并通过同一个 RunSession 编排准备、运行、暂停与停止；
+`runtime_scene_host` 持有当前 `RuntimeSceneState`、Animator、特效采样与运行相机。
+`SceneExecutionView::encode_source` 只读取运行快照，负责设备资源和绘制，不拥有第二套生命周期；
+Widget 只转发设备无关控制意图。旧独立 Scene Session 与渲染兼容包装已移除。
 
 ## 交互与生命周期
 
@@ -12,8 +14,8 @@
 已提交的项目回执与 GPU 完成回调继续消费。暂停冻结动画和特效时间，观察相机仍可移动；
 终止取消本次读取链并销毁运行视图，恢复原布局、文档、选择、观察相机与焦点。
 
-运行来源改变、项目关闭或访问失效时，旧运行不能继续引用陈旧作者状态。当前组合根在项目回执后
-校验来源身份；项目版本改变采用保守的终止并重新运行策略。资源迟到结果必须匹配 run_id。
+作者来源改变时，当前 RunSession 标记 stale，继续使用已经冻结的授权输入，不替换成后来作者状态。
+项目关闭或访问失效按当前运行门禁退休实例；资源迟到结果必须匹配完整 Run/Owner 身份。
 运行期间不提供作品写操作，GUI 与无窗口控制共用同一执行服务。
 
 ## 显示与资源

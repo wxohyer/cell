@@ -814,12 +814,6 @@ impl Workbench {
         self.title_bar.leading()
     }
 
-    pub fn set_status_accessory(&mut self, accessory: Option<WidgetRef>) {
-        self.bottom_bar.set_right(accessory);
-        self.dirty = true;
-        self.layout_dirty = true;
-    }
-
     pub fn title_bar(&self) -> &WorkbenchTitleBar {
         &self.title_bar
     }

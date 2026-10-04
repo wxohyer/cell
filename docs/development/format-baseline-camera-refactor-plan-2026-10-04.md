@@ -206,7 +206,9 @@ ApplicationRun 安装后备 rig 时显式使用该快照，禁止默认 orbit �
 
 以 ApplicationRun 的 ScenePreview 作为正式应用入口。核对并迁接旧 `SceneRunUi` 的菜单、
 标题栏、暂停/停止、来源失效、资源清理和自动化调用后，删除重复的应用编排状态及不可达分支。
-仍被独立渲染/测试实际使用的纯运行服务不因名字含 compatibility 就删除；它们消费同一 CameraPlan。
+2026-10-04 根据用户进一步清理全部残留的要求，将旧 Scene Session 测试迁接当前
+`RuntimeSceneState` / `SceneRenderSource` / `encode_source` 后移除兼容 facade。
+当前纯运行服务、CameraPlan 及有价值的 GPU、暂停恢复和资源释放回归继续保留。
 
 准备、安装、输入和 Mesh/FX/Gaussian 绘制读取同一个计划及有效相机状态。
 保留现有可见诊断、失败暂停、显式重试、上一完整帧和 GPU 图像退役合同。

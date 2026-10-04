@@ -3,7 +3,7 @@ use crate::layout_document::bypass_attribute;
 use eui::WidgetFactoryRegistry;
 use serde_json::{Value, json};
 fn contract(key: &str, style: bool) -> Value {
-    let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","reset_minimum_schema":3,"operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
+    let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
     let choices = match key {
         "font-weight" => Some(vec!["regular", "semibold"]),
         "text-align" => Some(vec!["left", "center", "right"]),
@@ -19,7 +19,6 @@ fn contract(key: &str, style: bool) -> Value {
             | "disabled"
             | "password"
             | "read-only"
-            | "readonly"
             | "submit-on-blur"
             | "checked"
             | "autoplay"
@@ -83,7 +82,7 @@ fn contract(key: &str, style: bool) -> Value {
 }
 pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value {
     if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG {
-        return json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"minimum_schema":5,"author_fields":[{"field":"name","wire_type":"Text","operation":"ui.property_set"},{"field":"visible","wire_type":"Bool","operation":"ui.property_set"}],"attributes":[],"source_readonly":true,"constructor_operation":"ui.constructor_property_set","source_operation":"ui.resource_instance_rebind","slot_content_operation":"ui.slot_content_attach","reserved_arbitrary_style":"Unsupported"});
+        return json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"author_fields":[{"field":"name","wire_type":"Text","operation":"ui.property_set"},{"field":"visible","wire_type":"Bool","operation":"ui.property_set"}],"attributes":[],"source_readonly":true,"constructor_operation":"ui.constructor_property_set","source_operation":"ui.resource_instance_rebind","slot_content_operation":"ui.slot_content_attach","reserved_arbitrary_style":"Unsupported"});
     }
     let Some(descriptor) = registry.descriptor(tag) else {
         return json!({"role":tag,"supported":false});
@@ -148,6 +147,130 @@ mod author_tests {
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
     use cell_project::{ProjectDomainAdapter, ProjectErrorCode};
     use cell_semantics::{SemanticActionRequest, SemanticValue};
+
+    #[test]
+    fn current_snapshot_exposes_all_author_capabilities_without_schema_gates() {
+        fn assert_no_schema_gate(value: &SemanticValue) {
+            match value {
+                SemanticValue::Text(key) => assert!(
+                    !matches!(key.as_str(), "minimum_schema" | "reset_minimum_schema"),
+                    "current capability still publishes {key}"
+                ),
+                SemanticValue::List(values) => values.iter().for_each(assert_no_schema_gate),
+                SemanticValue::Object(values) => {
+                    for (key, value) in values {
+                        assert!(!matches!(
+                            key.as_str(),
+                            "minimum_schema" | "reset_minimum_schema"
+                        ));
+                        assert_no_schema_gate(value);
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn contains_text(value: &SemanticValue, text: &str) -> bool {
+            match value {
+                SemanticValue::Text(value) => value == text,
+                SemanticValue::List(values) => {
+                    values.iter().any(|value| contains_text(value, text))
+                }
+                SemanticValue::Object(values) => {
+                    values.values().any(|value| contains_text(value, text))
+                }
+                _ => false,
+            }
+        }
+        let adapter = UiProjectAdapter::new();
+        let registry = eui::WidgetFactoryRegistry::default();
+        let project = SystemIdGenerator.generate();
+        let asset = SystemIdGenerator.generate();
+        let mut bytes = adapter.create_layout_document(asset).unwrap();
+        let root = adapter.decode_layout(&bytes).unwrap().root;
+        for tag in crate::layout_document::author_widget_tags(&registry) {
+            let action = SemanticActionRequest {
+                request_id: SystemIdGenerator.generate(),
+                target: crate::project_adapter::widget_ref(asset, root),
+                operation: "ui.widget_create".parse().unwrap(),
+                expected_revision: Some(0),
+                dry_run: false,
+                arguments: [("ui.widget_kind".parse().unwrap(), SemanticValue::Text(tag))].into(),
+            };
+            bytes = adapter
+                .apply_action(asset, &bytes, 0, &action)
+                .unwrap()
+                .bytes;
+        }
+        let mut document = adapter.decode_layout(&bytes).unwrap();
+        let mut instance = UiLayoutNode::new(crate::resource_instance::RESOURCE_INSTANCE_TAG);
+        instance.resource_instance = Some(crate::resource_instance::UiResourceInstance {
+            instance: SystemIdGenerator.generate(),
+            resource: cell_project::ProjectDomainAssetReference {
+                asset: SystemIdGenerator.generate(),
+                expected_kind: Some(db::AssetKind::Custom("ui".into())),
+                pinned_revision: None,
+            },
+            properties: Default::default(),
+        });
+        document
+            .add_node(
+                root,
+                document.nodes[&root].children.len(),
+                instance,
+                eui::OverlaySlot::default().into(),
+                &registry,
+                crate::layout_document::LayoutBudget::default(),
+            )
+            .unwrap();
+        let encoded = adapter.encode_layout(&document).unwrap();
+        let snapshot = adapter
+            .query_snapshot_with_project(project, asset, &encoded, 0)
+            .unwrap();
+        let capability = "ui.allowed_properties".parse().unwrap();
+        let mut covered_tags = std::collections::BTreeSet::new();
+        for node in snapshot
+            .nodes
+            .iter()
+            .filter(|node| node.properties.contains_key(&capability))
+        {
+            let property = &node.properties[&capability];
+            assert!(!property.mutable);
+            assert_no_schema_gate(&property.value);
+            let SemanticValue::Text(tag) = &node.properties[&"ui.tag".parse().unwrap()].value
+            else {
+                panic!("widget tag must remain discoverable");
+            };
+            if tag == "TextInput" {
+                assert!(contains_text(&property.value, "attribute.read-only"));
+                assert!(!contains_text(&property.value, "attribute.readonly"));
+            }
+            if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG {
+                for operation in [
+                    "ui.constructor_property_set",
+                    "ui.resource_instance_rebind",
+                    "ui.slot_content_attach",
+                ] {
+                    assert!(
+                        contains_text(&property.value, operation),
+                        "missing current resource operation {operation}"
+                    );
+                }
+            }
+            covered_tags.insert(tag.clone());
+        }
+        for tag in crate::layout_document::author_widget_tags(&registry) {
+            assert!(
+                covered_tags.contains(&tag),
+                "missing current capability for {tag}"
+            );
+        }
+        assert!(covered_tags.contains(crate::resource_instance::RESOURCE_INSTANCE_TAG));
+        assert_eq!(
+            adapter.encode_layout(&document).unwrap(),
+            encoded,
+            "query changed author bytes"
+        );
+    }
     fn request(
         asset: db::AssetId,
         node: crate::UiNodeId,

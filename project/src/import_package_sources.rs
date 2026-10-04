@@ -8,14 +8,14 @@ pub(super) fn package_sources(
     let Some(project) = graph.package_project else {
         if !graph.package_saved_images.is_empty() {
             return Err(invalid(
-                "version-1 package cannot claim exact historical source images",
+                "exact historical source images require a verified package source project",
             ));
         }
         return Ok(Default::default());
     };
     if graph.package_sources.len() != graph.assets.len() {
         return Err(invalid(
-            "version-2 package requires complete original source identities",
+            "resource package requires complete original source identities",
         ));
     }
     let mut author = Vec::new();

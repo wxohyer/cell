@@ -6,7 +6,6 @@ mod widget_palette;
 use widget_palette::UiWidgetPalette;
 
 use crate::author_preview::{LayoutPreview, PreviewGeneration};
-use crate::author_toolbar::{AuthorToolButton, AuthorToolbar};
 use crate::inspector_schema::{UiInspectorFieldSpec, project_inspector_fields_with_registry};
 use cell_icons::{IconRef, builtin};
 use editor_ui_shared::input_intent as editor_input;
@@ -295,16 +294,8 @@ impl State {
     pub(super) fn author_target_generation(&self) -> u64 {
         self.author_target_generation
     }
-    pub(super) fn toolbar_epoch(&self) -> u64 {
-        self.epoch
-    }
-
     pub(super) fn toolbar_save_enabled(&self) -> bool {
         !self.read_only && !self.busy && self.document.is_some()
-    }
-
-    pub(super) fn toolbar_viewport(&self) -> Vec2 {
-        self.viewport
     }
 
     pub(super) fn toolbar_activate(&mut self, index: usize) {
@@ -1110,78 +1101,6 @@ impl UiAuthorViews {
                 },
             )?;
         }
-        let button_state = self.state.clone();
-        let mut button_descriptor = WidgetDescriptor::custom("UiAuthorTool");
-        button_descriptor.properties = vec!["index".into(), "text".into(), "icon-ref".into()];
-        registry.register_composite_descriptor(button_descriptor, move |_, element, _| {
-            let index = element
-                .attribute("index")
-                .and_then(|value| value.parse::<usize>().ok())
-                .filter(|index| (2..=5).contains(index))
-                .ok_or_else(|| DeclarativeError::Build {
-                    tag: "UiAuthorTool".into(),
-                    message: "local tool index must be 2..5".into(),
-                })?;
-            let label = element
-                .attribute("text")
-                .ok_or_else(|| DeclarativeError::Build {
-                    tag: "UiAuthorTool".into(),
-                    message: "missing text".into(),
-                })?;
-            let icon = element
-                .attribute("icon-ref")
-                .ok_or_else(|| DeclarativeError::Build {
-                    tag: "UiAuthorTool".into(),
-                    message: "missing icon-ref".into(),
-                })?;
-            let icon = IconRef::parse(icon).map_err(|error| DeclarativeError::Build {
-                tag: "UiAuthorTool".into(),
-                message: error.to_string(),
-            })?;
-            Ok(Box::new(AuthorToolButton::new(
-                index,
-                label.into(),
-                icon,
-                button_state.clone(),
-            )))
-        })?;
-        registry.register_layout_descriptor(
-            "UiAuthorTool",
-            eui::WidgetLayoutDescriptor {
-                capability: eui::WidgetLayoutCapability::Slot,
-                ..Default::default()
-            },
-        )?;
-        let toolbar_state = self.state.clone();
-        let mut toolbar_descriptor = WidgetDescriptor::custom("UiAuthorToolbar");
-        toolbar_descriptor.child_policy = eui::WidgetChildPolicy::Multiple;
-        registry.register_composite_descriptor(
-            toolbar_descriptor,
-            move |context, element, _| {
-                if element.children.len() != 4 {
-                    return Err(DeclarativeError::Build {
-                        tag: "UiAuthorToolbar".into(),
-                        message: "expected four local tool buttons".into(),
-                    });
-                }
-                let children = element
-                    .children
-                    .iter()
-                    .map(|child| context.build_widget(child))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(Box::new(AuthorToolbar::new(
-                    children,
-                    toolbar_state.clone(),
-                )))
-            },
-        )?;
-        registry.register_layout_descriptor(
-            "UiAuthorToolbar",
-            eui::WidgetLayoutDescriptor {
-                capability: eui::WidgetLayoutCapability::Slot,
-                ..Default::default()
-            },
-        )?;
         Ok(())
     }
     pub fn apply_font_receipt(&self, receipt: &crate::UiFontReceipt) -> bool {
@@ -2452,28 +2371,24 @@ fn attribute_edits(
         if !crate::inspector_schema::attribute_is_supported(&state.registry, &node.tag, key) {
             return Err("所选控件不共同支持此属性".into());
         }
-        for (property, new_value) in std::iter::once((key, value.map(str::to_owned))).chain(
-            (key == "read-only" && node.attributes.contains_key("readonly"))
-                .then_some(("readonly", None)),
-        ) {
-            LayoutPropertyDelta::prepare(
-                &candidate,
-                target,
-                LayoutProperty::Attribute(property.into()),
-                LayoutPropertyValue::Attribute(new_value.clone()),
-            )
-            .map_err(|error| error.to_string())?
-            .apply(&mut candidate)
-            .map_err(|error| error.to_string())?;
-            edits.push(UiPropertyEdit {
-                node: target,
-                property: format!("attribute.{property}"),
-                value: new_value.map_or(
-                    cell_semantics::SemanticValue::Null,
-                    cell_semantics::SemanticValue::Text,
-                ),
-            });
-        }
+        let new_value = value.map(str::to_owned);
+        LayoutPropertyDelta::prepare(
+            &candidate,
+            target,
+            LayoutProperty::Attribute(key.into()),
+            LayoutPropertyValue::Attribute(new_value.clone()),
+        )
+        .map_err(|error| error.to_string())?
+        .apply(&mut candidate)
+        .map_err(|error| error.to_string())?;
+        edits.push(UiPropertyEdit {
+            node: target,
+            property: format!("attribute.{key}"),
+            value: new_value.map_or(
+                cell_semantics::SemanticValue::Null,
+                cell_semantics::SemanticValue::Text,
+            ),
+        });
     }
     if edits.len() > MAX_PROPERTY_EDITS {
         return Err("本次属性修改超过 256 项预算".into());
@@ -3684,32 +3599,6 @@ mod tests {
         );
     }
 
-    fn toolbar_scene(views: &UiAuthorViews) -> eui::UiScene {
-        let icons = [
-            builtin::editor::SELECT,
-            builtin::editor::PREVIEW,
-            builtin::actions::SAVE,
-            builtin::navigation::ZOOM_OUT,
-            builtin::navigation::ZOOM_IN,
-            builtin::editor::DESKTOP,
-        ];
-        let labels = ["设计", "预览", "保存", "缩小", "放大", "切换画布尺寸"];
-        let children = icons
-            .into_iter()
-            .zip(labels)
-            .enumerate()
-            .skip(2)
-            .map(|(index, (icon, label))| {
-                Box::new(AuthorToolButton::new(
-                    index,
-                    label.into(),
-                    icon,
-                    views.state.clone(),
-                )) as eui::WidgetRef
-            })
-            .collect();
-        eui::UiScene::new(AuthorToolbar::new(children, views.state.clone()))
-    }
     #[test]
     fn ui_basics_managed_delete_never_double_dispatches_canvas_action() {
         let (views, mut scene, node) = canvas_fixture();
@@ -4467,30 +4356,30 @@ mod tests {
     }
 
     #[test]
-    fn compact_local_toolbar_retains_save_zoom_and_viewport_action_indices() {
+    fn titlebar_save_uses_current_revision_and_respects_author_write_access() {
         let (views, _, _) = canvas_fixture();
-        let mut tools = toolbar_scene(&views);
-        let size = Vec2::new(240., 36.);
-        let root = views.state.borrow().document.as_ref().unwrap().root;
+        let original = views.state.borrow().document.clone().unwrap();
+        let root = original.root;
         let revision = views.state.borrow().revision;
-        for (cell, expected_index) in [(0, 2), (1, 3), (2, 4), (3, 5)] {
-            let point = Vec2::new(cell as f32 * 60. + 30., 18.);
-            let zoom_before = views.state.borrow().zoom;
-            let viewport_before = views.state.borrow().viewport;
-            tools.update(size, pointer(point, true, false));
-            match expected_index {
-                2 => assert!(matches!(views.drain_actions().as_slice(),
-                    [UiAuthorAction::Save { root: saved_root, revision: saved_revision }]
-                    if *saved_root == root && *saved_revision == revision)),
-                3 => assert_eq!(views.state.borrow().zoom, zoom_before / 1.25),
-                4 => assert_eq!(views.state.borrow().zoom, zoom_before * 1.25),
-                5 => assert_ne!(views.state.borrow().viewport, viewport_before),
-                _ => unreachable!(),
-            }
-            assert_eq!(views.mode(), UiAuthorMode::Design);
-            tools.update(size, pointer(point, false, true));
-            assert!(views.drain_actions().is_empty());
-        }
+        assert!(views.activate_titlebar_action(UiAuthorToolbarAction::Save));
+        assert!(matches!(views.drain_actions().as_slice(),
+            [UiAuthorAction::Save { root: saved_root, revision: saved_revision }]
+            if *saved_root == root && *saved_revision == revision));
+        views.set_read_only(true);
+        assert!(!views.toolbar_state().save_enabled);
+        assert!(!views.activate_titlebar_action(UiAuthorToolbarAction::Save));
+        views.set_read_only(false);
+        views.set_busy(true);
+        assert!(!views.toolbar_state().save_enabled);
+        assert!(!views.activate_titlebar_action(UiAuthorToolbarAction::Save));
+        views.set_busy(false);
+        assert!(views.toolbar_state().save_enabled);
+        assert!(views.drain_actions().is_empty());
+        assert_eq!(views.state.borrow().revision, revision);
+        assert!(Arc::ptr_eq(
+            &original,
+            views.state.borrow().document.as_ref().unwrap()
+        ));
     }
 
     #[test]
@@ -4663,7 +4552,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_input_attributes_preserve_whitespace_and_canonicalize_legacy_readonly_atomically() {
+    fn typed_input_attributes_preserve_whitespace_and_confirm_current_read_only_without_mutation() {
         let (views, _, node) = canvas_fixture();
         let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
         document.nodes.get_mut(&node).unwrap().tag = "TextInput".into();
@@ -4672,7 +4561,7 @@ mod tests {
             .get_mut(&node)
             .unwrap()
             .attributes
-            .insert("readonly".into(), "true".into());
+            .insert("read-only".into(), "true".into());
         let original = Arc::new(document);
         views.set_document(Some(original.clone()), 10);
         views.set_selection(Some(node));
@@ -4691,10 +4580,21 @@ mod tests {
         else {
             panic!("one batch expected")
         };
-        assert_eq!(edits.len(), 2);
+        assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].property, "attribute.read-only");
-        assert_eq!(edits[1].property, "attribute.readonly");
-        assert_eq!(edits[1].value, cell_semantics::SemanticValue::Null);
+        assert_eq!(
+            edits[0].value,
+            cell_semantics::SemanticValue::Text("false".into())
+        );
+        assert!(
+            views
+                .reset_inspector_attribute(inspector_lease(&views), "attribute.read-only")
+                .unwrap()
+        );
+        assert!(matches!(views.drain_actions().as_slice(),
+            [UiAuthorAction::SetProperties { edits, revision: 10 }]
+            if edits.len() == 1 && edits[0].property == "attribute.read-only"
+                && edits[0].value == cell_semantics::SemanticValue::Null));
         assert!(
             views
                 .submit_inspector_field(

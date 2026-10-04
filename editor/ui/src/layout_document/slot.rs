@@ -1,4 +1,4 @@
-//! Schema-3 serde DTOs. All numeric validation remains owned by EUI.
+//! Current UI baseline Slot serde DTOs. All numeric validation remains owned by EUI.
 
 use eui::layout::{
     Align, AnchorAxis, AnchorSlot, DockSize, Insets, ItemLayout, LayoutError, LayoutLength,

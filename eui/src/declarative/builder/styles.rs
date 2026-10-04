@@ -401,7 +401,7 @@ pub(super) fn button_kind(
 ) -> Result<crate::widgets::ButtonKind, DeclarativeError> {
     match property(element, style, "type").unwrap_or("secondary") {
         "primary" => Ok(crate::widgets::ButtonKind::Primary),
-        "secondary" | "default" => Ok(crate::widgets::ButtonKind::Secondary),
+        "secondary" => Ok(crate::widgets::ButtonKind::Secondary),
         "text" => Ok(crate::widgets::ButtonKind::Text),
         _ => Err(build_error(
             element,

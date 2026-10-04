@@ -136,7 +136,7 @@ pub struct EventParameterSpec {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventDeclaration {
-    /// Epoch12 host provenance and retained main-canvas entry for safe rebinding.
+    /// Host provenance and retained main-canvas entry for safe rebinding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_event: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

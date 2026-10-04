@@ -117,7 +117,7 @@ pub struct ProjectBrowserState {
     pub expanded_source_locations: Vec<ProjectBrowserLocation>,
     pub source_tree_visible: bool,
     pub asset_view_visible: bool,
-    /// User preference; old snapshots use the width supplied by the browser style.
+    /// Optional user preference; None uses the width supplied by the browser style.
     #[serde(default)]
     pub source_width: Option<f32>,
     pub view_mode: ProjectBrowserViewMode,

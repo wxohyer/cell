@@ -100,8 +100,7 @@
 - `kind` 是枚举，使用不带引号的 `digital`、`axis1d`、`axis2d`；
 - Binding 采用内部标签，`type` 必须是字符串，例如 `type: "keyboard"`。
 
-旧配置中的裸标识符 `axis1d`、`axis2d` 仍作为兼容别名接受；新配置应统一使用
-`axis1d`、`axis2d`。不要把 `kind` 写成字符串，例如 `kind: "axis2d"` 不能解析。
+当前配置只使用上述枚举名称，不接受旧 Action 类型别名。不要把 `kind` 写成字符串，例如 `kind: "axis2d"` 不能解析。
 
 ## 顶层与 Context 字段
 

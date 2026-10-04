@@ -605,7 +605,7 @@ impl EditorDocuments {
                         let message = if shared {
                             "此界面使用共享蓝图；在蓝图声明与实例中编辑绑定，或打开共享库当前版本。"
                         } else {
-                            "此界面尚无行为图。请在布局属性中创建事件处理逻辑；旧格式先通过项目菜单显式升级。"
+                            "此界面尚无行为图。请在布局属性中创建事件处理逻辑。"
                         };
                         logic.sync(None, None, message.into());
                     }

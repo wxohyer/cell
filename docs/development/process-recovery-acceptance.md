@@ -10,7 +10,7 @@
 | Head 2 | 14b31ab | 打开 Head 2/Session 2；拒绝作者身份 epoch 3 |
 | Head 3 | 18852e0 | 打开 Head 3/Session 2；拒绝草稿引用屏障和最终 Head 4 |
 
-旧程序使用同一 compatibility_probe 调用真实 DesktopProjectSession::open(Writable)，
+旧程序使用同一历史 compatibility_probe 调用真实 DesktopProjectSession::open(Writable)，
 保留各版本原始生产源码。v1 没有受 Git 管理的 Cargo.lock，因此离线生成锁文件后构建，
 摘要已记录；这不是复现当年的发布二进制。其它两个版本使用其受管锁文件。
 正向对照避免把错误版本的二进制、租约冲突或启动失败误认为格式门禁通过。
@@ -36,9 +36,11 @@ Head 2/3 夹具使用历史元数据真实结构和独立 saved/dirty 字节；U
 
 ## 重跑
 
-分别建立三个独立 checkout，复制 `project/examples/compatibility_probe.rs`；各自使用独立
+本节记录的是当时的历史验收方法，不是当前基线的验收指令。旧兼容探针已退出当前源码；
+需要追溯时，从上述历史源码基线 b06927d 恢复
+`project/examples/compatibility_probe.rs`，再分别建立三个独立 checkout；各自使用独立
 `--target-dir` 构建，保存二进制并校验正向对照。v1 使用 `--offline` 生成其缺失的锁文件，
-另外两个使用 `--locked`。当前 checkout：
+另外两个使用 `--locked`。当时的验收 checkout：
 
 ```bash
 cargo build --locked -p cell_project --example process_recovery_probe

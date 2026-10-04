@@ -520,7 +520,7 @@ fn splitter_escape_restores_width_and_secondary_click_does_not_start_a_drag() {
 }
 
 #[test]
-fn width_snapshot_round_trip_accepts_legacy_and_invalid_preferences() {
+fn current_browser_preferences_round_trip_default_optional_fields_and_reject_invalid_width() {
     let mut browser = ProjectBrowser::new();
     browser.set_model(model()).unwrap();
     let state = ProjectBrowserState {
@@ -531,16 +531,18 @@ fn width_snapshot_round_trip_accepts_legacy_and_invalid_preferences() {
     browser.restore(&serde_json::from_str(&json).unwrap());
     browser.layout(Vec2::new(20.0, 30.0), Vec2::new(840.0, 360.0));
     assert_eq!(browser.source_bounds.width(), 315.0);
-    let mut legacy = serde_json::to_value(&state).unwrap();
-    legacy.as_object_mut().unwrap().remove("source_width");
-    let legacy: ProjectBrowserState = serde_json::from_value(legacy).unwrap();
-    assert_eq!(legacy.source_width, None);
-    browser.restore(&legacy);
+    let mut omitted = serde_json::to_value(&state).unwrap();
+    omitted.as_object_mut().unwrap().remove("source_width");
+    omitted.as_object_mut().unwrap().remove("selected_entries");
+    let omitted: ProjectBrowserState = serde_json::from_value(omitted).unwrap();
+    assert_eq!(omitted.source_width, None);
+    assert!(omitted.selected_entries.is_empty());
+    browser.restore(&omitted);
     browser.layout(Vec2::ZERO, Vec2::new(840.0, 360.0));
     assert_eq!(browser.source_bounds.width(), browser.style.source_width);
     browser.restore(&ProjectBrowserState {
         source_width: Some(f32::NAN),
-        ..legacy
+        ..omitted
     });
     assert_eq!(browser.snapshot().source_width, None);
     browser.layout(Vec2::ZERO, Vec2::new(4.0, 10.0));

@@ -212,7 +212,7 @@ fn animation_descriptors_can_exceed_one_mib_but_other_assets_keep_their_limit() 
     assert_eq!(ResourceImportDraft::decode(&draft_bytes).unwrap(), draft);
     assert_eq!(draft.encode().unwrap(), draft_bytes);
 
-    // The encoded-byte ceiling also counts indentation. Legacy compact inputs remain readable,
+    // The encoded-byte ceiling also counts indentation. Current-baseline compact inputs remain readable,
     // while a larger pretty document must fail before publication rather than exceed its budget.
     let mut larger = document.clone();
     let AssetData::Animation(animation) = &mut larger.data else {

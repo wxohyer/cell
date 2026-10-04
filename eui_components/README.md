@@ -40,14 +40,14 @@
   存储；面包屑按稳定 source/entry key 输出导航，路径祖先计算与历史仍归 Browser；Tiles/List 按可见范围绘制，Tile 尺寸由样式配置，没有搜索或运行时缩放。
   重命名直接替换发起操作的树行、列表行或缩略图名称，Enter 提交、Escape/失焦取消；输入框跟随滚动，离开可见名称区域时取消。
   长名称单行省略显示，编辑保留全文。两栏之间的 6 px 分隔区可拖动，空间充足时 Source Tree 最小 120 px、Asset View 最小 160 px；到边界停止。
-  拖动释放后保存宽度到浏览器视图状态，Escape/取消恢复原宽度；旧快照继续使用样式默认宽度。
+  拖动释放后保存宽度到浏览器视图状态，Escape/取消恢复原宽度；当前可选宽度未指定时使用样式默认宽度。
   Tiles/List 的 Image 与 Texture 条目支持宿主提供的共享 RGBA 缩略图，等比例显示、透明棋盘格与视口裁剪；
   未加载或失效时保留类型图标。`visible_asset_entries` 仅返回 Asset View 可见范围和一行预取条目，
   隐藏时为空；宿主用 `set_image_thumbnail` 安装图片，并用 `retain_image_thumbnails` 同步当前缓存快照、
   清理过期 Arc。读取授权、项目/资源/版本身份及缓存预算由宿主负责，组件不读取项目字节。
   右键“创建”子菜单提供蓝图、UI、场景和预构建的纯语义请求；目录作为创建目标，资源使用其父目录，
   Asset View 空白处使用当前目录。只读来源禁用创建，执行前重新验证来源与目录；资源正文由宿主的正式项目命令创建。
-- `ProjectExplorer`：现有 v1 项目树组件，作为 Project Browser 的迁移与兼容基础；它不能在应用中
+- `ProjectExplorer`：独立项目树组件，与 Project Browser 共用项目展示模型；它不能在应用中
   与 Project Browser 并列成为第二份项目状态所有者；
   宿主可配置有界外部投放区域与允许资源 key，释放时重新命中并输出 `DropOnTarget`；
   坐标为 Scene 全局逻辑像素，实际写入仍由应用重新验证和执行。模型刷新清除外部区域配置。
@@ -272,7 +272,7 @@ center 控件，由该控件实现省略或溢出呈现；TitleBar 不换行。�
 macOS 菜单使用系统全局菜单栏，应用只移除 TitleBar `LeadingSlot` 中的菜单；Center、Trailing 和
 三个系统布局按钮保持与其它平台一致；左侧按钮位于原生窗口按钮之后。
 Windows、Linux 和 Web 将同一命令菜单放进 Leading Slot。
-旧 `TitleBarMenu`、`CommandCenter` 和 `set_status_accessory` API 作为兼容适配层保留。
+声明式标题内容使用 `TitleBar` 的 `LeadingSlot` / `CenterSlot` / `TrailingSlot`；状态附加内容使用 `BottomBar` 的 `RightSlot`。
 
 标题栏左侧的按钮控制 Primary Side Bar；macOS 上与系统红黄绿按钮保持相同的中心间距，
 其它平台与默认 48px Activity Bar 水平居中。右侧两个按钮依次控制 Panel 和
@@ -387,7 +387,7 @@ log.append(LogEntry::new(3, LogKind::Info, "incremental row"));
 
 `LogView` 内部组合正式的 EUI `ScrollView` 与私有固定行高 `LogBody`。过滤结果、规范化搜索
 文本、序号标签和稳定 sequence 索引只在数据变化时更新；绘制阶段根据 Renderer 当前裁剪
-直接计算可见范围，不再扫描全部日志。`set_rows` 保留兼容，实时输出优先使用 `append`、
+直接计算可见范围，不再扫描全部日志。`set_rows` 替换完整行集，实时输出使用 `append`、
 `extend`、`upsert`、`truncate` 和 `clear`。
 
 默认启用智能追尾：用户仍在底部时，新日志自动保持到底部；用户向上滚动后不会抢回视口。
@@ -432,8 +432,12 @@ Inspector 的 `AlignmentStripWidget` 使用虚线参考线与条形矢量图标�
 缺失分组按快照创建，已有 TabPage 和内容 Widget 原地移动，保留 ID 与未提交编辑状态。
 所有失败发生在移动内容之前，原布局不变。空快照可用于没有 View 的宿主。
 
-旧 `restore` 是同一实现的 bool 适配器。分割比例必须为有限的 0.1—0.9，恢复不会
-静默修正非法值；展开前布局同样验证。已有分组容器尽量复用，已删除分组会获得新的容器 ID。
+视图快照中的固定/预览/分割项与最大化/展开偏好是当前合法可选字段；未指定时为空。
+Project Browser 的多选项与栏宽偏好同样可省略，默认无多选和使用样式栏宽；
+这些 DTO 默认值不接纳旧格式头，持久化仍由宿主当前基线信封约束。
+
+分割比例必须为有限的 0.1—0.9，恢复不会静默修正非法值；展开前布局同样验证。
+已有分组容器尽量复用，已删除分组会获得新的容器 ID。
 
 `LogView::apply_style_patch(LogViewStylePatch)` 只覆盖指定字段，未覆盖的颜色继续跟随主题。
 声明式 LogView 的尺寸属性使用同一字段覆盖路径；`style_mut` 仍表示显式接管完整样式。

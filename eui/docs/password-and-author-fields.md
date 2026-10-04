@@ -20,8 +20,8 @@ EUI 的参数是作者文档的渲染投影。作者修改仍由领域 Adapter �
 | --- | --- | --- |
 | TextInput | `text`、`placeholder`、`error` | 文本 |
 | TextInput | `disabled`、`password`、`submit-on-blur` | `true` / `false` |
-| TextInput / InputNumber | `read-only`，兼容 `readonly` | `true` / `false`；两者冲突拒绝构建 |
-| Button | `type` | `primary` / `secondary` / `text`；默认 `secondary`，兼容 `default` |
+| TextInput / InputNumber | `read-only` | `true` / `false` |
+| Button | `type` | `primary` / `secondary` / `text`；默认 `secondary` |
 | Button | `enabled` | `true` / `false` |
 
 这些功能参数从 XML 属性读取，不能宣称任意 CSS 声明或绑定会同步改变功能状态。
@@ -64,7 +64,7 @@ TextInput 增加可配置状态样式：`background-disabled`、`background-read
 ## 验证范围
 
 新增回归覆盖 Unicode grapheme 删除与索引映射、IME 与敏感 Action、复制剪切保护、
-遮罩几何、语义与 Debug、只读别名冲突、类型及字重枚举、真实对齐、主题切换、覆盖
+遮罩几何、语义与 Debug、当前只读参数、类型及字重枚举、真实对齐、主题切换、覆盖
 移除以及数值校验。实际 Native IME、辅助桥和 Web 输入仍须在各平台运行验收。
 
 ## 宿主静默赋值与编辑退休

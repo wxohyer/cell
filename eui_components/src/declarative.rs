@@ -801,8 +801,6 @@ pub fn register_declarative_factories(
     workbench_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
     registry.register_composite_descriptor(workbench_descriptor, |context, element, style| {
         let mut activity = None;
-        let mut title_bar_menu = None;
-        let mut command_center = None;
         let mut title_bar = None;
         let mut bottom_bar = None;
         let mut primary = None;
@@ -896,8 +894,6 @@ pub fn register_declarative_factories(
             }
             let target = match child.tag.as_str() {
                 "ActivityBarSlot" => &mut activity,
-                "TitleBarMenu" => &mut title_bar_menu,
-                "CommandCenter" => &mut command_center,
                 "PrimarySideBar" => &mut primary,
                 "EditorArea" => &mut editor,
                 "SecondarySideBar" => &mut secondary,
@@ -906,7 +902,7 @@ pub fn register_declarative_factories(
                     return Err(build_error(
                         child,
                         format!(
-                            "Workbench child must be TitleBar, BottomBar, ActivityBarSlot, TitleBarMenu, CommandCenter, PrimarySideBar, EditorArea, SecondarySideBar, or PanelRegion; got '{other}'"
+                            "Workbench child must be TitleBar, BottomBar, ActivityBarSlot, PrimarySideBar, EditorArea, SecondarySideBar, or PanelRegion; got '{other}'"
                         ),
                     ));
                 }
@@ -939,12 +935,6 @@ pub fn register_declarative_factories(
         }
         if let Some(bottom_bar) = bottom_bar {
             workbench.set_bottom_bar(bottom_bar);
-        }
-        if title_bar_menu.is_some() {
-            workbench.set_title_bar_menu(title_bar_menu);
-        }
-        if command_center.is_some() {
-            workbench.set_command_center(command_center);
         }
         workbench.apply_style_patch(workbench_patch(element, style)?);
         let mut state = WorkbenchLayoutState::default();
@@ -2157,6 +2147,26 @@ mod tests {
         assert!(workbench.bottom_bar().right().is_some());
         assert!(output.id("title-menu").is_some());
         assert!(output.id("status-right").is_some());
+    }
+
+    #[test]
+    fn workbench_rejects_children_outside_current_slot_contract() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        for slot in ["TitleBarMenu", "CommandCenter", "UnknownSlot"] {
+            let document =
+                UiDocument::parse(&format!("<Workbench><{slot}><Label/></{slot}></Workbench>"))
+                    .unwrap();
+            let error = document
+                .build(&StyleSheet::default(), &registry)
+                .err()
+                .unwrap();
+            assert!(
+                error
+                    .to_string()
+                    .contains("Workbench child must be TitleBar")
+            );
+        }
     }
 
     #[test]

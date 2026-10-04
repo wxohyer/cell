@@ -921,7 +921,7 @@ fn builds_drawer_with_content_placement_and_style() {
 #[test]
 fn builds_text_input_state_attributes() {
     let mut output =
-        build(r#"<TextInput id="name" text="Cell" readonly="true" error="名称已存在"/>"#);
+        build(r#"<TextInput id="name" text="Cell" read-only="true" error="名称已存在"/>"#);
     let root = output.take_root();
     let input = root
         .as_any()

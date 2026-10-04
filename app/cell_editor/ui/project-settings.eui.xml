@@ -63,9 +63,9 @@
           </AnchorPanel></SizeBox>
           <Label class="ps-section" text="项目信息"/>
           <Label class="ps-field-label" text="项目位置"/>
-          <TextInput id="settings-location" class="ps-readonly" readonly="true"/>
+          <TextInput id="settings-location" class="ps-readonly" read-only="true"/>
           <Label class="ps-field-label" text="项目标识"/>
-          <TextInput id="settings-project-id" class="ps-readonly" readonly="true"/>
+          <TextInput id="settings-project-id" class="ps-readonly" read-only="true"/>
           <Label class="ps-caption" text="项目标识用于资源引用，创建后保持不变。"/>
         </VBox></Tab>
         <Tab key="entry" title="项目入口"><VBox class="ps-form" padding="22 10" spacing="14">

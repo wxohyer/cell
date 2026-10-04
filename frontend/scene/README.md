@@ -128,18 +128,16 @@ displayed ticks with the draft, and rejects late actions from removed controls.
 
 ## Read-only application runtime rendering
 
-`SceneExecutionSession` is a compatibility facade over one
-`scene_view::runtime_overrides::RuntimeSceneState`: animation phases, the Scene clock,
-Effect frames and the complete runtime projection are not duplicated. Resource reads
-retain their existing cancellation lifetime; Stop does not cancel author commands.
-The state samples CPU simulation once; the renderer never advances it.
+`ApplicationRun` owns preparation, cancellation and Run/Owner lifetime.
+`scene_view::runtime_overrides::RuntimeSceneState` owns animation phases, the Scene clock,
+Effect frames and the runtime projection. The state samples CPU simulation once;
+the renderer never advances it and Stop does not cancel author commands.
 
 `SceneRenderSource::render_snapshot` supplies the immutable projection, Effect inputs,
 logical TimeSample, a runtime sample epoch, the primary frozen resource snapshot and
-additional frozen resource layers. `RuntimeSceneRenderSource` adapts a borrowed state
-without owning another evaluator. The opaque `SceneRunId` is a transient rendering token;
+additional frozen resource layers. The opaque `SceneRunId` is a transient rendering token;
 the application associates it with the real Run/Owner/generation. The free Orbit
-observer remains view state. All schema versions share `RunCameraPlan`: valid author main
+observer remains view state. The current baseline uses `RunCameraPlan`: valid author main
 Camera wins; absent main Camera requires an explicit frozen `EditorViewSnapshot`, even if
 ordinary Camera components exist. An invalid explicit main reference remains an error.
 Scene preview checks eligibility before freezing and again before installing the runtime body.
@@ -147,12 +145,12 @@ The initial author check follows entity/ancestor activity even while a render ca
 runtime rendering follows the current projection's activity overrides. The fallback keeps the
 last displayed editor pose, roll, projection optics and clip range; initialization never fits it.
 `SceneExecutionView::set_camera_plan` installs the plan before `encode_source`; Stop separately
-clears the plan. The retained `encode(session)` entry treats its explicit start observer as a
-headless seed. A source without a plan cannot fall back to an accidental default observer.
+clears the plan. A source without a plan cannot fall back to an accidental default observer.
 Draw failures retain the first diagnostic on the runtime surface and in
 output, pause the run, and wait for explicit resume instead of retrying every frame.
 `SceneExecutionView::encode_source` reuses the original static, Effect and Gaussian renderer
-within the Host's shared GPU frame budget. Existing `encode(session)` callers remain supported.
+within the Host's shared GPU frame budget. There is no separate Scene execution session or
+automatically inferred camera plan at the rendering boundary.
 
 The runtime sample epoch includes Transform/Active/Animator changes even while paused.
 Camera/redraw and resource residency updates do not reset animation or FX clocks.
@@ -186,13 +184,11 @@ Transform retains its required group and has no removal operation. Read-only ins
 values visible and disables author actions. Current materials have one direct binding path;
 there is no format-upgrade tab or compatibility state.
 
-The retained `SceneExecutionView::encode(session)` service distinguishes its automatically
-selected camera plan from an explicitly installed Host plan. Automatic selection is bound to
-the exact `SceneRunId`, so reusing one view across authored-camera and editor-fallback Runs
-selects the new source correctly. Device/target `clear()` retains the current frozen seed;
-`clear_camera_plan()` retires both plan and owner. Resize or redraw within one Run does not
-capture a new initial view. This lifecycle is covered with repeated real execution-session
-start/stop and current projection pose resolution; GPU rendering is a separate gate.
+The Host explicitly installs one `RunCameraPlan` for each Run. Reusing a renderer across
+Runs requires installing the new plan; rendering never chooses another camera or captures
+an editor view. Device/target `clear()` retains the frozen plan, while `clear_camera_plan()`
+retires it at Stop. Tests exercise authored/fallback plan replacement, reset and resize,
+with separate GPU pixel and resource-lifetime gates.
 
 
 Scene 参数编辑消费通用控件的 `EditStarted/EditConfirmed/EditCancelled`，绑定完整来源、

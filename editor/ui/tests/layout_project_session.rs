@@ -685,7 +685,7 @@ fn current_edit_undo_redo_save_and_reopen_share_project_history() {
         assert_eq!(f.session.state().working_copies[&f.asset].bytes, edited);
         f.execute(ProjectCommand::CommitWorkingCopy {
             asset: f.asset,
-            message: "schema3".into(),
+            message: "current UI baseline".into(),
         })
         .await;
         let mut reopened = ProjectResourceSession::open(

@@ -32,7 +32,7 @@ Image、Audio、Font、Binary 和 `gaussian-splat` 是明确的原始字节资�
 
 ## 传输格式与限制
 
-传输容器仍是单个 gzip 流：8 字节 `CELLPAK1`、8 字节小端 JSON manifest 长度、manifest、按
+传输容器仍是单个 gzip 流：8 字节 `CELLPKB1`、8 字节小端 JSON manifest 长度、manifest、按
 manifest 顺序排列的原始对象字节。manifest 包含版本、来源资产/版本身份、路径、类型、
 正文、依赖及对象摘要/长度；对象使用 SHA-256，JSON 拒绝未知字段。压缩包不能包含额外
 gzip 成员或尾随字节。路径使用 `AssetPath` 校验，从不作为宿主磁盘解压路径。

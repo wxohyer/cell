@@ -3,6 +3,8 @@
 日期：2026-09-28。状态：**UI／Blueprint 分组与倍率、全屏追加实现完成；自动回归和GPU渲染通过，待用户实际窗口验收**。
 本次追加基线：`014784ab`；首期实现基线：`44b34de9`，工作区 `/Volumes/App/worktrees/2030/Cell`。
 最初规划核对基线为 `08fae7fa`；本次按当前 frontend / editor 所有权重新映射代码。
+2026-10-04 当前入口更新：正式运行统一由 `ApplicationRun` 管理；旧独立 Scene Session 与
+UI 局部工具栏工厂已移除，下面的当前行为和所有权表以这些入口为准。原阶段验收记录保留。
 
 采用[视觉方向 1：文档身份与主操作并列](../../design/products/cell-editor-family/screens/titlebar-editor-toolbar-v1.md)。
 Blueprint、UI、Scene 的主操作进入 Workbench TitleBar 中槽，文档身份与动作在同一行。
@@ -54,9 +56,9 @@ fit图标核对来源：[MasterGo图标页](https://mastergo.com/file/2039456598
 | 无活动编辑器 | 隐藏领域动作，保留 Workbench 的既有空中槽呈现 | — |
 
 UI／Blueprint 保存及撤销／重做已移入标题栏，沿用原 Project 历史和发布入口。Scene 局部作者工具保持原归属。
-导入、格式迁移和特效绑定仍由已有领域入口处理。
+导入和特效绑定仍由已有领域 Command 入口处理；当前基线不提供旧格式迁移。
 
-Scene 有两套独立生命周期：正式运行由 `SceneExecutionSession` 管理，进入运行覆盖视图；
+Scene 有两套独立生命周期：正式运行由 `ApplicationRun` 管理，进入运行覆盖视图；
 动画预演是作者视口的片段、时间、倍速、循环与逐帧状态。局部动画按钮使用“预演／暂停预演／停止预演”
 措辞，与中槽的“运行／暂停／终止”区别。Blueprint 执行、UI 预览各自沿用原生命周期。
 
@@ -120,8 +122,8 @@ SceneRun owner
 - 鼠标释放、键盘激活与可访问性激活复用 EUI Button；点击后沿用原领域 handler。
   不以裸 command 字符串猜测新的 `active_document`。
 
-`SceneExecutionSession` 在 Preparing、Running、Paused 期间保持原 source identity。
-中槽优先呈现这套会话，暂停／终止始终对应原场景；停止后沿用原 `scene_run` 恢复逻辑回到作者上下文。
+`ApplicationRun` 在准备、运行、暂停期间保持冻结的原 source identity。
+中槽优先呈现这套会话，暂停／终止始终对应原运行；停止后清理运行覆盖并回到作者上下文。
 正式运行按钮从原 trailing 槽移入 center，移除重复控制。
 
 ## 4. 能力门禁与属性编辑
@@ -159,8 +161,8 @@ UI保存经原`UiAuthorAction::Save`，Blueprint保存／历史经原领域命�
 | 当前模型投影与派发时复核 | [ui/titlebar.rs](../../app/cell_editor/src/ui/titlebar.rs)：`editor_titlebar_model`、`sync_editor_titlebar`、`handle_editor_titlebar_action` |
 | 页签／分屏目标与UI状态句柄 | [editor_documents.rs](../../app/cell_editor/src/editor_documents.rs)：`active_titlebar_document`、`active_ui_views` |
 | Blueprint局部布局和既有命令 | [frontend/blueprint](../../frontend/blueprint/README.md)、[ui/blueprint.rs](../../app/cell_editor/src/ui/blueprint.rs) |
-| UI设计／预览状态与局部工具 | [author_view.rs](../../frontend/ui/src/author_view.rs)、[author_toolbar.rs](../../frontend/ui/src/author_toolbar.rs)、[document.eui.xml](../../frontend/ui/ui/document.eui.xml) |
-| Scene正式运行生命周期、覆盖与恢复 | [runtime_scene_host.rs](../../app/cell_editor/src/runtime_scene_host.rs)、[scene_execution](../../frontend/scene/src/scene_execution.rs) |
+| UI设计／预览状态与TitleBar动作 | [author_view.rs](../../frontend/ui/src/author_view.rs)、[document.eui.xml](../../frontend/ui/ui/document.eui.xml) |
+| Scene正式运行生命周期、覆盖与恢复 | [application_run.rs](../../app/cell_editor/src/application_run.rs)、[runtime_scene_host.rs](../../app/cell_editor/src/runtime_scene_host.rs)、[只读渲染来源](../../frontend/scene/src/scene_execution.rs) |
 | Scene局部作者工具与动画预演 | [frontend/scene](../../frontend/scene/README.md) |
 | 输入焦点与作品目标规则 | [ui/basic_edit.rs](../../app/cell_editor/src/ui/basic_edit.rs)：`author_target` |
 | 领域模型、规则、Adapter | [editor/blueprint](../../editor/blueprint/README.md)、[editor/ui](../../editor/ui/README.md)、[editor/scene](../../editor/scene/README.md) |

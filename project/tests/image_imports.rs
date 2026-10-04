@@ -102,21 +102,21 @@ fn applied(result: &ProjectCommandResult) {
 }
 
 #[test]
-fn source_formats_share_one_import_history_and_reopen_without_reclassifying_old_assets() {
+fn source_formats_share_one_import_history_and_reopen_preserves_explicit_asset_kinds() {
     pollster::block_on(async {
         let mut fixture = Fixture::new().await;
-        // Existing catalogs retain their authored kind, including legacy TGA Texture records.
+        // Explicitly created Texture resources retain their authored kind during source import.
         let result = fixture
             .execute(ProjectCommand::CreateAsset {
                 parent: ProjectEntryRef::Project {
                     id: fixture.project,
                 },
-                name: "legacy.tga".into(),
+                name: "explicit-texture.tga".into(),
                 kind: AssetKind::Texture,
             })
             .await;
         applied(&result);
-        let legacy = fixture
+        let explicit_texture = fixture
             .session
             .state()
             .catalog
@@ -172,7 +172,7 @@ fn source_formats_share_one_import_history_and_reopen_without_reclassifying_old_
         applied(&fixture.execute(ProjectCommand::Undo).await);
         assert_eq!(fixture.session.state().catalog.assets.len(), 1);
         assert_eq!(
-            fixture.session.state().catalog.assets[&legacy].kind,
+            fixture.session.state().catalog.assets[&explicit_texture].kind,
             AssetKind::Texture
         );
         applied(&fixture.execute(ProjectCommand::Redo).await);
@@ -202,7 +202,7 @@ fn source_formats_share_one_import_history_and_reopen_without_reclassifying_old_
         assert_eq!(reopened.state(), &expected);
         assert_eq!(reopened.revision(), expected_revision);
         assert_eq!(
-            reopened.state().catalog.assets[&legacy].kind,
+            reopened.state().catalog.assets[&explicit_texture].kind,
             AssetKind::Texture
         );
         for (name, asset, revision) in identities {

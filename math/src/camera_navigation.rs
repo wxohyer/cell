@@ -206,12 +206,7 @@ impl NavigationState {
                     config.inertia && (nonzero(&self.angular_velocity) || nonzero(&self.velocity))
                 }
             }
-            NavigationMode::Planar => {
-                (config.speed > 0.
-                    && (self.axis[0].abs() > threshold || self.axis[2].abs() > threshold))
-                    || nonzero(&self.velocity)
-            }
-            NavigationMode::Fly => {
+            NavigationMode::Planar | NavigationMode::Fly => {
                 (config.speed > 0. && nonzero(&self.axis)) || nonzero(&self.velocity)
             }
         }
@@ -448,11 +443,7 @@ impl NavigationState {
             } else {
                 self.pose.right
             };
-            let axis = if c.mode == NavigationMode::Planar {
-                [self.axis[0], 0., self.axis[2]]
-            } else {
-                self.axis
-            };
+            let axis = self.axis;
             let raw = add(
                 add(mul(right, axis[0]), mul(up, axis[1])),
                 mul(forward, axis[2]),
@@ -662,6 +653,155 @@ mod tests {
         assert!(a.pose.eye[1].abs() < 1e-12 && b.pose.eye[1].abs() < 1e-12);
         assert!((dot(a.pose.eye, a.pose.eye).sqrt() - 0.5).abs() < 1e-12);
         assert!((dot(b.pose.eye, b.pose.eye).sqrt() - 0.5).abs() < 1e-12);
+    }
+    #[test]
+    fn planar_vertical_motion_uses_world_up_and_preserves_rotated_pose() {
+        for world_up in [[0., 1., 0.], [2., -3., 4.]] {
+            let up = normalize(world_up).unwrap();
+            let mut c = cfg(NavigationMode::Planar);
+            c.world_up = world_up;
+            for sign in [-1., 1.] {
+                let mut s = state(
+                    crate::core::quaternion_from_euler_xyz_f64([0.7, -0.3, 0.8]).unwrap(),
+                    None,
+                );
+                let before = s.pose;
+                s.step(
+                    c,
+                    Some(NavigationIntent::Move {
+                        axis: [0., sign, 0.],
+                        boost: false,
+                    }),
+                    0.,
+                )
+                .unwrap();
+                assert!(s.needs_step(c, NAVIGATION_IDLE_EPSILON));
+                s.step(c, None, 0.1).unwrap();
+                let expected = add(before.eye, mul(up, sign * 0.5));
+                for (actual, expected) in s.pose.eye.iter().zip(expected) {
+                    assert!((actual - expected).abs() < 1e-12);
+                }
+                assert_eq!(s.pose.right, before.right);
+                assert_eq!(s.pose.up, before.up);
+                assert_eq!(s.pose.forward, before.forward);
+            }
+        }
+    }
+    #[test]
+    fn planar_three_axis_diagonal_is_normalized_and_horizontal_stays_in_plane() {
+        let mut c = cfg(NavigationMode::Planar);
+        c.world_up = [2., -3., 4.];
+        let up = normalize(c.world_up).unwrap();
+        let initial = state(
+            crate::core::quaternion_from_euler_xyz_f64([0.7, -0.3, 0.8]).unwrap(),
+            None,
+        );
+        let forward = normalize(add(
+            initial.pose.forward,
+            mul(up, -dot(initial.pose.forward, up)),
+        ))
+        .unwrap();
+        let right = normalize(cross(forward, up)).unwrap();
+        for axis in [[0., 0., 1.], [1., 0., 1.], [0., 1., 0.], [1., 1., 1.]] {
+            let mut s = initial.clone();
+            s.step(c, Some(NavigationIntent::Move { axis, boost: false }), 0.1)
+                .unwrap();
+            let shift = add(s.pose.eye, mul(initial.pose.eye, -1.));
+            assert!((dot(shift, shift).sqrt() - 0.5).abs() < 1e-12);
+            let expected_direction = normalize(add(
+                add(mul(right, axis[0]), mul(up, axis[1])),
+                mul(forward, axis[2]),
+            ))
+            .unwrap();
+            for (actual, expected) in shift.iter().zip(mul(expected_direction, 0.5)) {
+                assert!((actual - expected).abs() < 1e-12);
+            }
+            if axis[1] == 0. {
+                assert!(dot(shift, up).abs() < 1e-12);
+            }
+        }
+    }
+    #[test]
+    fn planar_vertical_release_smoothing_and_cancel_are_frame_rate_consistent() {
+        let mut c = cfg(NavigationMode::Planar);
+        c.world_up = [2., -3., 4.];
+        c.smoothing = 0.12;
+        let run = |hz: usize| {
+            let mut s = state([0., 0., 0., 1.], None);
+            s.step(
+                c,
+                Some(NavigationIntent::Move {
+                    axis: [0., 1., 0.],
+                    boost: false,
+                }),
+                0.,
+            )
+            .unwrap();
+            assert!(s.needs_step(c, NAVIGATION_IDLE_EPSILON));
+            for _ in 0..hz {
+                s.step(c, None, 1. / hz as f64).unwrap();
+            }
+            s.step(
+                c,
+                Some(NavigationIntent::Move {
+                    axis: [0.; 3],
+                    boost: false,
+                }),
+                0.,
+            )
+            .unwrap();
+            let released = s.pose;
+            assert!(s.needs_step(c, NAVIGATION_IDLE_EPSILON));
+            for _ in 0..hz {
+                s.step(c, None, 1. / hz as f64).unwrap();
+            }
+            assert!(dot(add(s.pose.eye, mul(released.eye, -1.)), c.world_up) > 0.);
+            s.step(c, Some(NavigationIntent::Cancel), 0.).unwrap();
+            let stopped = s.pose;
+            assert!(!s.needs_step(c, NAVIGATION_IDLE_EPSILON));
+            s.step(c, None, 0.1).unwrap();
+            assert_eq!(s.pose, stopped);
+            s
+        };
+        let a = run(30);
+        let b = run(60);
+        for (a, b) in a.pose.eye.iter().zip(b.pose.eye) {
+            assert!((a - b).abs() < 1e-10, "{a} != {b}");
+        }
+    }
+    #[test]
+    fn fly_vertical_motion_follows_local_up_and_orbit_ignores_movement() {
+        let initial = state(
+            crate::core::quaternion_from_euler_xyz_f64([0.7, -0.3, 0.8]).unwrap(),
+            None,
+        );
+        assert!(dot(initial.pose.up, [0., 1., 0.]).abs() < 0.9);
+        for mode in [NavigationMode::Fly, NavigationMode::Orbit] {
+            let c = cfg(mode);
+            let mut s = initial.clone();
+            s.step(
+                c,
+                Some(NavigationIntent::Move {
+                    axis: [0., 1., 0.],
+                    boost: false,
+                }),
+                0.,
+            )
+            .unwrap();
+            assert_eq!(
+                s.needs_step(c, NAVIGATION_IDLE_EPSILON),
+                mode == NavigationMode::Fly
+            );
+            s.step(c, None, 0.1).unwrap();
+            let expected = if mode == NavigationMode::Fly {
+                add(initial.pose.eye, mul(initial.pose.up, 0.5))
+            } else {
+                initial.pose.eye
+            };
+            for (actual, expected) in s.pose.eye.iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-12);
+            }
+        }
     }
     #[test]
     fn bounded_time_cancel_and_orthographic_zoom_do_not_dolly() {

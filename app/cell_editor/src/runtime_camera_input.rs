@@ -98,8 +98,8 @@ impl CameraInputAdapter {
                     "s" => 1,
                     "a" => 2,
                     "d" => 3,
-                    "q" if mode == CameraControllerKind::Fly => 4,
-                    "e" if mode == CameraControllerKind::Fly => 5,
+                    "q" => 4,
+                    "e" => 5,
                     _ => return (false, vec![]),
                 };
                 if modifiers.command || modifiers.control || modifiers.alt {
@@ -169,11 +169,70 @@ impl CameraInputAdapter {
 mod tests {
     use super::*;
     fn key(pressed: bool, repeat: bool) -> UiEventKind {
+        character("w", pressed, repeat)
+    }
+    fn character(value: &str, pressed: bool, repeat: bool) -> UiEventKind {
         UiEventKind::KeyState {
-            key: UiInputKey::Character("w".into()),
+            key: UiInputKey::Character(value.into()),
             pressed,
             repeat,
             modifiers: UiModifiers::default(),
+        }
+    }
+    #[test]
+    fn vertical_keys_move_planar_and_fly_release_and_cancel_without_restarting() {
+        let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.));
+        for mode in [CameraControllerKind::PlanarMove, CameraControllerKind::Fly] {
+            let mut adapter = CameraInputAdapter::default();
+            for (value, sign) in [("q", -1.), ("E", 1.)] {
+                assert_eq!(
+                    adapter.event(&character(value, true, false), mode, bounds, false, false),
+                    (false, vec![])
+                );
+                assert_eq!(
+                    adapter.event(&character(value, true, false), mode, bounds, true, false),
+                    (
+                        true,
+                        vec![NavigationIntent::Move {
+                            axis: [0., sign, 0.],
+                            boost: false
+                        }]
+                    )
+                );
+                assert_eq!(
+                    adapter.event(&character(value, false, false), mode, bounds, true, false),
+                    (
+                        true,
+                        vec![NavigationIntent::Move {
+                            axis: [0.; 3],
+                            boost: false
+                        }]
+                    )
+                );
+                adapter.event(&character(value, true, false), mode, bounds, true, false);
+                assert_eq!(
+                    adapter.event(&character(value, true, true), mode, bounds, true, true),
+                    (false, vec![NavigationIntent::Cancel])
+                );
+                assert_eq!(
+                    adapter.event(&character(value, true, true), mode, bounds, true, false),
+                    (true, vec![])
+                );
+                adapter.clear();
+            }
+        }
+        let mut adapter = CameraInputAdapter::default();
+        for value in ["q", "e"] {
+            assert_eq!(
+                adapter.event(
+                    &character(value, true, false),
+                    CameraControllerKind::Orbit,
+                    bounds,
+                    true,
+                    false
+                ),
+                (false, vec![])
+            );
         }
     }
     #[test]

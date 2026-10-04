@@ -88,6 +88,8 @@ Curve 包含贝塞尔曲线／圆和 NURBS 曲线／圆；光源包含 Point、S
 Inspector 编辑投影、视角／正交高度、裁剪面、主相机及控制器配置，并提供控制器添加、
 替换和移除。替换生成新组件 ID；删除 Camera 在同一次事务中清除控制器和主相机引用。
 控制器配置保存到作品，运行位置、速度、按键和惯性只保留在运行副本。
+运行视口聚焦时，PlanarMove 与 Fly 使用 WASD 移动、Q 下降、E 上升和 Shift 加速。
+PlanarMove 沿 world_up 升降，Fly 沿相机局部 up 升降；Orbit 使用拖动、Shift+右键和滚轮。
 
 属性编辑按 Begin/Update/Confirm/Cancel 推进。输入和拖动只更新临时 Draft，确认后一次
 Project Command；取消、无变化或失效来源不增加作者历史。光源、相机、Mesh、Curve 与

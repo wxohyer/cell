@@ -16,6 +16,11 @@ Camera 移除级联控制器并清空对应 main 引用，全部属于同一作�
 Adapter 再验证。Controller 配置不改变初始姿态权威：Transform 提供 eye/rotation，Camera
 提供光学，Orbit 初始 focus_distance 推导 pivot。运行状态不进入这些可序列化结构。
 
+运行视口聚焦时，PlanarMove 与 Fly 均支持 WASD、Q 下降、E 上升、Shift 加速及拖动转向。
+PlanarMove 的 WASD 沿 world_up 的正交平面移动，Q/E 沿归一化 world_up 升降；Fly 的
+三个方向沿相机局部 right/up/forward 移动。Orbit 不消费这些移动按键。松键后按配置平滑
+减速；失焦、暂停、停止或取消清除输入，旧按键的 repeat 不能重新启动移动。
+
 | 配置字段 | 默认 | 单位与约束 |
 | --- | --- | --- |
 | enabled | true | 禁用导航仍需配置合法 |

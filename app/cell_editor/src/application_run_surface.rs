@@ -58,6 +58,7 @@ pub(crate) struct ApplicationRunSurface {
     composition: Option<RuntimeUiInputLease>,
     pending_commit: Option<Option<RuntimeUiInputLease>>,
     painted: (bool, Vec<(OwnerHandle, u64, u64, Rect)>),
+    diagnostic: Option<String>,
 }
 impl ApplicationRunSurface {
     pub(crate) fn new(shared: SharedApplicationRun) -> WidgetRef {
@@ -73,11 +74,19 @@ impl ApplicationRunSurface {
             composition: None,
             pending_commit: None,
             painted: (false, Vec::new()),
+            diagnostic: None,
         })
     }
     /// Root closes the ordered outer input batch after forwarding its transactions.
     pub(crate) fn finish_input_batch(&mut self) {
         self.pending_commit = None;
+    }
+
+    pub(crate) fn set_diagnostic(&mut self, diagnostic: Option<String>) {
+        if self.diagnostic != diagnostic {
+            self.diagnostic = diagnostic;
+            self.dirty = true;
+        }
     }
 
     /// Host bridge for shared runtime mutations. UiScene's idle fast path intentionally
@@ -273,6 +282,7 @@ impl Widget for ApplicationRunSurface {
         WidgetSemantics {
             role: eui::SemanticsRole::Group,
             label: Some("应用运行区域".into()),
+            value: self.diagnostic.clone(),
             description: Some(
                 "独立运行实例；本阶段通过指针与键盘操作，内部原生辅助功能代理尚未实现".into(),
             ),
@@ -400,6 +410,24 @@ impl Widget for ApplicationRunSurface {
                     );
                 }
             }
+        }
+        if let Some(message) = &self.diagnostic {
+            let width = (self.bounds.width() - 24.).max(0.);
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    self.bounds.min + Vec2::splat(12.),
+                    self.bounds.min + Vec2::new(width + 12., 72.),
+                ),
+                Some(math::Color32::from_rgb(24, 27, 34)),
+                None,
+            );
+            renderer.draw_text(
+                self.bounds.min + Vec2::new(24., 24.),
+                message,
+                math::Color32::from_rgb(255, 218, 180),
+                14.,
+                Some((width - 24.).max(0.)),
+            );
         }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {

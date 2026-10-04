@@ -1,0 +1,9 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.81s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-6fd652065feae5e2)
+
+running 1 test
+test ui::application_run_tests::scene_render_failure_is_visible_once_and_survives_pause_without_author_writes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 710 filtered out; finished in 8.42s
+

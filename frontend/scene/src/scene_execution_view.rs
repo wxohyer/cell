@@ -702,15 +702,7 @@ fn runtime_camera(
     observer: OrbitCamera,
     viewport: Vec2,
 ) -> Result<scene_view::scene_camera::ViewCameraPose, String> {
-    if scene.schema_version >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
-        let main = scene.main_camera.ok_or("请先设置主相机")?;
-        let authored = projection
-            .cameras
-            .iter()
-            .find(|camera| {
-                camera.component == cell_3d::projection::ProjectedComponentId::Author(main)
-            })
-            .ok_or("主相机已禁用或不在当前运行场景中")?;
+    if let Some(authored) = scene_view::scene_camera::resolve_main_camera(scene, projection)? {
         scene_view::scene_camera::authored_pose(authored, viewport)
     } else {
         scene_view::scene_camera::orbit_pose(observer, viewport, 0.)

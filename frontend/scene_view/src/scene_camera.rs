@@ -11,6 +11,67 @@ pub struct ViewCameraPose {
     pub up: [f64; 3],
 }
 
+/// Resolve the fixed main-camera identity against the current runtime projection.
+/// Runtime activity overrides belong to the projection, not the frozen author state.
+pub fn resolve_main_camera<'a>(
+    scene: &cell_3d::document::SceneDocument,
+    projection: &'a cell_3d::projection::SceneProjection,
+) -> Result<Option<&'a ProjectedCamera>, String> {
+    if scene.schema_version < cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
+        return Ok(None);
+    }
+    let main = scene.main_camera.ok_or("请先设置主相机")?;
+    let component = scene
+        .components
+        .get(&main)
+        .filter(|component| {
+            matches!(
+                component.kind,
+                cell_3d::document::SceneComponentKind::Camera { .. }
+            )
+        })
+        .ok_or("主相机已禁用或不在当前场景中")?;
+    let camera = projection
+        .cameras
+        .iter()
+        .find(|camera| {
+            camera.component == cell_3d::projection::ProjectedComponentId::Author(main)
+                && camera.entity == cell_3d::projection::ProjectedEntityId::Author(component.entity)
+        })
+        .ok_or("主相机已禁用或不在当前场景中")?;
+    authored_pose(camera, Vec2::splat(1.))?;
+    Ok(Some(camera))
+}
+
+/// Check initial author eligibility before freezing/installing a scene preview.
+pub fn resolve_source_main_camera<'a>(
+    scene: &cell_3d::document::SceneDocument,
+    projection: &'a cell_3d::projection::SceneProjection,
+) -> Result<Option<&'a ProjectedCamera>, String> {
+    let Some(camera) = resolve_main_camera(scene, projection)? else {
+        return Ok(None);
+    };
+    let cell_3d::projection::ProjectedEntityId::Author(entity) = camera.entity else {
+        return Err("主相机已禁用或不在当前场景中".into());
+    };
+    // Metadata can arrive before its new render projection. Eligibility follows
+    // the author document, so a stale camera cache cannot resurrect an inactive owner.
+    let mut current = Some(entity);
+    for _ in 0..scene.entities.len() {
+        let Some(id) = current else { break };
+        let entity = scene
+            .entities
+            .get(&id)
+            .filter(|entity| entity.active)
+            .ok_or("主相机已禁用或不在当前场景中")?;
+        current = entity.parent;
+    }
+    if current.is_some() {
+        return Err("主相机层级无效".into());
+    }
+    Ok(Some(camera))
+}
+
 pub fn orbit_pose(
     orbit: OrbitCamera,
     viewport: Vec2,
@@ -201,5 +262,58 @@ mod tests {
         {
             assert!((a - b).abs() < 1e-5);
         }
+    }
+}
+
+#[cfg(test)]
+mod eligibility_tests {
+    use super::*;
+    use cell_3d::{document::*, projection::*};
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn author_guard_rejects_disabled_ancestor_even_with_cached_camera_but_runtime_overrides_remain_valid()
+     {
+        let mut ids = SequenceIdGenerator::new(22001);
+        let mut scene = SceneDocument::new_parametric("Camera eligibility");
+        let parent = scene.create_entity(&mut ids, None, "Parent").unwrap();
+        let entity = scene
+            .create_entity(&mut ids, Some(parent), "Camera")
+            .unwrap();
+        let component = scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneCamera::perspective_default().into_component(),
+            )
+            .unwrap();
+        scene.set_main_camera(Some(component)).unwrap();
+        let mut projection = SceneProjection {
+            cameras: vec![ProjectedCamera {
+                component: ProjectedComponentId::Author(component),
+                entity: ProjectedEntityId::Author(entity),
+                projection: CameraProjection::Perspective,
+                field_of_view: 60.,
+                orthographic_height: 10.,
+                near: 0.1,
+                far: 100.,
+                world: math::core::Affine3d::IDENTITY,
+            }],
+            ..Default::default()
+        };
+        assert!(
+            resolve_source_main_camera(&scene, &projection)
+                .unwrap()
+                .is_some()
+        );
+        scene.entities.get_mut(&parent).unwrap().active = false;
+        assert_eq!(
+            resolve_source_main_camera(&scene, &projection).unwrap_err(),
+            "主相机已禁用或不在当前场景中"
+        );
+        // Runtime can intentionally override that frozen author activity via SceneSetActive.
+        assert!(resolve_main_camera(&scene, &projection).unwrap().is_some());
+        projection.cameras[0].entity = ProjectedEntityId::Author(ids.generate());
+        assert!(resolve_main_camera(&scene, &projection).is_err());
     }
 }

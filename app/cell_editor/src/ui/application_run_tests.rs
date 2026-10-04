@@ -1605,11 +1605,209 @@ fn application_control_runtime_input_scope_never_falls_back_to_project_undo_or_r
     app.stop_application_run();
 }
 
+fn install_scene_preview_camera(app: &mut CellEditor) -> cell_3d::document::SceneEntityId {
+    let outcome = app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::CreateCamera {
+            parent: None,
+            name: "预演主相机".into(),
+            camera: cell_3d::document::SceneCamera::perspective_default(),
+            transform: cell_3d::document::SceneTransform {
+                translation: [0., 0., 5.],
+                ..Default::default()
+            },
+        },
+        "创建预演主相机",
+        true,
+    );
+    settle(app, Some(outcome));
+    let entity = app.project_controller.scene_selected_entity().unwrap();
+    let source = app.project_controller.scene_snapshot().unwrap();
+    let camera = *source.scene.entities[&entity]
+        .components
+        .iter()
+        .find(|id| {
+            matches!(
+                source.scene.components[id].kind,
+                cell_3d::document::SceneComponentKind::Camera { .. }
+            )
+        })
+        .unwrap();
+    let outcome = app.project_controller.scene_submit_edit(
+        scene_editor::SceneEditRequest::SetMainCamera {
+            camera: Some(camera),
+        },
+        "设置预演主相机",
+        false,
+    );
+    settle(app, Some(outcome));
+    entity
+}
+
+#[test]
+fn scene_behavior_preview_rejects_missing_or_disabled_camera_without_black_surface_or_author_writes()
+ {
+    let (_temp, mut app, _, _) = ui_main();
+    let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
+    open(&mut app, scene);
+    for disabled in [false, true] {
+        if disabled {
+            let entity = install_scene_preview_camera(&mut app);
+            let outcome = app.project_controller.scene_submit_edit(
+                scene_editor::SceneEditRequest::SetEntityActive {
+                    entity,
+                    active: false,
+                },
+                "禁用预演相机",
+                false,
+            );
+            settle(&mut app, Some(outcome));
+        }
+        let session = port(&app);
+        let before = author(&session, scene);
+        let history = session.history_state().unwrap();
+        let expected = if disabled {
+            "主相机已禁用或不在当前场景中"
+        } else {
+            "请先设置主相机"
+        };
+        assert_eq!(
+            app.start_scene_behavior_preview(scene),
+            Err(expected.into())
+        );
+        frame(&mut app);
+        assert!(app.application_run_ui.shared.borrow().is_none());
+        assert!(app.application_run_ui.preparing.is_none());
+        assert!(!app.application_run_ui.tasks.is_pending());
+        assert!(
+            !app.declarative
+                .runtime()
+                .scene()
+                .with_widget(app.ids.workbench, |w| {
+                    w.as_any()
+                        .downcast_ref::<Workbench>()
+                        .unwrap()
+                        .has_exclusive_body()
+                })
+                .unwrap()
+        );
+        assert_eq!(author(&session, scene), before);
+        assert_eq!(session.history_state().unwrap(), history);
+    }
+}
+
+#[test]
+fn scene_behavior_preview_validates_frozen_camera_before_ready_or_exclusive_layout() {
+    let (_temp, mut app, _, _) = ui_main();
+    let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
+    open(&mut app, scene);
+    let session = port(&app);
+    let before = author(&session, scene);
+    let history = session.history_state().unwrap();
+    let ready = completion(&mut app);
+    // Exercise preparation without the GUI's cheap source guard.
+    app.start_application_target(
+        super::ui_behavior_test::RunPurpose::ScenePreview(scene),
+        None,
+        false,
+    )
+    .unwrap();
+    ready.recv_timeout(Duration::from_secs(30)).unwrap();
+    frame(&mut app);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(app.application_run_ui.preparing.is_none());
+    assert!(
+        app.application_run_ui
+            .status
+            .contains("场景预览准备失败：请先设置主相机"),
+        "{}",
+        app.application_run_ui.status
+    );
+    assert!(
+        !app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |w| {
+                w.as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .has_exclusive_body()
+            })
+            .unwrap()
+    );
+    assert_eq!(author(&session, scene), before);
+    assert_eq!(session.history_state().unwrap(), history);
+}
+
+#[test]
+fn scene_render_failure_is_visible_once_and_survives_pause_without_author_writes() {
+    let (_temp, mut app, ui, _) = ui_main();
+    let session = port(&app);
+    let before = author(&session, ui);
+    let history = session.history_state().unwrap();
+    start(&mut app);
+    let diagnostic = "运行场景绘制失败：GPU 读回失败";
+    for _ in 0..3 {
+        let mut shared = app.application_run_ui.shared.borrow_mut();
+        let live = shared.as_mut().unwrap();
+        super::application_run::retain_scene_render_failure(
+            &mut app.run_output,
+            &mut app.application_run_ui.visible_diagnostic,
+            &mut app.application_run_ui.status,
+            live,
+            "GPU 读回失败",
+        );
+        drop(shared);
+        frame(&mut app);
+        assert_eq!(app.application_run_ui.status, diagnostic);
+        assert!(
+            !app.application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .scene_presentation
+                .needs_frame()
+        );
+        assert_eq!(runtime_status(&app), diagnostic);
+        assert_eq!(
+            app.application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .run
+                .observe()
+                .state,
+            RunState::Paused
+        );
+        let view = app.application_run_ui.view.unwrap();
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(view, |w| w.semantics().value)
+                .unwrap(),
+            Some(diagnostic.into())
+        );
+    }
+    assert_eq!(
+        app.run_output
+            .entries()
+            .iter()
+            .filter(|entry| entry.text.contains(diagnostic))
+            .count(),
+        1
+    );
+    assert_eq!(author(&session, ui), before);
+    assert_eq!(session.history_state().unwrap(), history);
+}
+
 #[test]
 fn scene_behavior_preview_freezes_current_scene_keeps_main_and_restores_exclusive_layout() {
     let (_temp, mut app, ui, _) = ui_main();
     let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
     open(&mut app, scene);
+    install_scene_preview_camera(&mut app);
     let session = port(&app);
     let revision =
         cell_project::ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);

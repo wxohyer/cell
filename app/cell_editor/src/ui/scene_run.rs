@@ -183,14 +183,7 @@ impl CellEditor {
             return Err("上一轮运行资源正在结束，请稍后重试".into());
         }
         let source = self.project_controller.scene_execution_source()?;
-        if source.scene.schema_version >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
-            let main = source.scene.main_camera.ok_or("请先设置主相机")?;
-            if !source.projection.cameras.iter().any(|camera| {
-                camera.component == cell_3d::projection::ProjectedComponentId::Author(main)
-            }) {
-                return Err("主相机已禁用或不在当前场景中".into());
-            }
-        }
+        scene_editor_frontend::resolve_source_main_camera(&source.scene, &source.projection)?;
         let observer = self
             .editor_documents
             .active_scene_observer()

@@ -1,0 +1,13 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-6fd652065feae5e2)
+
+running 6 tests
+test runtime_scene_surface::tests::only_matching_viewport_actions_change_the_observer ... ok
+test runtime_scene_surface::tests::camera_is_view_only_and_invalid_layout_does_not_replace_valid_bounds ... ok
+test runtime_scene_surface::input_tests::runtime_presentation_unrelated_button_up_does_not_retire_primary_capture ... ok
+test runtime_scene_surface::input_tests::runtime_presentation_blur_refocus_cannot_resurrect_old_normalized_drag ... ok
+test runtime_scene_surface::input_tests::runtime_presentation_same_run_owner_replacement_retires_press_before_any_gpu_fit ... ok
+test runtime_scene_surface::input_tests::runtime_presentation_cancel_clear_and_retire_remove_viewport_press_without_resetting_camera ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 705 filtered out; finished in 6.90s
+

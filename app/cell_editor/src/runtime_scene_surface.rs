@@ -24,6 +24,7 @@ pub(crate) struct RuntimeScenePresentation {
     captured_button: Option<PointerButton>,
     input_owner: Option<OwnerHandle>,
     dirty: bool,
+    render_failed: bool,
 }
 impl Default for RuntimeScenePresentation {
     fn default() -> Self {
@@ -45,6 +46,7 @@ impl RuntimeScenePresentation {
             captured_button: None,
             input_owner: None,
             dirty: true,
+            render_failed: false,
         }
     }
     /// Retire only transient viewport input. Image, observer, arranged bounds
@@ -56,12 +58,25 @@ impl RuntimeScenePresentation {
         self.capturing = false;
         self.captured_button = None;
     }
+    /// A fatal draw failure retains the last image and stops frame-driven retries.
+    pub fn suspend_render(&mut self) {
+        self.retire_input();
+        self.render_failed = true;
+        self.dirty = false;
+    }
+    pub fn retry_render(&mut self) {
+        if self.render_failed {
+            self.render_failed = false;
+            self.dirty = true;
+        }
+    }
     /// View-only identity lease, independent of the GPU first-frame fit token.
     pub fn bind_owner(&mut self, owner: Option<OwnerHandle>) -> bool {
         if self.input_owner == owner {
             return false;
         }
         self.retire_input();
+        self.retry_render();
         self.input_owner = owner;
         true
     }
@@ -193,7 +208,7 @@ impl RuntimeScenePresentation {
         Ok(changed)
     }
     pub fn needs_frame(&self) -> bool {
-        self.dirty || self.view.cpu_preparation_pending()
+        !self.render_failed && (self.dirty || self.view.cpu_preparation_pending())
     }
     pub fn encode(
         &mut self,
@@ -201,9 +216,17 @@ impl RuntimeScenePresentation {
         bounds: Rect,
         source: &dyn SceneRenderSource,
     ) -> Result<bool, String> {
+        if self.render_failed {
+            return Ok(false);
+        }
         self.arrange(bounds)?;
-        self.view
-            .encode_source(frame, self.image, bounds, source, self.observer)?;
+        if let Err(error) =
+            self.view
+                .encode_source(frame, self.image, bounds, source, self.observer)
+        {
+            self.suspend_render();
+            return Err(error);
+        }
         self.dirty = false;
         Ok(self.view.complete_frame_ready(source, bounds))
     }
@@ -213,6 +236,7 @@ impl RuntimeScenePresentation {
         self.view.clear();
         self.retire_input();
         self.input_owner = None;
+        self.render_failed = false;
         self.dirty = true;
         self.image
     }

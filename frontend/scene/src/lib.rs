@@ -23,6 +23,7 @@ pub mod scene_execution;
 pub mod scene_execution_view;
 pub mod scene_tools;
 pub mod scene_ui;
+pub use scene_view::scene_camera::resolve_source_main_camera;
 pub use scene_view::{
     parametric_gizmo, scene_effects, scene_gizmo, scene_interaction, scene_preview,
 };

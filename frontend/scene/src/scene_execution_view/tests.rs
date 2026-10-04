@@ -55,7 +55,7 @@ fn runtime_camera_uses_explicit_author_component_and_rejects_missing_main() {
             OrbitCamera::default(),
             viewport
         ),
-        Err("主相机已禁用或不在当前运行场景中".into())
+        Err("主相机已禁用或不在当前场景中".into())
     );
 }
 
@@ -1590,4 +1590,148 @@ fn composite_render_resources_keep_exact_layer_versions_and_reject_floating_ambi
         ..snapshot
     };
     assert!(CompositeResources::new(&foreign_snapshot).is_err());
+}
+
+#[test]
+#[ignore = "requires actual GPU; generated meshes through runtime with an authored main camera"]
+fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes() {
+    use cell_3d::parametric::ParametricMeshKind;
+    let ctx = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        render::RenderContext::new(instance, device, queue, None, None)
+    });
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut snapshot = fixture(false, false).snapshot;
+    snapshot.scene = SceneDocument::new_parametric("Generated runtime");
+    snapshot.resources = Default::default();
+    snapshot.effects.clear();
+    snapshot.effect_models.clear();
+    snapshot.animations.clear();
+    snapshot.textures.clear();
+    snapshot.blocks.clear();
+    snapshot.current_versions.clear();
+    snapshot.prepared = Default::default();
+    let mut ids = SystemIdGenerator;
+    for (kind, translation) in [
+        (ParametricMeshKind::Cube, [-1.5, 0., 0.]),
+        (ParametricMeshKind::UvSphere, [1.5, 0., 0.]),
+        (ParametricMeshKind::Grid, [0., -1., 0.]),
+    ] {
+        let entity = snapshot
+            .scene
+            .create_entity(&mut ids, None, "Generated")
+            .unwrap();
+        let transform = snapshot.scene.entities[&entity].components[0];
+        if let SceneComponentKind::Transform(value) =
+            &mut snapshot.scene.components.get_mut(&transform).unwrap().kind
+        {
+            value.translation = translation;
+        }
+        snapshot
+            .scene
+            .add_component(&mut ids, entity, kind.default_mesh().into_component())
+            .unwrap();
+    }
+    let entity = snapshot
+        .scene
+        .create_entity(&mut ids, None, "Main camera")
+        .unwrap();
+    let transform = snapshot.scene.entities[&entity].components[0];
+    if let SceneComponentKind::Transform(value) =
+        &mut snapshot.scene.components.get_mut(&transform).unwrap().kind
+    {
+        value.translation = [0., 2.5, 8.];
+        value.rotation =
+            math::core::quaternion_from_euler_xyz_f64([-15_f64.to_radians(), 0., 0.]).unwrap();
+    }
+    let camera = snapshot
+        .scene
+        .add_component(
+            &mut ids,
+            entity,
+            cell_3d::document::SceneCamera::perspective_default().into_component(),
+        )
+        .unwrap();
+    snapshot.scene.set_main_camera(Some(camera)).unwrap();
+    snapshot.projection = project_static_scene(
+        &snapshot.scene,
+        &snapshot.resources,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(snapshot.projection.draws.len(), 3);
+    snapshot.resources.generated = snapshot.projection.generated.clone();
+    snapshot
+        .prepared
+        .prepare_generated(&snapshot.projection)
+        .unwrap();
+    let source = Arc::new(snapshot);
+    let author = source.scene.clone();
+    let mut session = SceneExecutionSession::default();
+    let ticket = session
+        .start(SceneExecutionStart {
+            source: source.clone(),
+            observer: OrbitCamera::default(),
+            options: Default::default(),
+        })
+        .unwrap();
+    session
+        .complete_preparation(ticket.run_id, Ok(source.clone()))
+        .unwrap();
+    let mut view = SceneExecutionView::default();
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = ExternalImageId::new();
+    let mut pixels = None;
+    for _ in 0..100 {
+        let (frame, _) = host_frame(
+            &ctx,
+            ui.external_images_mut(),
+            &mut view,
+            &session,
+            image,
+            256,
+            Default::default(),
+        )
+        .unwrap();
+        if frame.as_ref().is_some_and(|pixels| !pixels.is_empty()) {
+            pixels = frame;
+            break;
+        }
+    }
+    let pixels = pixels.expect("runtime must finish preparing a visible target");
+    let lit = pixels
+        .chunks_exact(4)
+        .filter(|p| p[0].max(p[1]).max(p[2]) > 90)
+        .count();
+    assert!(
+        lit > 300,
+        "generated runtime must not be a black clear frame; lit={lit}"
+    );
+    assert!(view.gpu.as_ref().unwrap().view.stats().draw_calls >= 1);
+    assert_eq!(source.scene, author);
+    assert_eq!(session.source().unwrap().scene, author);
+    if let Ok(path) = std::env::var("CELL_RUNTIME_PARAMETRIC_CAPTURE") {
+        std::fs::write(path, &pixels).unwrap();
+    }
+    view.clear();
+    drop(ui);
+    ctx.device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        })
+        .unwrap();
+    assert!(pollster::block_on(scope.pop()).is_none());
 }

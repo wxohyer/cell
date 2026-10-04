@@ -44,6 +44,27 @@ fn retain_application_failure(
     }
 }
 
+pub(super) fn retain_scene_render_failure(
+    output: &mut crate::run_output::RunOutputPanel,
+    visible: &mut Option<String>,
+    status: &mut String,
+    live: &mut LiveApplicationUi,
+    error: impl std::fmt::Display,
+) {
+    if visible.is_none() {
+        retain_application_failure(
+            output,
+            visible,
+            Some(live.run.observe().run),
+            "运行场景绘制失败",
+            error,
+        );
+    }
+    *status = visible.clone().unwrap();
+    live.scene_presentation.suspend_render();
+    let _ = live.run.pause();
+}
+
 impl CellEditor {
     fn publish_application_run_diagnostic(&mut self, diagnostic: Option<String>) {
         let previous = self.application_run_ui.visible_diagnostic.take();
@@ -63,6 +84,19 @@ impl CellEditor {
                 workbench.chrome_mut().status_left = status;
             }
         });
+        if let Some(id) = self.application_run_ui.view {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    if let Some(surface) = widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::application_run_surface::ApplicationRunSurface>(
+                    ) {
+                        surface.set_diagnostic(diagnostic.clone());
+                    }
+                });
+        }
         self.application_run_ui.visible_diagnostic = diagnostic;
     }
     fn publish_application_start_failure(&mut self, sequence: u64, error: String) {
@@ -70,6 +104,8 @@ impl CellEditor {
         self.run_output.fail(&error);
         let label = if self.ui_behavior_test_asset().is_some() {
             "界面测试"
+        } else if self.application_run_ui.scene_preview.is_some() {
+            "场景预览"
         } else {
             "项目运行"
         };
@@ -144,6 +180,8 @@ impl CellEditor {
         if self.project_controller.active_document() != Some((asset, EditorKind::Scene)) {
             return Err("场景预览目标已过期".into());
         }
+        let source = self.project_controller.scene_execution_source()?;
+        scene_editor_frontend::resolve_source_main_camera(&source.scene, &source.projection)?;
         self.start_application_target(
             super::ui_behavior_test::RunPurpose::ScenePreview(asset),
             None,
@@ -220,7 +258,7 @@ impl CellEditor {
             .trial_graph
             .map(|graph| (graph, self.application_run_ui.next_sequence))
     }
-    fn start_application_target(
+    pub(super) fn start_application_target(
         &mut self,
         purpose: super::ui_behavior_test::RunPurpose,
         explicit_entry: Option<blueprint_editor::NodeId>,
@@ -455,6 +493,12 @@ impl CellEditor {
                         Some(cache),
                     )
                     .await?;
+                    if scene_preview.is_some() {
+                        scene_editor_frontend::resolve_source_main_camera(
+                            &scene.source.scene,
+                            &scene.source.projection,
+                        )?;
+                    }
                     prepared.scenes.insert(key, Arc::new(scene));
                 }
                 context.check(0).map_err(|error| error.to_string())?;
@@ -500,6 +544,7 @@ impl CellEditor {
         let mut shared = self.application_run_ui.shared.borrow_mut();
         let live = shared.as_mut().ok_or("没有可继续的项目运行")?;
         live.run.resume()?;
+        live.scene_presentation.retry_render();
         live.host
             .synchronize_gate(RunState::Running)
             .map_err(|error| error.to_string())?;
@@ -1240,7 +1285,13 @@ impl CellEditor {
         let source = match live.host.scene_host.render_source(owner) {
             Ok(source) => source,
             Err(error) => {
-                self.application_run_ui.status = format!("运行场景已失效：{error}");
+                retain_scene_render_failure(
+                    &mut self.run_output,
+                    &mut self.application_run_ui.visible_diagnostic,
+                    &mut self.application_run_ui.status,
+                    live,
+                    format!("场景已失效：{error}"),
+                );
                 return;
             }
         };
@@ -1253,7 +1304,13 @@ impl CellEditor {
                     .and_then(|snapshot| snapshot.projection.bounds);
                 live.scene_presentation.fit(bounds)
             }) {
-                self.application_run_ui.status = format!("运行场景观察范围无效：{error}");
+                retain_scene_render_failure(
+                    &mut self.run_output,
+                    &mut self.application_run_ui.visible_diagnostic,
+                    &mut self.application_run_ui.status,
+                    live,
+                    format!("观察范围无效：{error}"),
+                );
                 return;
             }
             live.scene_presentation_owner = Some(owner);
@@ -1262,12 +1319,19 @@ impl CellEditor {
         let waiting = source.waiting_animators();
         match live.scene_presentation.encode(frame, live.bounds, &source) {
             Err(error) => {
-                self.application_run_ui.status = format!("运行场景绘制失败：{error}");
-                let _ = live.run.pause();
+                retain_scene_render_failure(
+                    &mut self.run_output,
+                    &mut self.application_run_ui.visible_diagnostic,
+                    &mut self.application_run_ui.status,
+                    live,
+                    error,
+                );
             }
             Ok(true) => {
                 live.host.scene_host.effects_presented(receipt);
-                if self.application_run_ui.waiting_scene_presentation {
+                if self.application_run_ui.waiting_scene_presentation
+                    && self.application_run_ui.visible_diagnostic.is_none()
+                {
                     self.application_run_ui.status =
                         if live.run.observe().state == RunState::Paused {
                             "已暂停"
@@ -1281,7 +1345,7 @@ impl CellEditor {
                 }
             }
             Ok(false) => {
-                if waiting > 0 {
+                if waiting > 0 && self.application_run_ui.visible_diagnostic.is_none() {
                     self.application_run_ui.status =
                         "正在准备机械/特效首帧，相关动画等待呈现".into();
                     self.application_run_ui.waiting_scene_presentation = true;

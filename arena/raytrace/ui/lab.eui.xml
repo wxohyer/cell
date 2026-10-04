@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DockPanel class="lab-root" padding="0">
+  <Top size="44" min-size="0"><Frame class="header-frame"><DockPanel padding="0">
+    <Left size="202" min-size="0"><Label class="brand-title" text="Cell · 光追实验室"/></Left>
+    <Center><HBox class="toolbar">
+      <Button class="button primary" text="打开 GLB" on-click="open"/>
+      <Button class="button" bind="lab.pause" on-click="pause"/>
+      <Button class="button" text="重置" on-click="reset"/>
+      <Button class="button" text="取消" on-click="cancel"/>
+      <Button class="button" text="导出 PNG" on-click="export"/>
+    </HBox></Center>
+  </DockPanel></Frame></Top>
+  <Bottom size="26" min-size="0"><Frame class="status-frame"><Label class="status-label" bind="lab.status"/></Frame></Bottom>
+  <Right size="312" min-size="312"><Frame class="inspector-frame"><ScrollView horizontal-scroll="false" padding="0" background="none">
+    <Collapse id="controls" class="control-groups" bordered="false" size="medium" active-keys="model,path-tracer,backdrop">
+      <CollapseItem key="model" label="Model · 模型">
+        <VBox class="group-body">
+          <VBox class="asset-search"><AutoComplete id="model" class="field-autocomplete" placeholder="搜索模型名称…" select-on-enter="true"/></VBox>
+          <Label class="muted" text="输入名称搜索资源 · Enter 选择"/>
+          <HBox class="preset-row"><Button class="button preset" text="Cornell Box" on-click="cornell"/><Button class="button preset" text="材质球" on-click="spheres"/></HBox>
+          <Label class="muted" bind="lab.geometry"/>
+        </VBox>
+      </CollapseItem>
+      <CollapseItem key="path-tracer" label="Path Tracer · 路径追踪">
+        <VBox class="group-body">
+          <HBox class="parameter-row"><Label class="field-label" text="目标采样"/><Select id="samples" class="field-select" value="64"><Option value="16" label="16 SPP · 降噪预览"/><Option value="64" label="64 SPP · 快速"/><Option value="256" label="256 SPP · 标准"/><Option value="1024" label="1024 SPP · 精细"/></Select></HBox>
+          <HBox class="parameter-row"><Label class="field-label" text="分辨率"/><Select id="resolution" class="field-select" value="768"><Option value="256" label="256 × 256"/><Option value="512" label="512 × 512"/><Option value="768" label="768 × 768"/><Option value="1024" label="1024 × 1024"/></Select></HBox>
+          <HBox class="parameter-row"><Label class="field-label" text="反弹次数"/><InputNumber id="bounces" class="field-number" min="1" max="32" step="1" value="6"/></HBox>
+          <HBox class="parameter-row"><Label class="field-label" text="批次预算"/><Select id="frame-budget" class="field-select" value="262144"><Option value="65536" label="65,536 · 交互优先"/><Option value="262144" label="262,144 · 均衡"/><Option value="1048576" label="1,048,576 · 吞吐优先"/></Select></HBox>
+          <Checkbox id="denoise" class="field-checkbox" text="OIDN 降噪 · 停止操作后" checked="true"/>
+          <HBox class="parameter-row"><Label class="field-label" text="显示模式"/><Select id="diagnostic" class="field-select" value="0"><Option value="0" label="完整渲染"/><Option value="1" label="世界法线"/><Option value="2" label="深度"/></Select></HBox>
+          <HBox class="readout-row"><Label class="readout-label" text="已完成"/><Label class="field-value" bind="lab.spp"/></HBox>
+          <Label class="muted" bind="lab.elapsed"/>
+        </VBox>
+      </CollapseItem>
+      <CollapseItem key="camera" label="Camera · 相机">
+        <VBox class="group-body">
+          <HBox class="parameter-row"><Label class="field-label" text="视场角"/><Slider id="fov" class="parameter-slider" min="20" max="90" value="45"/></HBox>
+          <Button class="button full-button" text="适应模型" on-click="fit-view"/>
+        </VBox>
+      </CollapseItem>
+      <CollapseItem key="backdrop" label="Backdrop · 环境">
+        <VBox class="group-body">
+          <VBox class="asset-search"><Label class="asset-caption" text="Environment · 环境贴图"/><AutoComplete id="environment-map" class="field-autocomplete" placeholder="搜索环境名称…" select-on-enter="true"/></VBox>
+          <Label class="muted" text="输入名称搜索资源 · Enter 选择"/>
+          <HBox class="parameter-row"><Label class="field-label" text="舞台"/><Select id="stage" class="field-select" value="none"><Option value="none" label="无"/><Option value="floor" label="地面"/><Option value="pedestal" label="展台"/></Select></HBox>
+          <HBox class="parameter-row"><Label class="field-label" text="背景"/><Select id="background" class="field-select" value="environment"><Option value="environment" label="跟随环境"/><Option value="white" label="白色"/><Option value="gray" label="灰色"/><Option value="black" label="黑色"/><Option value="transparent" label="透明"/></Select></HBox>
+          <HBox class="parameter-row"><Label class="field-label" text="灯光"/><Select id="lighting" class="field-select" value="original"><Option value="original" label="模型原始灯光"/><Option value="none" label="无附加灯光"/><Option value="studio" label="摄影棚"/><Option value="light-box" label="柔光箱"/></Select></HBox>
+          <HBox class="parameter-row"><Label class="field-label" text="环境强度"/><Slider id="environment" class="parameter-slider" min="0" max="4" value="1"/></HBox>
+          <HBox class="parameter-row"><Label class="field-label" text="环境旋转"/><Slider id="rotation" class="parameter-slider" min="0" max="360" value="0"/></HBox>
+          <HBox class="parameter-row"><Label class="field-label" text="曝光 EV"/><Slider id="exposure" class="parameter-slider" min="-4" max="4" value="0"/></HBox>
+          <HBox class="readout-row"><Label class="readout-label" text="显示曝光"/><Label class="field-value" bind="lab.exposure"/></HBox>
+          <Button class="button full-button" text="加载 HDR 环境…" on-click="hdr"/>
+        </VBox>
+      </CollapseItem>
+      <CollapseItem key="material" label="Material · 材质">
+        <VBox class="group-body">
+          <HBox class="parameter-row"><Label class="field-label" text="金属度"/><Slider id="metallic" class="parameter-slider" min="0" max="1" value="0.8"/></HBox>
+          <HBox class="parameter-row"><Label class="field-label" text="粗糙度"/><Slider id="roughness" class="parameter-slider" min="0.02" max="1" value="0.25"/></HBox>
+          <Label class="muted" text="仅调整材质球样例的预览参数"/>
+        </VBox>
+      </CollapseItem>
+    </Collapse>
+  </ScrollView></Frame></Right>
+  <Center><DockPanel class="viewport-dock" padding="0">
+    <Top size="26" min-size="0"><Frame class="viewport-header"><Label class="viewport-caption" bind="lab.scene"/></Frame></Top>
+    <Bottom size="26" min-size="0"><Frame class="viewport-footer"><Label class="navigation-hint" text="左键旋转 · 右键平移 · 滚轮缩放 · 曝光调整保留采样"/></Frame></Bottom>
+    <Center><ImageViewport id="viewport" alt="光追场景预览：左键旋转、右键平移、滚轮缩放"/></Center>
+  </DockPanel></Center>
+</DockPanel>

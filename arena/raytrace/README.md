@@ -1,0 +1,129 @@
+# Raytrace · 独立路径追踪实验
+
+Rust + wgpu Compute / WGSL，界面使用 EUI / eui_components。本目录为独立 Cargo workspace，
+通过 path 复用正式模块；不修改正式 Cell 模块或源资产，所有控制项都是临时预览状态。
+
+- [设计](design.md) · [上游源码参考](source-analysis.md)
+- [GLB 预览转换器](tools/gltf-prep/README.md) · [OIDN 与许可证说明](tools/oidn-notice.md)
+
+## 运行
+
+从 Cell 根目录运行，使用锁定的 Rust 1.90.0 / wgpu 29.0.4：
+
+```bash
+python3 scripts/check_environment.py
+
+# 压缩 GLB / WebP / 缺切线等来源的预览转换需要 Node.js 22+
+npm ci --prefix arena/raytrace/tools/gltf-prep --no-audit --no-fund
+
+# 可选：下载并校验官方 OIDN 2.5.1 Apple Silicon 包，只放到本实验 target/
+arena/raytrace/scripts/setup-denoise.sh
+
+cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin raytrace
+
+# macOS 本地应用包：arena/raytrace/target/Raytrace.app
+arena/raytrace/scripts/bundle-macos.sh
+```
+
+默认只读资源目录为 `/Volumes/App/Github/3d-demo-data`；可用 `RAYTRACE_ASSETS_OVERRIDE`
+指定另一目录。默认优先打开 NASA Perseverance Rover，使用 Aristea HDR、柔光箱和白色背景。
+该目录不可用时仍可使用内置场景和文件选择器。共享 Rust 依赖没有升级；实验 lockfile 独立维护。
+
+OIDN 优先查找 `RAYTRACE_OIDN_LIBRARY` 指定路径和本实验的官方缓存，也可只读复用已安装
+Blender 的 OIDN。没有可用库时默认关闭降噪，原始路径追踪仍能运行；安装后重启应用。
+文件转换的 Node 可由 `RAYTRACE_NODE` 指定，另兼容 macOS 常见安装路径。
+
+## 控制面板
+
+| 分组 | 实际功能 |
+| --- | --- |
+| Model | 本地 GLB 搜索选择、文件打开、Cornell Box、材质球 |
+| Path Tracer | 16/64/256/1024 SPP、256/512/768/1024 输出、反弹上限、像素批次预算、降噪、法线/深度诊断 |
+| Camera | 相机视场角、适应模型；视口旋转、平移、缩放 |
+| Backdrop | HDR 搜索选择与文件打开；无舞台/地面/展台；环境/白/灰/黑/透明背景；模型灯光/无解析灯/摄影棚/柔光箱；环境强度、旋转、曝光 |
+| Material | 材质球金属度与粗糙度，只更新对应材质参数 |
+
+模型和环境输入框支持键入名称筛选、方向键和 Enter 选择，长列表分页滚动显示。
+透明背景导出带Alpha的PNG；其他背景输出不透明PNG。背景颜色只影响相机可见背景，不替换照明环境；“无解析灯”仍保留 HDR 与模型自发光。
+
+### 交互与渐进显示
+
+- 拖动/连续调参时使用 128px、最多3次反弹的完整预览；停下250ms后恢复指定质量。
+- 改相机和采样尺寸复用已上传场景与管线。金属度/粗糙度每个材质仅更新16字节，不重建BVH。
+- 只发布完整图像：工作累积与前后展示缓冲分离，GPU确认完成后换图。新视角准备期间保留上一完整画面。
+- 低清转正式分辨率时先积累4 SPP再替换旧预览（目标低于4时遵守目标）。
+- OIDN在结束采样/暂停后的快照上异步运行，复用CPU worker；拖动期间不逐帧降噪。过期结果不会覆盖新视角。
+- 曝光变化只重做显示，不清空样本。取消不会因自动恢复分辨率而自行重启。
+
+SPP是每像素样本数，不是FPS。进度在完整GPU采样轮完成后更新；完整读回用于初始诊断、
+定期检查、最终输出和显式导出，避免每8 SPP传回整张图。PNG导出当前快照，低清预览/取消后的
+快照可能小于设定的最终分辨率，以状态栏的实际采样尺寸为准。
+
+## 无窗口出图
+
+GUI和CLI使用同一个 `RenderJob` 与积分核心，CLI不创建隐藏窗口、不分配大展示缓冲：
+
+```bash
+cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
+  --scene cornell --size 512 --spp 64 --out arena/raytrace/captures/cornell.png
+
+cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
+  --glb /Volumes/App/Github/3d-demo-data/models/nasa-m2020/Perseverance.glb \
+  --hdr /Volumes/App/Github/3d-demo-data/hdri/aristea_wreck_puresky_1k.hdr \
+  --lighting light-box --background white --stage none \
+  --size 768 --spp 16 --denoise true --out arena/raytrace/captures/rover.png
+```
+
+`--help` 列出 seed、tile、超时、曝光、诊断等参数。CLI默认不降噪；`--denoise true`显式请求OIDN。
+输出PNG为显示映射后的sRGB，`TraceImage.pixels`保留线性HDR及独立coverage。
+
+## 核心能力与资源适配
+
+- 静态三角形、共享网格BLAS/实例TLAS、近先遍历和阴影any-hit。
+- Lambert + GGX VNDF、Metallic-Roughness、四类PBR贴图、UV0–3/变换/wrap、LOD0最近/双线性过滤。
+- Opaque、Mask及随机Alpha Blend覆盖；Blend不是玻璃折射。
+- 点光、方向光、聚光、矩形光、自发光网格、HDR；NEE/MIS与Russian roulette。全黑HDR不占有效灯光采样概率。
+- 解析灯对相机不可见，反射/间接路径与阴影仍考虑灯；作者自发光网格仍可见。
+- 4个storage buffer，兼容当前EUI设备限制，无硬件ray-query、bindless或浮点原子前提。
+- OIDN辅助albedo/normal放入像素保留位，保持32字节Pixel；无效样本计数为每像素8位饱和计数。
+
+来源转换在独立Node进程执行：解压Draco/meshopt，解码量化属性，WebP转PNG，为法线贴图生成
+MikkTSpace切线，并按预览预算缩小纹理。默认最大边512px；不会修改材质Alpha模式来规避不支持项。
+原始资源只读，内容校验缓存仅在 `target/asset-cache/`，不随仓库分发；遵守源目录各模型的许可。
+
+该资源目录包含78个GLB、21个外部glTF和68个HDR。菜单只显示通过静态格式预检的GLB/HDR；
+选择时仍做完整解析、预算与几何校验。NASA Rover原始199307个三角形中的62个严格零面积面被
+过滤并记录诊断，其余199245个面保留；有限小面不按固定面积阈值删除。
+
+## 模块边界
+
+| 文件 | 职责 |
+| --- | --- |
+| [input.rs](src/input.rs)、[adapters.rs](src/adapters.rs) | 冻结CPU输入、规范Cell资源与已有导入器适配 |
+| [catalog.rs](src/catalog.rs)、[asset_prep.rs](src/asset_prep.rs)、[loader.rs](src/loader.rs) | 只读目录、缓存转换、可取消CPU加载 |
+| [stage.rs](src/stage.rs)、[prepare.rs](src/prepare.rs) | 临时舞台/灯组、有界BVH与GPU数据准备 |
+| [tracer.rs](src/tracer.rs)、[job.rs](src/job.rs) | 设备资源、采样、完整帧发布、预算、回读、取消 |
+| [denoise.rs](src/denoise.rs)、[app.rs](src/app.rs) | Native降噪worker、EUI组合与临时参数 |
+
+GPU资源使用 `DeviceResources`、consumer lease和FramePins记账；提交完成前保留租约。
+每作业上传有界，尚未做所有UI/后台生产者的统一帧配额仲裁。CPU准备、图像转换与编码在worker上执行。
+
+## 验证与限制
+
+2026-10-04，Apple M4 / Metal：
+
+- Native构建/全目标检查、wasm32核心编译、局部文档与格式检查通过。
+- 实际运行了参考Rover网页的拖动、缩放、环境/灯组切换及降噪开关，确认其完整低清预览和后处理流程。
+- 本地Rover、Ingenuity实际导入与渲染；窗口检查了模型搜索选择、舞台、背景和布光切换、相机拖动。
+- 一次同机端到端对照：旧版Cornell 512²/64 SPP约13.1秒，新版约10.5秒；只作本次运行证据，非稳定性能保证。
+- Rover 768²/16 SPP加guided OIDN的离屏运行约5.1秒（含CPU准备、GPU、读回及降噪）。多窗口并发会影响时间。
+- 未新增或运行Rust测试套件。全库文档检查仍有其它既有验收文档的缺失日志链接。
+
+明确限制：Native/Metal优先；wasm仅核心编译，未接入浏览器宿主。外部glTF/动画/蒙皮、玻璃与
+复杂材质扩展、烘焙、正式Project预览服务、wavefront优化尚未接入。当前目录选择器会排除已知不支持格式。
+纹理只采LOD0；预览缩图会损失纹理细节。OIDN中心射线guides与beauty抖动AA并非完全相同滤波，
+使用 `cleanAux=false`，复杂细边/透明覆盖仍需更多对照，不能宣称与参考渲染器完全等价。
+
+预算仍明确生效：GLB64MiB、20万输入三角形、65536实例、4096材质、累计8388608 texture/HDR texel、
+单HDR4194304像素、256解析灯；GPU还受实际设备绑定与共享驻留限额约束。
+生成物与运行日志位于忽略目录 `captures/oct04/`；缓存/下载库/Node依赖均未纳入源码资产。

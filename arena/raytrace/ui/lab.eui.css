@@ -1,0 +1,59 @@
+/* Compact parameter folders keep most of the window available for the image. */
+Label { font-family: system-ui, sans-serif; padding: 0; color: #d9dde3; font-size: 12; }
+VBox, HBox { padding: 0; spacing: 0; background: #00000000; border-color: none; }
+.lab-root { background: #151719; splitter-size: 1; splitter-color: #35383c; }
+.header-frame { padding: 0; background: #202225; border-color: #35383c; border-width: 1; }
+.brand-title { padding: 14 16; font-size: 14; color: #eceff3; }
+.toolbar { padding: 8 10; spacing: 6; }
+.button {
+  height: 28; min-height: 28; min-width: 56; padding: 5 10;
+  font-size: 12; color: #d5d9df; background: #35383c;
+  background-hover: #474c52; border-color: #45494e; border-width: 1; corner-radius: 3;
+}
+.button.primary { color: #101c22; background: #69c9e6; background-hover: #95def1; border-color: #69c9e6; }
+.button.preset { width: 136; min-width: 0; color: #cdd7df; }
+.button.full-button { width: 278; min-width: 0; }
+.preset-row { spacing: 6; }
+.inspector-frame { padding: 0; background: #242629; border-color: none; }
+.control-groups {
+  min-width: 0; header-height: 32; header-padding: 8 10; body-padding: 8 10;
+  font-size: 12; arrow-size: 10; arrow-gap: 7; arrow-stroke-width: 1.5;
+  background: #242629; header-background: #1c1e20; header-hover-background: #303438;
+  body-background: #242629; border-color: #3b3e42; border-width: 1; corner-radius: 0;
+  color: #edf0f4; arrow-color: #bdc5cf; focus-color: #59c9eb;
+}
+.group-body { spacing: 4; }
+.parameter-row { spacing: 8; min-height: 28; height: 28; }
+.field-label { width: 88; min-width: 88; height: 28; padding: 7 0; color: #c6cbd2; font-size: 12; }
+.field-select {
+  width: 182; min-width: 0; height: 28; min-height: 28; font-size: 12; padding: 5 8;
+  background: #3b3e42; color: #edf0f4; border-color: #484c51;
+  popup-background: #2d3034; popup-border-color: #555b63;
+  hover-background: #464e57; selected-background: #245b70;
+  focus-border-color: #59c9eb; border-width: 1; corner-radius: 2;
+}
+.field-number {
+  width: 182; min-width: 0; height: 28; min-height: 28; font-size: 12;
+  background: #3b3e42; color: #74d5ee; border-color: #484c51; border-width: 1; corner-radius: 2;
+}
+.field-autocomplete {
+  width: 278; height: 28; font-size: 12; padding: 8 5;
+  background: #3b3e42; color: #edf0f4; placeholder-color: #a5adb6;
+  border-color: #484c51; focus-border-color: #59c9eb; corner-radius: 2;
+  popup-background: #2d3034; popup-border-color: #555b63;
+  hover-background: #245b70; option-height: 40; max-visible-options: 8;
+}
+.parameter-slider { width: 182; height: 28; track-color: #484d53; fill-color: #49badc; handle-color: #b6eafa; }
+.readout-row { spacing: 8; padding: 4 0; }
+.readout-label { width: 88; min-width: 88; color: #959da7; font-size: 11; }
+.field-value { font-family: monospace; color: #74d5ee; font-size: 12; }
+.muted { color: #959da7; font-size: 11; padding: 2 0; }
+.viewport-dock { background: #151719; }
+.viewport-header, .viewport-footer { padding: 0; background: #191c1f; border-color: none; }
+.viewport-caption { padding: 7 12; color: #a7afb8; font-size: 11; }
+.navigation-hint { padding: 7 12; color: #88929c; font-size: 11; }
+.status-frame { padding: 0; background: #191c1f; border-color: #35383c; border-width: 1; }
+.status-label { padding: 7 12; color: #a1adb9; font-size: 11; }
+
+.asset-search { spacing: 4; }
+.asset-caption { font-size: 11; color: #959da7; }

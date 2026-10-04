@@ -1,0 +1,69 @@
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+warning: `cell_project` (lib) generated 6 warnings
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling ui_editor v0.1.0 (/Volumes/App/Cell/editor/ui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.81s
+     Running unittests src/lib.rs (target/debug/deps/ui_editor-0652d323a1b9b27c)
+
+running 1 test
+test property_discovery::author_tests::current_snapshot_exposes_all_author_capabilities_without_schema_gates ... FAILED
+
+failures:
+
+---- property_discovery::author_tests::current_snapshot_exposes_all_author_capabilities_without_schema_gates stdout ----
+
+thread 'property_discovery::author_tests::current_snapshot_exposes_all_author_capabilities_without_schema_gates' panicked at editor/ui/src/property_discovery.rs:156:45:
+current capability still publishes reset_minimum_schema
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    property_discovery::author_tests::current_snapshot_exposes_all_author_capabilities_without_schema_gates
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 86 filtered out; finished in 8.15s
+
+error: test failed, to rerun pass `-p ui_editor --lib`

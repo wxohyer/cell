@@ -1,0 +1,122 @@
+    Blocking waiting for file lock on build directory
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+warning: `cell_project` (lib) generated 6 warnings
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 12s
+     Running unittests src/lib.rs (target/debug/deps/scene_editor_frontend-67f4d6d1085a08c5)
+
+running 67 tests
+test inspector_camera_controller::tests::pure_controller_candidates_validate_atomically_and_preserve_unedited_configuration ... ok
+test hierarchy::tests::hierarchy_uses_component_identity_for_light_and_camera_icons ... ok
+test hierarchy::tests::controlled_camera_uses_the_registered_controller_icon_without_name_heuristics ... ok
+test hierarchy_intent::tests::same_parent_and_nested_drops_use_post_removal_indices ... ok
+test hierarchy::tests::hierarchy_uses_parametric_family_identity_and_distinguishes_circle_modes ... ok
+test inspector::tests::fallback_fields_are_local_and_formal_names_distinguish_light_types ... ok
+test hierarchy::tests::roots_preserve_author_order_and_child_identity ... ok
+test inspector::tests::sibling_mesh_components_keep_their_own_references_fields_and_readiness ... ok
+test effect_binding_view::tests::two_dialog_shells_have_disjoint_controls_and_dynamic_slots ... ok
+test inspector_components::tests::readonly_curve_control_mode_button_is_view_only_and_follows_host_state ... ok
+test inspector_components::tests::parametric_fields_keep_identity_across_revision_and_independent_component_instances ... ok
+test inspector_components::tests::scene_inspector_shell_builds_with_its_declared_component_mount ... ok
+test inspector_components::tests::control_point_selection_retires_previous_field_lease_and_freezes_full_point_identity ... ok
+test inspector_components::tests::delayed_action_cannot_follow_selection_to_another_entity_component ... ok
+test inspector_components::tests::component_add_options_follow_domain_capabilities_and_reject_old_menu_leases ... ok
+test inspector_material::tests::action_freezes_exact_slot_and_rejects_stale_author_version ... ok
+test inspector_material::tests::presentation_change_invalidates_same_frame_material_action ... ok
+test inspector_material::tests::short_revision_labels_distinguish_adjacent_ids_with_same_prefix ... ok
+test inspector_material::tests::slot_keys_reject_old_generation_and_pin_toggles_preserve_asset ... ok
+test inspector_parameters::tests::color_picker_conversion_uses_srgb_at_the_ui_boundary ... ok
+test inspector_parametric::tests::all_twelve_presets_project_specific_fields_and_bounded_estimates ... ok
+test inspector_components::tests::accepted_controller_values_remain_visible_when_author_edit_authority_is_not_ready ... ok
+test inspector_parametric::tests::degree_change_preserves_control_points_and_rebuilds_knots_via_domain_solver ... ok
+test inspector_components::tests::selecting_one_components_slot_retires_only_its_old_binding_controls ... ok
+test inspector_parametric::tests::integer_fields_do_not_round_and_invalid_combinations_leave_candidate_unchanged ... ok
+test inspector_parametric::tests::maximum_grid_draft_uses_metadata_estimate_and_never_allocates_geometry ... ok
+test inspector_parametric::tests::one_hundred_pure_updates_do_not_modify_the_author_component ... ok
+test inspector_parametric::tests::point_identity_and_handle_master_side_are_explicit ... ok
+test inspector_components::tests::readonly_revision_and_theme_refresh_preserve_groups_inputs_and_fold_state ... ok
+test inspector_parametric::tests::statistics_read_exact_existing_projection_without_generating_geometry ... ok
+test inspector_transform::tests::author_surface_cancel_and_hidden_inspector_keep_the_dispatched_transform ... ok
+test inspector_transform::tests::position_and_scale_leave_rotation_untouched_and_reset_restores_exact_quaternion ... ok
+test inspector_transform::tests::submitted_transform_survives_payload_progress_until_authoritative_read ... ok
+test scene_create_menu::tests::all_twenty_presets_are_registered_once_with_their_actual_shared_identity ... ok
+test scene_display::tests::intents_are_independent_view_requests_and_keep_scene_lights_explicit ... ok
+test scene_display::tests::status_reports_actual_shadow_outcome_and_no_speculative_feature ... ok
+test scene_display::tests::controls_emit_semantic_intents_and_collapse_without_hiding_state ... ok
+test inspector_components::tests::sibling_renderers_have_distinct_identity_and_component_scoped_slot_options ... ok
+test inspector_components::tests::cancel_parametric_invalid_candidate_restores_author_value_and_clears_field_error ... ok
+test scene_execution::tests::controller_is_reported_and_invalid_delta_preserves_last_frame ... ok
+test scene_execution::tests::confirmed_dirty_source_is_frozen_and_pause_preserves_mechanical_and_effect_frame ... ok
+test scene_execution::tests::empty_runtime_drop_releases_source_for_twenty_independent_render_runs ... ok
+test scene_execution::tests::explicit_exact_selection_overrides_author_order_without_rewriting_it ... ok
+test scene_execution::tests::frozen_source_comparison_distinguishes_unrelated_revision_from_dependency_changes ... ok
+test scene_execution::tests::paused_progressive_resources_reveal_current_fx_without_advancing_or_replacing_authority ... ok
+test scene_execution::tests::progressive_foreign_baseline_or_residency_loss_preserves_live_runtime ... ok
+test scene_execution::tests::preview_autoplay_is_runtime_only_and_authored_policy_holds_false_animators ... ok
+test scene_execution_view::tests::camera_plan_requires_explicit_seed_without_main_and_validates_authored_camera ... ok
+test scene_execution::tests::separate_animators_keep_independent_authored_clips_and_speeds ... ok
+test scene_execution_view::tests::device_reset_preserves_explicit_host_plan_and_stop_retires_it ... ok
+test scene_execution_view::tests::composite_render_resources_keep_exact_layer_versions_and_reject_floating_ambiguity ... ok
+test scene_document_view::tests::each_scene_document_owns_distinct_tool_ids ... ok
+test scene_execution_view::tests::missing_lights_get_explicit_preview_defaults_but_authored_lights_are_preserved ... ok
+test scene_execution_view::tests::explicit_host_plans_rebind_between_authored_and_fallback_runs_and_freeze_through_reset ... ok
+test scene_execution_view::tests::parametric_runtime_main_camera_produces_visible_pixels_without_author_changes ... ignored, requires actual GPU; generated meshes through runtime with an authored main camera
+test scene_execution_view::tests::runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run ... ignored, requires actual GPU; isolated runtime view, pause/camera/resize and submission pins
+test scene_execution_view::tests::retina_targets_respect_hdr_depth_and_dimension_budgets ... ok
+test scene_tools::tests::declared_tool_order_does_not_change_semantic_selection_or_command_identity ... ok
+test scene_document_view::tests::mounted_scene_documents_route_only_their_own_commands ... ok
+test inspector_parametric::tests::declared_parametric_form_builds_every_stable_parameter_control ... ok
+test scene_tools::tests::disabled_scene_tool_has_label_tooltip_and_does_not_start_camera_drag ... ok
+test inspector_components::tests::scene_main_camera_action_uses_document_affordance_and_prefab_hides_that_action ... ok
+test inspector_camera_controller::tests::controller_numbers_have_actual_hit_testable_layout_and_readonly_disables_editing ... ok
+test inspector_components::tests::three_controller_panels_emit_full_owner_intents_and_remove_camera_describes_cascade ... ok
+test inspector_parametric::tests::every_parametric_number_has_real_visible_hit_testable_layout ... ok
+test inspector_components::tests::bounded_inspector_scroll_reaches_every_controller_field_with_real_wheel_and_pointer_input ... ok
+test scene_execution_view::tests::readonly_render_epoch_updates_paused_projection_without_advancing_the_producer ... ok
+
+test result: ok. 65 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 18.08s
+

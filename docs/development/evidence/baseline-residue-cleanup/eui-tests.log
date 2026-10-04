@@ -1,0 +1,1138 @@
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.94s
+     Running unittests src/lib.rs (target/debug/deps/eui-19d737f53aa7b006)
+
+running 626 tests
+test clipboard::client_tests::application_cut_waits_for_success_and_rejects_focus_or_revision_change ... ok
+test clipboard::client_tests::application_clipboard_reset_and_duplicate_completion_never_repeat_edits ... ok
+test declarative::builder::builtins::author_parameter_tests::supported_style_query_reports_actual_owner_contract ... ok
+test declarative::builder::container_slot_tests::grid_index_limits_include_the_boundary_without_allocating_tracks ... ok
+test declarative::builder::container_slot_tests::legacy_dock_fraction_remains_sequential_fraction_of_remaining_space ... ok
+test declarative::builder::container_slot_tests::metadata_only_offers_implemented_parent_slot_fields ... ok
+test declarative::builder::builtins::author_parameter_tests::input_number_drag_snap_is_explicit_optional_and_boolean ... ok
+test declarative::builder::builtins::author_parameter_tests::current_read_only_parameters_and_password_are_real ... ok
+test declarative::builder::layout_slots::tests::anchor_expression_and_combination_errors_are_rejected ... ok
+test declarative::builder::layout_slots::tests::anchor_percent_and_signed_offset_have_the_documented_geometry ... ok
+test declarative::builder::layout_slots::tests::explicit_and_implicit_slot_sizes_reject_same_axis_legacy_dimensions ... ok
+test declarative::builder::layout_slots::tests::linear_grow_and_cross_alignment_use_common_validation ... ok
+test declarative::builder::layout_slots::tests::malformed_numbers_units_and_limits_are_rejected ... ok
+test declarative::builder::layout_slots::tests::missing_slot_attributes_use_public_defaults ... ok
+test declarative::builder::layout_slots::tests::overlay_align_and_css_order_margins_are_parsed ... ok
+test declarative::builder::layout_slots::tests::wrong_parent_and_unknown_slot_attributes_are_rejected ... ok
+test declarative::builder::layout_validation::tests::child_count_and_structural_regions_do_not_call_widget_factories ... ok
+test declarative::builder::layout_validation::tests::custom_factories_are_never_called_and_need_an_exact_layout_declaration ... ok
+test declarative::builder::builtins::author_parameter_tests::numeric_author_fields_share_finite_and_range_validation ... ok
+test declarative::builder::layout_validation::tests::errors_identify_parent_specific_fields_and_root_slots ... ok
+test declarative::builder::layout_validation::tests::metadata_describes_actual_slot_capability_and_parent_fields ... ok
+test declarative::builder::layout_validation::tests::legacy_minimum_and_linear_main_axis_conflicts_are_rejected ... ok
+test declarative::builder::layout_validation::tests::normalized_slots_use_xml_over_css_and_preserve_provenance ... ok
+test declarative::builder::layout_validation::tests::pure_layout_success_does_not_claim_complete_widget_property_validation ... ok
+test declarative::builder::layout_validation::tests::validation_accepts_dynamic_slot_sources ... ok
+test declarative::builder::layout_validation::tests::traversal_and_diagnostics_have_explicit_budgets ... ok
+test declarative::builder::container_slot_tests::pure_validation_and_build_reject_unknown_grid_basis_and_wrong_slot_fields ... ok
+test declarative::builder::slot_style_bindings::tests::invalid_slot_theme_is_atomic_and_repair_clears_diagnostic ... ok
+test declarative::builder::container_slot_tests::grid_theme_binding_reads_the_live_parent_cell_basis ... ok
+test declarative::builder::builtins::author_parameter_tests::button_variant_updates_and_inheritance_keep_identity_and_theme ... ok
+test declarative::builder::container_slot_tests::dock_percentage_uses_region_and_four_sided_padding_survives_themes ... ok
+test declarative::builder::slot_style_bindings::tests::parent_slot_tokens_do_not_require_custom_visual_style_adapter ... ok
+test declarative::builder::builtins::author_parameter_tests::author_visual_fields_apply_and_reject_fake_values ... ok
+test declarative::builder::container_slot_tests::wrap_uses_definite_content_width_and_gap_to_form_rows ... ok
+test declarative::builder::slot_style_bindings::tests::all_supported_parent_kinds_bind_and_literal_xml_overrides_theme_css ... ok
+test declarative::builder::container_slot_tests::explicit_grid_cells_share_percentage_basis_and_asymmetric_padding ... ok
+test declarative::builder::slot_style_bindings::tests::unchanged_slot_does_not_prepare_parent_mutation ... ok
+test declarative::builder::slot_style_bindings::tests::slot_theme_updates_actual_geometry_and_retains_css_xml_sources ... ok
+test declarative::builder::container_slot_tests::new_parent_theme_slots_update_atomically_and_keep_actual_parent_identity ... ok
+test declarative::builder::source_keys_tests::building_a_cloned_source_twice_into_distinct_widgets_is_rejected ... ok
+test declarative::builder::source_keys_tests::custom_composites_preserve_cloned_descendant_source_keys ... ok
+test declarative::builder::source_keys_tests::factory_delegation_of_one_source_to_one_widget_does_not_look_like_duplication ... ok
+test declarative::builder::source_keys_tests::clones_preserve_provenance_while_xml_id_styles_keep_their_original_meaning ... ok
+test declarative::builder::source_keys_tests::duplicate_author_keys_are_rejected_before_custom_factories_run ... ok
+test declarative::builder::source_keys_tests::identically_named_elements_without_xml_ids_have_distinct_source_widgets ... ok
+test declarative::builder::source_keys_tests::maximum_explicit_key_does_not_block_low_fallback_values ... ok
+test declarative::builder::source_keys_tests::duplicate_xml_ids_still_use_the_existing_id_error ... ok
+test declarative::builder::source_keys_tests::manual_ir_keys_are_preserved_and_fallbacks_skip_all_declared_keys ... ok
+test declarative::builder::source_keys_tests::generated_composite_wrappers_get_distinct_fallbacks ... ok
+test declarative::builder::source_keys_tests::parser_assigns_preorder_keys_independent_of_names_and_attributes ... ok
+test declarative::builder::source_keys_tests::structural_elements_reserve_keys_without_claiming_widget_identity ... ok
+test declarative::builder::source_keys_tests::manual_ir_source_preparation_checks_budgets_before_cloning_or_factories ... ok
+test declarative::builder::tests::application_layer_host_builds_one_content_tree_and_global_overlays ... ok
+test declarative::builder::tests::application_layer_host_rejects_flow_widgets_in_global_overlays ... ok
+test declarative::builder::tests::badge_default_binding_updates_count ... ok
+test declarative::builder::tests::builds_auto_complete_with_free_text_and_options ... ok
+test declarative::builder::tests::breadcrumb_local_style_tracks_theme_without_freezing_inherited_fields ... ok
+test declarative::builder::tests::builds_antd_normalized_typography_from_xml_and_css ... ok
+test declarative::builder::tests::builds_badge_count_status_and_wrapped_content ... ok
+test declarative::builder::tests::breadcrumb_declaration_preserves_stable_keys_and_command ... ok
+test declarative::builder::tests::applies_and_captures_number_binding ... ok
+test declarative::builder::tests::builds_and_binds_time_picker ... ok
+test declarative::builder::tests::builds_and_binds_date_picker ... ok
+test declarative::builder::tests::builds_context_menu_with_disabled_items_and_theme_ownership ... ok
+test declarative::builder::tests::builds_collapse_with_arbitrary_widget_content ... ok
+test declarative::builder::tests::builds_hidden_tab_view_with_stable_selected_key ... ok
+test declarative::builder::tests::builds_drawer_with_content_placement_and_style ... ok
+test declarative::builder::tests::builds_list_view_with_secondary_text_selection_and_disabled_item ... ok
+test declarative::builder::tests::builds_color_picker_with_compact_public_options ... ok
+test declarative::builder::tests::builds_dropdown_from_xml ... ok
+test declarative::builder::tests::builds_dock_splitter_visual_and_hit_width_independently ... ok
+test declarative::builder::tests::builds_named_nine_slice_frame_brush ... ok
+test declarative::builder::tests::builds_managed_frame_with_margins_shadow_and_clip ... ok
+test declarative::builder::tests::builds_navigation_menu_from_xml ... ok
+test declarative::builder::tests::breadcrumb_declaration_rejects_ambiguous_or_invalid_entries ... ok
+test declarative::builder::tests::builds_message_host_with_initial_keyed_item ... ok
+test declarative::builder::tests::builds_retainer_with_indexed_content ... ok
+test declarative::builder::tests::builds_sdf_frame_brush_from_resource_metadata ... ok
+test declarative::builder::tests::builds_simple_svg_icon_from_path_data ... ok
+test declarative::builder::tests::custom_binding_uses_the_registered_adapter_without_builder_type_branches ... ok
+test declarative::builder::tests::builds_text_input_state_attributes ... ok
+test declarative::builder::tests::builds_select_with_stable_values_search_and_disabled_option ... ok
+test declarative::builder::tests::custom_composite_builds_children_through_the_shared_context ... ok
+test declarative::builder::tests::declarative_checkbox_and_radio_share_checked_binding_contract ... ok
+test declarative::builder::tests::custom_descriptor_preserves_editor_contract ... ok
+test declarative::builder::tests::builds_mvp_layout_and_indexes_ids ... ok
+test declarative::builder::tests::descriptor_child_policy_is_enforced_before_factory_execution ... ok
+test declarative::builder::tests::builds_tree_view_and_inspector_from_xml ... ok
+test declarative::builder::tests::icon_reference_binding_preserves_identity_clears_and_never_captures_actions ... ok
+test declarative::builder::tests::declarative_slider_applies_its_declared_step_disabled_and_theme_contract ... ok
+test declarative::builder::tests::icon_binding_validation_is_cached_bounded_and_recovers_without_missing_path_writes ... ok
+test declarative::builder::tests::empty_icon_binding_also_removes_a_legacy_glyph_or_svg_source ... ok
+test declarative::builder::tests::icon_named_size_and_theme_color_survive_theme_changes ... ok
+test declarative::builder::tests::initially_empty_resource_binding_keeps_resource_defaults_and_clean_frames ... ok
+test declarative::builder::tests::label_accepts_css_font_family_fallback_stack ... ok
+test declarative::builder::tests::icon_reference_descriptor_and_named_sizes_match_the_factory ... ok
+test declarative::builder::tests::linear_four_sided_padding_and_growth_share_the_content_basis ... ok
+test declarative::builder::tests::one_style_field_preserves_widget_input_and_theme_ownership ... ok
+test declarative::builder::tests::registry_exposes_complete_deterministic_builtin_schema ... ok
+test declarative::builder::tests::post_style_transform_preserves_source_styles_theme_and_actual_parent_slot ... ok
+test declarative::builder::tests::registry_rejects_duplicate_tags_and_binding_metadata_without_adapter ... ok
+test declarative::builder::tests::post_style_transform_retains_fixed_root_and_rejects_replacing_the_source_identity ... ok
+test declarative::builder::tests::registry_owns_builtin_and_custom_widget_descriptors ... ok
+test declarative::builder::tests::registered_menu_and_collapse_headers_build_without_implicit_builtin_pack ... ok
+test declarative::builder::tests::icon_source_and_size_conflicts_fail_in_xml_and_css ... ok
+test declarative::builder::tests::rejects_duplicate_declarative_tab_keys ... ok
+test declarative::builder::tests::rejects_duplicate_list_item_keys ... ok
+test declarative::builder::tests::rejects_duplicate_collapse_item_keys ... ok
+test declarative::builder::tests::rejects_zero_message_max_count ... ok
+test declarative::builder::tests::registered_header_icons_reject_ambiguous_and_invalid_sources ... ok
+test declarative::builder::tests::rejects_reversed_date_picker_range ... ok
+test declarative::builder::tests::tree_resource_refs_preserve_legacy_glyphs_and_expanded_variants ... ok
+test declarative::builder::tests::slot_panels_build_css_percentage_and_anchor_geometry ... ok
+test declarative::document::tests::parses_attributes_children_and_escaped_text ... ok
+test declarative::document::tests::rejects_multiple_roots ... ok
+test declarative::builder::tests::tab_resource_refs_preserve_keys_content_and_closable_metadata ... ok
+test declarative::style_sheet::tests::resolves_semantic_color_and_metric_tokens_for_the_selected_theme ... ok
+test declarative::style_sheet::tests::resolves_cascade_by_specificity_then_order ... ok
+test export::tests::empty_layout_nodes_are_retained_and_named ... ok
+test declarative::builder::tests::slot_configuration_rejects_unsupported_parents_and_legacy_geometry_conflicts ... ok
+test declarative::builder::tests::tree_and_tab_item_reference_errors_are_not_silently_ignored ... ok
+test export::tests::hsv_primary_colors_match_ui_shader ... ok
+test font::manager::tests::css_family_parser_preserves_named_and_generic_fallbacks ... ok
+test declarative::runtime::tests::builds_any_root_fills_viewport_and_synchronizes_bindings ... ok
+test font::manager::tests::empty_database_reports_unresolved_without_panicking ... ok
+test declarative::runtime::tests::themed_build_resolves_tokens_and_canvas_before_first_frame ... ok
+test declarative::builder::tests::unstyled_declarative_widgets_remain_theme_managed ... ok
+test export::tests::scene_snapshot_assigns_leaf_mesh_to_layout_hierarchy ... ok
+test font::manager::tests::macos_platform_default_prefers_the_bundled_face_for_latin ... ok
+test font::tests::compare_layout_cache_policies ... ignored, release-only cache policy experiment
+test font::tests::atlas_growth_preserves_existing_glyph_texel_coordinates ... ok
+test font::tests::glyph_insert_reports_only_the_changed_atlas_region ... ok
+test font::tests::glyph_positions_use_fontdue_coordinates_without_double_bearing ... ok
+test font::tests::invalid_application_font_is_a_recoverable_error ... ok
+test font::tests::line_height_participates_in_layout_and_cache_identity ... ok
+test font::tests::repeated_text_layout_reuses_shape_and_translates_cached_glyphs ... ok
+test font::tests::retina_scale_keeps_logical_layout_and_uses_larger_glyph_bitmaps ... ok
+test frame::tests::multiply_alpha_scales_all_colors ... ok
+test frame::tests::constrained_rectangles_collapse_without_inverting ... ok
+test frame::tests::rectangles_follow_expected_expansion ... ok
+test declarative::builder::source_keys_tests::parser_rejects_node_and_depth_overflow_before_building_the_tree ... ok
+test image::tests::atlas_grows_when_needed ... ok
+test image::tests::atlas_insert_and_query ... ok
+test image::tests::inserts_merge_into_one_bounded_dirty_region ... ok
+test image::tests::sdf_entries_preserve_their_distance_range_metadata ... ok
+test layout::canvas::tests::auto_content_size_allows_panning ... ok
+test layout::canvas::tests::clearing_content_size_override_reverts_to_child_bounds ... ok
+test layout::canvas::tests::layout_clamps_view_origin ... ok
+test layout::canvas::tests::pan_updates_view_origin ... ok
+test layout::canvas::tests::pointer_cancel_ends_an_active_pan ... ok
+test layout::canvas::tests::transform_conversions_are_consistent ... ok
+test layout::canvas::tests::slot_canvas_uses_virtual_content_extent_and_keeps_slot_path_after_zoom_changes ... ok
+test layout::dock::tests::asymmetric_padding_is_validated_and_used_for_regions ... ok
+test layout::dock::tests::invalid_slots_are_atomic_and_replace_remove_clear_identity ... ok
+test layout::dock::tests::default_splitter_matches_vscode_resting_and_highlight_widths ... ok
+test layout::dock::tests::finite_measure_max_is_not_a_percentage_basis ... ok
+test layout::dock::tests::managed_dock_uses_theme_surface_and_accent_splitter ... ok
+test layout::dock::tests::legacy_fraction_remains_fraction_of_remaining_area ... ok
+test layout::dock::tests::removing_a_dragged_region_releases_splitter_ownership ... ok
+test layout::dock::tests::runtime_resize_action_reports_region_and_clamped_size ... ok
+test layout::dock::tests::slot_drag_uses_region_origin_with_padding ... ok
+test layout::dock::tests::slot_percent_uses_allocated_region_and_tracks_resizing ... ok
+test layout::dock::tests::splitter_hot_zones_avoid_neighbor_scrollbar_edges ... ok
+test layout::dock::tests::splitter_cursor_uses_only_the_configured_hot_zone_and_stays_during_drag ... ok
+test layout::grid::slot_tests::grid_cell_slot_geometry_resize_and_validation ... ok
+test layout::grid::slot_tests::old_grid_api_keeps_intrinsic_bounds_while_slot_outer_is_exact ... ok
+test layout::grid::slot_tests::uniform_cell_slot_geometry_resize_and_validation ... ok
+test layout::grid::tests::spacing_larger_than_the_viewport_never_creates_negative_cells ... ok
+test layout::linear::slot_tests::cross_alignment_accounts_for_margins_and_explicit_stretch_size ... ok
+test layout::linear::slot_tests::distribution_uses_only_positive_space_and_single_item_space_between_starts ... ok
+test layout::linear::slot_tests::explicit_auto_legacy_slot_aligns_its_actual_intrinsic_extent ... ok
+test layout::linear::slot_tests::grown_width_remeasures_auto_height_once_and_minimum_width_is_tight ... ok
+test layout::linear::slot_tests::horizontal_fixed_percentage_and_weighted_growth_share_one_content_basis ... ok
+test layout::linear::slot_tests::invalid_slot_changes_and_invalid_arrange_preserve_successful_values ... ok
+test layout::linear::slot_tests::l6_equal_growth_redistributes_space_after_a_child_reaches_its_maximum ... ok
+test layout::linear::slot_tests::legacy_default_geometry_and_arrangement_path_remain_unchanged ... ok
+test layout::linear::slot_tests::minimum_overflow_never_shrinks_or_turns_distribution_gap_negative ... ok
+test layout::linear::slot_tests::mixed_legacy_child_reserves_intrinsic_main_extent_in_a_narrow_parent ... ok
+test layout::linear::slot_tests::nested_percentage_uses_the_resolved_child_outer_size ... ok
+test layout::linear::slot_tests::slot_metadata_tracks_ids_through_legacy_slice_reorder_and_replacement ... ok
+test layout::linear::slot_tests::percentage_excludes_padding_but_not_margin_or_siblings ... ok
+test layout::linear::slot_tests::resolved_width_remeasures_wrapping_before_vertical_flow_placement ... ok
+test layout::linear::slot_tests::unknown_percentage_and_grow_use_intrinsic_measurement_and_known_zero_resolves ... ok
+test layout::linear::slot_tests::vertical_growth_obeys_the_same_main_axis_contract ... ok
+test layout::linear_slot::tests::growth_redistributes_after_a_maximum_freezes ... ok
+test layout::linear_slot::tests::minimum_overflow_and_finite_maxima_leave_no_implicit_shrink ... ok
+test layout::linear_slot::tests::simultaneous_minimum_and_maximum_do_not_freeze_the_wrong_item ... ok
+test layout::linear_slot::tests::slot_rejects_invalid_growth ... ok
+test layout::metrics::tests::invalid_layout_metrics_collapse_to_zero ... ok
+test layout::panel::scroll::tests::cancel_interaction_preserves_geometry_and_clears_transient_state ... ok
+test layout::panel::scroll::tests::hiding_geometry_preserves_container_hover_for_the_next_layout ... ok
+test layout::panel::scroll::tests::invalid_scroll_values_are_normalized_before_geometry ... ok
+test layout::panel::scroll::tests::scrollbar_visibility_follows_container_hover_but_preserves_active_drag ... ok
+test layout::panel::scroll::tests::shared_scrollbar_math_handles_track_press_drag_and_release ... ok
+test layout::panel::scroll::tests::visible_track_captures_pointer_before_scrollable_content ... ok
+test layout::panel::tests::managed_panel_follows_theme_while_complete_custom_style_is_preserved ... ok
+test layout::panel::tests::panel_dynamic_removal_invalidates_and_reflows_children ... ok
+test layout::panel::tests::overflowing_panel_keeps_a_stable_overlay_viewport ... ok
+test layout::panel::tests::dock_splitter_hover_hides_neighbor_panel_scrollbar ... ok
+test layout::panel::tests::panel_preferred_size_empty_and_with_children ... ok
+test layout::panel::tests::panel_layout_positions_children ... ok
+test layout::panel::tests::panel_overlay_fills_parent_without_consuming_flow_space ... ok
+test layout::panel::tests::scrolling_panel_does_not_measure_or_layout_children ... ok
+test layout::panel::tests::scrolling_renders_children_that_enter_from_below_the_viewport ... ok
+test layout::panel::tests::scrolled_child_hit_testing_uses_inverse_translation_without_layout ... ok
+test layout::positioned::tests::anchor_panel_slot_changes_actual_button_bounds_after_resize ... ok
+test layout::positioned::tests::disabled_tool_blocks_pointer_without_dispatching_to_ancestors ... ok
+test layout::positioned::tests::invalid_slot_edit_preserves_previous_value ... ok
+test layout::positioned::tests::disabling_ancestor_hit_testing_cancels_active_capture ... ok
+test layout::positioned::tests::legacy_limits_are_rejected_and_previous_slot_is_preserved ... ok
+test layout::positioned::tests::local_overlay_empty_space_reaches_scene_content ... ok
+test layout::positioned::tests::legacy_auto_anchor_uses_intrinsic_size_when_parent_is_narrower ... ok
+test layout::positioned::tests::reordering_moves_the_slot_with_its_widget ... ok
+test layout::positioned::tests::overlay_measure_propagates_percentage_width_before_wrapped_auto_height ... ok
+test layout::positioned::tests::slot_minimum_larger_than_parent_is_not_truncated_twice ... ok
+test layout::size_box::tests::slot_minimum_overflows_content_without_resizing_the_parent_allocated_box ... ok
+test layout::slot::tests::anchors_reject_invalid_ranges_pivots_and_non_auto_stretch ... ok
+test layout::positioned::wheel_regression::disabled_surface_blocks_wheel_without_dispatch_or_panic ... ok
+test layout::slot::tests::conflicting_known_dimensions_and_invalid_constructor_inputs_are_rejected ... ok
+test layout::slot::tests::diagnostic_implements_error_and_includes_field ... ok
+test layout::slot::tests::finite_upper_limits_do_not_create_known_axes ... ok
+test layout::slot::tests::geometry_entries_reject_invalid_inputs_and_arithmetic_overflow ... ok
+test layout::slot::tests::insets_collapse_inside_parent_without_inverted_rectangles ... ok
+test layout::slot::tests::invalid_lengths_and_limits_are_rejected_with_field_paths ... ok
+test layout::slot::tests::overlay_auto_stretches_but_explicit_size_stays_at_start ... ok
+test layout::slot::tests::overlay_center_and_end_allow_directed_overflow ... ok
+test layout::slot::tests::overlay_percent_uses_parent_content_before_margin ... ok
+test layout::slot::tests::point_pivot_positions_the_outer_margin_box ... ok
+test layout::slot::tests::right_top_anchor_moves_with_parent_width ... ok
+test layout::slot::tests::stretch_margins_and_exhausted_interval_remain_ordered ... ok
+test layout::slot::tests::stretch_minimum_overflows_without_second_available_clamp ... ok
+test layout::slot::tests::stretched_anchor_applies_insets_then_limits_and_pivot ... ok
+test layout::panel::tests::scene_routes_visible_scrollbar_drag_to_panel_chrome ... ok
+test layout::slot::tests::zero_parent_is_a_definite_percentage_basis ... ok
+test layout::uniform_grid::tests::constrained_layout_never_produces_negative_uniform_cells ... ok
+test layout::vbox::tests::scene_style_mutable_traversal_does_not_invalidate_layout ... ok
+test layout::visibility::tests::hidden_retains_child_identity_and_slot_while_collapsed_measures_zero ... ok
+test layout::visibility::tests::hidden_ancestor_suppresses_semantics_and_focus_but_keeps_lookup ... ok
+test layout::wrap_box::tests::children_are_sized_and_painted_inside_the_allocated_parent ... ok
+test layout::wrap_box::tests::constrained_measure_accounts_for_wrapped_line_height ... ok
+test layout::wrap_box::tests::finite_max_does_not_resolve_percent_but_definite_zero_does ... ok
+test layout::wrap_box::tests::legacy_auto_uses_intrinsic_extent_and_rejects_explicit_limits ... ok
+test layout::wrap_box::tests::loose_constraints_with_known_width_use_that_width_for_row_breaks ... ok
+test layout::wrap_box::tests::minimum_overflow_preserves_geometry_and_shared_clip ... ok
+test layout::vbox::tests::keyed_row_reorder_preserves_focused_text_editor_and_rejects_bad_order ... ok
+test layout::wrap_box::tests::paragraph_remeasures_at_final_percent_width_before_wrapping_rows ... ok
+test layout::wrap_box::tests::pop_and_clear_invalidate_dynamic_children ... ok
+test motion::tests::hover_reverses_from_the_current_sample ... ok
+test motion::tests::overlay_reports_an_external_target_change_before_first_advance ... ok
+test motion::tests::reduced_motion_snaps_without_staying_active ... ok
+test motion::tests::selection_motion_uses_the_shared_theme_timing ... ok
+test layout::wrap_box::tests::percent_basis_excludes_padding_but_not_margin_and_wraps_outer_boxes ... ok
+test motion::tests::selection_position_retargets_without_jumping ... ok
+test renderer::tests::capture_and_replay_mesh ... ok
+test layout::wrap_box::tests::slots_follow_reorder_replacement_and_atomic_updates ... ok
+test renderer::tests::draw_rounded_rect_with_shadow_generates_geometry ... ok
+test renderer::tests::draw_rect_and_text_produces_mesh_vertices ... ok
+test renderer::tests::draw_text_empty_returns_zero_rect ... ok
+test renderer::tests::invalid_scaled_paint_skips_callback_and_overflow_rolls_back_output ... ok
+test renderer::tests::external_images_use_the_current_clip_and_stay_between_surrounding_paint_operations ... ok
+test renderer::tests::rect_visibility_uses_active_clip ... ok
+test renderer::tests::polyline_aa_keeps_a_one_physical_pixel_side_feather ... ok
+test renderer::tests::retained_layer_capture_is_unclipped_and_does_not_leak_into_parent ... ok
+test renderer::tests::retained_layer_rebases_grown_image_atlas_and_rejects_foreign_atlas ... ok
+test renderer::tests::full_font_request_selects_distinct_real_weight_glyphs ... ok
+test renderer::tests::retained_layer_rejects_reset_atlas_and_invalid_transform_atomically ... ok
+test renderer::tests::rounded_rect_aa_keeps_a_one_physical_pixel_fringe ... ok
+test renderer::tests::retained_layer_translation_preserves_geometry_glyphs_and_source_clip ... ok
+test renderer::tests::scaled_paint_uses_inverse_clip_and_restores_ancestor_clip ... ok
+test renderer::tests::sdf_fusion_emits_a_procedural_union_quad_with_local_centers ... ok
+test renderer::tests::retained_layer_zero_translation_still_clips_geometry_and_glyphs ... ok
+test renderer::tests::text_raster_lod_preserves_exact_geometry_scale_and_clip ... ok
+test runtime::tests::stable_widget_focus_request_targets_text_input ... ok
+test style::tests::density_is_a_theme_axis_with_shared_control_metrics ... ok
+test style::tests::frame_presets_are_derived_from_the_current_palette ... ok
+test runtime::tests::render_reuses_scene_layout ... ok
+test style::tests::invalid_theme_metrics_and_contrast_are_rejected ... ok
+test style::tests::sparse_style_override_distinguishes_inherit_from_explicit_none ... ok
+test style::tests::style_defaults_are_reasonable ... ok
+test style::tests::themes_expose_semantic_roles_and_motion_preferences ... ok
+test tests::public_api_exposes_button_visual_for_theme_construction ... ok
+test runtime::tests::update_resets_transient_flags ... ok
+test widgets::application_layer_host::tests::rejects_flow_widgets_from_the_global_overlay_slot ... ok
+test widgets::application_layer_host::tests::content_fills_viewport_and_global_overlay_does_not_change_measurement ... ok
+test widgets::application_layer_host::tests::slot_percentage_uses_content_after_nested_frame_and_size_box_padding ... ok
+test widgets::auto_complete::tests::empty_options_keep_the_popup_closed ... ok
+test widgets::auto_complete::tests::keyboard_highlight_and_commit_preserve_free_text_semantics ... ok
+test widgets::application_layer_host::tests::suspended_global_overlays_keep_identity_and_geometry_but_leave_active_tree ... ok
+test widgets::badge::tests::count_hides_zero_and_caps_overflow ... ok
+test tests::scene_produces_mesh_geometry ... ok
+test widgets::auto_complete::tests::popup_pointer_selection_emits_stable_value ... ok
+test widgets::badge::tests::theme_updates_semantic_colors_without_replacing_custom_indicator_color ... ok
+test widgets::badge::tests::status_badge_measures_dot_and_text ... ok
+test widgets::badge::tests::ribbon_overhangs_the_selected_content_edge ... ok
+test widgets::breadcrumb::tests::combined_characters_and_emoji_are_never_split ... ok
+test widgets::breadcrumb::tests::labels_up_to_eighteen_characters_are_not_shortened ... ok
+test widgets::breadcrumb::tests::mixed_labels_count_characters_not_utf8_bytes ... ok
+test widgets::badge::tests::wrapped_badge_positions_indicator_at_content_top_right_with_offset ... ok
+test widgets::breadcrumb::tests::nineteenth_character_adds_three_dots_after_the_first_eighteen ... ok
+test widgets::breadcrumb::tests::colliding_short_labels_keep_full_accessible_names_and_navigation_keys ... ok
+test widgets::button::icon_action_semantics_tests::icon_action_has_an_independent_accessible_label ... ok
+test widgets::button::tests::button_preferred_and_layout_and_interaction ... ok
+test widgets::button::tests::leading_icon_reserves_space_and_collects_only_when_present ... ok
+test widgets::button::tests::slot_arrangement_expands_button_and_recenters_text_without_changing_legacy_size ... ok
+test widgets::checkbox::tests::checkbox_slot_keeps_exact_bounds_and_refreshes_label_box_geometry ... ok
+test widgets::checkbox::tests::checkbox_theme_and_selection_motion_are_paint_only ... ok
+test widgets::checkbox::tests::checkbox_toggle_with_pointer ... ok
+test widgets::collapse::tests::accordion_keeps_only_one_item_expanded ... ok
+test widgets::collapse::tests::compact_disclosure_keeps_the_normal_icon_hit_target ... ok
+test widgets::breadcrumb::tests::narrow_path_clips_without_changing_labels_or_overlapping_items ... ok
+test widgets::collapse::tests::disclosure_arrow_ink_is_centered_at_each_static_orientation ... ok
+test widgets::collapse::tests::header_and_body_follow_the_outer_corner_profile ... ok
+test widgets::collapse::tests::declarative_disclosure_stroke_is_configurable_without_changing_defaults ... ok
+test widgets::collapse::tests::header_click_emits_active_keys_and_starts_animation ... ok
+test widgets::collapse::tests::icon_trigger_ignores_header_text_clicks ... ok
+test widgets::breadcrumb::tests::pixel_cap_and_font_size_cannot_shorten_the_display_label ... ok
+test widgets::collapse::tests::rejects_duplicate_keys ... ok
+test widgets::collapse::tests::outer_border_is_the_last_geometry_painted ... ok
+test widgets::collapse::tests::stretched_slot_fills_width_without_changing_intrinsic_measurement ... ok
+test widgets::color_picker::tests::clear_preserves_hsva_for_next_interaction ... ok
+test widgets::color_picker::tests::disabling_alpha_makes_value_opaque ... ok
+test widgets::color_picker::tests::format_cycle_is_small_and_closed ... ok
+test widgets::color_picker::tests::hsva_round_trip_preserves_rgba ... ok
+test widgets::color_picker::tests::inline_alpha_reports_draft_changes_and_drag_completion_without_closing ... ok
+test widgets::color_picker::tests::inline_palette_occupies_layout_and_never_registers_overlay ... ok
+test widgets::color_picker::tests::inline_presets_use_the_same_candidate_event_and_disabled_palette_is_inert ... ok
+test widgets::collapse::tests::registered_collapse_header_icons_respect_clip_and_disabled_color ... ok
+test widgets::color_picker::tests::inline_theme_change_preserves_color_and_switching_back_restores_trigger ... ok
+test widgets::color_picker::tests::retained_color_drag_emits_one_ordered_edit_lifecycle ... ok
+test widgets::collapse::tests::scene_dispatches_collapse_event_on_release ... ok
+test widgets::context_menu::cascade_tests::genuine_sibling_disabled_and_root_leaf_hits_keep_original_selection_rules ... ok
+test widgets::context_menu::cascade_tests::collector_crosses_nested_padding_and_padding_release_never_selects_retained_highlight ... ok
+test widgets::context_menu::cascade_tests::collector_crosses_parent_padding_in_both_flyout_directions_over_many_frames ... ok
+test widgets::context_menu::tests::actual_scene_dispatches_virtual_menu_activate_and_rejects_hidden_or_expired_items ... ok
+test widgets::context_menu::tests::managed_context_menu_follows_runtime_theme ... ok
+test widgets::context_menu::tests::virtual_context_items_match_keyboard_and_pointer_actions_and_expire_when_reopened ... ok
+test widgets::date_picker::tests::calendar_starts_on_monday_and_crosses_month_boundaries ... ok
+test widgets::date_picker::tests::managed_date_picker_follows_runtime_theme_and_keeps_popup_out_of_flow_bounds ... ok
+test widgets::date_picker::tests::min_and_max_dates_disable_out_of_range_cells ... ok
+test widgets::date_picker::tests::popup_stays_inside_available_bounds_near_right_edge ... ok
+test widgets::context_menu::cascade_tests::outside_click_escape_and_keyboard_navigation_preserve_popup_contract ... ok
+test widgets::date_picker::tests::selecting_a_day_emits_changed_and_closes ... ok
+test widgets::date_picker::tests::validates_parses_and_formats_dates ... ok
+test widgets::drawer::tests::all_placements_attach_to_the_requested_viewport_edge ... ok
+test widgets::drawer::tests::closing_drawer_requests_layout_only_when_it_becomes_collapsed ... ok
+test widgets::drawer::tests::drawer_is_a_modal_portal_and_escape_emits_a_closed_action ... ok
+test widgets::drawer::tests::externally_opened_drawer_requests_a_frame_and_animates_without_relayout ... ok
+test widgets::date_picker::tests::scene_dispatches_pointer_to_date_picker ... ok
+test widgets::drawer::tests::managed_style_tracks_theme_without_resetting_runtime_size ... ok
+test widgets::context_menu::cascade_tests::union_holes_do_not_steal_a_real_ancestor_sibling_and_deepest_actual_panel_wins ... ok
+test widgets::drawer::tests::scene_exposes_drawer_target_changed_after_the_previous_frame ... ok
+test widgets::drawer::tests::unmasked_drawer_only_blocks_its_panel ... ok
+test widgets::drawer::tests::viewport_insets_preserve_application_chrome ... ok
+test widgets::drawer::tests::focus_is_trapped_inside_and_restored_after_escape ... ok
+test widgets::dropdown::tests::click_opens_then_menu_item_closes_dropdown ... ok
+test widgets::dropdown::tests::all_placements_stay_inside_available_bounds_when_adjusting ... ok
+test widgets::dropdown::tests::default_popup_opens_below_the_trigger ... ok
+test widgets::dropdown::tests::managed_dropdown_follows_runtime_theme_and_disabled_state_contract ... ok
+test widgets::dropdown::tests::hover_popup_stays_open_while_pointer_crosses_the_gap ... ok
+test widgets::external_image::tests::arranged_geometry_changes_while_reusing_the_same_external_source ... ok
+test widgets::external_image::tests::empty_geometry_has_no_image_reference_and_invalid_desired_sizes_stay_finite ... ok
+test widgets::external_image::tests::slot_image_fills_the_slot_while_legacy_layout_keeps_desired_size ... ok
+test widgets::dropdown::tests::opening_nested_menu_recomputes_popup_height ... ok
+test widgets::external_image::tests::unchanged_setters_remain_clean_and_visual_updates_do_not_request_layout ... ok
+test widgets::drawer::tests::mask_click_closes_without_activating_background_content ... ok
+test widgets::frame_container::tests::clip_changes_are_paint_only ... ok
+test widgets::frame_container::tests::frame_measure_tracks_expanded_wrapped_typography_height ... ok
+test widgets::frame_container::tests::constrained_frame_keeps_child_and_fill_rectangles_valid ... ok
+test widgets::frame_container::tests::managed_frame_tracks_theme_and_preserves_explicit_overrides ... ok
+test widgets::frame_container::tests::nine_slice_frame_uses_the_shared_grid_path ... ok
+test widgets::frame_container::tests::sdf_frame_emits_fill_stroke_and_glow_grid_modes ... ok
+test widgets::frame_container::tests::paint_only_frame_changes_do_not_request_layout ... ok
+test widgets::frame_container::tests::slot_measure_preserves_known_axes_through_host_frame_and_size_box ... ok
+test widgets::image::tests::nine_slice_uses_a_shared_sixteen_vertex_grid ... ok
+test widgets::image::tests::simple_image_renders_quad ... ok
+test widgets::image::tests::tiled_offset_repeats_with_the_tile_step ... ok
+test widgets::input_number::drag_snap_tests::lifecycle_text_enter_confirms_and_later_same_batch_escape_does_not_erase_receipt ... ok
+test widgets::input_number::drag_snap_tests::lifecycle_keeps_ordered_same_batch_begin_updates_and_last_up_confirmation ... ok
+test widgets::input_number::drag_snap_tests::lifecycle_escape_or_window_blur_cancels_and_held_move_cannot_restart ... ok
+test widgets::input_number::drag_snap_tests::snap_option_does_not_round_real_text_confirmation_setters_or_normalization ... ok
+test widgets::input_number::normalization_tests::normalization_matches_setter_without_mutation_or_step_rounding ... ok
+test widgets::input_number::normalization_tests::unconfirmed_edit_reports_actual_buffer_and_ime_not_idle_focus ... ok
+test widgets::input_number::owner_reset_tests::cancel_edit_preserves_focus_and_availability_without_committing ... ok
+test widgets::input_number::tests::actual_text_edit_commits_full_precision_and_blur_restores_display_format ... ok
+test widgets::input_number::tests::decorations_stay_out_of_numeric_edits_and_clipboard ... ok
+test widgets::input_number::drag_snap_tests::real_collector_drag_preserves_default_continuous_values_and_optional_whole_steps ... ok
+test widgets::input_number::tests::default_and_explicit_number_formats_are_stable ... ok
+test widgets::input_number::tests::disabled_and_read_only_inputs_reject_changes ... ok
+test widgets::input_number::tests::exact_slot_arranges_numeric_field_and_spinner_without_changing_preferred_size ... ok
+test widgets::input_number::tests::formatted_focus_enter_and_blur_preserve_unedited_precision ... ok
+test widgets::input_number::tests::empty_error_clears_layout_and_rendering_height ... ok
+test widgets::input_number::tests::managed_input_number_follows_runtime_theme ... ok
+test widgets::input_number::tests::optional_decimal_places_do_not_pad_transform_values ... ok
+test widgets::input_number::tests::input_number_theme_motion_and_error_layout_are_distinct ... ok
+test widgets::input_number::tests::spinner_surfaces_keep_the_outer_stroke_on_top ... ok
+test widgets::input_number::drag_snap_tests::snapped_drag_uses_declared_step_and_never_repairs_a_fractional_baseline ... ok
+test widgets::inspector::tests::locked_inspector_preserves_current_selection ... ok
+test widgets::input_number::tests::prefix_shifts_caret_and_ime_together_without_changing_field_hit_or_selection ... ok
+test widgets::inspector::tests::reset_emits_stable_property_value ... ok
+test widgets::inspector::tests::composed_inspector_uses_collapse_and_standard_editors ... ok
+test widgets::inspector::tests::search_modified_favorites_and_advanced_filters_are_deterministic ... ok
+test widgets::inspector::tests::runtime_action_preserves_typed_property_value ... ok
+test widgets::inspector::tests::theme_switch_preserves_values_filter_and_lock ... ok
+test widgets::label::tests::horizontal_text_alignment_uses_real_font_metrics_inside_padded_slot ... ok
+test widgets::label::tests::managed_label_tracks_theme_while_explicit_style_is_preserved ... ok
+test widgets::label::tests::numeric_labels_default_to_one_fractional_digit_and_support_format ... ok
+test widgets::label::tests::slot_label_keeps_padding_and_honors_external_size_without_changing_legacy_layout ... ok
+test widgets::list::tests::list_uses_theme_metrics_secondary_text_and_full_width_rows ... ok
+test widgets::menu::tests::click_selects_leaf_and_submenu_click_toggles_open ... ok
+test widgets::list::tests::managed_list_follows_theme_and_focus_motion_is_paint_only ... ok
+test widgets::menu::tests::horizontal_menu_uses_content_width_in_a_wider_title_bar_slot ... ok
+test widgets::menu::tests::horizontal_popup_activates_leaf_on_release_when_host_consumed_press ... ok
+test widgets::menu::tests::managed_menu_follows_runtime_theme ... ok
+test widgets::menu::tests::menu_resource_replaces_glyph_and_disabled_fallback_uses_disabled_color ... ok
+test widgets::menu::tests::horizontal_submenu_uses_a_detached_popup_and_emits_leaf_command ... ok
+test widgets::menu::tests::rejects_duplicate_keys_across_nested_entries ... ok
+test widgets::menu::tests::registered_menu_icons_include_horizontal_popup_and_respect_clip ... ok
+test widgets::message::tests::destroy_by_key_only_removes_matching_message ... ok
+test widgets::message::tests::key_updates_existing_message_and_resets_duration ... ok
+test widgets::message::tests::max_count_evicts_oldest_and_reports_reason ... ok
+test widgets::message::tests::runtime_actions_preserve_message_identity_and_expiry_reason ... ok
+test widgets::message::tests::timed_messages_expire_but_hover_can_pause ... ok
+test widgets::overlay::tests::drag_preview_is_always_above_message_and_modal_layers ... ok
+test widgets::overlay::tests::nested_popup_inside_click_does_not_dismiss_its_parent ... ok
+test widgets::menu::tests::scene_routes_horizontal_popup_leaf_back_to_the_menu_command_source ... ok
+test widgets::overlay::tests::nested_popup_stays_above_its_window_but_below_later_window ... ok
+test widgets::popover::tests::managed_popover_follows_runtime_theme ... ok
+test widgets::pressable::tests::cancel_clears_press_without_activation ... ok
+test widgets::progress_bar::normalization_tests::normalization_matches_setter_without_mutation ... ok
+test widgets::radio_button::tests::radio_button_selects_once ... ok
+test widgets::radio_button::tests::radio_theme_and_selection_motion_are_paint_only ... ok
+test widgets::retainer::tests::interval_update_triggers_periodically ... ok
+test widgets::retainer::tests::retainer_caches_render_until_invalidated ... ok
+test widgets::popconfirm::tests::managed_popconfirm_follows_theme_and_pointer_confirmation_uses_routed_action ... ok
+test widgets::scene::fixed_overlay_tests::fixed_overlay_nonfixed_color_popup_keeps_scrolled_owner_input_space ... ok
+test widgets::scene::fixed_overlay_tests::fixed_overlay_scrolled_modal_caret_and_ime_use_scene_coordinates ... ok
+test widgets::inspector::tests::scene_maps_child_editor_change_to_inspector_property_action ... ok
+test widgets::scene::focus_activation_tests::same_transaction_child_activation_focus_checks_current_visibility_enabled_and_identity ... ok
+test widgets::scene::fixed_overlay_tests::fixed_overlay_scrolled_modal_routes_button_in_all_event_phases ... ok
+test widgets::scene::fixed_overlay_tests::fixed_overlay_scrolled_modal_routes_inline_alpha_without_scroll_offset ... ok
+test widgets::scene::host_pointer_tests::host_pointer_query_keeps_actual_capture_outside_bounds_and_modal_barriers ... ok
+test widgets::scene::host_pointer_tests::host_pointer_query_passes_paint_only_background_but_blocks_controls_and_disabled_barriers ... ok
+test widgets::scene::host_pointer_tests::host_pointer_query_respects_scroll_translation_clip_and_explicit_scrollbar_capture ... ok
+test widgets::scene::host_pointer_tests::host_wheel_query_uses_real_panel_overflow_and_nonoverflow_labels_pass_through ... ok
+test widgets::scene::host_pointer_tests::host_wheel_query_blocks_nested_label_scrollers_without_reserving_pointer_background ... ok
+test widgets::scene::multi_root_scope_tests::closing_multi_root_scope_beneath_a_higher_modal_keeps_the_higher_scope_authoritative ... ok
+test widgets::scene::multi_root_scope_tests::closing_multi_root_scope_restores_author_when_external_focus_is_no_longer_enabled ... ok
+test widgets::scene::multi_root_scope_tests::closing_multi_root_scope_keeps_valid_external_descendant_focus_and_clipboard_lease ... ok
+test widgets::scene::multi_root_scope_tests::external_root_cannot_pierce_another_visible_scope ... ok
+test widgets::scene::multi_root_scope_tests::higher_modal_retires_pending_runtime_clipboard_completion ... ok
+test widgets::scene::multi_root_scope_tests::multi_root_scope_ax_and_nested_modal_override_restore_external_roots ... ok
+test widgets::scene::multi_root_scope_tests::opening_scope_cancels_existing_author_capture_and_restores_prior_focus_on_close ... ok
+test widgets::scene::multi_root_scope_tests::multi_root_scope_tab_text_ime_clipboard_and_preserved_stop_use_real_input_frames ... ok
+test widgets::scene::multi_root_scope_tests::ordinary_single_root_modal_close_still_restores_the_previous_focus ... ok
+test widgets::scene::multi_root_scope_tests::paging_keys_reach_focused_widget_in_order_through_input_collector ... ok
+test widgets::scene::navigation_delegate_tests::focused_delegate_consumes_navigation_and_default_widgets_keep_original_ring ... ok
+test widgets::scene::overlay_viewport_tests::paint_only_scroll_and_popup_open_refresh_viewport_without_root_layout ... ok
+test widgets::scene::root_slot_compatibility::legacy_root_size_is_preserved_until_viewport_slot_is_requested ... ok
+test widgets::scene::overlay_viewport_tests::select_in_panel_opens_with_full_width_when_available_viewport_is_unchanged ... ok
+test widgets::scene::multi_root_scope_tests::permitted_preserving_menu_owns_keyboard_and_escape_only_closes_menu ... ok
+test widgets::scene::runtime_input_semantics_tests::runtime_stock_semantic_bool_activate_and_numeric_value_use_canonical_actions ... ok
+test widgets::scene::semantics::embedded_scroll_tests::virtual_scroll_delegates_to_embedded_owner_or_preserves_outer_fallback ... ok
+test widgets::scene::tests::activation_focus_policy_preserves_assistive_activation_but_not_explicit_focus_or_tab ... ok
+test widgets::scene::semantics::redirect_tests::semantic_focus_redirect_accepts_enabled_descendant_and_rejects_disabled_or_unrelated ... ok
+test widgets::scene::tests::activation_focus_policy_preserves_editor_during_real_collector_down_up_and_default_still_blurs ... ok
+test widgets::scene::tests::bubble_stop_prevents_ancestors_from_receiving_event ... ok
+test widgets::scene::tests::cancelling_queued_host_focus_preserves_next_real_user_blur_submission ... ok
+test widgets::scene::tests::capture_stop_prevents_target_and_bubble ... ok
+test widgets::scene::tests::button_hover_motion_requests_frames_until_it_finishes ... ok
+test widgets::scene::tests::checkbox_scene_emits_one_widget_independent_action ... ok
+test widgets::scene::tests::clipped_container_scopes_descendant_overlay_viewport ... ok
+test widgets::scene::tests::composite_protocol_reaches_retainer_and_scroll_children ... ok
+test widgets::scene::tests::color_picker_popup_uses_scene_overlay_hit_path ... ok
+test widgets::scene::tests::custom_widget_emits_actions_without_scene_type_registration ... ok
+test widgets::scene::tests::dropdown_popup_selects_an_item_without_reflowing_later_siblings ... ok
+test widgets::scene::tests::escape_dismisses_the_topmost_popup_through_overlay_manager ... ok
+test widgets::scene::tests::default_menu_keeps_existing_blur_behavior_and_tab_menu_keyboard_is_reachable ... ok
+test widgets::scene::tests::host_focus_transition_retires_old_edit_leases_without_user_submit_and_bad_target_is_noop ... ok
+test widgets::scene::tests::host_hide_retires_pending_ime_clipboard_and_blur_then_reveal_accepts_fresh_user_edit ... ok
+test widgets::scene::tests::keyboard_context_query_reports_focus_scopes_without_redirecting_their_focused_descendant ... ok
+test widgets::scene::tests::missing_pointer_cancels_capture_before_clearing_the_path ... ok
+test widgets::scene::tests::modal_overlay_is_arranged_against_the_scene_viewport_not_its_parent_stage ... ok
+test widgets::scene::tests::modal_focus_scope_traps_navigation_and_restores_previous_focus ... ok
+test widgets::scene::tests::open_dropdown_overlay_blocks_hover_dropdown_below_it ... ok
+test widgets::scene::tests::overlay_composition_preserves_geometry_and_text_paint_order ... ok
+test widgets::scene::tests::outside_pointer_dismisses_popup_without_clicking_through ... ok
+test widgets::scene::tests::paint_only_hover_motion_does_not_repeat_layout ... ok
+test widgets::scene::tests::pointer_down_event_captures_target_and_bubbles ... ok
+test widgets::scene::tests::pointer_capture_keeps_drag_target_until_release ... ok
+test widgets::scene::tests::pointer_focused_text_input_edits_without_showing_keyboard_focus ... ok
+test widgets::scene::tests::portal_animation_reuses_the_static_scene_mesh ... ok
+test widgets::scene::tests::portal_modal_retargets_pointer_to_child_over_a_later_flow_sibling ... ok
+test widgets::scene::tests::retainer_continuous_modes_keep_the_frame_scheduler_awake ... ok
+test widgets::scene::tests::preserving_menu_owns_keyboard_without_confirming_or_mutating_editor_and_escape_restores_draft ... ok
+test widgets::scene::tests::preserving_menu_popup_leaf_uses_stable_ax_identity_and_keyboard_run_does_not_submit_field ... ok
+test widgets::scene::tests::routed_event_outputs_drive_scene_services_and_pointer_capture ... ok
+test widgets::scene::tests::runtime_theme_switch_reaches_hidden_and_inactive_descendants_once ... ok
+test widgets::scene::tests::runtime_theme_switch_updates_managed_widgets_only ... ok
+test widgets::scene::tests::scene_lookup_reaches_inactive_tab_pages_without_exposing_them_to_focus ... ok
+test widgets::scene::tests::secondary_capture_survives_other_button_release_and_escape_clears_it ... ok
+test widgets::scene::tests::select_popup_uses_scene_overlay_hit_path ... ok
+test widgets::scene::tests::semantic_input_events_follow_focus_path_with_lossless_payloads ... ok
+test widgets::scene::tests::semantics_tree_uses_scene_visibility_enabled_and_focus_state ... ok
+test widgets::scene::tests::stationary_pointer_frame_retains_the_splitter_cursor ... ok
+test widgets::scene::tests::stopped_wheel_event_prevents_widget_scroll_fallback ... ok
+test widgets::scene::tests::structure_preserving_widget_mutation_reuses_the_widget_index ... ok
+test widgets::scene::tests::tab_navigation_wraps_and_pointer_focus_stays_invisible ... ok
+test widgets::scene::tests::visible_transient_overlay_owns_outside_click_path ... ok
+test widgets::scene::tests::widget_index_rejects_duplicate_ids_instead_of_routing_ambiguously ... ok
+test widgets::scene::tests::wheel_scrolls_a_scroll_view_inside_a_custom_container ... ok
+test widgets::scene::tests::wheel_scrolls_the_panel_below_the_pointer ... ok
+test widgets::scene::tests::window_focus_suspends_visual_semantic_and_ime_focus_without_losing_target ... ok
+test widgets::scene::wheel_consumption_tests::actual_scroll_reports_consumption_and_boundary_returns_unconsumed ... ok
+test widgets::scene::wheel_consumption_tests::front_overlay_hit_does_not_scroll_covered_sibling ... ok
+test widgets::scroll_view::tests::descendant_leave_inside_the_container_keeps_scrollbars_visible ... ok
+test widgets::scroll_view::tests::managed_scroll_view_follows_theme_without_adding_a_shadow ... ok
+test widgets::scroll_view::tests::owning_leave_clears_hover_even_inside_overlapping_chrome ... ok
+test widgets::scroll_view::tests::scrolling_translates_content_without_measure_or_layout ... ok
+test widgets::scroll_view::tests::slot_scroll_remeasures_reserved_width_and_keeps_the_scrolling_axis_indefinite ... ok
+test widgets::segmented::tests::managed_segmented_control_follows_runtime_theme ... ok
+test widgets::segmented::tests::segmented_control_basic_flow ... ok
+test widgets::segmented::tests::segmented_focus_is_visible_only_for_keyboard_modality ... ok
+test widgets::segmented::tests::segmented_theme_uses_shared_track_and_animated_indicator ... ok
+test widgets::segmented::tests::selected_foreground_remains_paired_with_its_surface_during_hover ... ok
+test widgets::select::tests::disabled_option_cannot_be_selected ... ok
+test widgets::select::tests::keyboard_navigation_respects_filtered_empty_and_disabled_lists ... ok
+test widgets::select::tests::keyboard_navigation_skips_disabled_and_commits_only_on_enter ... ok
+test widgets::select::tests::keyboard_starts_at_the_edge_when_open_options_arrive_late ... ok
+test widgets::select::tests::search_filters_by_label_and_value ... ok
+test widgets::select::tests::long_selected_label_stays_on_one_line_inside_its_text_slot ... ok
+test widgets::select::tests::select_opens_only_once_per_press ... ok
+test widgets::select::tests::stable_value_survives_option_reordering ... ok
+test widgets::slider::normalization_tests::normalization_matches_setter_without_mutation ... ok
+test widgets::slider::tests::disabled_slider_leaves_focus_and_pointer_interaction ... ok
+test widgets::slider::tests::managed_slider_follows_runtime_theme ... ok
+test widgets::slider::tests::slider_uses_design_metrics_motion_and_aa_geometry ... ok
+test widgets::slider::tests::slot_slider_uses_external_track_geometry_and_keeps_legacy_preferred_size ... ok
+test widgets::switch::tests::managed_switch_follows_runtime_theme ... ok
+test widgets::switch::tests::switch_slot_keeps_exact_bounds_and_natural_track_knob_geometry ... ok
+test widgets::switch::tests::switch_uses_design_metrics_and_animates_toggle_position ... ok
+test widgets::tab::tests::close_button_hover_uses_dedicated_highlight_background ... ok
+test widgets::tab::tests::hidden_tab_bar_gives_the_active_page_the_full_content_area ... ok
+test widgets::tab::tests::capped_title_preserves_scene_identity_icon_and_close_target ... ok
+test widgets::tab::tests::managed_tab_view_follows_runtime_theme ... ok
+test widgets::tab::tests::icon_collection_uses_the_scrolled_tab_bar_viewport ... ok
+test widgets::tab::tests::narrow_tab_bar_clips_single_line_titles_and_skips_zero_width_tabs ... ok
+test widgets::tab::tests::page_icon_survives_detachment_with_content_and_flags ... ok
+test widgets::tab::tests::selection_action_uses_the_application_key ... ok
+test widgets::tab::tests::take_and_insert_page_preserve_identity_key_and_content ... ok
+test widgets::tab::tests::tab_icon_has_its_own_slot_before_the_label_and_close_button ... ok
+test widgets::tab::tests::theme_switch_updates_tab_container_with_its_icon_header ... ok
+test widgets::text_input::host_edit_tests::programmatic_blur_suppression_is_once_and_real_user_confirmation_is_preserved ... ok
+test widgets::tab::tests::title_width_limit_preserves_short_names_and_default_widths ... ok
+test widgets::text_input::host_edit_tests::silent_write_clears_same_value_composition_and_retires_selection_clipboard_without_actions ... ok
+test widgets::text_input::password_tests::password_ime_is_masked_and_trusted_actions_are_sensitive ... ok
+test widgets::text_input::password_tests::password_paste_preserves_unicode_and_stale_or_cut_edits_are_rejected ... ok
+test widgets::text_input::password_tests::password_hit_testing_uses_masks_instead_of_secret_glyph_widths ... ok
+test widgets::text_input::password_tests::password_unicode_editing_masks_geometry_and_protects_observers ... ok
+test widgets::text_input::tests::caret_uses_stable_line_height_instead_of_glyph_bitmap_height ... ok
+test widgets::text_input::tests::compact_error_slot_preserves_the_editable_field ... ok
+test widgets::text_input::tests::copy_cut_and_ime_preedit_keep_clipboard_and_committed_text_separate ... ok
+test widgets::text_input::tests::managed_text_input_follows_runtime_theme ... ok
+test widgets::text_input::tests::optional_blur_submission_skips_uncommitted_ime_text ... ok
+test widgets::text_input::tests::pointer_drag_creates_a_selection ... ok
+test widgets::text_input::tests::read_only_and_disabled_inputs_reject_edits ... ok
+test widgets::text_input::tests::selected_text_is_replaced_by_insert ... ok
+test widgets::text_input::tests::slot_input_expands_its_field_and_repositions_text_without_changing_legacy_size ... ok
+test widgets::text_input::tests::text_input_theme_motion_and_error_layout_are_distinct ... ok
+test widgets::text_input::tests::slot_multiline_measure_uses_known_width_for_auto_height ... ok
+test widgets::text_input::tests::trailing_space_advances_caret_by_its_layout_width ... ok
+test widgets::time_picker::tests::managed_time_picker_follows_runtime_theme_and_keeps_popup_out_of_flow_bounds ... ok
+test widgets::time_picker::tests::parses_12_hour_suffix ... ok
+test widgets::time_picker::tests::parses_and_formats_24_hour_values ... ok
+test widgets::time_picker::tests::popup_stays_inside_available_bounds_near_right_edge ... ok
+test widgets::time_picker::tests::selecting_a_minute_emits_changed_and_closes ... ok
+test widgets::time_picker::tests::scene_dispatches_pointer_to_time_picker ... ok
+test widgets::tree::tests::blank_click_emits_explicit_empty_selection_and_cancel_preserves_selection ... ok
+test widgets::tree::tests::collapsed_selection_survives_and_removed_nodes_are_pruned ... ok
+test widgets::tree::tests::disclosure_button_follows_the_measured_label_center ... ok
+test widgets::tree::tests::expanded_icon_tracks_the_disclosure_state_and_falls_back_to_the_type_icon ... ok
+test widgets::tree::tests::expandable_and_leaf_rows_keep_independent_disclosure_and_icon_slots ... ok
+test widgets::tree::tests::folder_chevron_points_down_when_open_and_right_when_closed ... ok
+test widgets::tree::tests::icon_collection_skips_clipped_rows_and_collapsed_descendants ... ok
+test widgets::tree::tests::keyboard_navigation_and_submit_emit_activation ... ok
+test widgets::tree::tests::long_tree_labels_are_ellipsized_without_wrapping ... ok
+test widgets::tree::tests::keyboard_range_expands_and_contracts_through_enabled_rows ... ok
+test widgets::tree::tests::multi_selection_semantics_and_setters_preserve_preferred_size_cache ... ok
+test widgets::tree::tests::managed_tree_follows_theme_and_focus_motion_is_paint_only ... ok
+test widgets::tree::tests::preferred_size_cache_survives_selection_and_invalidates_for_structure ... ok
+test widgets::tree::tests::multi_selection_toggle_emits_complete_ordered_set_and_can_clear_last_item ... ok
+test widgets::tree::tests::rows_highlight_full_width_while_content_uses_vscode_indent ... ok
+test widgets::tree::tests::secondary_click_preserves_selected_group_but_replaces_for_another_target ... ok
+test widgets::tree::tests::secondary_click_selects_target_and_emits_context_action ... ok
+test widgets::tree::tests::shift_click_extends_from_fixed_anchor_and_skips_disabled_rows ... ok
+test widgets::tree::tests::sibling_indent_guides_are_continuous_across_nested_rows ... ok
+test widgets::tree::tests::state_restores_selection_and_expansion_by_stable_key ... ok
+test widgets::tree::tests::single_selection_stays_default_even_for_modified_clicks ... ok
+test widgets::typography::tests::copy_action_writes_clipboard_and_emits_completed ... ok
+test widgets::typography::tests::editable_exposes_caret_and_commits_chinese_ime_text ... ok
+test widgets::typography::tests::editable_text_commits_on_enter_and_cancels_on_escape ... ok
+test widgets::typography::tests::multiline_ellipsis_expands_and_collapses_without_losing_text ... ok
+test widgets::typography::tests::paragraph_wraps_to_available_width_and_decorations_render ... ok
+test widgets::typography::tests::scene_publishes_typography_ime_candidate_position ... ok
+test widgets::typography::tests::scene_click_focuses_editor_and_routes_chinese_composition ... ok
+test widgets::typography::tests::scene_routes_copy_action_and_returns_clipboard_text ... ok
+test widgets::typography::tests::semantic_tones_and_theme_switch_are_managed ... ok
+test widgets::typography::tests::slot_inline_typography_moves_actions_to_the_assigned_edge ... ok
+test widgets::typography::tests::slot_paragraph_measurement_and_arrangement_use_the_same_wrapping_width ... ok
+test widgets::typography::tests::title_levels_follow_antd_tokens ... ok
+test widgets::visual::tests::interpolation_and_alpha_are_clamped ... ok
+test widgets::widget::event_context::activation_tests::preserving_activation_blocks_only_implicit_self_focus ... ok
+test widgets::widget::event_context::tests::later_focus_and_capture_requests_replace_earlier_requests ... ok
+test widgets::widget::event_context::tests::output_is_attributed_to_current_target_and_keeps_strongest_invalidation ... ok
+test widgets::widget::state::tests::hidden_and_disabled_widgets_do_not_accept_input_or_focus ... ok
+test widgets::widget::widget_trait::tests::layout_constraints_normalize_and_constrain_each_axis ... ok
+test widgets::window::tests::constrained_window_shrinks_with_host_and_keeps_close_control_accessible ... ok
+test widgets::window::tests::position_remains_relative_to_parent_after_layout ... ok
+test widgets::window::tests::routed_capture_cancellation_ends_resize_and_a_new_gesture_can_start ... ok
+test widgets::window::tests::routed_shrink_then_outward_expand_keeps_capture_across_pointer_leave ... ok
+test font::manager::tests::missing_named_family_reaches_builtin_chinese_fallback ... ok
+test font::manager::tests::bundled_ui_font_is_the_cross_platform_latin_default ... ok
+test font::manager::tests::bundled_monospace_font_is_the_cross_platform_code_default ... ok
+test font::manager::tests::invalid_application_font_is_recoverable ... ok
+test font::tests::layout_lru_preserves_recent_entries_and_enforces_memory_budgets ... ok
+test font::manager::tests::requested_weight_and_style_select_the_closest_registered_face ... ok
+test font::manager::tests::registering_system_fonts_is_idempotent ... ok
+
+test result: ok. 625 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 24.42s
+
+     Running tests/atlas_meshes.rs (target/debug/deps/atlas_meshes-d02c3210045e5827)
+
+running 5 tests
+test reset_regenerates_old_layout_rasters_and_rejects_old_meshes ... ok
+test cached_image_coordinates_follow_width_and_height_growth ... ok
+test two_scenes_and_retainer_rebase_growth_and_repaint_after_reset ... ok
+test portal_growth_rebases_already_rendered_base_and_export ... ok
+test multiple_draws_and_retained_layout_use_final_atlas_dimensions ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.13s
+
+     Running tests/atlas_versions.rs (target/debug/deps/atlas_versions-44596a9e54b2067d)
+
+running 2 tests
+test image_upload_progress_is_independent_for_two_consumers ... ok
+test font_upload_progress_and_sampling_invalidation_are_separate ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.36s
+
+     Running tests/breadcrumb.rs (target/debug/deps/breadcrumb-ef33bc340a6dffe8)
+
+running 12 tests
+test empty_and_zero_width_are_safe_and_expose_no_click_targets ... ok
+test theme_updates_managed_styles_and_preserves_explicit_rust_style ... ok
+test escape_and_releasing_outside_cancel_without_navigation ... ok
+test secondary_release_does_not_complete_a_primary_press ... ok
+test disabling_during_a_press_cancels_it_even_after_reenable ... ok
+test pointer_routes_through_a_parent_and_reports_stable_key_once ... ok
+test accessible_buttons_preserve_identity_on_rename_and_reorder ... ok
+test another_button_down_cancels_the_old_press_and_a_fresh_click_still_works ... ok
+test equal_items_keep_a_press_but_replaced_path_cannot_activate_the_new_target ... ok
+test window_focus_loss_cancels_captured_press ... ok
+test keyboard_end_and_home_reveal_clipped_items_and_activate_their_keys ... ok
+test disabled_item_is_skipped_by_keyboard_and_cannot_be_clicked_or_accessibly_activated ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.63s
+
+     Running tests/button_icons.rs (target/debug/deps/button_icons-477f74d891fb123d)
+
+running 1 test
+test button_icon_reference_parses_and_empty_reference_clears ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.66s
+
+     Running tests/clipboard_transactions.rs (target/debug/deps/clipboard_transactions-3e989a599a730e05)
+
+running 12 tests
+test autocomplete_paste_notifies_its_wrapper_once_without_replaying_input ... ok
+test cut_waits_for_success_and_duplicate_completion_cannot_delete_again ... ok
+test copy_captures_text_and_readonly_editor_never_emits_a_destructive_request ... ok
+test oldest_unresolved_requests_are_bounded_and_cannot_mutate_on_late_success ... ok
+test independent_windows_cannot_consume_each_others_completion ... ok
+test paste_success_empty_payload_and_invalid_result_have_distinct_outcomes ... ok
+test late_paste_rejects_focus_away_and_back_and_pending_input_edits ... ok
+test removing_the_editor_rejects_the_pending_cut ... ok
+test numeric_and_typography_editors_accept_confirmed_paste_through_the_same_host_contract ... ok
+test failed_cut_keeps_text_and_selection_and_reports_the_platform_failure ... ok
+test lease_rejects_selection_changes_readonly_disabled_and_window_rebinding ... ok
+test window_deactivation_and_ime_composition_invalidate_pending_paste ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.86s
+
+     Running tests/declarative_theme.rs (target/debug/deps/declarative_theme-0244010249ef9549)
+
+running 7 tests
+test unsupported_dynamic_fields_are_diagnosed_during_construction ... ok
+test taking_style_mut_owns_the_style_even_without_changing_its_value ... ok
+test svg_icon_draw_uses_current_token_color ... ok
+test custom_adapter_validates_before_any_widget_or_theme_changes ... ok
+test color_tokens_only_repaint_while_metric_tokens_relayout ... ok
+test inactive_content_and_size_only_overrides_inherit_theme_without_rebuilding ... ok
+test theme_tokens_update_in_place_and_xml_literals_keep_precedence ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.70s
+
+     Running tests/font_build_gate.rs (target/debug/deps/font_build_gate-18ae9fbd08b2f629)
+
+running 2 tests
+test validates_all_required_fonts_including_nested_paths ... ok
+test rejects_pointer_missing_and_corrupt_nested_font_with_its_path ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/icon_performance.rs (target/debug/deps/icon_performance-99199c6c3502d617)
+
+running 1 test
+test thousand_registered_icons_scroll_cpu_baseline ... ignored, manual performance baseline; run in release with --ignored --nocapture --test-threads=1
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/icon_resources.rs (target/debug/deps/icon_resources-1ee170268e040ceb)
+
+running 17 tests
+test atlas_rejects_bad_owner_and_failed_insert_preserves_old_pixels_and_version ... ok
+test capacity_failure_uses_geometry_fallback_without_continuous_retry ... ok
+test a_portal_popup_preserves_its_scrolled_anchor_coordinates ... ok
+test pending_batches_request_frames_until_ready_then_sleep ... ok
+test icon_first_frame_idle_and_source_replacement_invalidate_nested_retainers ... ok
+test missing_and_capacity_fallback_settle_and_recover_after_registration ... ok
+test raising_image_atlas_limits_wakes_idle_scene_and_retries_capacity_failure ... ok
+test atlas_domains_follow_atlas_lifetime_and_preserve_shared_scene_bindings ... ok
+test detached_portal_and_snapshot_use_the_same_prepared_icon ... ok
+test same_slot_source_switch_and_empty_keep_identity_and_remove_old_picture ... ok
+test dpi_has_per_scene_identity_and_does_not_change_logical_icon_bounds ... ok
+test snapshot_prepares_icons_without_an_earlier_normal_frame ... ok
+test scrolled_non_portal_preview_translates_mesh_and_keeps_normal_child_requests ... ok
+test two_atlas_consumers_receive_updates_independently_and_keep_old_uv_after_growth ... ok
+test viewport_fixed_modal_keeps_icon_position_under_scrolled_ancestor ... ok
+test scrolling_prepares_newly_visible_icons_in_retained_child_coordinates ... ok
+test repeated_refs_share_raster_and_atlas_and_theme_only_tints ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.67s
+
+     Running tests/input_number_selection.rs (target/debug/deps/input_number_selection-3a31b6b936d43f19)
+
+running 10 tests
+test shift_navigation_selects_a_range_and_plain_arrows_collapse_it ... ok
+test invalid_paste_preserves_selection_and_cut_waits_for_confirmation ... ok
+test authoritative_update_discards_focused_draft_and_blur_cannot_overwrite_it ... ok
+test ordered_drag_callbacks_do_not_cancel_the_next_frame_of_the_gesture ... ok
+test confirmed_paste_replaces_selection_and_late_paste_cannot_replace_newer_edit ... ok
+test platform_select_all_replaces_negative_decimal_across_frame_partitions ... ok
+test disabling_or_making_readonly_discards_draft_and_pending_selection ... ok
+test backspace_and_delete_remove_selection_before_new_input ... ok
+test stepping_dragging_and_blur_clear_selection_and_readonly_prevents_writes ... ok
+test shift_round_trip_then_plain_deletion_or_insertion_has_no_stale_selection ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.11s
+
+     Running tests/layout_l6_acceptance.rs (target/debug/deps/layout_l6_acceptance-f170151d2e3dd70d)
+
+running 1 test
+test nested_scroll_dpi_and_zoom_keep_local_tools_text_hits_and_clip_in_agreement ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.19s
+
+     Running tests/ordered_input.rs (target/debug/deps/ordered_input-ef3566d168237243)
+
+running 5 tests
+test imperative_edits_preserve_call_order_across_frame_partitions ... ok
+test platform_text_submit_paste_and_ime_are_ordered_and_not_replayed ... ok
+test same_frame_clicks_route_text_to_each_new_focus ... ok
+test same_frame_drag_keeps_move_before_release ... ok
+test popup_topology_settles_before_the_next_click_in_the_frame ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.84s
+
+     Running tests/semantics_actions.rs (target/debug/deps/semantics_actions-38dbf4dd5bd12c6e)
+
+running 8 tests
+test platform_actions_are_interleaved_between_earlier_and_later_text_input ... ok
+test autocomplete_accessibility_value_synchronizes_wrapper_once ... ok
+test button_accessibility_uses_the_normal_single_activation_and_rejects_disabled_targets ... ok
+test text_value_and_selection_commands_preserve_utf8_and_readonly_contracts ... ok
+test modal_excludes_background_actions_and_restores_previous_focus_on_dismiss ... ok
+test tree_virtual_children_keep_identity_and_execute_expand_select_activate ... ok
+test tab_and_menu_actions_emit_once_and_hidden_virtual_nodes_disappear ... ok
+test scroll_into_view_updates_virtual_child_screen_bounds ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.55s
+
+     Running tests/state_inheritance.rs (target/debug/deps/state_inheritance-9244e163ca3a6ec9)
+
+running 3 tests
+test state_change_through_preserving_structure_cancels_capture_and_focus ... ok
+test hidden_and_disabled_ancestors_exclude_tab_and_programmatic_focus ... ok
+test hiding_an_ancestor_removes_its_modal_from_the_global_stack ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.45s
+
+     Running tests/text_edit_geometry.rs (target/debug/deps/text_edit_geometry-774018a373573dc4)
+
+running 6 tests
+test shift_modifier_reaches_text_navigation_event_state ... ok
+test grapheme_navigation_shift_selection_and_deletion_keep_clusters_intact ... ok
+test multiline_vertical_navigation_retains_column_and_readonly_selection ... ok
+test single_line_scroll_keeps_caret_visible_after_long_trailing_whitespace ... ok
+test ime_cursor_uses_the_composition_selection_boundary_and_multiline_click_uses_y ... ok
+test layout_roundtrips_grapheme_boundaries_across_font_fallback_and_lines ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.71s
+
+     Running tests/text_input_cancel.rs (target/debug/deps/text_input_cancel-4292592c180a7696)
+
+running 1 test
+test cancelled_text_drag_does_not_keep_old_selection_anchor ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.80s
+
+     Running tests/text_input_readonly.rs (target/debug/deps/text_input_readonly-06b2a955572f6f76)
+
+running 2 tests
+test readonly_rejects_each_text_mutation ... ok
+test readonly_navigation_and_copy_keep_text_intact ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.17s
+
+     Running unittests src/lib.rs (target/debug/deps/eui_components-85037c3d15b938e0)
+
+running 277 tests
+test activity_bar::tests::declarative_size_patch_keeps_activity_bar_theme_managed ... ok
+test activity_bar::tests::item_presentation_updates_without_changing_its_stable_key ... ok
+test anchor_preset_picker::tests::all_presets_have_separate_targets_and_popup_stays_in_viewport ... ok
+test activity_bar::tests::standard_geometry_groups_primary_and_global_actions ... ok
+test activity_bar::tests::overflow_keeps_the_active_item_visible ... ok
+test activity_bar::tests::clicking_the_active_item_toggles_sidebar_visibility ... ok
+test activity_bar::tests::state_round_trip_restores_order_visibility_and_pin_status ... ok
+test command_input::tests::history_is_bounded_and_deduplicates_adjacent_commands ... ok
+test activity_bar::tests::vertical_keyboard_navigation_activates_the_focused_item ... ok
+test command_input::tests::tab_style_accept_completion_keeps_input_focused_contract ... ok
+test activity_bar::tests::icon_collection_prepares_visible_items_but_not_overflow_entries ... ok
+test console_drawer::tests::console_command_accepts_application_owned_completion ... ok
+test console_drawer::tests::console_animation_is_paint_only_after_the_entry_layout ... ok
+test console_drawer::tests::console_uses_the_production_bottom_drawer_portal ... ok
+test console_drawer::tests::console_exposes_stable_child_ids_and_log_rows ... ok
+test console_drawer::tests::identical_console_rows_do_not_invalidate_drawer_layout ... ok
+test activity_bar::tests::secondary_click_opens_the_item_context_menu_through_the_scene ... ok
+test command_input::tests::scene_sees_one_wrapper_identity_and_routes_one_submission ... ok
+test declarative::tests::activity_and_sidebar_icon_refs_preserve_legacy_glyph_sources ... ok
+test declarative::tests::activity_items_and_side_bar_pages_share_svg_icon_metadata ... ok
+test activity_bar::tests::click_candidate_still_activates_when_drag_threshold_is_not_crossed ... ok
+test activity_bar::tests::dragging_vertical_item_reorders_without_activating_it ... ok
+test declarative::tests::declared_viewport_rejects_missing_primary_floating_host ... ok
+test declarative::tests::axis_triple_field_preserves_declared_input_ids_and_requires_three_axes ... ok
+test declarative::tests::composite_icon_source_conflicts_and_invalid_refs_fail_building ... ok
+test declarative::tests::embedded_axis_fields_share_available_width_and_keep_numeric_identity ... ok
+test declarative::tests::project_browser_factory_builds_two_view_presentation_state ... ok
+test declarative::tests::registered_factories_cover_every_public_composite ... ok
+test console_drawer::tests::portalled_console_contributes_overlay_geometry ... ok
+test declarative::tests::project_explorer_factory_builds_empty_loading_and_read_only_states ... ok
+test declarative::tests::declared_viewport_tool_layer_uses_one_anchor_panel_and_all_tool_regions ... ok
+test anchor_preset_picker::tests::keyboard_navigation_starts_at_current_preset_and_steps_by_three_columns ... ok
+test anchor_preset_picker::tests::scrolled_picker_popup_keeps_screen_bounds_and_routes_last_cell ... ok
+test declarative::tests::registered_factories_build_activity_and_sidebar_hosts ... ok
+test anchor_preset_picker::tests::retained_picker_uses_a_detached_popup_and_emits_one_preset ... ok
+test declarative::tests::registered_factory_builds_a_configurable_log_view ... ok
+test floating_tool_panel::tests::actions_reject_other_sources_and_nonfinite_offsets ... ok
+test declarative::tests::workbench_rejects_children_outside_current_slot_contract ... ok
+test floating_tool_panel::tests::routed_drag_survives_own_layout_and_commits_once ... ok
+test editor_workspace::tests::shell_splitter_resizes_the_sidebar_and_reports_the_clamped_width ... ok
+test image_viewport::tests::activation_uses_local_pixels_inside_an_offset_parent ... ok
+test declarative::tests::workbench_view_icon_ref_survives_detaching_the_built_view ... ok
+test image_viewport::tests::detailed_cancel_releases_without_end_or_activation ... ok
+test floating_tool_panel::tests::basis_change_cancels_but_child_rearrangement_does_not ... ok
+test image_viewport::tests::detailed_decoder_is_strict_and_disjoint_from_legacy ... ok
+test image_viewport::tests::detailed_secondary_click_and_switch_changes_apply_to_next_press ... ok
+test image_viewport::tests::detailed_gesture_local_coordinates_slop_matching_release_and_legacy_coexist ... ok
+test image_viewport::tests::detailed_hover_leave_clears_host_hover_without_ending_a_captured_drag ... ok
+test image_viewport::tests::resize_keeps_source_and_paints_between_parent_background_and_overlay ... ok
+test image_viewport::tests::routed_primary_slop_capture_outside_and_matching_release ... ok
+test editor_workspace::tests::shell_places_three_panes_and_overlay_in_the_widget_tree ... ok
+test image_viewport::tests::routed_secondary_capture_releases_outside_without_click_activation ... ok
+test image_viewport::tests::semantic_decoder_rejects_other_widgets_wrong_kinds_and_nonfinite_values ... ok
+test editor_workspace::tests::shell_synchronizes_activity_selection_and_sidebar_visibility ... ok
+test floating_tool_panel::tests::restore_rejects_invalid_before_mutation_and_direction_keeps_body_identity ... ok
+test image_viewport::tests::slot_viewport_preserves_image_identity_and_exact_interaction_bounds ... ok
+test inspector_alignment::tests::four_choices_have_stable_hit_regions_and_disabled_does_not_emit ... ok
+test inspector_alignment::tests::icon_bars_share_the_requested_edge_or_center_and_stretch_both_edges ... ok
+test image_viewport::tests::routed_click_wheel_keyboard_cancel_and_focus_loss ... ok
+test inspector_alignment::tests::theme_and_disabled_state_preserve_the_controlled_selection ... ok
+test floating_tool_panel::tests::shrink_preserves_preference_and_grow_restores_requested_position ... ok
+test declarative::tests::workbench_css_patch_resolves_theme_tokens_without_freezing_other_roles ... ok
+test image_viewport::tests::scene_secondary_click_requests_context_and_latched_shift_drag_only_pans ... ok
+test log_view::tests::append_and_filter_preserve_selection_by_sequence ... ok
+test inspector_alignment::tests::declarative_alignment_tag_builds_the_same_retained_control ... ok
+test inspector_alignment::tests::retained_alignment_widget_emits_one_device_independent_choice ... ok
+test log_view::tests::incremental_rows_update_cached_filter_without_replacing_the_store ... ok
+test log_view::tests::managed_log_style_tracks_theme_but_explicit_style_does_not ... ok
+test log_view::tests::disabling_follow_tail_cancels_the_initial_pending_jump ... ok
+test log_view::tests::original_copy_preserves_newlines_and_has_an_explicit_utf8_budget ... ok
+test log_view::tests::pointer_cancel_ends_selection_drag_without_clearing_selection ... ok
+test declarative::tests::registered_factory_builds_a_configurable_workbench ... ok
+test log_view::tests::internal_scroll_follows_tail_until_the_user_scrolls_away ... ok
+test log_view::tests::select_all_uses_the_compact_single_line_representation ... ok
+test log_view::tests::selection_copies_unicode_text_across_filtered_rows ... ok
+test declarative::tests::workbench_view_grid_builds_nested_groups_and_views ... ok
+test log_view::tests::identical_data_and_filter_sync_remain_clean ... ok
+test project_browser::asset_view::tests::asset_virtual_items_keep_geometry_and_identity_across_mode_and_sort_and_match_keyboard ... ok
+test project_browser::asset_view::tests::image_tiles_paint_the_supplied_raster_thumbnail ... ok
+test project_browser::asset_view::tests::malformed_replacement_clears_previous_thumbnail_instead_of_painting_stale_pixels ... ok
+test project_browser::asset_view::tests::list_images_and_textures_paint_shared_rgba_in_place_of_type_icons ... ok
+test project_browser::asset_view::tests::browser_project_switch_with_identical_asset_keys_expires_virtual_targets ... ok
+test project_browser::asset_view::tests::actual_scroll_scene_reveals_virtual_asset_and_preserves_source_owner ... ok
+test log_view::tests::scene_routes_select_all_and_copy_to_the_focused_log_view ... ok
+test project_browser::asset_view::tests::thumbnail_checkerboard_preserves_alpha_aspect_and_ancestor_clipping ... ok
+test project_browser::asset_view::tests::thumbnail_cache_snapshot_releases_stale_arcs_and_restores_fallback_icons ... ok
+test log_view::tests::large_output_only_selects_viewport_rows_for_rendering ... ok
+test project_browser::drag_tests::pointer_below_threshold_remains_a_click_and_cancellation_does_not_activate ... ok
+test project_browser::drag_tests::changed_browser_bounds_cancel_but_identical_layout_keeps_the_gesture ... ok
+test project_browser::drag_tests::pointer_drop_configuration_budgets_reject_atomically_without_losing_prior_authorization ... ok
+test project_browser::drag_tests::pointer_equal_entry_keys_in_distinct_sources_keep_source_identity ... ok
+test project_browser::drag_tests::pointer_internal_folder_wins_over_overlapping_external_authorization ... ok
+test project_browser::drag_tests::cancelled_tree_drag_does_not_select_the_original_row_on_release ... ok
+test project_browser::drag_tests::pointer_payload_is_complete_and_selection_changes_cannot_retarget_it ... ok
+test project_browser::drag_tests::pointer_completed_intents_survive_later_cancel_and_queue_limit_rejects_only_new_gestures ... ok
+test log_view::tests::truncation_and_filter_preserve_the_retained_sequence_scroll_anchor ... ok
+test log_view::tests::ten_thousand_rows_paint_only_first_middle_and_tail_viewports ... ok
+test project_browser::interaction_tests::current_browser_preferences_round_trip_default_optional_fields_and_reject_invalid_width ... ok
+test project_browser::drag_tests::pointer_target_geometry_and_eligibility_are_rechecked_and_target_identity_changes_cancel ... ok
+test project_browser::drag_tests::pointer_same_source_data_refresh_survives_but_changed_source_cancels_all_entries ... ok
+test project_browser::drag_tests::pointer_tiles_list_and_tree_drag_the_down_entry_and_prepare_global_preview ... ok
+test project_browser::drag_tests::pointer_scrolled_tiles_and_list_use_visible_global_entry_geometry ... ok
+test project_browser::interaction_tests::long_names_keep_full_identity_but_fit_the_visible_name_slot ... ok
+test log_view::tests::fifty_thousand_rows_emit_only_viewport_geometry ... ok
+test project_browser::interaction_tests::secondary_click_preserves_package_export_multiselection_in_tiles_and_list ... ok
+test project_browser::asset_view::tests::visible_asset_entries_follow_scroll_and_hide_without_scanning_the_directory ... ok
+test project_browser::tests::asset_activation_makes_the_activated_entry_primary_and_selected ... ok
+test project_browser::tests::asset_icon_requests_follow_the_visible_rows_in_both_modes ... ok
+test project_browser::tests::breadcrumb_rejects_stale_path_keys_and_ignores_action_index ... ok
+test project_browser::tests::breadcrumb_routes_through_scene_and_preserves_navigation_history ... ok
+test project_browser::tests::collapsed_tree_state_restores_as_intentionally_empty ... ok
+test project_browser::interaction_tests::inline_editor_follows_scroll_and_cancels_when_the_name_leaves_the_viewport ... ok
+test project_browser::tests::current_location_is_creation_destination_without_an_asset_selection ... ok
+test project_browser::tests::decoding_browser_intent_does_not_mutate_state ... ok
+test project_browser::tests::every_browser_type_and_toolbar_icon_resolves_in_the_builtin_manifest ... ok
+test project_browser::interaction_tests::splitter_captures_outside_the_browser_and_clamps_both_panes ... ok
+test project_browser::tests::invalid_cycles_are_rejected_and_non_browsable_sources_cannot_be_entered ... ok
+test project_browser::tests::command_control_and_shift_selection_round_trip_through_browser_state ... ok
+test project_browser::tests::library_source_can_open_but_cannot_mutate_or_import ... ok
+test project_browser::tests::maximize_action_preserves_widget_and_browser_state ... ok
+test project_browser::tests::folder_context_import_captures_exact_target_and_rejects_other_entries ... ok
+test project_browser::tests::navigation_history_and_snapshot_restore_keep_presentation_state ... ok
+test project_browser::interaction_tests::splitter_uses_the_last_position_even_when_moves_reverse_in_one_frame ... ok
+test project_browser::tests::prefab_and_model_keep_distinct_resource_icons ... ok
+test project_browser::tests::project_updates_preserve_mounted_library_and_library_drag_is_not_an_internal_move ... ok
+test project_browser::tests::read_only_project_model_disables_source_mutation_and_import ... ok
+test project_browser::tests::reducer_rejects_stale_source_and_rename_targets ... ok
+test project_browser::tests::package_export_freezes_selection_and_rejects_stale_or_mixed_sources ... ok
+test project_browser::tests::rename_context_menu_and_two_stage_delete_emit_complete_actions ... ok
+test project_browser::tests::reserved_project_identity_and_tree_keys_cannot_cross_sources ... ok
+test project_browser::tests::restore_rejects_hidden_cross_source_and_cross_directory_selection ... ok
+test project_browser::tests::rendered_browser_does_not_relayout_on_unrelated_pointer_motion ... ok
+test project_browser::tests::selection_does_not_open_but_activation_opens_pinned ... ok
+test project_browser::tests::source_tree_contains_only_directories_and_asset_view_only_direct_children ... ok
+test project_browser::tests::source_tree_shows_resource_leaves_only_when_asset_view_is_hidden ... ok
+test project_browser::tests::source_tree_uses_folder_states_and_distinct_scene_resources ... ok
+test project_browser::tests::tile_hit_testing_rejects_spacing_between_virtual_items ... ok
+test project_browser::tests::package_menu_import_resolves_parent_and_read_only_export_remains_available ... ok
+test project_browser::tests::tile_type_icons_never_render_character_placeholders_even_without_a_registry ... ok
+test project_explorer::tests::external_drop_configuration_rejects_invalid_input_atomically ... ok
+test project_browser::tests::scene_routes_pointer_selection_to_the_asset_view ... ok
+test project_explorer::tests::invalid_models_reject_missing_parents_and_cycles ... ok
+test project_explorer::tests::model_builds_hierarchy_and_preserves_state_by_key ... ok
+test project_explorer::tests::multi_selection_drag_drop_and_external_import_emit_one_semantic_action ... ok
+test project_browser::tests::large_asset_views_compute_only_a_small_visible_range ... ok
+test project_explorer::tests::pointer_drag_emits_transactional_tree_drop_action ... ok
+test project_browser::interaction_tests::splitter_escape_restores_width_and_secondary_click_does_not_start_a_drag ... ok
+test project_explorer::tests::pointer_external_drop_emits_one_custom_intent_in_scene_coordinates ... ok
+test project_browser::interaction_tests::inline_text_entry_submits_once_and_escape_discards_the_draft ... ok
+test project_explorer::tests::cancelled_tree_drag_cannot_rearm_a_click_until_a_new_down ... ok
+test project_explorer::tests::queued_pointer_drops_preserve_each_completed_intent_before_a_later_cancel ... ok
+test project_explorer::tests::pointer_external_drop_uses_release_position_and_stable_overlap_priority ... ok
+test project_explorer::tests::selection_maps_to_select_and_preview_while_activation_pins ... ok
+test project_explorer::tests::writable_toolbar_maps_to_semantic_actions_and_rename_cancel_is_non_mutating ... ok
+test side_bar_host::tests::collapsed_host_leaves_no_hit_testable_geometry ... ok
+test project_explorer::tests::secondary_click_opens_rename_delete_context_menu ... ok
+test side_bar_host::tests::horizontal_view_stack_docks_left_right_and_resizes_widths ... ok
+test side_bar_host::tests::merged_view_header_click_collapses_and_reexpands_its_body ... ok
+test side_bar_host::tests::non_movable_page_rejects_take_merge_and_nested_view_moves ... ok
+test side_bar_host::tests::outer_tab_presentation_tracks_the_top_view_without_changing_container_key ... ok
+test side_bar_host::tests::merged_view_splitter_resizes_adjacent_expanded_bodies ... ok
+test side_bar_host::tests::pages_merge_as_ordered_views_inside_one_container ... ok
+test side_bar_host::tests::pages_move_between_hosts_without_rebuilding_content ... ok
+test side_bar_host::tests::pages_switch_by_stable_key_and_keep_the_default_tab_bar_hidden ... ok
+test side_bar_host::tests::registered_icons_follow_the_top_view_and_survive_host_transfers ... ok
+test side_bar_host::tests::pages_inserted_after_light_theme_keep_themed_stacks_and_preserve_content_overrides ... ok
+test stat_overlay::tests::active_stats_render_as_a_pass_through_portal ... ok
+test stat_overlay::tests::compact_counts_keep_panels_narrow ... ok
+test theme::tests::authored_srgb_tokens_remain_semantic_until_ui_mesh_upload ... ok
+test stat_overlay::tests::hidden_overlay_has_no_visible_groups ... ok
+test view_grid::restore::tests::prepared_host_can_restore_new_groups_and_empty_layout_is_well_defined ... ok
+test view_grid::restore::tests::every_invalid_snapshot_is_rejected_before_any_move ... ok
+test view_grid::restore::tests::restore_recreates_deleted_group_and_preserves_editor_identity_and_selection ... ok
+test view_grid::tests::accessibility_activation_of_selected_tab_in_another_group_emits_one_grid_selection ... ok
+test project_browser::interaction_tests::inline_rename_uses_the_originating_name_slot_without_reflow ... ok
+test view_grid::tests::accessibility_activation_of_inactive_tab_leaves_only_current_grid_selection_valid ... ok
+test view_grid::tests::alt_drag_emits_copy_request_and_application_completes_with_new_content ... ok
+test view_grid::tests::active_view_relayout_preserves_captured_tool_drag_but_hidden_group_cancels ... ok
+test view_grid::tests::clicking_consuming_content_in_another_group_activates_its_view_once ... ok
+test view_grid::tests::closing_the_last_view_collapses_only_its_group ... ok
+test view_grid::tests::current_layout_json_defaults_optional_view_preferences ... ok
+test view_grid::tests::clicking_selected_tab_in_another_group_emits_one_grid_selection ... ok
+test view_grid::tests::dragging_outside_requests_floating_window_without_detaching_content ... ok
+test view_grid::tests::focus_widget_in_another_group_emits_one_grid_selection ... ok
+test project_explorer::tests::pointer_internal_folder_drop_takes_precedence_over_external_overlap ... ok
+test view_grid::tests::group_splitter_hover_clears_over_group_content ... ok
+test view_grid::tests::managed_view_grid_and_internal_tabs_follow_light_theme ... ok
+test view_grid::tests::moving_the_last_view_collapses_the_empty_source_group ... ok
+test view_grid::tests::cancelling_drag_clears_drop_overlay_without_moving_views ... ok
+test view_grid::tests::pinned_tabs_stay_left_and_preview_open_replaces_previous_preview ... ok
+test view_grid::tests::registered_view_icon_survives_move_detach_and_reattach_with_content ... ok
+test view_grid::tests::nested_split_tree_supports_spanning_non_uniform_layouts ... ok
+test view_grid::tests::group_maximize_hides_siblings_without_destroying_the_split_tree ... ok
+test view_grid::tests::snapshot_restores_split_tree_order_active_view_and_lock ... ok
+test view_grid::tests::split_in_group_hover_clears_over_pane_content ... ok
+test view_grid::tests::selecting_inactive_tab_in_another_group_does_not_duplicate_tab_selection ... ok
+test view_grid::tests::group_expand_biases_ancestor_ratios_and_toggles_back_exactly ... ok
+test view_grid::tests::split_in_group_toggles_visibility_axis_ratio_and_restores_state ... ok
+test view_grid::tests::scene_drag_to_group_edge_creates_a_new_group_and_emits_moved ... ok
+test view_grid::tests::split_views_added_and_transferred_after_theme_change_inherit_the_destination_theme ... ok
+test view_grid::tests::views_move_and_reorder_without_rebuilding_content ... ok
+test view_grid::tests::view_tab_drag_clears_and_suppresses_group_splitter_interaction ... ok
+test view_navigation::tests::default_front_endpoint_wins_overlap_and_all_axes_accept_keyboard ... ok
+test viewport_tools::tests::resize_cancels_live_tool_drag_without_saving_and_restores_after_grow ... ok
+test viewport_tools::tests::anchored_tool_tracks_right_edge_without_changing_content_or_intercepting_blank_space ... ok
+test view_navigation::tests::hover_tooltip_and_animation_settle_without_new_input ... ok
+test workbench::tests::a_page_can_merge_above_or_below_the_active_view_container ... ok
+test viewport_tools::tests::tool_button_and_handle_never_emit_camera_actions_and_blank_space_does ... ok
+test view_navigation::tests::navigation_blocks_camera_and_tracks_resize_without_new_identity ... ok
+test workbench::tests::activity_selection_drives_primary_sidebar_without_domain_services ... ok
+test workbench::tests::collapsed_layout_control_uses_a_short_solid_edge_indicator ... ok
+test workbench::tests::collapsed_primary_splitter_can_be_dragged_back_out_from_the_activity_edge ... ok
+test workbench::tests::default_layout_places_activity_primary_editor_secondary_and_bottom_panel ... ok
+test workbench::tests::a_merged_view_header_can_move_out_as_an_independent_primary_container ... ok
+test workbench::tests::detached_drag_preview_declares_its_registered_icon_before_paint ... ok
+test workbench::tests::dragging_a_splitter_past_the_snap_threshold_hides_its_region ... ok
+test workbench::tests::dragging_primary_splitter_changes_state_and_emits_resize_action ... ok
+test workbench::tests::exclusive_auxiliary_area_is_the_only_live_attachment_and_restores_original_dock ... ok
+test workbench::tests::activity_icon_can_move_its_primary_page_to_the_secondary_tab_host ... ok
+test workbench::tests::bottom_panel_tab_drag_moves_into_the_secondary_host ... ok
+test workbench::tests::exclusive_body_suspends_layout_paint_and_active_tree_but_preserves_editor_identity ... ok
+test workbench::tests::expanded_layout_control_uses_a_solid_codex_style_divider ... ok
+test workbench::tests::exclusive_body_keeps_title_above_maximized_panel_and_restores_maximization ... ok
+test workbench::tests::layout_snapshot_round_trips_through_application_owned_json ... ok
+test workbench::tests::hidden_right_side_regions_do_not_collapse_editor_to_window_origin ... ok
+test workbench::tests::left_right_and_bottom_hosts_move_pages_pairwise ... ok
+test workbench::tests::editor_tabs_do_not_join_the_tool_view_drag_domain ... ok
+test workbench::tests::maximizing_panel_reveals_its_host_and_selects_its_activity_item ... ok
+test workbench::tests::moving_primary_right_moves_activity_to_outer_right_and_secondary_left ... ok
+test workbench::tests::narrow_windows_preserve_editor_before_requested_side_sizes ... ok
+test workbench::tests::outer_region_splitters_use_wide_gutters_and_axis_aligned_handles ... ok
+test project_explorer::tests::pointer_external_drop_requires_every_selected_key_and_fresh_authorization ... ok
+test workbench::tests::non_movable_panel_page_rejects_move_merge_and_tab_drag_start ... ok
+test workbench::tests::panel_can_move_to_each_editor_edge_and_maximize ... ok
+test workbench::tests::primary_activity_presentation_tracks_top_view_and_container_remains_draggable ... ok
+test workbench::tests::panel_target_activity_controls_panel_without_changing_primary_sidebar ... ok
+test workbench::tests::scene_clears_layout_control_hover_when_pointer_enters_title_menu ... ok
+test workbench::tests::reopening_primary_rebuilds_its_content_in_the_same_pointer_frame ... ok
+test workbench::tests::exclusive_auxiliary_respects_side_and_panel_placement_without_using_maximized_state ... ok
+test workbench::tests::scene_right_layout_controls_emit_only_their_own_actions ... ok
+test workbench::tests::panel_content_drop_axis_follows_its_workbench_position ... ok
+test workbench::tests::scene_drag_moves_a_side_bar_tab_and_emits_a_moved_action ... ok
+test workbench::tests::side_bar_pages_move_between_primary_and_secondary_hosts ... ok
+test workbench::tests::primary_secondary_and_panel_remain_drop_targets_when_empty ... ok
+test workbench::tests::scene_routes_title_layout_control_click_to_workbench_action ... ok
+test workbench::tests::side_bar_drag_ghost_is_painted_after_splitter_chrome ... ok
+test workbench::tests::snapshot_restore_round_trips_layout_without_touching_children ... ok
+test workbench::tests::style_patch_survives_theme_changes_while_unspecified_fields_inherit ... ok
+test workbench::tests::theme_managed_style_tracks_light_theme_without_dark_chrome_residue ... ok
+test workbench::tests::title_bar_drag_region_excludes_command_center_and_layout_controls ... ok
+test workbench::tests::side_bar_tab_drag_owns_pointer_before_splitter_hit_testing ... ok
+test workbench::tests::splitter_hover_clears_when_pointer_moves_into_child_content ... ok
+test workbench::tests::title_bar_menu_is_left_aligned_and_excluded_from_window_dragging ... ok
+test workbench::tests::title_layout_controls_toggle_primary_panel_and_secondary_regions ... ok
+test workbench::tests::workbench_uses_activity_icons_for_primary_and_text_tabs_for_secondary ... ok
+test workbench::tests::scrolled_workbench_panel_drag_uses_layout_coordinates_and_screen_overlay_bounds ... ok
+test workbench_bar::tests::control_hover_and_press_clear_on_pointer_leave ... ok
+test workbench_bar::tests::bottom_bar_slots_keep_left_center_and_right_alignment ... ok
+test workbench_bar::tests::primary_control_replaces_application_name_after_native_window_buttons ... ok
+test workbench::tests::tab_drop_uses_left_and_right_halves_for_precise_ordering ... ok
+test workbench_bar::tests::title_bar_assigns_exact_slot_to_large_button ... ok
+test workbench_bar::tests::title_bar_center_shifts_only_when_side_content_requires_it ... ok
+test workbench_bar::tests::title_bar_child_measure_changes_propagate_layout_invalidation ... ok
+test workbench_bar::tests::title_bar_controls_and_icons_stay_square_when_bar_height_changes ... ok
+test workbench_bar::tests::title_bar_fallback_keeps_legacy_search_size_and_drag_exclusion ... ok
+test workbench_bar::tests::title_bar_icon_fits_small_and_non_square_custom_control_bounds ... ok
+test workbench_bar::tests::title_bar_large_center_is_bounded_in_narrow_windows ... ok
+test workbench_bar::tests::title_bar_real_center_uses_measure_and_window_center ... ok
+test workbench_bar::tests::title_bar_transparent_center_only_excludes_actual_children ... ok
+test workbench_bar::tests::title_bar_slots_avoid_center_and_system_layout_controls ... ok
+test workbench::tests::workbench_does_not_steal_activity_bar_internal_reordering ... ok
+test project_browser::interaction_tests::scrolled_asset_selection_reveals_keyboard_targets_in_both_directions ... ok
+test project_explorer::tests::pointer_external_drop_cancel_releases_state_without_a_move ... ok
+test project_browser::interaction_tests::scrolled_asset_selection_keeps_a_visible_pointer_target_in_place ... ok
+test workbench::tests::tool_view_hosts_accept_pointer_drag_in_all_six_directions ... ok
+test project_explorer::tests::first_frame_and_large_model_are_visible ... ok
+test log_view::tests::normalized_keyboard_reaches_home_middle_tail_without_losing_selection ... ok
+
+test result: ok. 277 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.41s
+
+     Running tests/log_view_theme.rs (target/debug/deps/log_view_theme-9f8d40f0295e362a)
+
+running 5 tests
+test partial_color_override_and_explicit_whole_style_ownership_are_distinct ... ok
+test dynamic_patch_updates_preserve_runtime_field_and_whole_style_ownership ... ok
+test theme_cross_field_validation_fails_before_any_workbench_mutation ... ok
+test sidebar_field_patch_keeps_its_internal_tabs_theme_managed ... ok
+test each_declarative_metric_keeps_unrelated_colors_theme_managed ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.70s
+
+   Doc-tests eui
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+   Doc-tests eui_components
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,225 @@
+    Blocking waiting for file lock on build directory
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+warning: `cell_project` (lib) generated 6 warnings
+   Compiling eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+   Compiling editor_ui_shared v0.1.0 (/Volumes/App/Cell/frontend/shared)
+   Compiling ui_editor v0.1.0 (/Volumes/App/Cell/editor/ui)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/ui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 59s
+     Running unittests src/lib.rs (target/debug/deps/ui_editor_frontend-47be044520158053)
+
+running 160 tests
+test author_preview::slot_update_tests::invalid_batch_preserves_slots_and_bounds_and_expires_old_geometry ... ok
+test author_preview::slot_update_tests::paint_only_nested_scroll_refreshes_author_geometry_and_lease ... ok
+test author_preview::slot_update_tests::grid_cell_and_dock_region_changes_require_rebuild ... ok
+test author_preview::slot_update_tests::retained_author_drag_release ... ignored, explicit Release performance acceptance; no GPU/FPS claim
+test author_preview::tests::failed_rebuild_preserves_scene_but_runtime_mutation_invalidates_geometry ... ok
+test author_preview::automation::tests::preview_automation_actual_host_focus_is_checked_and_scroll_does_not_activate_inner_focus ... ok
+test author_preview::automation::tests::preview_automation_password_equal_and_different_values_have_no_equality_oracle ... ok
+test author_preview::automation::tests::preview_automation_uses_real_focus_edit_selection_activation_and_keeps_author_bytes ... ok
+test author_preview::tests::grid_geometry_uses_explicit_cell_and_keeps_hidden_source_identity ... ok
+test author_preview::automation::tests::preview_automation_gui_edit_transactions_invalidate_leases_without_effect_dependent_counts ... ok
+test author_preview::automation::tests::preview_automation_observes_all_sources_and_redacts_password_without_mutation ... ok
+test author_preview::slot_update_tests::retained_slots_update_all_container_kinds_and_hidden_direct_children ... ok
+test author_preview::tests::real_scene_geometry_preserves_sources_hidden_slots_and_rejects_old_leases ... ok
+test author_preview::tests::wrap_and_dock_geometry_use_authoritative_container_allocations ... ok
+test author_preview::automation::tests::preview_automation_scrolls_through_existing_semantics_and_reports_clip_and_hidden_nodes ... ok
+test author_view::preview_semantics::tests::native_preview_proxy_maps_clip_and_pan_zoom_and_protects_passwords ... ok
+test author_view::tests::author_hierarchy_semantics_selects_stable_identity_and_rejects_removed_rows ... ok
+test author_view::tests::absolute_zoom_anchors_center_and_can_replace_a_fit_below_ten_percent ... ok
+test author_view::preview_semantics::tests::native_preview_proxy_routes_real_semantics_and_rejects_rebuilt_or_design_targets ... ok
+test author_view::preview_semantics::tests::native_preview_proxy_first_edit_after_other_focus_survives_identical_remeasurement ... ok
+test author_view::tests::canvas_guides_keep_grid_spacing_readable_across_zoom ... ok
+test author_view::tests::canvas_pan_follows_direct_manipulation_direction ... ok
+test author_view::tests::canvas_pan_keeps_gliding_after_trackpad_release ... ok
+test author_preview::automation::tests::preview_automation_password_actions_remain_sensitive_and_stale_or_unsupported_targets_fail ... ok
+test author_view::tests::author_surface_is_orthogonal_and_cancels_only_canvas_draft ... ok
+test author_view::tests::canvas_uses_full_origin_independent_of_floating_toolbar ... ok
+test author_view::tests::canvas_pinch_zoom_keeps_pointer_anchored ... ok
+test author_view::tests::edits_preserve_other_fields_and_validate ... ok
+test author_view::tests::canvas_group_drag_submits_one_batch_and_keeps_document_immutable ... ok
+test author_view::tests::behavior_entries_use_domain_widget_capabilities ... ok
+test author_view::tests::clean_canvas_reuses_second_frame_and_unchanged_setters_do_not_invalidate ... ok
+test author_preview::tests::label_font_receipt_preserves_preview_identity_and_css_fallback ... ok
+test author_view::tests::dock_center_to_edge_default_remains_visible_in_real_preview ... ok
+test author_view::tests::common_multi_selection_attribute_is_one_batch_and_invalid_candidate_is_not_enqueued ... ok
+test author_view::tests::drag_submits_once_on_release_and_keeps_snapshot_immutable ... ok
+test author_view::tests::fullscreen_cycle_keeps_desktop_and_mobile_fixed_presets_then_restores_host_size ... ok
+test author_view::tests::dragging_selected_linear_descendant_moves_selected_ancestor_once ... ok
+test author_view::tests::fullscreen_host_resize_fills_root_without_author_change_or_automatic_zoom_reset ... ok
+test author_view::tests::layout_icons_are_specific_and_aliases_keep_their_semantics ... ok
+test author_view::tests::hierarchy_commands_and_reparent_validate_author_snapshot ... ok
+test author_view::tests::logic_surface_rejects_preview_input_and_automation_without_runtime_mutation ... ok
+test author_view::tests::keep_rect_stretch_rejects_overflow_and_reset_remains_explicit ... ok
+test author_view::tests::escape_and_readonly_cancel_drag_without_commit ... ok
+test author_view::tests::grid_canvas_requires_cell_coordinates_for_moves_but_supports_resize ... ok
+test author_view::tests::palette_is_a_separate_accessible_view_and_rebind_discards_old_input ... ok
+test author_view::tests::hierarchy_visible_clone_command_works_by_keyboard_and_accessibility_once ... ok
+test author_view::tests::multi_selection_field_edit_preserves_distinct_values_and_group_move_offsets_parent_once ... ok
+test author_view::tests::manual_zoom_cancels_author_drag_candidate_without_submitting_it ... ok
+test author_view::tests::grid_conversion_uses_cell_basis_and_rejects_auto_and_old_viewport ... ok
+test author_view::tests::preview_animation_ticks_preserve_pointer_position_and_press_state ... ok
+test author_view::tests::preview_automation_wrappers_reject_failed_or_stale_preview_and_scroll_preserves_focus ... ok
+test author_view::tests::preview_design_mode_invalidates_pending_completion_and_discards_user_actions ... ok
+test author_view::tests::preview_and_transient_use_host_resources ... ok
+test author_view::tests::readonly_state_and_document_are_not_mutated_by_field_edit ... ok
+test author_view::tests::remaining_slot_fields_validate_and_preserve_independent_values ... ok
+test author_view::tests::root_exposes_content_properties_without_incoming_slot ... ok
+test author_view::tests::preview_platform_requests_once_cut_failure_and_async_paste ... ok
+test author_view::tests::selection_tools_preserve_other_slots_and_exclude_descendant_moves ... ok
+test author_view::tests::preview_focus_loss_and_rebuild_reject_old_clipboard_and_transform_ime ... ok
+test author_view::tests::overlay_and_linear_units_use_real_layout_and_grow_is_not_silently_cleared ... ok
+test author_view::tests::titlebar_save_uses_current_revision_and_respects_author_write_access ... ok
+test author_view::tests::titlebar_design_mode_rejects_previous_preview_clipboard_session ... ok
+test author_view::tests::switching_preview_back_to_design_clears_preview_input_and_restores_picking ... ok
+test author_view::tests::titlebar_mode_is_document_local_and_preserves_author_state ... ok
+test author_view::tests::palette_uses_author_registry_and_defaults_to_root ... ok
+test author_view::tests::titlebar_view_tools_reuse_original_state_without_author_commands ... ok
+test author_view::tests::reset_reveals_css_source_and_theme_update_retains_preview_identity_and_author_revision ... ok
+test author_view::widget_palette::tests::card_actions_reject_old_document_revision_and_busy_context ... ok
+test author_view::tests::presets_and_unit_conversion_require_current_geometry_and_keep_rect ... ok
+test author_view::widget_palette::tests::card_lease_is_stable_through_render_epoch_but_not_author_target_changes ... ok
+test author_view::tests::ui_basics_managed_delete_never_double_dispatches_canvas_action ... ok
+test author_view::widget_palette::tests::logic_surface_rejects_fresh_and_old_card_targets_until_layout_returns ... ok
+test document::tests::titlebar_save_retains_author_revision_and_original_capability_gates ... ok
+test author_view::tests::viewport_preset_arranges_preview_and_invalidates_drag_lease_without_document_edit ... ok
+test author_view::widget_palette::tests::collapse_groups_keep_all_registry_tags_and_reflow_cards ... ok
+test hierarchy::tests::widget_specific_icons_keep_component_fallback ... ok
+test hierarchy::tests::author_child_order_and_stable_keys_are_projected ... ok
+test inspector_rows::color::tests::inspector_color_literal_matching_keeps_token_sources ... ok
+test inspector_rows::color::tests::inspector_color_numeric_alpha_and_invalid_values ... ok
+test document::tests::two_ui_documents_have_distinct_canvas_ids_and_no_local_tools ... ok
+test document::tests::document_canvas_occupies_full_content_and_receives_former_toolbar_region_input ... ok
+test hierarchy_intent::tests::reorder_then_reparent_uses_author_child_order ... ok
+test author_view::tests::typed_input_attributes_preserve_whitespace_and_confirm_current_read_only_without_mutation ... ok
+test author_view::widget_palette::tests::actual_canvas_and_palette_keep_fresh_virtual_card_through_focus_and_mouse_gesture ... ok
+test author_view::preview_semantics::tests::native_preview_proxy_scrolls_inner_content_without_stealing_focus_and_disables_on_host_blur ... ok
+test inspector_rows::tests::attribute_reset_routes_one_null_batch_and_reveals_css_without_changing_the_stylesheet ... ok
+test inspector_rows::tests::conflict_receipt_does_not_replace_candidate_with_an_external_revision_value ... ok
+test inspector_rows::tests::cancel_does_not_drop_a_dispatched_pending_confirmation_or_its_late_result ... ok
+test inspector_rows::tests::activating_event_entry_preserves_focused_draft_until_host_surface_transition ... ok
+test inspector_rows::tests::behavior_event_row_freezes_full_project_context_for_keyboard_batch ... ok
+test inspector_rows::tests::continuous_confirmations_keep_busy_candidate_and_require_explicit_new_confirmation ... ok
+test inspector_rows::tests::attribute_text_keeps_literal_spaces_and_default_blur_does_not_materialize_an_override ... ok
+test inspector_rows::tests::cancelling_rejected_field_restores_author_value_and_suppresses_cancelled_blur ... ok
+test inspector_rows::tests::current_event_entry_is_available_and_logic_hides_entries ... ok
+test inspector_rows::tests::declared_visibility_and_alignment_emit_one_revision_bound_intent ... ok
+test inspector_rows::tests::dispatch_failure_keeps_text_through_unfocus_and_later_revision_refresh ... ok
+test inspector_rows::tests::event_group_is_compact_and_secondary_menu_never_creates_a_handler ... ok
+test inspector_rows::tests::bound_event_navigates_and_menu_unbind_uses_frozen_command_context ... ok
+test inspector_rows::tests::focused_row_keeps_cursor_and_ime_preedit_during_value_reprojection ... ok
+test inspector_rows::tests::grid_attribute_text_uses_existing_property_command ... ok
+test inspector_rows::tests::folding_slot_and_padding_retains_inputs_and_does_not_edit_the_document ... ok
+test inspector_rows::tests::inspector_color_invalid_hex_rejects_then_exact_alpha_can_confirm ... ok
+test inspector_rows::tests::inspector_color_busy_candidate_requires_explicit_reconfirmation ... ok
+test inspector_rows::tests::inspector_color_cancel_and_modal_dismiss_never_queue_author_changes ... ok
+test inspector_rows::tests::inspector_color_open_close_preserves_css_token_and_document_identity ... ok
+test inspector_rows::tests::inspector_color_none_is_a_literal_and_revision_change_discards_draft ... ok
+test inspector_rows::tests::inspector_color_palette_is_local_until_one_explicit_confirmation ... ok
+test inspector_rows::tests::event_pressed_lease_rejects_later_author_revision_and_old_owner ... ok
+test inspector_rows::tests::margin_header_edits_while_folded_without_toggling_and_uses_one_slot_intent ... ok
+test inspector_rows::tests::mounted_text_input_accepts_ime_text_and_commits_once ... ok
+test inspector_rows::tests::mounted_anchor_preset_uses_geometry_lease_and_keeps_author_immutable ... ok
+test inspector_rows::tests::queued_old_row_never_adopts_a_new_selection_before_reconciliation ... ok
+test inspector_rows::tests::readonly_and_selection_change_reject_stale_field_actions ... ok
+test inspector_rows::tests::newer_busy_candidate_on_same_field_does_not_overwrite_already_sent_confirmation ... ok
+test inspector_rows::tests::mixed_slot_values_commit_as_one_atomic_batch_and_invalid_text_is_rejected ... ok
+test inspector_rows::tests::pending_margin_text_waits_for_author_receipt_despite_an_existing_warning ... ok
+test inspector_rows::tests::same_pending_candidate_is_confirmed_once_before_author_receipt ... ok
+test inspector_rows::tests::run_draft_query_counts_edit_or_ime_but_not_focus_or_pending ... ok
+test inspector_rows::tests::slot_receipt_compares_normalized_candidate_instead_of_display_spelling ... ok
+test inspector_schema::tests::multi_selection_compares_slot_values_by_key_without_editing_node_properties ... ok
+test inspector_rows::tests::stable_field_identity_survives_revision_and_releases_on_new_target ... ok
+test inspector_rows::tests::same_frame_confirmation_keeps_original_lease_after_a_synchronous_first_result ... ok
+test inspector_schema::tests::root_has_no_slot_and_child_field_keys_are_unique ... ok
+test inspector_schema::tests::selected_anchor_glyph_follows_anchor_values_including_custom_stretch ... ok
+test runtime_instance::resource_tests::caller_partition_has_one_model_and_one_node_registration_across_views ... ok
+test runtime_instance::resource_tests::render_refresh_preserves_empty_preedit_receipt_until_same_batch_text_commit ... ok
+test runtime_instance::resource_tests::author_reference_has_readonly_placeholder_and_runtime_has_only_real_mount_proxy ... ok
+test runtime_instance::resource_tests::retained_proxy_readonly_hit_respects_scroll_clip_without_focus_side_effects ... ok
+test runtime_instance::resource_tests::single_slot_replaces_runtime_default_without_changing_author_source ... ok
+test runtime_instance::resource_tests::retained_proxy_hit_uses_overlay_order_and_retires_geometry_source ... ok
+test inspector_rows::tests::protected_value_event_rows_are_disabled_and_cannot_queue_handler_intents ... ok
+test runtime_instance::tests::actual_window_blur_does_not_allow_supplied_text_to_edit_a_retained_focus ... ok
+test runtime_instance::tests::automation_tests::actual_numeric_enter_and_text_submit_keep_distinct_typed_events_and_ignore_edit_receipts ... ok
+test runtime_instance::tests::automation_tests::semantic_observation_password_has_no_value_length_or_write_equality_oracle ... ok
+test runtime_instance::tests::automation_tests::semantic_activate_text_focus_submit_use_real_runtime_events_and_stale_input_leases ... ok
+test runtime_instance::tests::blurred_runtime_motion_receives_frame_delta_and_finishes_without_edit_events ... ok
+test runtime_instance::tests::automation_tests::semantic_toggle_and_typed_numeric_value_emit_real_normalized_changes_without_author_writes ... ok
+test runtime_instance::tests::cancelled_ime_marker_does_not_swallow_direct_text_in_next_input_batch ... ok
+test runtime_instance::tests::events_capture_values_before_later_host_updates_and_clipboard_completion_retires ... ok
+test runtime_instance::tests::current_ui_materializes_without_writing_author_bytes_or_losing_slots ... ok
+test runtime_instance::tests::host_focus_deactivation_preserves_values_suppresses_blur_submit_and_retires_leases ... ok
+test runtime_instance::tests::lowering_generated_hidden_wrapper_preserves_parent_slot_when_revealed ... ok
+test runtime_instance::tests::numeric_state_uses_real_slider_normalization_and_silent_updates ... ok
+test runtime_instance::tests::ime_commit_keeps_composition_origin_and_retired_commit_cannot_edit_new_focus ... ok
+test inspector_rows::tests::text_edit_uses_frozen_revision_and_does_not_mutate_author_document ... ok
+test runtime_instance::tests::initial_hidden_widget_can_be_revealed_and_unsupported_mutation_preserves_lease ... ok
+test runtime_instance::tests::password_values_and_events_are_not_observable_or_logged ... ok
+test runtime_instance::tests::runtime_preparation_rejects_pre_baseline_and_unknown_headers ... ok
+test runtime_instance::tests::paint_stamp_tracks_real_changes_and_static_idle_or_same_value_writes_stay_quiet ... ok
+test runtime_instance::tests::paused_zero_viewport_and_closed_input_cannot_change_state_or_send_events ... ok
+test runtime_instance::tests::runtime_visibility_is_real_for_initial_visible_widgets_and_ancestor_focus ... ok
+test runtime_instance::tests::silent_text_write_retires_ime_clipboard_and_does_not_emit_user_events ... ok
+test runtime_instance::tests::theme_rebuild_preserve_runtime_overrides_but_retire_old_input_leases ... ok
+test inspector_rows::tests::modal_focus_scope_keeps_inspector_cancel_from_stealing_its_focus ... ok
+test runtime_instance::tests::two_instances_have_separate_widgets_models_events_and_unchanged_prepared_sources ... ok
+test inspector_rows::tests::unchanged_margin_submission_does_not_start_another_command ... ok
+test inspector_rows::tests::inspector_color_modal_uses_global_portal_and_palette_is_inline_in_light_theme ... ok
+test inspector_rows::tests::whitespace_text_is_a_meaningful_edit_and_not_trimmed_as_duplicate ... ok
+test inspector_rows::tests::unrelated_revision_does_not_settle_a_nonmatching_field_candidate ... ok
+test runtime_instance::tests::runtime_capacity_rejects_host_write_and_rolls_back_input_without_partial_events ... ok
+
+test result: ok. 159 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 22.05s
+
+   Doc-tests ui_editor_frontend
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

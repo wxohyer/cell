@@ -1,0 +1,65 @@
+    Blocking waiting for file lock on build directory
+    Checking cell_project v0.1.0 (/Volumes/App/Cell/project)
+    Checking altas v0.1.0 (/Volumes/App/Cell/arena/altas)
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+warning: `cell_project` (lib test) generated 6 warnings
+warning: `cell_project` (lib) generated 6 warnings (6 duplicates)
+    Checking blueprint_editor v0.1.0 (/Volumes/App/Cell/editor/blueprint)
+    Checking editor_resources v0.1.0 (/Volumes/App/Cell/editor/resources)
+    Checking editor_ui_shared v0.1.0 (/Volumes/App/Cell/frontend/shared)
+    Checking eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
+    Checking resource_browser v0.1.0 (/Volumes/App/Cell/frontend/resource_browser)
+    Checking effect_render_shared v0.1.0 (/Volumes/App/Cell/frontend/effect_runtime)
+    Checking scene_editor v0.1.0 (/Volumes/App/Cell/editor/scene)
+    Checking ui_editor v0.1.0 (/Volumes/App/Cell/editor/ui)
+    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/blueprint)
+    Checking scene_view v0.1.0 (/Volumes/App/Cell/frontend/scene_view)
+    Checking ui_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/ui)
+    Checking scene_editor_frontend v0.1.0 (/Volumes/App/Cell/frontend/scene)
+    Checking asset_preview v0.1.0 (/Volumes/App/Cell/frontend/asset_preview)
+    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 11s

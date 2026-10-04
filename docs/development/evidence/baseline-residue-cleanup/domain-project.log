@@ -1,0 +1,98 @@
+    Blocking waiting for file lock on build directory
+   Compiling serde v1.0.229
+   Compiling uuid v1.26.0
+   Compiling zerovec v0.11.8
+   Compiling zerotrie v0.2.5
+   Compiling bitflags v2.13.1
+   Compiling serde_json v1.0.151
+   Compiling rustix v1.1.4
+   Compiling tempfile v3.27.0
+   Compiling cell_id v0.1.0 (/Volumes/App/Cell/id)
+   Compiling chrono v0.4.45
+   Compiling ureq v3.4.0
+   Compiling tinystr v0.8.4
+   Compiling potential_utf v0.1.6
+   Compiling icu_collections v2.3.0
+   Compiling icu_locale_core v2.3.0
+   Compiling icu_provider v2.3.1
+   Compiling cell_permission v0.1.0 (/Volumes/App/Cell/permission)
+   Compiling cell_semantics v0.1.0 (/Volumes/App/Cell/semantics)
+   Compiling icu_properties v2.3.0
+   Compiling icu_normalizer v2.3.0
+   Compiling db v0.1.0 (/Volumes/App/Cell/db)
+   Compiling idna_adapter v1.2.2
+   Compiling idna v1.1.0
+   Compiling url v2.5.8
+   Compiling cell_project v0.1.0 (/Volumes/App/Cell/project)
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+warning: `cell_project` (lib) generated 6 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 33s
+     Running tests/image_imports.rs (target/debug/deps/image_imports-f6ae14dd3a72b50b)
+
+running 3 tests
+test celltexture_still_requires_its_domain_adapter_and_cannot_partially_import_a_batch ... ok
+test repeated_new_format_name_rejects_entire_batch_and_preserves_confirmed_sources ... ok
+test source_formats_share_one_import_history_and_reopen_preserves_explicit_asset_kinds ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/package_history.rs (target/debug/deps/package_history-b929abe6fe8a8703)
+
+running 1 test
+test old_pin_and_current_author_have_distinct_exact_images_after_one_import_undo_and_reopen ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.24s
+
+     Running tests/resource_package.rs (target/debug/deps/resource_package-3eec34d9c1b04a3a)
+
+running 3 tests
+test package_remaps_runtime_self_reference_without_treating_it_as_containment ... ok
+test package_preserves_transitive_pins_blocks_and_single_undo_across_reopen ... ok
+test package_roundtrips_large_raw_gaussian_without_domain_adapter_and_rejects_corruption ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.14s
+

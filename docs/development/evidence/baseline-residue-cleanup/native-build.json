@@ -1,0 +1,15 @@
+{
+  "source_head": "99b31798db61ac6e1c36cc220dc6d674977e8fda",
+  "source_dirty": true,
+  "profile": "debug",
+  "built_at_utc": "2026-10-04T15:54:28.073017+00:00",
+  "startup_environment": {},
+  "schema_version": 1,
+  "managed_by": "cell.package_macos_app",
+  "source_path": "/Volumes/App/Cell",
+  "bundle_id": "dev.cell.cell-editor.residue-cleanup",
+  "executable": "cell_editor_desktop",
+  "source_binary_sha256": "0f9f0ceb62535ce7854e366f3afcb8f9044857f83b66cfd259f49d0fa8c59364",
+  "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+  "signing": "ad-hoc"
+}

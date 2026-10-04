@@ -1,0 +1,185 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_project v0.1.0 (/Volumes/App/Cell/project)
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/Cell/editor/blueprint)
+warning: `cell_project` (lib) generated 6 warnings
+   Compiling ui_editor v0.1.0 (/Volumes/App/Cell/editor/ui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 20s
+     Running unittests src/lib.rs (target/debug/deps/ui_editor-0652d323a1b9b27c)
+
+running 87 tests
+test author_commands::tests::delete_plan_keeps_every_node_bound_to_the_selected_asset ... ok
+test author_commands::tests::hierarchy_plans_bind_parent_and_duplicates_to_one_asset ... ok
+test author_commands::tests::layout_plan_rejects_an_invalid_later_slot_without_emitting_a_partial_command ... ok
+test behavior::tests::event_schema_is_typed_and_based_on_real_widget_capabilities ... ok
+test behavior::tests::protected_widget_getter_recognizes_eui_boolean_aliases ... ok
+test behavior::tests::bound_subtrees_retire_only_target_maps_and_still_reject_appearance_copy ... ok
+test behavior::tests::complete_resource_copy_remaps_local_ids_and_exact_pins_without_latest_fallback ... ok
+test behavior::tests::replacing_content_retires_old_widget_target_without_changing_definition ... ok
+test behavior::tests::shared_required_local_mapping_can_be_unbound_but_existing_targets_stay_strict ... ok
+test behavior::tests::runtime_event_capabilities_distinguish_protected_values_without_changing_ports ... ok
+test behavior::tests::unbound_submitted_schema_uses_actual_registered_widget_capabilities ... ok
+test behavior::tests::sparse_font_candidate_preserves_public_slots_and_typed_resource_instances ... ok
+test layout_delta::tests::property_delta_applies_and_restores_without_recomputing_before_value ... ok
+test layout_delta::tests::property_delta_rejects_stale_candidate_and_supports_attribute_removal ... ok
+test layout_document::composition::tests::caller_content_is_not_in_parent_ir_and_can_lower_independently ... ok
+test layout_document::composition::tests::current_strict_resource_wire_roundtrips_without_expanding_child_asset ... ok
+test layout_document::composition::tests::resource_fragments_preserve_source_and_freshen_instance_identity ... ok
+test layout_document::composition::tests::single_public_slot_retains_real_required_content_and_rejects_private_binding ... ok
+test layout_document::content_tests::content_contract_rejects_leaf_layout_parents_and_multiple_children ... ok
+test layout_document::content_tests::content_edges_roundtrip_without_external_layout_fields ... ok
+test layout_document::content_tests::reset_reparent_converts_content_and_slot_edges_atomically ... ok
+test layout_document::fragment::tests::ui_fragment_dock_capacity_failure_is_atomic_for_entire_forest ... ok
+test layout_document::fragment::tests::ui_fragment_duplicate_preserves_sibling_order_and_allocates_grid_cells ... ok
+test layout_document::fragment::tests::ui_fragment_preserves_id_css_theme_tokens_and_rejects_destination_style_additions ... ok
+test layout_document::fragment::tests::ui_fragment_rejects_bad_identity_topology_schema_and_budget ... ok
+test layout_document::fragment::tests::ui_fragment_snapshot_survives_source_edit_delete_and_preserves_subtrees ... ok
+test layout_document::remaining_tests::clone_reorder_and_reset_preserve_internal_slots_and_allocate_unused_positions ... ok
+test behavior::tests::current_attachment_font_edits_preserve_full_image_and_reject_foreign_stale_refs ... ok
+test layout_document::remaining_tests::dock_regions_limits_and_unknown_dto_fields_are_strict_and_atomic ... ok
+test layout_document::remaining_tests::grid_basis_and_typed_positions_cannot_be_bypassed_or_partially_applied ... ok
+test layout_document::tests::attributes_and_effective_css_cannot_bypass_typed_layout ... ok
+test layout_document::tests::cloning_changes_all_identities_and_preserves_internal_slot_values ... ok
+test layout_document::remaining_tests::remaining_families_roundtrip_and_build_real_widgets_with_hidden_sources ... ok
+test layout_document::tests::current_codec_roundtrip_has_only_ordered_edge_layout ... ok
+test layout_document::tests::custom_factory_is_never_called_by_codec_validation ... ok
+test layout_document::tests::decode_rejects_duplicate_identity_unknown_fields_and_duplicate_attributes ... ok
+test layout_document::tests::cloning_uses_short_unique_names_across_existing_nodes_and_repeated_subtrees ... ok
+test layout_document::tests::ir_preserves_author_names_and_fractional_layout_with_separate_sources ... ok
+test layout_document::tests::rejected_layout_reparent_and_delete_leave_previous_document_intact ... ok
+test layout_document::tests::pretty_codec_keeps_compact_input_semantics_and_checks_formatted_output_budget ... ok
+test layout_document::tests::same_validation_rejects_orphans_duplicate_parents_cycles_and_budgets ... ok
+test layout_document::tests::slot_numeric_rules_and_parent_axis_contract_use_eui_values ... ok
+test layout_document::tests::transient_layout_index_rejects_duplicate_incoming_edges ... ok
+test layout_document::tests::transient_layout_index_resolves_parent_slot_and_order_once ... ok
+test layout_document::tests::reparent_reset_replaces_incoming_slot_and_reorder_preserves_sibling_identity ... ok
+test behavior::tests::widget_getter_rejects_container_and_protected_value_without_changing_author ... ok
+test behavior::tests::existing_password_string_handler_keeps_identity_ports_and_roundtrip ... ok
+test behavior::tests::current_event_handlers_use_shared_entry_and_deleting_target_retains_definition ... ok
+test behavior::tests::formal_local_reference_rejects_foreign_and_resource_private_anchor ... ok
+test behavior::tests::owner_widget_getter_creates_complete_candidate_and_rejects_foreign_target ... ok
+test behavior::tests::getter_reuses_exact_existing_binding_and_source_without_duplicate_reference ... ok
+test behavior::tests::graph_variable_interface_and_initial_edits_delegate_to_shared_owner_reducer ... ok
+test project_adapter::font_edit_cache::tests::font_receipt_rejects_foreign_stale_and_multi_change_diffs ... ok
+test project_adapter::layout_adapter::fragment_action_tests::ui_fragment_discovery_advertises_paste_and_batch_duplicate ... ok
+test project_adapter::layout_adapter::content_replace_action_tests::content_replacement_discovery_is_current_and_target_specific ... ok
+test project_adapter::font_edit_cache::tests::sparse_font_edit_formats_compact_input_and_preserves_document_identity ... ok
+test project_adapter::layout_adapter::property_batch_tests::property_batch_checks_original_revision_and_every_full_reference_before_mutation ... ok
+test project_adapter::layout_adapter::property_batch_tests::property_batch_discovery_is_current_only_and_exposes_widget_affordance ... ok
+test project_adapter::layout_adapter::property_batch_tests::property_batch_has_count_and_encoded_byte_budgets_in_both_entry_points ... ok
+test project_adapter::layout_adapter::resource_action_tests::constructor_struct_copy_uses_library_declaration_namespace_not_ui_endpoint ... ok
+test project_adapter::layout_adapter::resource_action_tests::copied_resource_instance_uses_complete_exact_pin_map_and_preserves_external_source ... ok
+test project_adapter::layout_adapter::resource_action_tests::current_font_and_batch_keep_typed_resource_slots_and_attachment_without_cache_loss ... ok
+test project_adapter::layout_adapter::content_replace_action_tests::content_replacement_rejects_invalid_targets_parameters_revisions_and_identity_reuse ... ok
+test project_adapter::layout_adapter::tests::copies_remap_identity_and_preserve_internal_slots ... ok
+test project_adapter::layout_adapter::property_batch_tests::property_batch_rejects_duplicates_behavior_structural_and_invalid_late_values ... ok
+test project_adapter::layout_adapter::fragment_action_tests::ui_fragment_actions_are_headless_and_reject_stale_foreign_and_ambiguous_requests ... ok
+test behavior::tests::sparse_font_and_batch_properties_preserve_entire_behavior_image ... ok
+test project_adapter::layout_adapter::property_batch_tests::property_batch_swaps_names_and_clears_overrides_with_complete_bidirectional_diff ... ok
+test project_adapter::layout_adapter::tests::new_layout_documents_use_overlay_root_and_overlay_slots ... ok
+test project_adapter::layout_adapter::tests::current_property_bypass_and_invalid_visual_value_are_atomic ... ok
+test project_adapter::layout_adapter::tests::layout_transaction_projects_every_slot_and_requires_revision_and_identity ... ok
+test project_adapter::layout_adapter::tests::overlapping_batch_delete_removes_each_subtree_once_and_root_rejection_is_atomic ... ok
+test project_adapter::layout_adapter::tests::removing_grid_cell_size_override_revalidates_percent_children_atomically ... ok
+test project_adapter::layout_adapter::content_replace_action_tests::content_replacement_supports_optional_empty_and_occupied_content ... ok
+test project_adapter::layout_adapter::tests::batch_layout_validates_every_reference_and_rejects_partial_edits ... ok
+test property_discovery::tests::catalog_exposes_real_label_font_color_and_container_spacing_without_reserved_style ... ok
+test slot_inspector::tests::aggregate_margin_accepts_one_or_four_finite_values_atomically ... ok
+test slot_inspector::tests::slot_keys_are_unique_and_center_dock_omits_nonexistent_size ... ok
+test project_adapter::layout_adapter::content_replace_action_tests::content_replacement_preserves_container_and_reports_the_complete_removed_subtree ... ok
+test property_discovery::author_tests::scroll_background_accepts_transparency_without_changing_content ... ok
+test project_adapter::layout_adapter::tests::single_container_create_includes_content_and_failed_parent_keeps_bytes ... ok
+test property_discovery::author_tests::discovered_styles_are_real_atomic_author_edits_and_reserved_inline_style_is_unsupported ... ok
+test project_adapter::layout_adapter::tests::default_names_and_text_are_readable_unique_and_separate_from_identity ... ok
+test project_adapter::layout_adapter::tests::every_palette_tag_is_discoverable_and_creates_a_valid_document ... ok
+test project_adapter::font_edit_cache::tests::sparse_font_edit_matches_full_adapter_and_rejects_bad_inputs ... ok
+test project_adapter::font_edit_cache::tests::thousand_node_warm_edits_copy_one_node_even_when_target_changes ... ok
+test property_discovery::author_tests::current_snapshot_exposes_all_author_capabilities_without_schema_gates ... ok
+
+test result: ok. 87 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.78s
+
+     Running tests/layout_project_session.rs (target/debug/deps/layout_project_session-81ecf3da30e37526)
+
+running 10 tests
+test current_edit_undo_redo_save_and_reopen_share_project_history ... ok
+test content_replacement_prepare_history_and_save_reopen_preserve_author_state ... ok
+test frame_creation_installs_content_atomically_and_survives_history_and_reopen ... ok
+test batch_layout_and_delete_are_single_history_steps_and_failed_batch_preserves_saved_work ... ok
+test current_handler_creation_undo_conflict_save_reopen_preserves_single_authority ... ok
+test current_inline_extraction_and_shared_slot_edit_are_formal_atomic_history ... ok
+test remaining_layout_families_batch_history_and_save_reopen_keep_parent_edge_values ... ok
+test ui_constructor_and_declaration_source_share_one_real_image_without_weakening_kind_checks ... ok
+test property_batch_is_one_project_edit_with_atomic_failure_history_save_and_reopen ... ok
+test current_resource_slots_use_formal_commands_undo_conflict_and_save_reopen ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.58s
+
+     Running tests/persistent_identity.rs (target/debug/deps/persistent_identity-bc8b66ed76a9f33e)
+
+running 3 tests
+test current_clipboard_generation_and_typed_node_payload_are_mandatory ... ok
+test current_compact_and_pretty_roundtrip_keep_identity_and_reject_all_old_generations ... ok
+test deletion_branch_reopen_and_copy_never_reuse_persistent_identity ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/project_session.rs (target/debug/deps/project_session-e7a2c4cfc447f330)
+
+running 4 tests
+test dirty_ui_copy_uses_distinct_persistent_ids_shared_by_saved_and_draft_images ... ok
+test hierarchy_properties_bindings_and_explorer_share_one_history ... ok
+test authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft ... ok
+test query_loads_saved_content_without_materializing_a_draft_and_enforces_protocol_budget ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.10s
+
+   Doc-tests ui_editor
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

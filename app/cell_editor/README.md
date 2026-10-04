@@ -2,7 +2,7 @@
 
 `cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS 与页面布局；
 系统层只创建一个平台 ProjectSession、一个 ProjectBrowser、一个全局 History 和
-一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 迁移时复用的 v1 树组件，不能作为
+一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 复用的树组件，不能作为
 第二份项目视图或状态所有者。
 
 源码入口：`src/lib.rs` 装配模块与启动；`src/ui.rs` 连接 Workbench 与 Host；
@@ -10,7 +10,12 @@
 适配。三域视图与字段模板位于 `frontend/`，领域请求规则位于 `editor/`。
 控制器整合测试在 `src/project_controller/tests/`，Workbench 整合测试在
 `src/ui/tests.rs` 与同目录的专题测试文件中。测试入口不进入生产调用链。
-本轮收尾状态见[审查修复计划](../../docs/development/cell-editor-review-remediation-2026-09-27.md)。
+当前 Cell 自有文件与协议采用 `cell-baseline-1`，各格式版本统一为 1，generation 必填。
+旧项目和旧作者文件已退出支持范围，必须重新创建；不提供旧 decoder、版本转换、迁移或升级菜单。
+稳定 ID、Revision、Undo/Redo、权限、精确资源引用与当前事务恢复保持原语义。
+格式边界见[当前格式基线](../../docs/architecture/format-baseline.md)，本次自动验证与窗口验收限制见
+[格式与相机实施记录](../../docs/development/evidence/format-baseline-camera-2026-10-04/README.md)。
+2026-09-27 的审查阶段见[历史修复计划](../../docs/development/cell-editor-review-remediation-2026-09-27.md)。
 
 ## 项目入口与运行目标
 
@@ -21,9 +26,9 @@
 关闭脏页签或切换项目须选择保存、放弃或取消；切换编辑器页签保留表单。
 
 “刷新”重新查询当前设置；外部修改 `project.json` 后必须明确“载入文件更改”，
-冲突不静默覆盖本地表单。只读项目可以查看，旧项目要求显式确认格式升级；远程协议未接入时
-明确报告不支持。查询按设置、授权分页和版本复核推进，临时 Busy 仅重试当前阶段。
-持久边界与兼容约定见[项目设置协议](../../project/docs/project-settings.md)。
+冲突不静默覆盖本地表单。当前基线的只读项目可以查看；旧格式在写租约与恢复前拒绝，
+远程协议未接入时明确报告不支持。查询按设置、授权分页和 Revision 复核推进，临时 Busy 仅重试当前阶段。
+持久边界与当前格式约定见[项目设置协议](../../project/docs/project-settings.md)。
 
 Project Browser 右键菜单的“创建”子菜单提供“创建蓝图”“创建 UI”“创建场景”和
 “创建预构建”。在目录上右键使用该目录，在资源上右键使用其父目录，资源区空白处使用
@@ -39,7 +44,8 @@ Prefab Adapter 提供，与无窗口创建命令共用默认内容、历史和�
 - **测试当前界面**：冻结当前 UI 和其完整蓝图，不要求项目 main 或选中事件；右侧测试视图持续响应控件输入。
   布局与内嵌逻辑页共用同一个 Run，停止销毁运行实例且不写回作者内容。
 - **触发此事件一次**：事件节点右键菜单提供零参数单次执行；参数事件提示使用完整界面测试。
-  独立 Blueprint 的兼容图试跑继续保留完整所属资产、Definition、Graph 和作者版本。
+- **试跑当前图**：`TryCurrentGraph` 冻结完整所属资产、Definition、Graph 和作者版本，
+  经正式 `ApplicationRun` 执行；逻辑图试跑不依赖项目 main。
 
 Layout／Logic 控制作者表面；“布局预览”仅预览布局与控件交互，不执行蓝图。
 “测试当前界面”使用完整运行管线，底部“输出”保留打印、错误及运行分隔，停止后仍可查看。
@@ -58,7 +64,8 @@ Logic 左侧的“图目录”列出内嵌定义的全部图与节点/连线数�
 ## Scene / Prefab 作者表面
 
 Scene 与 Prefab 标签页由 App 组合内容表面和所属资源的 Logic 表面。
-标题栏负责表面切换、所属资源保存/历史与图缩放；普通 Scene 预演和项目运行仍有独立生命周期。
+标题栏负责表面切换、所属资源保存/历史与图缩放；Scene 行为预演与项目运行共用
+`ApplicationRun` 编排，运行目标不同且互斥，不建立另一套 SceneRun 作者或运行权威。
 Prefab Logic 读取 Prefab 定义资产的原始作者图及局部 ID，不使用场景实例的投影实体。
 空 Logic 不隐式创建行为；“就绪逻辑”通过正式 Command 创建或定位生命周期图。
 Logic 中的“局部目标”小表单提供本资源实体和 Animator 的约束选择；选择仅更新视图，
@@ -68,19 +75,45 @@ Logic 中的“局部目标”小表单提供本资源实体和 Animator 的约�
 入口见 `spatial_author_document.rs`、`editor_documents.rs`、`ui/scene_logic.rs` 和
 `project_controller/blueprint_author.rs`；跨前端组合不引入 Scene frontend → Blueprint frontend 依赖。
 
+## 场景创建、相机与属性编辑
+
+场景右键菜单按相机、Mesh、Curve 和光源分组，共有 20 项创建预设；层级菜单共用相同
+`SceneCreateKind`。Mesh 包含 Plane、Cube、Circle、UV Sphere、Cylinder、Cone、Torus、Grid；
+Curve 包含贝塞尔曲线／圆和 NURBS 曲线／圆；光源包含 Point、Sun、Spot、Area。
+每项通过正式 Scene/Prefab Command 创建 Entity、Transform 与对应组件，参数和资源预算
+由领域校验；图标与场景 Gizmo 使用实际组件类型。
+
+相机组提供普通相机、轨道相机、平面漫游相机和自由飞行相机。控制相机在同一 Entity 上
+添加 Transform、Camera 与一个 Orbit/PlanarMove/Fly 控制器；创建不会自动指定主相机。
+Inspector 编辑投影、视角／正交高度、裁剪面、主相机及控制器配置，并提供控制器添加、
+替换和移除。替换生成新组件 ID；删除 Camera 在同一次事务中清除控制器和主相机引用。
+控制器配置保存到作品，运行位置、速度、按键和惯性只保留在运行副本。
+
+属性编辑按 Begin/Update/Confirm/Cancel 推进。输入和拖动只更新临时 Draft，确认后一次
+Project Command；取消、无变化或失效来源不增加作者历史。光源、相机、Mesh、Curve 与
+控制器字段共享这一边界，Inspector 内容超出面板时可滚动。
+
+点击 Scene 的“预览当前资源”通过 `ApplicationRun` 冻结当前资源和依赖。有有效显式
+主相机时使用它；没有设置主相机时继承最后成功呈现的完整编辑视角，包括方向、roll、
+投影、pivot 和 clip。这个后备相机不序列化、不保存、不写项目历史，停止后丢弃；
+已指定但失效的主引用仍报错。普通相机的存在不改变无主相机时的后备规则。
+
+上述是当前代码能力；本次自动、GPU、浏览器合同验证及尚未完成的实际窗口验收分别记录在
+[格式与相机实施记录](../../docs/development/evidence/format-baseline-camera-2026-10-04/README.md)。
+
 ## 内嵌蓝图作者格式
 
-正式注册使用 Blueprint、UI、Scene/Prefab 和独立 BlueprintLibrary 的
-`event_output_authoring()`：新文档为 schema 4/5/7，带参数的事件输出使用 epoch 13；原 `main_event_authoring()` 保留 epoch 12 兼容入口。
-旧 schema 3/4/6 仍按原 codec 保存；已有项目需要显式备份迁移。
+正式注册使用 `BlueprintProjectAdapter::new()`、`BlueprintLibraryProjectAdapter::new()`、
+`UiProjectAdapter::new()`、`SceneProjectAdapter::new()` 和 `PrefabProjectAdapter::new()`。
+这些 Adapter 只读写完整 `cell-baseline-1` v1；主事件画布、事件参数输出、共享行为和类型化声明
+均属于当前格式，不通过 epoch、opt-in 或历史 schema 选择不同作者能力。
 UI、Scene、Prefab 的可选定义或共享来源与所属资产一起
 保存、撤销与复制；公开行为及图命令由所属 Adapter 处理，不建立隐藏 Blueprint 资产。
 Controller 从完整所属文档提取指定 Definition/Graph 的只读投影，编辑仍提交同一资产。
 
-新建的空项目在发布作者资源之前通过正式迁移端口初始化到 Project epoch 13。
-已有项目普通打开保持原格式；文件菜单的“升级内嵌蓝图格式（备份并归档旧历史）”
-显式准备并应用迁移。CLI/MCP 使用相同的 `domain.migration.prepare/apply`，迁移拥有备份与
-历史屏障，不能当作普通 Undo。旧格式的行为操作返回 NeedsMigration。
+新项目直接创建当前 Manifest、Head、Catalog 与 Session。读取必须验证当前 generation、
+格式身份和版本；缺失或不匹配时保留原输入并报错，不尝试历史解析器。GUI、CLI 与 MCP
+共用当前 Command、Revision 和事务恢复，不提供领域迁移或格式升级入口。
 
 ### 资源组合、共享行为与调试
 
@@ -113,11 +146,10 @@ stale。纯 Blueprint 可无窗口结束。UI、Scene、Prefab 的实例、局�
 `application_runtime_host` 共用一个调度端口；UI/Scene/Prefab 的 Logic 作者表面提交所属资产。
 编译指纹包含闭包、授权路径、项目版本、Host 签名及完整运行资源版本。
 
-新动态 Pin、Handle/Resource、函数和任务需要 Project epoch 9 / Intent 7。正文 schema 3/4/6
-保持，旧 basic 内嵌定义最低 epoch 8；旧 writer 在 Head/Intent 屏障处拒绝新程序特征。已有
-项目仍须显式备份迁移，不在打开或编译时改作者格式。
+动态 Pin、Handle/Resource、函数和任务使用当前完整作者格式，运行编译从实际声明和
+稳定引用读取能力；打开和编译不改作者正文。
 
-公开跨实例接口与新增 Animator 相位查询需要 Project epoch 10 / Intent 8。接口导入包含
+公开跨实例接口与 Animator 相位查询属于当前格式。接口导入包含
 Project、所属资产、Definition、Export 和稳定 Port ID，作者请求的签名通过已授权的关系读取
 验证；运行编译和调用绑定确切冻结版本。准备期 UI 只允许直接父 Owner 初始化其公开变量
 属性，挂载后再发 Ready。公开函数保持同步；跨实例 Task、受控复合值与实例调试使用
@@ -146,13 +178,13 @@ Project Browser 节点右键的“导出资源包…”会将选中资源或文�
 `.cellpack` 压缩文件；支持多选，导出不会修改工程。Desktop 选择项目外的保存位置，Web
 使用浏览器下载。目标项目的文件夹或资源节点右键选择“导入资源包…”并选取该文件，可将
 资源一次性导入独立的 `Imported Package` 文件夹；重名时自动添加序号。导入生成新身份并
-重建引用，可一次撤销。旧项目会先通过正式迁移命令升级持久化格式并保留迁移备份；损坏包
-在迁移前拒绝。文件选择取消不改变工程。协议与预算见
+重建引用，可一次撤销。目标项目与资源包均须通过当前基线校验；旧格式或损坏输入在
+发布前拒绝，不做转换。文件选择取消不改变工程。协议与预算见
 [资源包](../../project/docs/resource-package.md)。
 
 Explorer 投影复用 [`eui_project`](../../eui_project/README.md)。Adapter 按领域名补齐注册，
-支持部分注册后的幂等重试；受管只读会话也注册查询 Adapter。旧格式只读 Inspector 不伪装为
-可查询的领域会话。
+支持部分注册后的幂等重试；受管只读会话也注册当前查询 Adapter。旧格式拒绝打开，
+不建立只读兼容 Inspector 或另一套领域会话。
 
 应用在创建 UiScene 时显式注册 [`cell_icons`](../../icons/README.md) 内置包，供 Project Browser
 的文件夹、Blueprint、UI 和 Scene 图标使用。Activity、侧栏页签与 Web/Windows 的菜单也通过
@@ -233,10 +265,10 @@ Mac“导入模型”现在也支持 `.gltf` 与包内相对 `.bin`/图片；来
 Desktop 扩展导入配置将累计解码与生成资源量分别限制为 768 MiB；这些是累计计费上限，不是同时占用内存的承诺。来源文件仍最多 64 MiB，单次工作内存仍最多 128 MiB。零缩放的来源 Model 节点会在当前帧隐藏，动画缩放恢复后重新绘制；Scene 实体自身仍拒绝零缩放。
 
 导入只选择新 Prefab；放置是独立的显式操作。Project Browser 的 Tiles/List 或全文件树可将单个
-Prefab、`.celleffect` 或 Gaussian 资源拖入当前可见场景视口，创建世界原点实例；目录内拖动仍走资源移动。动画 GLB 的 Prefab 内置 Animator；旧导入 Prefab 在放置时只通过精确 ImportRecord baseline 恢复未漂移的动画，不按文件名或目录猜测。Gaussian 实例使用正式 Scene v5 组件，多个实例合并后做全局透明排序，世界仿射变换会同步烘焙中心与协方差。拖入使用按下时的
+Prefab、`.celleffect` 或 Gaussian 资源拖入当前可见场景视口，创建世界原点实例；目录内拖动仍走资源移动。动画 GLB 的当前 Prefab 内置 Animator；放置按实际组件和精确资源引用处理，不恢复旧格式数据或按文件名猜测。Gaussian 实例使用当前 Scene 组件，多个实例合并后做全局透明排序，世界仿射变换会同步烘焙中心与协方差。拖入使用按下时的
 资源身份，释放时重新检查项目、Scene、快照、可写状态与实际可见范围；取消、场景切换、忙碌、
 只读、预览错误和 Browser 最大化不会把旧手势写入别的场景。浏览器或视口布局变化会取消
-尚未完成的拖动，布局稳定后可重新拖入。观察相机使用左键旋转、右键平移和滚轮缩放。
+尚未完成的拖动，布局稳定后可重新拖入。观察相机使用左键旋转、Shift+右键平移和滚轮缩放；单独右键打开创建菜单。
 位置输入在同一手势结束时提交完整 XYZ，以一次 Undo 恢复，保持旋转和缩放；切换实体、快照、
 取消或失焦会丢弃未提交草稿，旧输入不会写入新选择。读取失败保留旧图像并停用旧属性。
 目前为基础颜色预览，未提供材质属性编辑或精确鼠标落点。
@@ -379,7 +411,7 @@ Inspector 编辑内容、尺寸、边距、限制和父级布局字段；锚点�
 px/% 转换用当前几何租约验证，Auto 明确重置。缺少基准、过期几何或 Grow 冲突时拒绝转换。
 
 UI 作者文档直接挂载 `UiAuthorCanvas` 并铺满编辑区，主工具全部由 TitleBar 呈现。设计态画布绘制深色背景网格，
-并在顶部与左侧显示随平移、缩放同步的标尺刻度。Schema-3 新建 UI 文档的作者根节点也是
+并在顶部与左侧显示随平移、缩放同步的标尺刻度。当前新建 UI 文档的作者根节点为
 `OverlayPanel`；其子项使用 `Overlay Slot` 的四边边距（对应 UMG Padding）以及水平/垂直对齐。
 
 层级提供单选节点的复制、上移和下移操作；Grid/UniformGrid 的副本选择空单元，Dock 的
@@ -392,7 +424,7 @@ Inspector 的“父容器”按唯一名称定位目标，并明确重置父边�
 控件树与运行时 ID；释放后才发布文档事务。Grid 行列或 Dock 区域结构变化仍重建预览。
 
 拖动只有释放时提交，批量修改/删除一次 Undo；只读与忙碌禁用写入。切换项目、资源或版本
-会取消旧操作，保存与重开沿用同一校验。旧 UI 必须显式迁移后编辑，不隐式覆盖旧格式。
+会取消已失效的操作，保存与重开沿用同一校验。UI 文档只接受完整当前格式。
 运行时预览、图像资源和几何缓存只在应用宿主中存在，不写入作者文档。
 
 Scene 使用独立 `ViewportTools` 普通子树，工具拖动不发送相机操作；当前提供适应场景和重置位置。
@@ -579,8 +611,8 @@ Scene 页签同时保留资源加载计划；返回页签继续未完成的批�
 尚未加载的贴图通道时追加对应读取，降低质量保留已有资源。移动对象等作者修改重新授权新快照，
 直接沿用版本及 descriptor 未变的模型/贴图；不会先发布空资源画面再逐批加载。
 
-Scene 工具栏提供“升级特效格式”“导入特效”“特效绑定”。升级是显式 Project 迁移（Scene/Prefab v4、epoch 7），
-保留备份并归档旧历史；打开旧项目不自动升级。应用的显式“升级场景格式”采用当前支持版本。
+Scene 工具栏提供“导入特效”和“特效绑定”，Scene/Prefab 与 `.celleffect` 使用当前基线。
+格式升级按钮、领域迁移入口与旧特效转换已移除。
 导入界面接受引用当前项目资源的 `.celleffect`；来源 alias 必须通过正式候选图和明确映射处理，不能把 alias 当磁盘路径。
 绑定弹窗位于应用 GlobalOverlays，表单是临时 Draft；确认才发一次检查基线的 Command，取消不改作者状态。
 没有粒子节点编辑器，也不执行 Unity/UE/Blender 的原生特效图。
@@ -655,17 +687,18 @@ UiCreate 准备、UiMount 成功才 Ready，挂载/关闭在 VM 安全点完成�
 
 ## 共享蓝图库、资源组合与运行调试（M7）
 
-UI5 / Scene7 / Prefab7 / BP4 作者正文通过同一 Project Adapter 接入共享
+当前 UI、Scene、Prefab 与 Blueprint 作者正文通过同一 Project Adapter 接入共享
 `cell.blueprint_library`，代码来源与宿主 Slot、参数和局部绑定分开。来源提取、切换、声明、
 类型与图局部变量、UI 资源组合均使用正式 Project Command；GUI、CLI 与 MCP 共用权限、
-Revision、Diff、历史和保存路径。新格式要求 epoch 11 / Intent 9，旧项目只通过显式迁移升级。
+Revision、Diff、历史和保存路径；所有作者 envelope 都使用各自身份与当前基线 v1。
 
 运行内核支持实例隔离、受控 Array / Struct / Enum、跨 Owner Task、公开 UI Slot 和
 真实 VM 栈调试。暂停时的单步与异步安装使用完整任务租约和一次性许可，不临时全局恢复运行。
 私有调试读取独立授权并隐藏文本、复合值和活对象；公开 run.observe 不返回私有变量。
 回执 get / wait / ack 的读取故障保留原操作 ID，Unknown 不能据此重新提交写请求。
 
-当前完整 App 单测 593 通过、0 失败、22 忽略；Project 较早完整回归 287 通过、1 忽略。
+以下为 2026-09-29 M7 阶段的历史验收事实，不能作为新基线项目或本轮窗口验收证明。
+该阶段完整 App 单测 593 通过、0 失败、22 忽略；Project 较早完整回归 287 通过、1 忽略。
 后续窄修分别通过相关回归与 Native/wasm all-targets 检查。隔离 QA 使用公开 Command 导入
 用户 GLB、迁移必要 Prefab、保存双 UI/双模型控制作品；源码未成为作者命令的构造依据。
 目标节点输入租约保留完整身份及原 Owner 租约的严格兼容。Native 已实测 A/B 播放、
@@ -683,19 +716,19 @@ GUI 调试面板的 Run/Owner/Invocation 和控制已作 Native 视觉复核；�
 
 ## 本版蓝图走查修正
 
-默认作者接入使用 epoch13 事件输出与主事件画布，未配置行为的资源保持无行为。Inspector 提供创建/绑定/打开/解除事件，变量及 Scene 自有 Entity 引用和七项基础操作预设。默认节点属性隐藏位置、日志键与签名版本，通过“显示高级属性”查看。设置变换可选完整变换或只改位置/旋转/缩放，分量预设一次命令建立实体引用、运行读取、常量和设置节点，保留另两个运行分量。Shared 入口经正式来源读取，固定版本用独立只读画布展示。
+默认作者接入使用当前完整格式的事件输出与主事件画布，未配置行为的资源保持无行为。Inspector 提供创建/绑定/打开/解除事件，变量及 Scene 自有 Entity 引用和七项基础操作预设。默认节点属性隐藏位置、日志键与签名版本，通过“显示高级属性”查看。设置变换可选完整变换或只改位置/旋转/缩放，分量预设一次命令建立实体引用、运行读取、常量和设置节点，保留另两个运行分量。Shared 入口经正式来源读取，固定版本用独立只读画布展示。
 
 Scene 的“预览资源”冻结当前 Scene 及依赖，沿用 ApplicationRun 执行所属行为及 UI；不改项目 main，拒绝预览中的全局 SceneLoad/SceneReplace。项目运行和场景行为预览使用标题栏下独占正文，准备、停止、失败保留正式任务租约并恢复编辑布局。Scene 显示设置支持独立浮动、隐藏、找回和个人偏好；这些操作不写作品历史。当前证据见[修正实施记录](../../docs/development/blueprint-correction-implementation-progress-2026-09-30.md)。
 
 ## UI 事件与宿主控件读取
 
-当前默认作者 Adapter 使用 `event_output_authoring()`，写入屏障为 Project epoch 13；
-已有项目仍需正式迁移，打开不会自动升级。UI 逻辑页保留 UI Hierarchy；拖入控件或使用
+当前作者 Adapter 直接使用完整 v1 的行为声明、主事件画布与事件输出。
+UI 逻辑页保留 UI Hierarchy；拖入控件或使用
 “添加到蓝图／获取值／获取文本”菜单，通过一次正式命令创建完整 Owner/Widget 引用。
 引用节点右键提供相同读取入口，能力按实际控件和敏感值限制投影。旧 UI 宿主表单已在
 三操作等价验证后移除；Scene/Prefab 的局部对象与操作表单继续使用原入口。
-Inspector 事件以添加／跳转按钮呈现；新参数事件直接输出 Value。旧事件通过明确的
-`behavior.event_outputs_enable` 图命令追加输出，兼容已有 EventParameter 节点。
+Inspector 事件以添加／跳转按钮呈现；参数事件直接输出 Value。`EventParameter` 是当前
+类型化参数读取节点，按真实事件 Port 身份编译；不提供旧事件输出升级命令。
 
 UI即时事件的消息在当前ApplicationRun tick之后分发，事件完成进入闲置时不会等待
 下一次用户输入才显示。定向回归按实际needs_frame推进，校验数值Alert和作者不变。
@@ -709,8 +742,8 @@ UI即时事件的消息在当前ApplicationRun tick之后分发，事件完成�
 
 控件引用保存稳定 Binding 与所属 UI 的 Widget 身份，不按名称匹配或访问另一界面的私有控件。
 删除或替换控件的同次 Command 清除对应目标映射，保留 Binding、蓝图节点、Pin、连线及 Handler；
-未绑定作者状态仍可保存，Undo 恢复原身份，运行需先恢复或重绑目标。未增加 schema 字段；
-旧程序可能拒读新的未绑定 Handler 或 Shared 必需本地绑定状态，不能视为完全向后兼容。
+未绑定作者状态仍可按当前格式保存，Undo 恢复原身份，运行需先恢复或重绑目标。
+Handler 与 Shared 必需本地绑定的有效性由当前声明和宿主能力验证，不依赖历史程序版本。
 
 
 ## 共享输出控制台

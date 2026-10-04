@@ -26,6 +26,147 @@ fn create(app: &mut CellEditor, kind: SceneCreateKind) -> cell_3d::document::Sce
 }
 
 #[test]
+fn repeated_real_numeric_click_select_paste_enter_confirms_each_mesh_edit() {
+    let mut f = Fixture::new("RepeatedMeshNumericPaste");
+    let component = create(&mut f.app, SceneCreateKind::Cube);
+    let field = f
+        .app
+        .scene_ui
+        .component_control_id(component, "scene-geometry-length")
+        .unwrap();
+    let mut input = UiInputCollector::default();
+    fn frame(app: &mut CellEditor, input: &mut UiInputCollector) -> eui::UiFrame {
+        let mut normalized = input::InputManager::new().next_frame_with_delta(0.);
+        *normalized.ui_mut() = input.next_frame_with_delta(None, 0.);
+        app.process_input(&normalized, SIZE);
+        let frame = app.update(normalized.ui(), SIZE);
+        let copy = frame.clone();
+        app.process_frame(frame, SIZE);
+        copy
+    }
+    frame(&mut f.app, &mut input);
+    for _ in 0..12 {
+        let bounds = f
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .semantics_tree()
+            .and_then(|t| t.find(field).map(|n| n.bounds));
+        if bounds.is_some_and(|b| {
+            f.app
+                .declarative
+                .runtime()
+                .scene()
+                .hit_test_widget(b.min + Vec2::new(40., 15.))
+                == Some(field)
+        }) {
+            break;
+        }
+        input.pointer_moved(Vec2::new(1100., 650.));
+        input.scroll(Vec2::new(0., 160.));
+        frame(&mut f.app, &mut input);
+    }
+    for (i, value) in [21., 1., 3.].into_iter().enumerate() {
+        let history = f.app.project_controller.history_state_for_test().undo_len;
+        let before = f
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .clone();
+        let bounds = f
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .semantics_tree()
+            .unwrap()
+            .find(field)
+            .unwrap()
+            .bounds;
+        let point = bounds.min + Vec2::new(40., 15.);
+        assert_eq!(
+            f.app.declarative.runtime().scene().hit_test_widget(point),
+            Some(field)
+        );
+        input.pointer_moved(point);
+        input.primary_pressed();
+        let down = frame(&mut f.app, &mut input);
+        input.primary_released();
+        let up = frame(&mut f.app, &mut input);
+        input.command(input::UiInputCommand::SelectAll);
+        let select = frame(&mut f.app, &mut input);
+        input.clipboard_command(
+            input::UiInputCommand::Paste,
+            (i != 1).then(|| value.to_string()),
+        );
+        let mut paste = frame(&mut f.app, &mut input);
+        if i == 1 {
+            assert_eq!(paste.clipboard_requests.len(), 1);
+            let request = paste.clipboard_requests.remove(0);
+            // A platform receipt arrives in a later frame, after the SelectAll action.
+            frame(&mut f.app, &mut input);
+            f.app
+                .complete_clipboard(request.completion(Ok(Some(value.to_string()))));
+            paste = frame(&mut f.app, &mut input);
+        }
+        assert!(
+            paste
+                .clipboard_reports
+                .iter()
+                .any(|r| r.status == eui::ClipboardStatus::Applied),
+            "{paste:?}"
+        );
+        for _ in 0..5 {
+            frame(&mut f.app, &mut input);
+        }
+        assert_eq!(
+            f.app.project_controller.scene_snapshot().unwrap().scene,
+            before
+        );
+        assert_eq!(
+            f.app.project_controller.history_state_for_test().undo_len,
+            history
+        );
+        input.key_input(UiInputKey::Enter, true, false);
+        let confirm = frame(&mut f.app, &mut input);
+        eprintln!(
+            "edit {i}: down={:?}, up={:?}, select={:?}, paste={:?}, confirm={:?}",
+            down.actions, up.actions, select.actions, paste.actions, confirm.actions
+        );
+        settle(&mut f.app, None);
+        input.key_input(UiInputKey::Enter, false, false);
+        frame(&mut f.app, &mut input);
+        assert!(
+            matches!(&f.app.project_controller.scene_snapshot().unwrap().scene.components[&component].kind, SceneComponentKind::CubeMesh(mesh) if mesh.length == value),
+            "edit {i} did not commit {value}"
+        );
+        assert_eq!(
+            f.app.project_controller.history_state_for_test().undo_len,
+            history + 1
+        );
+        for _ in 0..5 {
+            frame(&mut f.app, &mut input);
+        }
+        assert_eq!(
+            f.app.declarative.runtime().scene().with_widget(field, |w| w
+                .as_any()
+                .downcast_ref::<eui::InputNumber>()
+                .unwrap()
+                .value()),
+            Some(value)
+        );
+        if i == 0 {
+            let saved = f.app.project_controller.scene_save();
+            settle(&mut f.app, Some(saved));
+            frame(&mut f.app, &mut input);
+        }
+    }
+}
+
+#[test]
 fn parametric_menu_all_twelve_create_one_transaction_and_reopen_without_models() {
     let mut f = Fixture::new("ParametricMenuReopen");
     f.app.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {

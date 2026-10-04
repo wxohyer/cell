@@ -36,9 +36,9 @@
 
 [Native 阶段构建](baseline-native-package.log)与[Web 阶段构建](baseline-web-build4.log)通过，只证明对应阶段生成物成功，不能称 GUI 视觉验收已通过。
 
-## 尚未完成的实际窗口验收
+## 实际窗口验收进展
 
 用户已授权工具访问 Cell Editor；再次调用 Native 电脑工具仍返回 `Computer Use was not approved to use Cell Editor`。没有通过其他控制通道绕过该限制。
 Web 可视浏览器工具返回 `browser security check unavailable`，表示无法核实管理员浏览器策略；没有改用其他浏览器绕过。
-因此 Native 实际窗口的新建、控制器交互、Inspector、保存重开，以及可视 Web Canvas 交互尚未验收。
+以上为最初阶段阻断记录。继续实施后 IAB 访问已恢复，[本轮 Web 可视验收](web-visual-acceptance.md)通过实际创建、Inspector、预演、暂停与刷新重开；Native 绑定转为持续超时，仍未完成实际新窗口验收。持续键盘移动也未列为 GUI 通过。
 已完成的自动测试、实际 GPU 测试、浏览器存储测试与构建结果分别记录，不将它们等同于人工窗口或视觉验收。

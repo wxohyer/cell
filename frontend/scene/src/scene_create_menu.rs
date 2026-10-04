@@ -224,10 +224,29 @@ mod tests {
             );
             assert_eq!(menu.kind_for_action(&action), Some(kind));
         }
+        let camera_group = menu
+            .menu
+            .items()
+            .iter()
+            .find(|group| {
+                group
+                    .children
+                    .iter()
+                    .any(|item| item.id == menu.item_id(SceneCreateKind::Camera))
+            })
+            .expect("ordinary Camera must belong to a creation group");
+        let actual_camera_ids = camera_group
+            .children
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
+        let expected_camera_ids = SceneCreateKind::CAMERA
+            .iter()
+            .map(|kind| menu.item_id(*kind))
+            .collect::<Vec<_>>();
         assert_eq!(
-            menu.menu.items()[3].children.len(),
-            4,
-            "ordinary and controlled Cameras share the Camera group"
+            actual_camera_ids, expected_camera_ids,
+            "ordinary and controlled Cameras must share their own group in preset order"
         );
     }
 }

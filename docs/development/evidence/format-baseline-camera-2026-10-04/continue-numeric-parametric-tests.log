@@ -1,0 +1,63 @@
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+warning: `cell_project` (lib) generated 6 warnings
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.78s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-5d6bb158457ac913)
+
+running 6 tests
+edit 0: down=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditStarted, value: None, sensitive: false }], up=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditConfirmed, value: Number(2.0), sensitive: false }], select=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditStarted, value: None, sensitive: false }], paste=[], confirm=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: ValueChanged, value: Number(21.0), sensitive: false }, UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: Submitted, value: Number(21.0), sensitive: false }, UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditConfirmed, value: Number(21.0), sensitive: false }]
+test ui::scene_tests::parametric::parametric_terminal_rejection_retires_only_submitted_preview_and_still_consumes_writer ... ok
+test ui::scene_tests::parametric::parametric_curve_conversion_and_view_mode_are_distinct_transactions ... ok
+test ui::scene_tests::parametric::parametric_inspector_hundred_updates_confirm_once_and_invalid_release_keeps_author ... ok
+edit 1: down=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditStarted, value: None, sensitive: false }], up=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditConfirmed, value: Number(21.0), sensitive: false }], select=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditStarted, value: None, sensitive: false }], paste=[], confirm=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: ValueChanged, value: Number(1.0), sensitive: false }, UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: Submitted, value: Number(1.0), sensitive: false }, UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditConfirmed, value: Number(1.0), sensitive: false }]
+test ui::scene_tests::parametric::parametric_menu_all_twelve_create_one_transaction_and_reopen_without_models ... ok
+edit 2: down=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditStarted, value: None, sensitive: false }], up=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditConfirmed, value: Number(1.0), sensitive: false }], select=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditStarted, value: None, sensitive: false }], paste=[], confirm=[UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: ValueChanged, value: Number(3.0), sensitive: false }, UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: Submitted, value: Number(3.0), sensitive: false }, UiAction { source: bca47163-629b-4b75-9e74-269ce223b5d1, kind: EditConfirmed, value: Number(3.0), sensitive: false }]
+test ui::scene_tests::parametric::repeated_real_numeric_click_select_paste_enter_confirms_each_mesh_edit ... ok
+test ui::scene_tests::parametric::parametric_dimension_gizmo_updates_draft_and_confirms_one_command ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 719 filtered out; finished in 12.50s
+
